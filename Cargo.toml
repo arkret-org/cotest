@@ -83,6 +83,7 @@ todo = "deny"
 unimplemented = "deny"
 
 [workspace.dependencies]
+arkret-server = { path = "../arkret-rust-sdk/crates/server" }
 cotest-managed-governance-runner = { path = "crates/managed-governance-runner" }
 aes-gcm = "0.11.1"
 cotest-account-data-cas-convergence-runner = { path = "crates/account-data-cas-convergence-runner" }
@@ -193,6 +194,7 @@ zeroize = "1.9.0"
 test-with-containers = ["dep:testcontainers"]
 
 [dependencies]
+arkret-server.workspace = true
 arkret-models-kernel = { workspace = true }
 # Cotest is a verification tool; the owned utility binary uses the real Bridge host.
 arkret-bridge-runtime = { path = "../bridges/crates/runtime", default-features = false, features = ["web", "managed-authoring"] }

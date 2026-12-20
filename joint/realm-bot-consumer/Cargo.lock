@@ -390,8 +390,12 @@ dependencies = [
 name = "arkret-bridge-manager-archive"
 version = "0.3.0"
 dependencies = [
- "arkret",
+ "arkret-canonical",
+ "arkret-crypto",
+ "arkret-identity",
+ "arkret-keystore",
  "arkret-models-applet",
+ "arkret-wire",
  "chacha20poly1305",
  "getrandom 0.4.3",
  "redb",
@@ -723,7 +727,6 @@ dependencies = [
  "arkret-models-crypto",
  "arkret-models-identity",
  "arkret-models-kernel",
- "arkret-schema",
  "arkret-wire",
  "hmac 0.13.0",
  "jiff 1.1.1",
@@ -790,7 +793,6 @@ dependencies = [
  "arkret-identifiers",
  "arkret-models-crypto",
  "arkret-models-identity",
- "arkret-schema",
  "arkret-wire",
  "jiff 1.1.1",
  "regex",
@@ -813,7 +815,6 @@ dependencies = [
  "arkret-models-applet",
  "arkret-models-collaboration",
  "arkret-models-kernel",
- "arkret-schema",
  "arkret-wire",
  "jiff 1.1.1",
  "serde",
@@ -874,8 +875,11 @@ dependencies = [
  "arkret-models-discovery",
  "arkret-signatures",
  "arkret-wire",
+ "getrandom 0.4.3",
+ "salvo_core 2.0.0-rc.3",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
@@ -2185,10 +2189,12 @@ dependencies = [
  "arkret-http-client",
  "arkret-identifiers",
  "arkret-identity",
+ "arkret-keystore",
  "arkret-mls",
  "arkret-models-applet",
  "arkret-models-collaboration",
  "arkret-models-crypto",
+ "arkret-models-discovery",
  "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-policy",

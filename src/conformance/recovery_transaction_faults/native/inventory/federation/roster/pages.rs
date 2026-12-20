@@ -187,8 +187,8 @@ pub(in super::super) async fn run(
                 .as_deref()
                 .context("Account continuation")?;
             for token in [peer_cursor, member_cursor] {
-                let cursor = arkret_wire::cursor::Cursor::decode(token)?;
-                ensure!(cursor.purpose == arkret_wire::cursor::CursorPurpose::Stream);
+                let cursor = arkret_server::cursor::Cursor::decode(token)?;
+                ensure!(cursor.purpose == arkret_server::cursor::CursorPurpose::Stream);
             }
             ensure!(
                 peer_cursor != member_cursor,

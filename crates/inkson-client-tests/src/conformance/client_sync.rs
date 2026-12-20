@@ -851,7 +851,7 @@ impl Probe {
                 ..Default::default()
             })
             .await?;
-        let token = arkret::Cursor::decode(&batch.cursor)?;
+        let token = arkret_server::cursor::Cursor::decode(&batch.cursor)?;
         let issued = read_database_evidence(
             &database.connect_url,
             "SELECT row_to_json(t)::text FROM sync_cursor_handles t WHERE id=$1",
@@ -950,7 +950,7 @@ impl Probe {
             let (candidate, refusal) = match index {
                 0 => (cursor, None),
                 1 => {
-                    let mut expired = arkret::Cursor::decode(&cursor)?;
+                    let mut expired = arkret_server::cursor::Cursor::decode(&cursor)?;
                     let now = arkret_canonical::Timestamp::now().as_millisecond();
                     expired.issued_at =
                         arkret_canonical::Timestamp::from_millisecond(now - 7_200_000)
@@ -963,7 +963,7 @@ impl Probe {
                     (expired.encode()?, Some("cursor_expired"))
                 }
                 2 => {
-                    let mut tampered = arkret::Cursor::decode(&cursor)?;
+                    let mut tampered = arkret_server::cursor::Cursor::decode(&cursor)?;
                     let replacement = if tampered.h.starts_with('A') {
                         "B"
                     } else {

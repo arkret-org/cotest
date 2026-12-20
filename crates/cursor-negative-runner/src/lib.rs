@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
-use arkret_wire::cursor::{Cursor, CursorPurpose};
+use arkret_server::cursor::{Cursor, CursorPurpose};
 use serde_json::Value;
 
 pub const CURSOR_NEGATIVE_ENTRYPOINT: &str = "ak.suite.encoding.cursor_negative.v1";

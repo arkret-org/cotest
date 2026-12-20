@@ -601,7 +601,7 @@ async fn assert_notify_invite_wakes_account_subscribe(
         .context("read invite delivery CAS row")?;
     // An Account frame carries its own `to_device` container, not the
     // device_messages GET outcome (which alone owes `has_more`).
-    let subscribe_messages: arkret_models_collaboration::sync_frames::account_subscribe::RecipientDeliveryContainer = serde_json::from_value(
+    let subscribe_messages: DeviceMessagesGetResponseBody = serde_json::from_value(
         invite_delta
             .get("to_device")
             .cloned()
