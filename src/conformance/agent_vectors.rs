@@ -290,8 +290,11 @@ pub fn run_agent_pcr_genesis_declaration_vector() -> Result<()> {
 }
 
 pub fn run_agent_requested_scope_privacy_vector() -> Result<()> {
+    use arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosure;
+    use arkret_signatures::agent::verify_requested_scope_disclosure_proof;
+
     let case = agent_case(VECTOR_ID_AGENT_REQUESTED_SCOPE_PRIVACY)?;
-    let disclosure: arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosure =
+    let disclosure: AgentRequestedScopeDisclosure =
         serde_json::from_value(case["disclosure"].clone())?;
     disclosure.validate()?;
     let provision = agent_case(VECTOR_ID_AGENT_PROVISION)?;
@@ -307,8 +310,47 @@ pub fn run_agent_requested_scope_privacy_vector() -> Result<()> {
             && commitment["expected_digest"] == digest.as_str(),
         "private disclosure does not reproduce the provision vector commitment"
     );
+    // Pin the known-answer controller independently of the presented object.
+    // The live verifier resolves current controller authority at admission.
+    let key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+        bytes: arkret_canonical::base64url_decode("11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo")?,
+    };
     let [proof] = &disclosure.proofs;
-    disclosure.canonical_proof_binding_bytes(proof)?;
+    disclosure.validate_at(proof.created_at)?;
+    verify_requested_scope_disclosure_proof(&disclosure, &key)?;
+    anyhow::ensure!(
+        disclosure.validate_at(disclosure.expires_at).is_err(),
+        "expired disclosure accepted at the exclusive time boundary"
+    );
+    let mut changed = disclosure.clone();
+    changed.challenge =
+        arkret_wire::NonEmptyString::new("another-challenge").map_err(anyhow::Error::msg)?;
+    changed.validate()?;
+    anyhow::ensure!(
+        verify_requested_scope_disclosure_proof(&changed, &key).is_err(),
+        "controller signature survived challenge substitution"
+    );
+    let original = &case["disclosure"];
+    let mut duplicate = original.clone();
+    duplicate["proofs"] = serde_json::json!([proof, proof]);
+    anyhow::ensure!(
+        serde_json::from_value::<AgentRequestedScopeDisclosure>(duplicate).is_err(),
+        "duplicate disclosure proof was accepted"
+    );
+    for (field, mirror) in [
+        (
+            "payload_digest",
+            serde_json::to_value(disclosure.payload_digest()?)?,
+        ),
+        ("audience", original["audience"].clone()),
+    ] {
+        let mut legacy = original.clone();
+        legacy["proofs"][0][field] = mirror;
+        anyhow::ensure!(
+            serde_json::from_value::<AgentRequestedScopeDisclosure>(legacy).is_err(),
+            "compact proof accepted a redundant {field} mirror"
+        );
+    }
     Ok(())
 }
 
