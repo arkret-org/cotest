@@ -56,7 +56,7 @@ pub(super) async fn peer_read(
             .trim_end_matches('/')
     );
     let target = Url::parse(&url).unwrap();
-    let parts = SignedRequestParts {
+    let mut parts = SignedRequestParts {
         method: "POST".into(),
         target_uri: url.clone(),
         authority: target[url::Position::BeforeHost..url::Position::AfterPort].into(),
@@ -69,25 +69,20 @@ pub(super) async fn peer_read(
                 "destination-service-id".into(),
                 destination.state.service_id().into(),
             ),
-            (
-                "source-trust-domain".into(),
-                source.state.config().trust_domain.to_string(),
-            ),
-            (
-                "destination-trust-domain".into(),
-                destination.state.config().trust_domain.to_string(),
-            ),
         ],
         body_digest: Some(digest),
     };
+    let mut covered = vec!["content-digest"];
+    bind_fixture_domains(
+        &mut parts,
+        &mut covered,
+        source.state.config().trust_domain.as_str(),
+        destination.state.config().trust_domain.as_str(),
+    );
     let signed = sign_http_message_for_scenario(
         &parts,
         HttpSignatureScenario::ServiceToServiceV1,
-        &[
-            "content-digest",
-            "source-trust-domain",
-            "destination-trust-domain",
-        ],
+        &covered,
         "sig1",
         source
             .state

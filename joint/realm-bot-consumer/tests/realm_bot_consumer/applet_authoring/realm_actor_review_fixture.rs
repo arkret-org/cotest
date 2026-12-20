@@ -50,6 +50,52 @@ fn realm_review_vote(
     vote
 }
 
+/// These fixtures install one review policy. Read the frozen revision and
+/// validity window on the Station that actually holds the pending review.
+async fn management_vote_context(
+    fixture: &Fixture,
+    request: &coland_storage::management_review::ManagementReviewRequestBody,
+) -> arkret_wire::ApprovalContext {
+    use diesel_async::RunQueryDsl as _;
+    #[derive(diesel::QueryableByName)]
+    struct Review {
+        #[diesel(sql_type = diesel::sql_types::Jsonb)]
+        requirements: serde_json::Value,
+        #[diesel(sql_type = diesel::sql_types::Jsonb)]
+        immutable_pins: serde_json::Value,
+        #[diesel(sql_type = diesel::sql_types::Timestamptz)]
+        created_at: arkret_canonical::Timestamp,
+        #[diesel(sql_type = diesel::sql_types::Timestamptz)]
+        expires_at: arkret_canonical::Timestamp,
+    }
+    let mut conn = fixture.pool.get().await.unwrap();
+    let row = diesel::sql_query(
+        "SELECT requirements, immutable_pins, created_at, expires_at FROM management_review_requests WHERE request_id=$1 AND target_digest=$2",
+    )
+    .bind::<diesel::sql_types::Text, _>(&request.request_id)
+    .bind::<diesel::sql_types::Text, _>(request.target.canonical_target_digest().unwrap().to_string())
+    .get_result::<Review>(&mut conn)
+    .await
+    .unwrap();
+    let [requirement] = row.requirements.as_array().unwrap().as_slice() else {
+        panic!("expected exactly one management review requirement");
+    };
+    let mut revisions = row.immutable_pins["policy_revisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|pin| pin["policy_id"] == requirement[0]);
+    let revision = revisions.next().expect("matching policy revision");
+    assert!(revisions.next().is_none());
+    arkret_wire::ApprovalContext::Management {
+        management_operation: request.management_operation,
+        effective_scope: request.effective_scope.clone(),
+        expected_commit_id: serde_json::from_value(revision["current_commit_id"].clone()).unwrap(),
+        issued_at: row.created_at,
+        expires_at: row.expires_at,
+    }
+}
+
 async fn realm_review_open_and_approve(
     fixture: &Fixture,
     package: &AppletPackage,
@@ -61,7 +107,6 @@ async fn realm_review_open_and_approve(
     coland_storage::management_review::ManagementReviewRequestBody,
     arkret_wire::ApprovalSignature,
 ) {
-    use arkret_wire::ApprovalContext;
     use coland_storage::management_review::{ManagementReviewRequestBody, ManagementReviewTarget};
     let request = ManagementReviewRequestBody {
         configuration_ref: None,
@@ -117,11 +162,7 @@ async fn realm_review_open_and_approve(
     let vote = realm_review_vote(
         fixture,
         event,
-        ApprovalContext::Management {
-            request_id: request.request_id.clone(),
-            management_operation: operation,
-            effective_scope: request.effective_scope.clone(),
-        },
+        management_vote_context(fixture, &request).await,
         action,
     );
     use coland_storage::management_review::{
@@ -1140,7 +1181,7 @@ async fn realm_review_device_submit(
 }
 
 async fn realm_review_join_case(pool: PgPool) {
-    use arkret_wire::{ApprovalContext, CapabilityActionId, ManagementOperation};
+    use arkret_wire::{CapabilityActionId, ManagementOperation};
     let context = boxed_step(|| realm_review_setup(pool)).await;
     let fixture = &context.factory.fixture;
     let (candidate, _, device) = boxed_step(|| realm_review_current_actor(&context)).await;
@@ -1174,11 +1215,7 @@ async fn realm_review_join_case(pool: PgPool) {
     let unrecorded = realm_review_vote(
         fixture,
         &event,
-        ApprovalContext::Management {
-            request_id: request.request_id.clone(),
-            management_operation: ManagementOperation::Join,
-            effective_scope: candidate.creation_scope.clone(),
-        },
+        vote.input.approval_context.clone(),
         CapabilityActionId::AppletJoin,
     );
     let (status, problem) = boxed_step(|| {

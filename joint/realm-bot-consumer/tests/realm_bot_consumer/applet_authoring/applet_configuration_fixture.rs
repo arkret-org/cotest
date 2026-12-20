@@ -509,7 +509,8 @@ pub(super) async fn run_configuration(pool: PgPool) {
             .as_str(),
         arkret_canonical::canonical_sha256(candidate).unwrap()
     );
-    let vote = configuration_review_vote(&factory.fixture, &material.request);
+    let vote =
+        configuration_review_vote(&factory.fixture, &factory.fixture, &material.request).await;
     // The registered configuration command carries the original approval on recovery.
     request.approval_signatures = Some(vec![vote]);
     *native.managed_router.lock().unwrap() = Some(make_router());
@@ -569,10 +570,9 @@ pub(super) async fn run_configuration(pool: PgPool) {
         )
         .await
         .unwrap();
-    request.approval_signatures = Some(vec![configuration_review_vote(
-        &factory.fixture,
-        &material.request,
-    )]);
+    request.approval_signatures = Some(vec![
+        configuration_review_vote(&factory.fixture, &factory.fixture, &material.request).await,
+    ]);
     request.command = Command::Recover;
     let (status, accepted) = boxed_step(|| submit(request.clone())).await;
     assert_eq!(
@@ -1344,8 +1344,9 @@ async fn configuration_handoff_resume(
     );
     let mut continued = request.clone();
     continued.command = arkret_models_applet::AppletConfigurationCommand::Recover;
-    continued.approval_signatures =
-        Some(vec![configuration_review_vote(previous, &review.request)]);
+    continued.approval_signatures = Some(vec![
+        configuration_review_vote(previous, next, &review.request).await,
+    ]);
     let path = format!(
         "/_arkret/self/applets/{}/configuration",
         candidate_payload.applet_id
@@ -1431,8 +1432,9 @@ async fn configuration_handoff_resume(
     );
 }
 
-fn configuration_review_vote(
+async fn configuration_review_vote(
     fixture: &Fixture,
+    governor: &Fixture,
     request: &coland_storage::management_review::ManagementReviewRequestBody,
 ) -> arkret_wire::ApprovalSignature {
     use arkret_wire::*;
@@ -1445,11 +1447,7 @@ fn configuration_review_vote(
         &request.target;
     let mut vote = ApprovalSignature {
         input: ApprovalSignatureInput {
-            approval_context: ApprovalContext::Management {
-                request_id: request.request_id.clone(),
-                management_operation: request.management_operation,
-                effective_scope: request.effective_scope.clone(),
-            },
+            approval_context: management_vote_context(governor, request).await,
             approval_target: ApprovalTarget::Event {
                 event_id: event.event_id.clone(),
             },
@@ -1764,7 +1762,7 @@ async fn configuration_peer_post_wire(
             .trim_end_matches('/')
     );
     let target = url::Url::parse(&request_url).unwrap();
-    let parts = SignedRequestParts {
+    let mut parts = SignedRequestParts {
         method: "POST".into(),
         target_uri: request_url.clone(),
         authority: target[url::Position::BeforeHost..url::Position::AfterPort].into(),
@@ -1781,26 +1779,20 @@ async fn configuration_peer_post_wire(
                 "destination-service-id".into(),
                 destination.state.service_id().into(),
             ),
-            (
-                "source-trust-domain".into(),
-                source.state.config().trust_domain.to_string(),
-            ),
-            (
-                "destination-trust-domain".into(),
-                destination.state.config().trust_domain.to_string(),
-            ),
         ],
         body_digest: Some(digest),
     };
+    let mut covered = vec!["content-digest", "idempotency-key"];
+    bind_fixture_domains(
+        &mut parts,
+        &mut covered,
+        source.state.config().trust_domain.as_str(),
+        destination.state.config().trust_domain.as_str(),
+    );
     let signature = sign_http_message_for_scenario(
         &parts,
         HttpSignatureScenario::ServiceToServiceV1,
-        &[
-            "content-digest",
-            "idempotency-key",
-            "source-trust-domain",
-            "destination-trust-domain",
-        ],
+        &covered,
         "sig1",
         source
             .state

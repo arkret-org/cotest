@@ -124,14 +124,6 @@ impl ArkretServer {
                 source.service_id().to_string(),
             ),
             ("destination-service-id".to_owned(), destination.to_string()),
-            (
-                "source-trust-domain".to_owned(),
-                source.trust_domain().to_string(),
-            ),
-            (
-                "destination-trust-domain".to_owned(),
-                self.trust_domain().to_string(),
-            ),
         ];
         let mut covered = vec![
             Component::Method,
@@ -140,9 +132,16 @@ impl ArkretServer {
             Component::Header("content-digest".to_owned()),
             Component::Header("source-service-id".to_owned()),
             Component::Header("destination-service-id".to_owned()),
-            Component::Header("source-trust-domain".to_owned()),
-            Component::Header("destination-trust-domain".to_owned()),
         ];
+        if source.trust_domain() != self.trust_domain() {
+            for (name, domain) in [
+                ("source-trust-domain", source.trust_domain()),
+                ("destination-trust-domain", self.trust_domain()),
+            ] {
+                headers.push((name.to_owned(), domain.to_string()));
+                covered.push(Component::Header(name.to_owned()));
+            }
+        }
         if let Some(key) = idempotency_key {
             headers.push(("idempotency-key".to_owned(), key.to_owned()));
             covered.push(Component::Header("idempotency-key".to_owned()));

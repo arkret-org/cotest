@@ -321,14 +321,6 @@ impl RecorderService {
                 station.service_id().to_string(),
             ),
             (
-                "source-trust-domain".into(),
-                station.trust_domain().to_string(),
-            ),
-            (
-                "destination-trust-domain".into(),
-                station.trust_domain().to_string(),
-            ),
-            (
                 "idempotency-key".into(),
                 arkret_identifiers::new_prefixed_uuid7("ak:request:"),
             ),
@@ -340,8 +332,6 @@ impl RecorderService {
             Component::Header("content-digest".into()),
             Component::Header("source-service-id".into()),
             Component::Header("destination-service-id".into()),
-            Component::Header("source-trust-domain".into()),
-            Component::Header("destination-trust-domain".into()),
             Component::Header("idempotency-key".into()),
         ];
         let now = arkret_canonical::Timestamp::now().as_second();
@@ -406,14 +396,6 @@ impl RecorderService {
             (
                 "destination-service-id".into(),
                 station.service_id().to_string(),
-            ),
-            (
-                "source-trust-domain".into(),
-                station.trust_domain().to_string(),
-            ),
-            (
-                "destination-trust-domain".into(),
-                station.trust_domain().to_string(),
             ),
         ];
         let signed = sign_http_message_for_scenario(

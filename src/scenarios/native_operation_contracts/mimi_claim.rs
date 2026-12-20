@@ -146,22 +146,14 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         .iter()
         .filter(|row| row.operation_id.as_str() == "ak.peer.mimi.key_material.exchange.request.v1")
     {
-        let required = [
-            "source-trust-domain",
-            "destination-trust-domain",
-            "idempotency-key",
-            "provider-id",
-            "mimi-room-uri",
-        ]
-        .map(|name| Component::Header(name.into()));
+        let required = ["idempotency-key", "provider-id", "mimi-room-uri"]
+            .map(|name| Component::Header(name.into()));
         verify_native_station_http_request(observations, exchange, &required)?;
         let headers = &exchange.explicit_request_headers;
         ensure!(
-            headers.get("source-trust-domain").map(String::as_str)
-                == evidence["trust_domain"].as_str()
-                && headers.get("destination-trust-domain").map(String::as_str)
-                    == evidence["trust_domain"].as_str(),
-            "MIMI claim changed its actual deployment trust domain"
+            !headers.contains_key("source-trust-domain")
+                && !headers.contains_key("destination-trust-domain"),
+            "same-domain MIMI claim included trust-domain headers"
         );
         ensure!(
             headers.get("idempotency-key").map(String::as_str)

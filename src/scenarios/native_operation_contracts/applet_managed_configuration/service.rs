@@ -330,14 +330,6 @@ impl ManagedService {
                 "destination-service-id".into(),
                 self.package.service_id.to_string(),
             ),
-            (
-                "source-trust-domain".into(),
-                governor.trust_domain().to_string(),
-            ),
-            (
-                "destination-trust-domain".into(),
-                governor.trust_domain().to_string(),
-            ),
         ];
         let mut required = vec!["content-digest"];
         if let Some(key) = idempotency_key {

@@ -724,15 +724,6 @@ impl Fixture {
                 .push(("idempotency-key".into(), id.clone()));
             covered.push("idempotency-key");
         }
-        if peer_forward {
-            covered.extend(["source-trust-domain", "destination-trust-domain"]);
-            for name in ["source-trust-domain", "destination-trust-domain"] {
-                signed_request.headers.push((
-                    name.to_owned(),
-                    self.state.config().trust_domain.to_string(),
-                ));
-            }
-        }
         let signature = sign_http_message_for_scenario(
             &signed_request,
             HttpSignatureScenario::ServiceToServiceV1,
@@ -753,19 +744,6 @@ impl Fixture {
             .body(bytes);
         if let Some(id) = key {
             request = request.add_header("Idempotency-Key", id, true);
-        }
-        if peer_forward {
-            request = request
-                .add_header(
-                    "Source-Trust-Domain",
-                    self.state.config().trust_domain.as_str(),
-                    true,
-                )
-                .add_header(
-                    "Destination-Trust-Domain",
-                    self.state.config().trust_domain.as_str(),
-                    true,
-                );
         }
         let router = service(self.state.clone());
         let mut requests = tokio::task::JoinSet::new();
@@ -1153,7 +1131,7 @@ async fn spawn_introspection_mock(
                         .filter_map(|line| line.split_once(':'))
                         .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned()))
                         .collect::<Vec<_>>();
-                    let policy=arkret_signatures::http_signature::SignatureVerificationPolicy::for_scenario(HttpSignatureScenario::ServiceToServiceV1,&["content-digest","source-trust-domain","destination-trust-domain"]).unwrap();
+                    let policy=arkret_signatures::http_signature::SignatureVerificationPolicy::for_scenario(HttpSignatureScenario::ServiceToServiceV1,&["content-digest"]).unwrap();
                     arkret_signatures::http_signature::verify_signed_canonical_json_message(
                         "POST",
                         &format!("http://{address}/_arkret/peer/account-status/resolve"),
@@ -1949,9 +1927,25 @@ impl AppletFormalCommitFactory for AppletAuthoringFactory {
     }
 }
 
+fn bind_fixture_domains(
+    parts: &mut arkret_signatures::http_signature::SignedRequestParts,
+    covered: &mut Vec<&'static str>,
+    source: &str,
+    destination: &str,
+) {
+    if source != destination {
+        for (name, value) in [
+            ("source-trust-domain", source),
+            ("destination-trust-domain", destination),
+        ] {
+            parts.headers.push((name.to_owned(), value.to_owned()));
+            covered.push(name);
+        }
+    }
+}
+
 /// Exercise Service first admission through the actual signed peer endpoint,
 /// with an accepted installation and independently signed business/audit slots.
-
 mod realm_native_fixture {
     pub(super) const NATIVE_BACKUP_CUSTODY_MODE: u8 = 5;
     pub(super) const NATIVE_BACKUP_ARCHIVE_READ_MODE: u8 = 6;
@@ -2560,7 +2554,7 @@ mod realm_native_fixture {
                 .trim_end_matches('/')
         );
         let target = url::Url::parse(&request_url).unwrap();
-        let parts = SignedRequestParts {
+        let mut parts = SignedRequestParts {
             method: "POST".into(),
             target_uri: request_url.clone(),
             authority: target[url::Position::BeforeHost..url::Position::AfterPort].into(),
@@ -2573,25 +2567,20 @@ mod realm_native_fixture {
                     "destination-service-id".into(),
                     destination.state.service_id().into(),
                 ),
-                (
-                    "source-trust-domain".into(),
-                    source.state.config().trust_domain.to_string(),
-                ),
-                (
-                    "destination-trust-domain".into(),
-                    destination.state.config().trust_domain.to_string(),
-                ),
             ],
             body_digest: Some(digest),
         };
+        let mut covered = vec!["content-digest"];
+        bind_fixture_domains(
+            &mut parts,
+            &mut covered,
+            source.state.config().trust_domain.as_str(),
+            destination.state.config().trust_domain.as_str(),
+        );
         let signature = sign_http_message_for_scenario(
             &parts,
             HttpSignatureScenario::ServiceToServiceV1,
-            &[
-                "content-digest",
-                "source-trust-domain",
-                "destination-trust-domain",
-            ],
+            &covered,
             "sig1",
             source
                 .state
@@ -2646,7 +2635,7 @@ mod realm_native_fixture {
                 .trim_end_matches('/')
         );
         let target = url::Url::parse(&request_url).unwrap();
-        let parts = SignedRequestParts {
+        let mut parts = SignedRequestParts {
             method: "POST".into(),
             target_uri: request_url.clone(),
             authority: target[url::Position::BeforeHost..url::Position::AfterPort].into(),
@@ -2659,25 +2648,20 @@ mod realm_native_fixture {
                     "destination-service-id".into(),
                     destination.state.service_id().into(),
                 ),
-                (
-                    "source-trust-domain".into(),
-                    source.state.config().trust_domain.to_string(),
-                ),
-                (
-                    "destination-trust-domain".into(),
-                    destination.state.config().trust_domain.to_string(),
-                ),
             ],
             body_digest: Some(digest),
         };
+        let mut covered = vec!["content-digest"];
+        bind_fixture_domains(
+            &mut parts,
+            &mut covered,
+            source.state.config().trust_domain.as_str(),
+            destination.state.config().trust_domain.as_str(),
+        );
         let signature = sign_http_message_for_scenario(
             &parts,
             HttpSignatureScenario::ServiceToServiceV1,
-            &[
-                "content-digest",
-                "source-trust-domain",
-                "destination-trust-domain",
-            ],
+            &covered,
             "sig1",
             source
                 .state
