@@ -1,4 +1,3 @@
-import { importAtIssuingStation } from "./private-membership-custody";
 import { readFile } from "node:fs/promises";
 import { expect, type Page, type Response } from "@playwright/test";
 import { selectProductOptionByLabel } from "./product-select";
@@ -71,9 +70,6 @@ async function acceptPrivateRealmMembership(committer: JointUserPage, target: Jo
   const settings = await step(committer.page, "settings", "Export my committer device and verified group state", [], "mls-reservation-settings.json");
   const reservation = await step(target.page, "sign", "Sign reservation with this device", [event, settings], "mls-join-reservation.json");
   const receipt = await step(committer.page, "issue", "Import reservation and request Station receipt", [event, reservation], "mls-join-admission-receipt.json");
-  const delegation = await step(target.page, "delegate", "Sign author compensation delegation", [event, receipt], "mls-private-delegation.json");
-  const stationAck = await importAtIssuingStation(committer.serverUrl, delegation);
-  const executorAck = await step(committer.page, "custody", "Take executor custody and prepare acknowledgement", [delegation], "mls-executor-ack.json");
   const original = JSON.parse(event);
   const [response] = await Promise.all([
     target.page.waitForResponse(reply => {
@@ -81,7 +77,7 @@ async function acceptPrivateRealmMembership(committer: JointUserPage, target: Jo
       return request.method() === "POST" && new URL(reply.url()).pathname === "/_arkret/self/events"
         && request.postDataJSON()?.event?.event_id === original.event_id;
     }, { timeout: 90_000 }),
-    step(target.page, "publish", "Publish membership with Station and executor acknowledgements", [delegation, stationAck, executorAck]),
+    step(target.page, "publish", "Submit membership with signed receipt", [event, receipt]),
   ]);
   const outcome = await response.json();
   assertAuthoritySubmitOutcome(outcome, original, "reserved private membership");

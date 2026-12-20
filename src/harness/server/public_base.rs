@@ -4,44 +4,7 @@ use anyhow::ensure;
 use super::*;
 
 impl ArkretServer {
-    /// Deliver a private authenticated file to C through its native operator import.
-    pub async fn import_join_delegation(
-        &self,
-        original: &arkret_wire::EventAdmissionSubmission,
-        author_key: &[u8; 32],
-    ) -> Result<Value> {
-        let file = tempfile::NamedTempFile::new()?;
-        serde_json::to_writer(
-            file.as_file(),
-            &serde_json::json!({
-                "submission": original,
-                "author_public_key_base64url": arkret_canonical::base64url_encode(author_key),
-            }),
-        )?;
-        let mut command = self.retained_operator_command()?;
-        command
-            .args(["mls-join", "import-delegation"])
-            .arg(file.path());
-        let output = tokio::task::spawn_blocking(move || {
-            let result = command.output();
-            drop(file);
-            result
-        })
-        .await??;
-        ensure!(
-            output.status.success(),
-            "C private import exited with {}",
-            output.status
-        );
-        let value = std::str::from_utf8(&output.stdout)?;
-        let start = value
-            .lines()
-            .last()
-            .context("C did not acknowledge durable import")?;
-        Ok(serde_json::from_str(start)?)
-    }
-
-    pub(crate) async fn join_terminal_certificate(
+    pub(crate) async fn join_terminal_receipt(
         &self,
         realm: &arkret_wire::RealmId,
         admission: &str,
@@ -67,7 +30,7 @@ impl ArkretServer {
             ensure!(
                 error.contains("reservation can still be fulfilled")
                     || error.contains("fulfilment is pending"),
-                "C terminal check stopped before the eligibility decision: {}: {}",
+                "G terminal check stopped before the eligibility decision: {}: {}",
                 output.status,
                 error.trim()
             );
@@ -75,8 +38,43 @@ impl ArkretServer {
         }
         let bytes = std::str::from_utf8(&output.stdout)?;
         Ok(Some(serde_json::from_str(
-            bytes.lines().last().context("missing C certificate")?,
+            bytes.lines().last().context("missing G terminal receipt")?,
         )?))
+    }
+
+    /// The claiming Station must resolve the governor itself and settle the
+    /// same package exactly once, even when the first reply is lost.
+    pub(crate) async fn settle_join_terminal(
+        &self,
+        admission_id: &str,
+        terminal: &arkret_wire::MlsJoinClaimTerminalReceipt,
+    ) -> Result<()> {
+        let file = tempfile::NamedTempFile::new()?;
+        serde_json::to_writer(
+            file.as_file(),
+            &serde_json::json!({ "admission_id": admission_id, "terminal": terminal }),
+        )?;
+        for _ in 0..2 {
+            let mut cmd = self.retained_operator_command()?;
+            cmd.args(["mls-join", "settle-terminal"]).arg(file.path());
+            let output = tokio::task::spawn_blocking(move || cmd.output()).await??;
+            ensure!(
+                output.status.success(),
+                "C failed to settle the governor receipt: {}",
+                output.status
+            );
+            let returned: arkret_wire::MlsJoinClaimTerminalReceipt = serde_json::from_str(
+                std::str::from_utf8(&output.stdout)?
+                    .lines()
+                    .last()
+                    .context("missing settlement result")?,
+            )?;
+            ensure!(
+                &returned == terminal,
+                "C returned a different terminal receipt"
+            );
+        }
+        Ok(())
     }
 
     pub fn reserve_public_base_target(&mut self) -> Result<Url> {

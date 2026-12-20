@@ -1,19 +1,15 @@
 //! SDK-produced private admission originals for API-level MLS fixtures.
-use std::io::{Read, Write};
-use std::path::PathBuf;
 
 use anyhow::{Context, Result, ensure};
-use arkret_keystore::{EncryptedFileKeyStore, KeyStore as _};
 use arkret_models_identity::AuthenticatedServiceResolution;
 use arkret_wire::{
-    Base64UrlString, Event, EventAdmissionSubmission, Hash, KeyOperationSignature,
-    KeypackageClaimId, MlsGroupValue, MlsJoinAdmissionReceipt, MlsJoinCommitment,
-    MlsJoinReservation, MlsJoinSigner, MlsJoinTimeoutCompensation, NonEmptyString, StreamCommitId,
+    Base64UrlString, Event, EventAdmissionSubmission, Hash, KeyOperationSignature, MlsGroupValue,
+    MlsJoinAdmissionReceipt, MlsJoinCommitment, MlsJoinReservation, MlsJoinSigner, NonEmptyString,
 };
 use base64::Engine as _;
-use ed25519_dalek::{Signer as _, SigningKey};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use ed25519_dalek::SigningKey;
+use serde::Deserialize;
+use serde_json::Value;
 
 fn seed(value: &str) -> Result<[u8; 32]> {
     base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -123,158 +119,31 @@ pub fn commitment(input: Value) -> Result<Value> {
     Ok(serde_json::to_value(value)?)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct JoinCompensationImportAck {
-    pub admission_id: String,
-    pub claim_id: KeypackageClaimId,
-    pub signed_original_digest: Hash,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DelegationInput {
+struct MembershipInput {
     event: Event,
     receipt: MlsJoinAdmissionReceipt,
     issuer: AuthenticatedServiceResolution,
     signing_seed_b64url: String,
-    custody_directory: PathBuf,
 }
 
-pub fn delegation(input: Value) -> Result<Value> {
-    let input: DelegationInput = serde_json::from_value(input)?;
+pub fn membership(input: Value) -> Result<Value> {
+    let input: MembershipInput = serde_json::from_value(input)?;
     arkret::verify_mls_join_receipt_signature(&input.receipt, &input.issuer)?;
-    let now = arkret_canonical::Timestamp::now();
     let r = &input.receipt.reservation;
     r.verify_member_event(&input.event)?;
     ensure!(
         input.event.actor_id == r.target.actor_id,
-        "fixture only accepts the target's own membership"
+        "expected target membership"
     );
-    let verification_method = input
-        .event
-        .producer_proof
-        .as_ref()
-        .context("membership has no original producer")?
-        .verification_method
-        .clone();
-    let join_commit_id =
-        StreamCommitId::from_digest(arkret_canonical::sha256_bytes(r.admission_id.as_bytes()));
-    let keypackage_ref = Hash::new(arkret_canonical::canonical_sha256(&json!([
-        "keypackage",
-        &r.admission_id
-    ]))?)
-    .map_err(anyhow::Error::msg)?;
-    let claim_id = KeypackageClaimId::new(format!("ak:keypackage_claim:{}", r.admission_id))
-        .map_err(anyhow::Error::msg)?;
-    let remove_proposal_or_commit_digest =
-        Hash::new(arkret_canonical::canonical_sha256(&json!([
-            "remove",
-            &r.admission_id
-        ]))?)
-        .map_err(anyhow::Error::msg)?;
-    let mut compensation = MlsJoinTimeoutCompensation {
-        realm_id: input.event.require_realm_id()?,
-        join_commit_id,
-        allocated_leaf_index: 1,
-        keypackage_ref,
-        claim_id: claim_id.clone(),
-        remove_proposal_or_commit_digest,
-        expires_at: r.expires_at,
-        verification_method,
-        signature: Base64UrlString::new(arkret_canonical::base64url_encode([0u8; 64]))
-            .map_err(anyhow::Error::msg)?,
-    };
     let signer = SigningKey::from_bytes(&seed(&input.signing_seed_b64url)?);
-    let sig_bytes = signer.sign(&compensation.signing_bytes()?).to_bytes();
-    compensation.signature = Base64UrlString::new(arkret_canonical::base64url_encode(sig_bytes))
-        .map_err(anyhow::Error::msg)?;
-    let signed_original_digest = Hash::new(arkret_canonical::canonical_sha256(&compensation)?)
-        .map_err(anyhow::Error::msg)?;
-    let admission_id = r.admission_id.clone();
     let mut submission = EventAdmissionSubmission::new(input.event);
     submission.mls_join_admission_receipt = Some(Box::new(input.receipt));
-    submission.mls_join_timeout_compensation = Some(Box::new(compensation));
-    let public = signer.verifying_key().to_bytes();
-    arkret::verify_mls_join_delegation_author(&submission, &public, now)?;
-    std::fs::create_dir_all(&input.custody_directory)?;
-    let master_path = input.custody_directory.join("master-key.v1");
-    let mut master = [0u8; 32];
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    match options.open(&master_path) {
-        Ok(mut file) => {
-            getrandom::fill(&mut master)?;
-            file.write_all(&master)?;
-            file.sync_all()?;
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            ensure!(
-                std::fs::metadata(&master_path)?.len() == 32,
-                "invalid executor master key length"
-            );
-            std::fs::File::open(&master_path)?.read_exact(&mut master)?;
-        }
-        Err(error) => return Err(error.into()),
-    }
-    let store = EncryptedFileKeyStore::new(
-        input.custody_directory.join("executor.v1"),
-        "cotest.mls.join.v1",
-        master,
+    arkret_identity::mls_join_delegation::verify_reserved_membership_author(
+        &submission,
+        &signer.verifying_key().to_bytes(),
+        arkret_canonical::Timestamp::now(),
     )?;
-    let delivery = json!({
-        "submission": &submission,
-        "author_public_key_base64url": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public),
-    });
-    store.store(
-        &format!("mls-join-compensation:{admission_id}"),
-        &serde_json::to_vec(&delivery)?,
-    )?;
-    let ack = JoinCompensationImportAck {
-        admission_id,
-        claim_id,
-        signed_original_digest,
-    };
-    Ok(json!({
-        "delivery": delivery,
-        "executor_ack": ack,
-    }))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ConfirmInput {
-    submission: EventAdmissionSubmission,
-    station_ack: JoinCompensationImportAck,
-    executor_ack: JoinCompensationImportAck,
-}
-
-pub fn confirm(input: Value) -> Result<Value> {
-    let input: ConfirmInput = serde_json::from_value(input)?;
-    input.submission.validate()?;
-    let receipt = input
-        .submission
-        .mls_join_admission_receipt
-        .as_deref()
-        .context("missing join admission receipt")?;
-    let compensation = input
-        .submission
-        .mls_join_timeout_compensation
-        .as_deref()
-        .context("missing join timeout compensation")?;
-    let digest =
-        Hash::new(arkret_canonical::canonical_sha256(compensation)?).map_err(anyhow::Error::msg)?;
-    ensure!(
-        input.station_ack == input.executor_ack
-            && input.station_ack.admission_id == receipt.reservation.admission_id
-            && input.station_ack.claim_id == compensation.claim_id
-            && input.station_ack.signed_original_digest == digest,
-        "station and executor timeout compensation acknowledgements do not match submission"
-    );
-    Ok(serde_json::to_value(input.submission)?)
+    Ok(serde_json::to_value(submission)?)
 }

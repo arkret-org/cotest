@@ -13,9 +13,6 @@
 
 import { snapshotBody } from "../snapshot-url";
 import { createHash, createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
-import { mkdtemp } from "node:fs/promises";
-import path from "node:path";
-import { importAtIssuingStation } from "../private-membership-custody";
 import { expect, type APIRequestContext } from "@playwright/test";
 import { type ColandKey, colandBaseUrl, colandServiceId } from "../env";
 import { authHeaders, expectJsonOk, wireErrCode } from "./request";
@@ -110,15 +107,9 @@ export async function prepareFixtureMlsMembership(request: APIRequestContext, ev
   if (!issued.admission_receipt) throw new Error("the issuing Station returned no signed receipt");
   const issuerUrl = `${colandBaseUrl(owner.server)}/_arkret/open/services/${encodeURIComponent(colandServiceId(owner.server))}/resolution`;
   const issuer = await expectJsonOk<Record<string, any>>(await request.get(issuerUrl), "resolve actual receipt issuer");
-  const custody = process.env.COTEST_PROVISION_CUSTODY_ROOT;
-  if (!custody) throw new Error("private API admission needs run-owned durable executor custody");
-  const directory = await mkdtemp(path.join(custody, "mls-executor-"));
-  const delegated = cotestWire<{ delivery: Record<string, any>; executor_ack: Record<string, any> }>("mls-join-delegation", {
-    event, receipt: issued.admission_receipt, issuer, signing_seed_b64url: deviceSigner(target).signingSeedB64url, custody_directory: directory,
+  const submission = cotestWire<Record<string, any>>("mls-join-membership", {
+    event, receipt: issued.admission_receipt, issuer, signing_seed_b64url: deviceSigner(target).signingSeedB64url,
   });
-  const stationAck = JSON.parse(await importAtIssuingStation(colandBaseUrl(owner.server), canonicalJson(delegated.delivery)));
-  const submission = cotestWire<Record<string, any>>("mls-join-confirm", { submission: delegated.delivery.submission,
-    station_ack: stationAck, executor_ack: delegated.executor_ack });
   const pending = { receipt: issued.admission_receipt, claimRequestId, membershipCommitId: undefined as string | undefined };
   privateAdmissions.set(admissionKey(event.scope_ref.realm_id, event.actor_id), pending);
   return { submission, accepted: (commitId: string) => { pending.membershipCommitId = commitId; } };

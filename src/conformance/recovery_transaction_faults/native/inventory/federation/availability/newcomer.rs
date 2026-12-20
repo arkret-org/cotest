@@ -446,16 +446,32 @@ async fn run_case(
         )
         .unwrap_or_default();
         tokio::time::sleep(until_expiry + std::time::Duration::from_millis(100)).await;
-        let terminal = third
+        let terminal = governor
             .station
-            .join_terminal_certificate(&realm, &reservation.admission_id, &admitted.join.commit_id)
+            .join_terminal_receipt(&realm, &reservation.admission_id, &admitted.join.commit_id)
             .await?
-            .context("C must issue an AdmittedAdd terminal receipt after the winning Add")?;
+            .context("G must issue an AdmittedAdd terminal receipt after the winning Add")?;
+        let history = peer
+            .client
+            .sdk()
+            .open_service_resolution(governor.station.service_id())
+            .await?;
+        arkret::verify_mls_join_claim_terminal_receipt(&terminal, &history)?;
         ensure!(
-            terminal.terminal_outcome == arkret_wire::MlsJoinClaimTerminalOutcome::AdmittedAdd
+            terminal.governor_service_id == *governor.station.service_id()
+                && terminal.realm_id == realm
+                && terminal.join_commit_id == admitted.join.commit_id
+                && terminal.claim_id == original_claim.claim_attestation.claim_id
+                && terminal.keypackage_ref.as_str() == original_claim.keypackage_ref.as_str()
+                && terminal.terminal_outcome
+                    == arkret_wire::MlsJoinClaimTerminalOutcome::AdmittedAdd
                 && terminal.winning_terminal_commit_id == winner.commit.commit_id,
-            "C must preserve the winning Add in its terminal receipt after the original reservation expires: {terminal:?}"
+            "G must preserve the winning Add in its terminal receipt after the original reservation expires: {terminal:?}"
         );
+        third
+            .station
+            .settle_join_terminal(&reservation.admission_id, &terminal)
+            .await?;
         let prior_group = ArkretMlsGroup::restore_from_state_record(&snapshot)?;
         for event in [&before_join, &before_add] {
             require_unreadable(&peer, &prior_group, &owner, &mut joined, event)

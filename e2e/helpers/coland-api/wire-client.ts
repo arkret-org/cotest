@@ -11,8 +11,7 @@ export type SignedEvent = EventAdmissionSubmission["event"];
 type CotestWireCommand =
   | "mls-join-reservation"
   | "mls-join-commitment"
-  | "mls-join-delegation"
-  | "mls-join-confirm"
+  | "mls-join-membership"
   | "canonical-json"
   | "sha256-canonical-json"
   | "did-document-digest"
