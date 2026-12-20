@@ -341,8 +341,47 @@ async fn admit_member(
                     realm_id: realm.clone()
                 }
     );
+    let candidate = {
+        let device = Device::open(committer)?;
+        Box::pin(host.catch_up_selected_realm_until_complete(realm)).await?;
+        ensure!(
+            Box::pin(client::admit_joined_members(host, realm))
+                .await
+                .is_err(),
+            "Add was admitted before private escrow"
+        );
+        ensure!(
+            !client::group_members(host, realm)?.contains(&target.actor),
+            "the candidate became active before private escrow"
+        );
+        let candidate = client::export_claim(&device.scope, room, &receipt)?;
+        exchange(dir, "candidate.json", &candidate)?
+    };
+    let delivery = {
+        let device = Device::open(target)?;
+        let delivery = Box::pin(client::sign_compensation(
+            &target.client.sdk(),
+            &device.scope,
+            room,
+            &original,
+            &receipt,
+            &candidate,
+        ))
+        .await?;
+        exchange(dir, "escrow.json", &delivery)?
+    };
+    let imported = serde_json::from_str(&delivery)?;
+    station.escrow_join(&imported, accepted.commit()).await?;
     let device = Device::open(committer)?;
-    Box::pin(host.catch_up_selected_realm_until_complete(realm)).await?;
+    let join = exchange(dir, "join.json", &serde_json::to_string(accepted.commit())?)?;
+    Box::pin(client::confirm_escrow(
+        &committer.client.sdk(),
+        &device.scope,
+        room,
+        &delivery,
+        &join,
+    ))
+    .await?;
     Box::pin(client::admit_joined_members(host, realm)).await?;
     // The ordinary admission already made this request. Read the same signed result
     // twice before the recipient consumes its KeyPackage.

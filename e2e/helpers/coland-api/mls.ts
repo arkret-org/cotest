@@ -11,6 +11,7 @@
 // opaque state blobs between those steps and the Station. The order follows
 // `cotest/src/scenarios/mls_lifecycle_live.rs`.
 
+import { escrowAtGovernor } from "../station-runtime";
 import { snapshotBody } from "../snapshot-url";
 import { createHash, createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
 import { expect, type APIRequestContext } from "@playwright/test";
@@ -73,7 +74,7 @@ const realmMlsCreators = new Map<string, RealmMlsCreator>();
 const pendingJoins = new Map<string, PendingJoin>();
 const memberDevices = new Map<string, MlsDevice>();
 const joinedMembers = new Map<string, MlsMemberGroup>();
-const privateAdmissions = new Map<string, { receipt: Record<string, any>; claimRequestId: string; membershipCommitId?: string }>();
+const privateAdmissions = new Map<string, { event: Record<string, any>; issuer: Record<string, any>; receipt: Record<string, any>; claimRequestId: string; membershipCommitId?: string }>();
 
 const admissionKey = (realm: string, actor: unknown) => `${realm}\0${canonicalJson(actor)}`;
 
@@ -110,7 +111,7 @@ export async function prepareFixtureMlsMembership(request: APIRequestContext, ev
   const submission = cotestWire<Record<string, any>>("mls-join-membership", {
     event, receipt: issued.admission_receipt, issuer, signing_seed_b64url: deviceSigner(target).signingSeedB64url,
   });
-  const pending = { receipt: issued.admission_receipt, claimRequestId, membershipCommitId: undefined as string | undefined };
+  const pending = { event, issuer, receipt: issued.admission_receipt, claimRequestId, membershipCommitId: undefined as string | undefined };
   privateAdmissions.set(admissionKey(event.scope_ref.realm_id, event.actor_id), pending);
   return { submission, accepted: (commitId: string) => { pending.membershipCommitId = commitId; } };
 }
@@ -475,6 +476,26 @@ export async function addRealmMlsMemberApi(
   });
   expect(publicGroupBlobRef(added.group_info_b64url)).toBe(added.commit_payload.group_info_ref);
   expect(publicGroupBlobRef(added.ratchet_tree_b64url)).toBe(added.commit_payload.ratchet_tree_ref);
+  if (admission) {
+    const original = await committedEventFullView(request, member, admission.event.event_id);
+    if (original.commit.commit_id !== admission.membershipCommitId) {
+      throw new Error("The signed claim must match the accepted membership Commit");
+    }
+    const homeUrl = `${colandBaseUrl(member.server)}/_arkret/open/services/${encodeURIComponent(colandServiceId(member.server))}/resolution`;
+    const home = await expectJsonOk<Record<string, unknown>>(await request.get(homeUrl), "resolve actual claim issuer");
+    const delivery = cotestWire<Record<string, unknown>>("mls-join-escrow", {
+      candidate: {
+        event: admission.event, receipt: admission.receipt, issuer: admission.issuer, home,
+        join_commit_id: admission.membershipCommitId, outcome: claimed,
+        material: {
+          group_info_base64url: added.group_info_b64url,
+          ratchet_tree_base64url: added.ratchet_tree_b64url,
+        },
+      },
+      signing_seed_b64url: memberSigner.signingSeedB64url,
+    });
+    await escrowAtGovernor(original.commit, canonicalJson(delivery));
+  }
   const commitEvent = signedEventEnvelope({
     actorId: owner.id,
     server: owner.server,
@@ -514,6 +535,7 @@ export async function addRealmMlsMemberApi(
 
   const commitEventId = String(commitEvent.event_id);
   const accepted = await committedEventFullView(request, owner, commitEventId);
+  if (admission) privateAdmissions.delete(admissionKey(realmId, accountActorId(member.id, member.server)));
   const members = [
     ...creator.members,
     {

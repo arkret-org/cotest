@@ -7,7 +7,6 @@ use arkret_wire::{
     MlsJoinCommitment, MlsJoinReservation, MlsJoinSigner, MlsJoinTimeoutCompensation, RequestId,
     StreamCommit,
 };
-use ed25519_dalek::Signer as _;
 use jiff::SignedDuration;
 
 use super::*;
@@ -521,6 +520,38 @@ pub(super) async fn require_former_join_refused_at_origin(
     Ok(())
 }
 
+/// Import the signed original privately at G after H has issued the real claim.
+/// Neither import nor its exact replay can append another membership Event.
+pub(super) async fn escrow(
+    governor: &ArkretServer,
+    author: &Member,
+    a: &Admission,
+    outcome: &KeyPackagesClaimResponseBody,
+    material: &arkret_wire::MlsGroupStateMaterial,
+) -> Result<MlsJoinTimeoutCompensation> {
+    let sdk = author.client.sdk();
+    let r = &a.receipt.reservation;
+    ensure!(a.join.event_ref == a.member_event.event_id && a.member_event.actor_id == author.actor);
+    let input = cotest_test_support::mls_join_admission::PostJoinEscrow {
+        event: a.member_event.clone(),
+        receipt: a.receipt.clone(),
+        issuer: sdk.open_service_resolution(&r.issuer_station_id).await?,
+        home: sdk
+            .open_service_resolution(&author.account.station_id)
+            .await?,
+        join_commit_id: a.join.commit_id.clone(),
+        outcome: outcome.clone(),
+        material: material.clone(),
+    };
+    human::ensure_commit_signed_by(&a.join, governor)?;
+    let delivery = input.sign(&author.key)?;
+    governor.escrow_join(&delivery, &a.join).await?;
+    Ok(*delivery
+        .submission
+        .mls_join_timeout_compensation
+        .context("missing signed escrow")?)
+}
+
 pub(super) async fn claim(
     owner: &Member,
     governor: &ArkretServer,
@@ -582,7 +613,9 @@ pub(super) async fn claim(
         let (status, bytes) = lifecycle::post_claim(&owner.client, &request).await?;
         if status.is_success() {
             let outcome: KeyPackagesClaimResponseBody = serde_json::from_slice(&bytes)?;
-            outcome.validate_shape()?;
+            outcome
+                .validate_for_request(&request)
+                .map_err(anyhow::Error::msg)?;
             let (again, replay) = lifecycle::post_claim(&owner.client, &request).await?;
             ensure!(
                 again.is_success() && replay == bytes,
@@ -757,11 +790,8 @@ pub(super) async fn author_offline(
             .as_ref()
             == Some(&a.join.commit_id)
     );
-    prepare_add(&executor, target, &mut candidate, &base, record).await?;
-    let leaves = candidate.occupied_endpoint_leaves()?;
-    let mut matching = leaves.iter().filter(|leaf| leaf.actor_id == target.actor);
-    let leaf = matching.next().context("candidate Add missing target")?;
-    ensure!(matching.next().is_none(), "ambiguous target leaf");
+    let (_, _, material) = prepare_add(&executor, target, &mut candidate, &base, record).await?;
+    let compensation = escrow(&g.station, target, &a, &claims, &material).await?;
     let mut reduction_event = executor
         .client
         .author_event(
@@ -780,41 +810,6 @@ pub(super) async fn author_offline(
         &mut reduction_event,
         executor.key.to_bytes(),
     )?;
-    let mut compensation = MlsJoinTimeoutCompensation {
-        realm_id: realm.clone(),
-        join_commit_id: a.join.commit_id.clone(),
-        allocated_leaf_index: u64::from(leaf.leaf_index),
-        keypackage_ref: Hash::new(record.keypackage_ref.clone()).map_err(anyhow::Error::msg)?,
-        claim_id: record.claim_attestation.claim_id.clone(),
-        remove_proposal_or_commit_digest: Hash::new(arkret_canonical::canonical_sha256(
-            &reduction_event,
-        )?)
-        .map_err(anyhow::Error::msg)?,
-        expires_at: a.receipt.reservation.expires_at,
-        verification_method: target.method.clone(),
-        signature: Base64UrlString::new(arkret_canonical::base64url_encode([0u8; 64]))
-            .map_err(anyhow::Error::msg)?,
-    };
-    compensation.signature = Base64UrlString::new(arkret_canonical::base64url_encode(
-        target.key.sign(&compensation.signing_bytes()?).to_bytes(),
-    ))
-    .map_err(anyhow::Error::msg)?;
-    let mut escrow = EventAdmissionSubmission::new(a.member_event.clone());
-    escrow.mls_join_admission_receipt = Some(Box::new(a.receipt.clone()));
-    escrow.mls_join_timeout_compensation = Some(Box::new(compensation.clone()));
-    for _ in 0..2 {
-        let stored = publish_join(
-            &g.station,
-            target,
-            PreparedAdmission {
-                submission: escrow.clone(),
-                request_id: a.request_id,
-            },
-            None,
-        )
-        .await?;
-        ensure!(a.join == stored.join, "escrow changed original commit");
-    }
     let receiver_join = if case == CompensationCase::LateReader {
         let admitted = join(
             (&g.station, &c.station),

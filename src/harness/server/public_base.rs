@@ -4,6 +4,35 @@ use anyhow::ensure;
 use super::*;
 
 impl ArkretServer {
+    /// Run G's private operator import, without sending author material through
+    /// the public membership submission route. An exact retry must return J.
+    pub async fn escrow_join(
+        &self,
+        original: &garth::mls::timeout_compensation::EscrowDelivery,
+        join: &arkret_wire::StreamCommit,
+    ) -> Result<()> {
+        let file = tempfile::NamedTempFile::new()?;
+        serde_json::to_writer(file.as_file(), original)?;
+        for _ in 0..2 {
+            let mut cmd = self.retained_operator_command()?;
+            cmd.args(["mls-join", "escrow"]).arg(file.path());
+            let output = tokio::task::spawn_blocking(move || cmd.output()).await??;
+            ensure!(
+                output.status.success(),
+                "G failed to escrow original: {}",
+                output.status
+            );
+            let stored: arkret_wire::StreamCommit = serde_json::from_str(
+                std::str::from_utf8(&output.stdout)?
+                    .lines()
+                    .last()
+                    .context("missing escrow result")?,
+            )?;
+            ensure!(&stored == join, "escrow changed original commit");
+        }
+        Ok(())
+    }
+
     pub(crate) async fn join_terminal_receipt(
         &self,
         realm: &arkret_wire::RealmId,

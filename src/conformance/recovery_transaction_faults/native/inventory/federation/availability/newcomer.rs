@@ -216,6 +216,7 @@ async fn run_case(
             ArkretMlsGroup::restore_from_state_record(&peer_group.export_state_record()?)?;
         let (late, delivery, material) =
             prepare_add(&peer, &newcomer, &mut candidate, &base, &claims.claims[0]).await?;
+        admission::escrow(&governor.station, &newcomer, &admitted, &claims, &material).await?;
         exchange(
             &owner,
             &peer,
@@ -373,7 +374,7 @@ async fn run_case(
             &mut peer_group,
             &base,
             &[&owner, &peer, &newcomer],
-            AdmissionBasis::Reserved(&readmitted, Some(newcomer_keys)),
+            AdmissionBasis::Reserved(&readmitted, &governor.station, Some(newcomer_keys)),
         )
         .await?;
         verify_winning_claim(&fresh_claim, &readmitted.join, &fresh)?;
@@ -391,7 +392,7 @@ async fn run_case(
             &mut peer_group,
             &base,
             &[&owner, &peer, &newcomer],
-            AdmissionBasis::Reserved(&admitted, Some(newcomer_keys)),
+            AdmissionBasis::Reserved(&admitted, &governor.station, Some(newcomer_keys)),
         )
         .await
         .context("admit the new member and install its authorized Welcome")?;
