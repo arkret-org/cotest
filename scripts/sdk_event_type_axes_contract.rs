@@ -302,12 +302,11 @@ fn assert_deferred_batch() {
             nonce: "sdk023-approval-original-nonce".to_owned(),
         },
         proof: ApprovalSignatureProof {
-            kind: ApprovalSignatureProofKind::DetachedJws,
             verification_method: method,
-            jws: String::new(),
+            signature: String::new(),
         },
     };
-    approval.proof.jws = approver.sign_detached_jws(
+    approval.proof.signature = approver.sign_raw_base64url(
         &signatures::approval_signature::approval_signature_signing_bytes(&approval).unwrap(),
     );
     let key = PublicKeyMaterial::Ed25519Raw {

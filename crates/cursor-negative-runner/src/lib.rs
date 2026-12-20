@@ -94,7 +94,7 @@ impl CursorAdmissionConsumer {
                 let reason = if error.error_code() == Some(arkret_wire::ErrorCode::CursorExpired) {
                     "cursor_expired"
                 } else {
-                    "invalid_cursor"
+                    "cursor_invalid"
                 };
                 Ok(AdmissionObservation {
                     accepted: false,
@@ -314,7 +314,7 @@ pub fn run_cursor_negative_suite() -> Result<CursorNegativeExecution> {
             .as_str()
             .with_context(|| format!("{case_id} has no expected_reason_code"))?;
         ensure!(
-            matches!(expected_reason, "invalid_cursor" | "cursor_expired"),
+            matches!(expected_reason, "cursor_invalid" | "cursor_expired"),
             "{case_id} declares unsupported reason {expected_reason}"
         );
         let expected_diagnostic = expected_diagnostic_fragment(case_id)?;
@@ -420,7 +420,7 @@ mod tests {
             .find(|case| case.case_id == "oversized_token")
             .context("oversized case did not execute")?;
         assert!(oversized.diagnostic.contains("cursor token too large"));
-        assert_eq!(oversized.reason, "invalid_cursor");
+        assert_eq!(oversized.reason, "cursor_invalid");
         assert!(oversized.effects.is_zero());
         Ok(())
     }

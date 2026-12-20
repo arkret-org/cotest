@@ -1394,8 +1394,8 @@ async fn expired_claim_recovery_matrix(
         serde_json::from_slice(&bytes)?;
     ensure!(
         status == StatusCode::OK
-            && revoked_result.failures.is_empty()
-            && revoked_result.revoked_keypackage_ids == unsigned_refs(&revoked),
+            && revoked_result.revoked_keypackage_ids == unsigned_refs(&revoked)
+            && revoked_result.failures.is_empty(),
         "real target revoke failed: {status} {}",
         String::from_utf8_lossy(&bytes)
     );

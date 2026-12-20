@@ -486,6 +486,26 @@
     {
       "operation_id": "ak.self.mls.removal_target.read.resolve.v1",
       "native_case": null
+    },
+    {
+      "operation_id": "ak.gate.account.erasure_request.command.recover.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.gate.account.erasure_request.resource.get.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.peer.agent.action_request.command.settle.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.self.agent.action_request.command.settle.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.self.agent.action_request.read.list.v1",
+      "native_case": null
     }
   ]
 }

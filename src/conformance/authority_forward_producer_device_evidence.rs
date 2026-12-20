@@ -536,6 +536,7 @@ struct DeviceRecord {
     account_id: AccountId,
     device_id: DeviceId,
     signing_key_did: DidKey,
+    #[allow(dead_code)]
     hpke_key: NonEmptyString,
     authorize_event_id: EventId,
     original: arkret_wire::CommittedEventFullView,

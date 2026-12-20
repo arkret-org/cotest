@@ -257,6 +257,8 @@ async fn witness(
         .iter()
         .find(|entry| entry.account_id == *successor_account)
         .map(|entry| &entry.generation_state);
+    // This independently fetched, method-native history verifies C's original
+    // core/signature; do not turn C's opaque row address into A's wrapper ref.
     let bundle = answer
         .endpoint_auth_bundles
         .iter()
@@ -266,8 +268,6 @@ async fn witness(
         row.is_usable_in_generation(bundle, generation),
         "C returned a fenced or noncurrent Device generation"
     );
-    // This independently fetched, method-native history verifies C's original
-    // core/signature; do not turn C's opaque row address into A's wrapper ref.
     let evidence = AccountDeviceSignerEvidence {
         endpoint_liveness_attestation: row.endpoint_liveness_attestation.clone(),
         service_resolution: c.sdk()?.open_service_resolution(c.service_id()).await?,

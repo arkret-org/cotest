@@ -5,8 +5,7 @@ use reqwest::StatusCode;
 use serde_json::json;
 
 use crate::harness::{
-    expect_json, message_redact_payload, message_revise_text_payload,
-    submitted_event_id,
+    expect_json, message_redact_payload, message_revise_text_payload, submitted_event_id,
 };
 use crate::publication::initial_submission;
 use crate::scenarios::identity_test_support::{

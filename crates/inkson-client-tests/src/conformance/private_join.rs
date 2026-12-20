@@ -188,7 +188,6 @@ async fn admit_member(
         station,
         committer,
         target,
-        executor,
         realm,
         ..
     } = *fixture;
@@ -214,13 +213,6 @@ async fn admit_member(
         .keypackages_upload(&upload)
         .await
         .context("upload the target device KeyPackage")?;
-    let _endpoint = {
-        let device = Device::open(executor)?;
-        client::export_endpoint(&executor.client.sdk(), &device.scope)
-            .await
-            .context("export the designated executor")?
-    };
-    let _endpoint = exchange(dir, "executor.json", &_endpoint)?;
     let settings = {
         let device = Device::open(committer)?;
         client::prepare_settings(
@@ -302,75 +294,6 @@ async fn admit_member(
         );
         exchange(dir, "receipt.json", &receipt)?
     };
-    let parsed_receipt: arkret_wire::MlsJoinAdmissionReceipt = serde_json::from_str(&receipt)?;
-    let admission_id = &parsed_receipt.reservation.admission_id;
-    let compensation_params = serde_json::to_string(&serde_json::json!({
-        "join_commit_id": arkret_wire::StreamCommitId::from_digest(
-            arkret_canonical::sha256_bytes(admission_id.as_bytes())
-        ),
-        "allocated_leaf_index": 1,
-        "keypackage_ref": package.keypackage_ref,
-        "claim_id": format!("ak:keypackage_claim:{admission_id}"),
-        "remove_proposal_or_commit_digest": arkret_canonical::canonical_sha256(
-            &serde_json::json!(["remove", admission_id])
-        )?,
-    }))?;
-    let compensation_params = exchange(dir, "compensation-input.json", &compensation_params)?;
-    let delivery = {
-        let device = Device::open(target)?;
-        client::delegate(
-            &target.client.sdk(),
-            &device.scope,
-            room,
-            &original,
-            &receipt,
-            &compensation_params,
-        )
-        .await
-        .context("author pre-signs G-escrowed timeout compensation")?
-    };
-    let delivery = exchange(dir, "delegation.json", &delivery)?;
-    let submission: arkret_wire::EventAdmissionSubmission = serde_json::from_value(
-        serde_json::from_str::<serde_json::Value>(&delivery)?["submission"].clone(),
-    )?;
-    ensure!(
-        submission
-            .mls_join_timeout_compensation
-            .as_ref()
-            .context("missing timeout compensation")?
-            .realm_id
-            == *realm
-    );
-    let station_ack = station
-        .import_join_delegation(&submission, &target.key.verifying_key().to_bytes())
-        .await
-        .context("station records the original")?;
-    let station_ack = exchange(
-        dir,
-        "station-ack.json",
-        &serde_json::to_string(&station_ack)?,
-    )?;
-    {
-        let device = Device::open(committer)?;
-        ensure!(
-            client::accept(
-                &committer.client.sdk(),
-                &device.scope,
-                "ak:realm:wrong",
-                &delivery
-            )
-            .await
-            .is_err(),
-            "committer accepted timeout compensation for another Realm"
-        );
-    }
-    let executor_ack = {
-        let device = Device::open(executor)?;
-        client::accept(&executor.client.sdk(), &device.scope, room, &delivery)
-            .await
-            .context("designated executor records the original")?
-    };
-    let executor_ack = exchange(dir, "executor-ack.json", &executor_ack)?;
     {
         let device = Device::open(target)?;
         ensure!(
@@ -378,9 +301,8 @@ async fn admit_member(
                 &target.client.sdk(),
                 &device.scope,
                 "ak:realm:wrong",
-                &delivery,
-                &station_ack,
-                &executor_ack,
+                &original,
+                &receipt,
             )
             .await
             .is_err()
@@ -389,19 +311,17 @@ async fn admit_member(
             &target.client.sdk(),
             &device.scope,
             room,
-            &delivery,
-            &station_ack,
-            &executor_ack,
+            &original,
+            &receipt,
         )
         .await
-        .context("publish membership with G-escrowed timeout compensation")?;
+        .context("obtain J from the signed receipt before claiming a package")?;
         client::publish(
             &target.client.sdk(),
             &device.scope,
             room,
-            &delivery,
-            &station_ack,
-            &executor_ack,
+            &original,
+            &receipt,
         )
         .await?;
     }
@@ -421,8 +341,47 @@ async fn admit_member(
                     realm_id: realm.clone()
                 }
     );
+    let candidate = {
+        let device = Device::open(committer)?;
+        Box::pin(host.catch_up_selected_realm_until_complete(realm)).await?;
+        ensure!(
+            Box::pin(client::admit_joined_members(host, realm))
+                .await
+                .is_err(),
+            "Add was admitted before private escrow"
+        );
+        ensure!(
+            !client::group_members(host, realm)?.contains(&target.actor),
+            "the candidate became active before private escrow"
+        );
+        let candidate = client::export_claim(&device.scope, room, &receipt)?;
+        exchange(dir, "candidate.json", &candidate)?
+    };
+    let delivery = {
+        let device = Device::open(target)?;
+        let delivery = Box::pin(client::sign_compensation(
+            &target.client.sdk(),
+            &device.scope,
+            room,
+            &original,
+            &receipt,
+            &candidate,
+        ))
+        .await?;
+        exchange(dir, "escrow.json", &delivery)?
+    };
+    let imported = serde_json::from_str(&delivery)?;
+    station.escrow_join(&imported, accepted.commit()).await?;
     let device = Device::open(committer)?;
-    Box::pin(host.catch_up_selected_realm_until_complete(realm)).await?;
+    let join = exchange(dir, "join.json", &serde_json::to_string(accepted.commit())?)?;
+    Box::pin(client::confirm_escrow(
+        &committer.client.sdk(),
+        &device.scope,
+        room,
+        &delivery,
+        &join,
+    ))
+    .await?;
     Box::pin(client::admit_joined_members(host, realm)).await?;
     // The ordinary admission already made this request. Read the same signed result
     // twice before the recipient consumes its KeyPackage.

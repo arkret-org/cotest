@@ -48,8 +48,7 @@ fn device_mutations(
     mismatch[FORWARD][PROOFS][2]["service_resolution_index"] = json!(1);
     cases.push(("device_resolution_index_mismatch", mismatch));
     let mut tampered = original.clone();
-    let signature =
-        &mut tampered[FORWARD][PROOFS][2]["endpoint_liveness_attestation"]["signature"];
+    let signature = &mut tampered[FORWARD][PROOFS][2]["endpoint_liveness_attestation"]["signature"];
     let raw = signature.as_str().context("third signature")?;
     let mut bytes = arkret_canonical::base64url_decode(raw)?;
     bytes[0] ^= 1;

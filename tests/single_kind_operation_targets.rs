@@ -127,8 +127,7 @@ fn signed_single_kind_targets_match_schema_and_reject_retained_proof_mutations()
             let changed_bytes = canonical_json_bytes(&changed.digest_payload().unwrap()).unwrap();
             assert_ne!(signed_bytes, changed_bytes, "{kind} {mutation}");
             assert!(
-                verify_ed25519_event_proof(proof, &changed_bytes, &actor, &public_key)
-                    .is_err(),
+                verify_ed25519_event_proof(proof, &changed_bytes, &actor, &public_key).is_err(),
                 "{kind} {mutation} retained an obsolete producer proof"
             );
         }

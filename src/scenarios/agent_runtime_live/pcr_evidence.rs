@@ -451,10 +451,14 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             agent.agent_did.clone(),
             agent.verification_method.clone(),
         );
-        grant.proof.jws = Some(
-            signer
-                .sign_payload(&grant.canonical_proof_binding_bytes()?)?
-                .jws,
+        let detached = signer
+            .sign_payload(&grant.canonical_proof_binding_bytes()?)?
+            .jws;
+        grant.proof.signature = Some(
+            detached
+                .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
+                .unwrap_or(&detached)
+                .to_owned(),
         );
         let unsupported = sign(
             arkret_event_draft::TypedEventDraft::<

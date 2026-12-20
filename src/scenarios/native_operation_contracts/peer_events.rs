@@ -212,7 +212,9 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
     let entry = forward
         .endpoint_auth_bundles
         .iter()
-        .find(|row| row.endpoint_bundle_id == source.endpoint_liveness_attestation.endpoint_bundle_id)
+        .find(|row| {
+            row.endpoint_bundle_id == source.endpoint_liveness_attestation.endpoint_bundle_id
+        })
         .context("missing forward endpoint auth bundle")?;
     let recovered = source
         .endpoint_liveness_attestation

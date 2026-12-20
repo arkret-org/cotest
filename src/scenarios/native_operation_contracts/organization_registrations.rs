@@ -46,6 +46,7 @@ fn control(
         "version_id":version,"log_head_digest":head,"verification_method":method,"created_at":created});
     let signer =
         arkret_signatures::Ed25519DetachedJwsSigner::new(key.clone(), method.as_str().to_owned());
+    let detached = signer.sign_detached_jws(&arkret_canonical::canonical_json_bytes(&transcript)?);
     Ok(OrganizationControlProof {
         proof_kind: OrganizationControlProofKind::ResolvedVerificationMethod,
         min_signature_count: None,
@@ -56,10 +57,13 @@ fn control(
             domain: None,
             audience: None,
             proof_purpose: None,
-            signature: None,
-            jws: Some(
-                signer.sign_detached_jws(&arkret_canonical::canonical_json_bytes(&transcript)?),
+            signature: Some(
+                detached
+                    .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
+                    .unwrap_or(&detached)
+                    .to_owned(),
             ),
+            jws: None,
         }],
     })
 }

@@ -60,7 +60,8 @@ pub fn run_push_route_revision_suite() -> Result<()> {
         .context("writes is not an array")?
     {
         let expected = write["expected_server_revision"]
-            .as_str().and_then(|v| v.parse::<u64>().ok())
+            .as_str()
+            .and_then(|v| v.parse::<u64>().ok())
             .context("write omits expected_server_revision")?;
         match decide_server_revision_cas(current_revision, expected) {
             ServerRevisionCasDecision::Accepted { next_revision } => {
@@ -93,7 +94,8 @@ pub fn run_push_route_revision_suite() -> Result<()> {
         .context("writes is not an array")?
     {
         let expected_revision = write["expected_server_revision"]
-            .as_str().and_then(|v| v.parse::<u64>().ok())
+            .as_str()
+            .and_then(|v| v.parse::<u64>().ok())
             .context("conflict write omits expected_server_revision")?;
         let outcome = decide_server_revision_cas(current_revision, expected_revision);
         match (write["expected"].as_str(), outcome) {
@@ -116,7 +118,9 @@ pub fn run_push_route_revision_suite() -> Result<()> {
         .iter()
         .find(|case| case["name"] == "privacy_gc_keeps_revision_high_water")
         .context("push fixture omits privacy_gc_keeps_revision_high_water")?;
-    let revision = arkret_canonical::serde_helpers::nonnegative_int64_decimal::deserialize(&gc["initial"]["revision"])?;
+    let revision = arkret_canonical::serde_helpers::nonnegative_int64_decimal::deserialize(
+        &gc["initial"]["revision"],
+    )?;
     let stale_expected = gc["stale_write_expected_revision"]
         .as_u64()
         .unwrap_or_default();

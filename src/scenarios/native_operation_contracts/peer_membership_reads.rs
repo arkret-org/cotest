@@ -154,7 +154,7 @@ pub(super) async fn exercise(
         .endpoint_auth_bundles
         .iter()
         .find(|entry| entry.endpoint_bundle_id == row.endpoint_bundle_id)
-        .context("missing endpoint authority bundle")?;
+        .context("actual endpoint auth bundle absent")?;
     let generation = &response.device_generations[0];
     ensure!(
         generation.account_id == bob.account

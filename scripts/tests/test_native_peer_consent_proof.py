@@ -55,7 +55,7 @@ def component():
         holder = {"principal_id": producer, "station_id": h}
         realm = "realm-" + producer
         event = {"event_id": "event-" + producer, "realm_id": realm,
-                 "actor_id": {"kind": "account", "account_id": holder}, "producer_proof": {"jws": "component"}}
+                 "actor_id": {"kind": "account", "account_id": holder}, "producer_proof": {"signature": "component"}}
         commit = {"event_id": event["event_id"], "stream_position": "0", "governance_generation": "0"}
         original = {"event": event, "approval_signatures": [{"signed": "finite-original"}]}
         fact = {"event_id": event["event_id"], "method_history_evidence": {"kind": "webvh_log"},
@@ -90,7 +90,7 @@ def component():
             current = {"holder_account_id": holder, "peer": {"kind": "actor", "actor_id": actor},
                        "audience_actor_id": {"kind": "service", "service_id": h}, "nonce": producer + str(i)}
             response = {"realm_id": realm, "governance_generation": "0", "current": {"state": "never_written"},
-                        "proof": {"jws": "component"}, "request_digest": "sha256:" + digest(current),
+                        "proof": {"signature": "component"}, "request_digest": "sha256:" + digest(current),
                         "effective_stream_head": bundle["realm_stream_head"]}
             case["currents"].append({"request": current, "response": response, "cli": cli("inspect-consent", response)})
             exchange(proof.OPERATIONS[0], current, response)

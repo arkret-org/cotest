@@ -11,7 +11,6 @@
         "event": {
           "event_id": "ak:event:AdyEwgVhmwXJsVM0LgEjIhkO3j0H9seuhNhspGSeeeBd",
           "kind": "ak.message.create",
-          "realm_id": "ak:realm:ASkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkp",
           "scope_ref": {
             "kind": "realm",
             "realm_id": "ak:realm:ASkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkp"
@@ -34,11 +33,9 @@
             }
           },
           "producer_proof": {
-            "kind": "detached_jws",
             "verification_method": "did:web:alice.example#device",
-            "event_digest": "sha256:dc84c205619b05c9b153342e012322190ede3d07f6c7ae84d86ca4649e79e05d",
             "created_at": "2026-05-02T00:00:00.000Z",
-            "jws": "eyJhbGciOiJFZDI1NTE5In0..AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
           }
         }
       },
@@ -56,7 +53,6 @@
         "stored_event": {
           "event_id": "ak:event:AaFNzqu50GsPL3eo1sIYpwCBdL76HVVMOWF9z4mHpjP0",
           "kind": "ak.message.create",
-          "realm_id": "ak:realm:ASkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkp",
           "scope_ref": {
             "kind": "realm",
             "realm_id": "ak:realm:ASkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkp"
@@ -79,17 +75,14 @@
             }
           },
           "producer_proof": {
-            "kind": "detached_jws",
             "verification_method": "did:web:alice.example#device",
-            "event_digest": "sha256:a14dceabb9d06b0f2f77a8d6c218a7008174befa1d554c39617dcf8987a633f4",
             "created_at": "2026-05-02T00:00:00.000Z",
-            "jws": "eyJhbGciOiJFZDI1NTE5In0..AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
           }
         },
         "incoming_event": {
           "event_id": "ak:event:AaFNzqu50GsPL3eo1sIYpwCBdL76HVVMOWF9z4mHpjP0",
           "kind": "ak.message.create",
-          "realm_id": "ak:realm:ASkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkp",
           "scope_ref": {
             "kind": "realm",
             "realm_id": "ak:realm:ASkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkp"
@@ -112,11 +105,9 @@
             }
           },
           "producer_proof": {
-            "kind": "detached_jws",
             "verification_method": "did:web:alice.example#device",
-            "event_digest": "sha256:18bc733396ac39ff6f8db8fe63ae6e37f2c78614d423ebf2aef5bfb13c561cc0",
             "created_at": "2026-05-02T00:00:00.000Z",
-            "jws": "eyJhbGciOiJFZDI1NTE5In0..AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
           }
         }
       },
@@ -134,7 +125,6 @@
         "event": {
           "event_id": "ak:event:ASDT6yojXyhToTOMx5hMgXoZ_X4mr2V7Dxkj8df-X4C1",
           "kind": "ak.message.create",
-          "realm_id": "ak:realm:ASkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkp",
           "scope_ref": {
             "kind": "realm",
             "realm_id": "ak:realm:ASkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkp"
@@ -156,11 +146,9 @@
             }
           },
           "producer_proof": {
-            "kind": "detached_jws",
             "verification_method": "did:web:alice.example#device",
-            "event_digest": "sha256:20d3eb2a235f2853a1338cc7984c817a19fd7e26af657b0f1923f1d7fe5f80b5",
             "created_at": "2026-05-02T00:00:00.000Z",
-            "jws": "eyJhbGciOiJFZDI1NTE5In0..AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
           }
         }
       },

@@ -480,7 +480,7 @@ async fn run_core_recovery_case(migration_first: bool) -> Result<()> {
     } else {
         reject(migration, "account_data_key_not_backed_up").await?;
         ensure!(
-            deletion.status() == StatusCode::OK,
+            deletion.status() == StatusCode::NO_CONTENT,
             "tail delete before migration: {} {}",
             deletion.status(),
             deletion.text().await?

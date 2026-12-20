@@ -70,11 +70,17 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
     let original = direct.directory().clone();
     let sign = |mut value: ProviderDirectory| -> Result<ProviderDirectory> {
         value.proof.0.payload_digest = Some(value.payload_digest()?);
-        value.proof.0.signature = None;
-        value.proof.0.jws = Some(arkret_signatures::sign_ed25519_detached_jws(
+        let detached = arkret_signatures::sign_ed25519_detached_jws(
             &server.federation_signing_key()?,
             &value.proof_binding_bytes()?,
-        )?);
+        )?;
+        value.proof.0.jws = None;
+        value.proof.0.signature = Some(
+            detached
+                .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
+                .unwrap_or(&detached)
+                .to_owned(),
+        );
         Ok(value)
     };
     let refuse = |value: ProviderDirectory| -> Result<()> {
@@ -92,15 +98,21 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
         Ok(())
     };
     let mut value = original.clone();
-    value.proof.0.signature = None;
-    value.proof.0.jws = Some("eyJhbGciOiJFZDI1NTE5In0..AA".into());
+    value.proof.0.jws = None;
+    value.proof.0.signature = Some("A".repeat(86));
     refuse(value)?;
     let mut value = original.clone();
-    value.proof.0.signature = None;
-    value.proof.0.jws = Some(arkret_signatures::sign_ed25519_detached_jws(
+    let detached = arkret_signatures::sign_ed25519_detached_jws(
         &server.federation_signing_key()?,
         &value.unsigned_projection_bytes()?,
-    )?);
+    )?;
+    value.proof.0.jws = None;
+    value.proof.0.signature = Some(
+        detached
+            .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
+            .unwrap_or(&detached)
+            .to_owned(),
+    );
     refuse(value)?;
     let mut value = original.clone();
     value.proof.0.created_at += jiff::SignedDuration::from_secs(1);

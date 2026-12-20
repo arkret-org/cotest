@@ -752,10 +752,14 @@ pub(super) async fn set_accountability_with_source(
         principal.did.clone(),
         method.clone(),
     );
-    grant.proof.jws = Some(
-        signer
-            .sign_payload(&grant.canonical_proof_binding_bytes()?)?
-            .jws,
+    let detached = signer
+        .sign_payload(&grant.canonical_proof_binding_bytes()?)?
+        .jws;
+    grant.proof.signature = Some(
+        detached
+            .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
+            .unwrap_or(&detached)
+            .to_owned(),
     );
     let event = super::sign(
         arkret_event_draft::accountability_grant_intent(

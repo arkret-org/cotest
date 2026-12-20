@@ -145,7 +145,7 @@ floria = { path = "../floria" }
 # a headless Garth client host is composed from. Without it cotest can only
 # reach Garth's pure builders, which is how the client runtime ended up with
 # inkson's browser as its only consumer.
-garth = { path = "../garth", features = ["native", "route-material-test-support"] }
+garth = { path = "../garth", features = ["native", "route-material-test-support", "public-mls-history"] }
 getrandom = { version = "0.4.3", default-features = false, features = ["std"] }
 hex = "0.4.3"
 http-body-util = "0.1.3"

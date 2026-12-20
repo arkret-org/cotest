@@ -87,9 +87,9 @@ class NativeOperationStatusTests(unittest.TestCase):
         # REQUIRED/META entry from making the positive oracle self-fulfilling.
         document = json.loads(self.declarations.read_text(encoding="utf-8"))
         self.assertEqual(len(document["cases"]), 21)
-        self.assertEqual(len(document["operations"]), 94)
-        self.assertEqual(len(self.scope), 94)
-        self.assertEqual(len(self.unmapped), 11)
+        self.assertEqual(len(document["operations"]), 100)
+        self.assertEqual(len(self.scope), 100)
+        self.assertEqual(len(self.unmapped), 21)
         anchors = {
             "account_device_pairing": "account_device_pairing_retains_real_target_and_admitted_original",
             "account_device_sessions": "account_device_sessions_preserve_issuer_originals_and_real_consumer",
@@ -135,11 +135,11 @@ class NativeOperationStatusTests(unittest.TestCase):
         self.assertEqual({row["test"] for row in result["tests"]}, set(names))
         self.assertEqual({row["test"] for row in result["meta_tests"]}, set(meta))
         self.assertTrue(all(row["status"] == "passed" for row in result["tests"] + result["meta_tests"]))
-        # Full execution is not full acceptance: 11 of the current 94 operation
+        # Full execution is not full acceptance: 21 of the current 100 operation
         # obligations still lack a driver. Synthetic logs earn no native proof.
         self.assertFalse(result["coverage"]["acceptance"])
-        self.assertEqual(result["coverage"]["native_covered"], 83)
-        self.assertEqual(result["coverage"]["remaining"], 11)
+        self.assertEqual(result["coverage"]["native_covered"], 79)
+        self.assertEqual(result["coverage"]["remaining"], 21)
         self.assertEqual(result["coverage"]["uncovered_operations"], sorted(self.unmapped))
         self.assertEqual(result["status"], "failed")
         for name in (*names, *meta):

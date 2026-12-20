@@ -13,12 +13,13 @@ fn sign_disclosure(
         .principal
         .as_ref()
         .context("accepted controller")?;
+    use ed25519_dalek::Signer as _;
     disclosure.proofs[0].created_at = disclosure.issued_at;
-    use ed25519_dalek::Signer;
-    let transcript = disclosure.canonical_proof_binding_bytes(&disclosure.proofs[0])?;
-    disclosure.proofs[0].signature = arkret_canonical::base64url_encode(
-        principal.device_signing_key.sign(&transcript).to_bytes(),
-    );
+    let sig = principal
+        .device_signing_key
+        .sign(&disclosure.canonical_proof_binding_bytes(&disclosure.proofs[0])?)
+        .to_bytes();
+    disclosure.proofs[0].signature = arkret_canonical::base64url_encode(sig);
     Ok(())
 }
 

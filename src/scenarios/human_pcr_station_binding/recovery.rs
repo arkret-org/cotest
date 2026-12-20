@@ -510,8 +510,9 @@ async fn prepare_word_policy(
         let CommittedEventView::Full(original) = original else {
             anyhow::bail!("registration original unavailable");
         };
-        let generation: AccountGenerationCert =
-            serde_json::from_value(original.event.payload["account_generation_certificate"].clone())?;
+        let generation: AccountGenerationCert = serde_json::from_value(
+            original.event.payload["account_generation_certificate"].clone(),
+        )?;
         let mut cert = RecoveryPolicyCert {
             account_id: policy.account_id.clone(),
             device_generation: generation.device_generation,

@@ -537,20 +537,21 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
             .principal
             .as_ref()
             .context("controller profile signer")?;
-        let intent =
-            arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ActorProfileCreate>::new(
-                ScopeRef::Realm {
-                    realm_id: agent.agent_pcr.clone(),
-                },
-                ActorId::account(agent.agent_account.clone()),
-                profile.clone(),
-            )?
-            .with_executed_by(ActorId::account(agent.controller_account.clone()))
-            .with_authorization_ref(
-                arkret_wire::AuthorizationRef::new(agent.delegation.as_str())
-                    .map_err(anyhow::Error::msg)?,
-            )
-            .into_intent(arkret_canonical::Timestamp::now())?;
+        let intent = arkret_event_draft::TypedEventDraft::<
+            arkret_wire::event_spec::ActorProfileCreate,
+        >::new(
+            ScopeRef::Realm {
+                realm_id: agent.agent_pcr.clone(),
+            },
+            ActorId::account(agent.agent_account.clone()),
+            profile.clone(),
+        )?
+        .with_executed_by(ActorId::account(agent.controller_account.clone()))
+        .with_authorization_ref(
+            arkret_wire::AuthorizationRef::new(agent.delegation.as_str())
+                .map_err(anyhow::Error::msg)?,
+        )
+        .into_intent(arkret_canonical::Timestamp::now())?;
         sign(
             intent.author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
             &DidUrl::new(format!("{}#{}", principal.did, principal.device_id))

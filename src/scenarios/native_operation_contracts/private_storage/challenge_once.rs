@@ -154,12 +154,17 @@ fn delete_request(
     };
     let transcript =
         challenge.delete_intent_transcript_for_recovery_unlock(request.reason.as_deref());
-    authority.proof = crate::scenarios::security_rotation_live::sign_delete_authority(
-        challenge,
+    let (digest, binding_bytes) = challenge.delete_proof_binding_bytes(
         &transcript,
         &authority.proof.verification_method,
-        signer,
+        challenge.issued_at,
     )?;
+    authority.proof.payload_digest = Some(digest);
+    authority.proof.created_at = challenge.issued_at;
+    authority.proof.jws = None;
+    authority.proof.signature = Some(arkret_canonical::base64url_encode(
+        signer.sign(&binding_bytes).to_bytes(),
+    ));
     request.validate()?;
     Ok(request)
 }
@@ -211,6 +216,7 @@ async fn compete(
     lock: ChallengeLock,
     database: &str,
     requests: [reqwest::Request; 2],
+    expected_status: reqwest::StatusCode,
 ) -> Result<(Vec<process::HeldResponse>, Vec<Vec<u8>>, Value)> {
     let [first, second] = requests;
     let originals = [
@@ -258,7 +264,7 @@ async fn compete(
             &body,
         )?;
         ensure!(
-            status == reqwest::StatusCode::OK,
+            status == expected_status,
             "native once request {owner} returned {status}: {}",
             String::from_utf8_lossy(&body)
         );
@@ -283,11 +289,12 @@ async fn compete(
         held.push(response);
         bodies.push(body);
     }
+    let expected_code = expected_status.as_u16();
     Ok((
         held,
         bodies,
         json!({"requests":request_facts,"first_wait":first_wait,"both_wait":both_wait,
-        "backend_forwarded_before":before,"backend_forwarded_after":after,"statuses":[200,200]}),
+        "backend_forwarded_before":before,"backend_forwarded_after":after,"statuses":[expected_code,expected_code]}),
     ))
 }
 
@@ -418,8 +425,16 @@ pub(super) async fn run(
         client.post(&unlock_path).canonical_json(&unlock)?.build()?,
         client.post(&unlock_path).canonical_json(&unlock)?.build()?,
     ];
-    let (held, bodies, concurrency) =
-        compete(server, &sibling, &relay, lock, &database, requests).await?;
+    let (held, bodies, concurrency) = compete(
+        server,
+        &sibling,
+        &relay,
+        lock,
+        &database,
+        requests,
+        reqwest::StatusCode::OK,
+    )
+    .await?;
     for bytes in &bodies {
         ensure!(
             serde_json::from_slice::<Value>(bytes)? == serde_json::to_value(active)?,
@@ -530,7 +545,7 @@ pub(super) async fn run(
                 "Idempotency-Key",
                 arkret_identifiers::new_prefixed_uuid7("ak:request:"),
             )
-            .canonical_json(inactive)?,
+            .canonical_json(&inactive.upload_for_path(&inactive.backup_id)?)?,
         reqwest::StatusCode::OK,
     )
     .await?;
@@ -572,11 +587,19 @@ pub(super) async fn run(
         client.post(&delete_path).canonical_json(&delete)?.build()?,
         client.post(&delete_path).canonical_json(&delete)?.build()?,
     ];
-    let (held, bodies, concurrency) =
-        compete(server, &sibling, &relay, lock, &database, requests).await?;
+    let (held, bodies, concurrency) = compete(
+        server,
+        &sibling,
+        &relay,
+        lock,
+        &database,
+        requests,
+        reqwest::StatusCode::NO_CONTENT,
+    )
+    .await?;
     ensure!(
         bodies.iter().all(Vec::is_empty),
-        "delete's accepted outcome must be empty200"
+        "delete's accepted outcome must be empty204"
     );
     ensure!(
         concurrency["requests"]
@@ -606,7 +629,7 @@ pub(super) async fn run(
             && accepted["receipts"]
                 .as_array()
                 .is_some_and(|rows| rows.len() == 1
-                    && rows[0]["response_status"] == 200
+                    && rows[0]["response_status"] == 204
                     && rows[0]["response_body"].is_null()
                     && rows[0]["request_hash"] == expected_receipt["request_hash"]
                     && rows[0]["authenticated_actor"] == expected_receipt["authenticated_actor"]
@@ -639,8 +662,8 @@ pub(super) async fn run(
             &bytes,
         )?;
         ensure!(
-            status == reqwest::StatusCode::OK && bytes.is_empty(),
-            "reopened delete did not return its original empty200 receipt"
+            status == reqwest::StatusCode::NO_CONTENT && bytes.is_empty(),
+            "reopened delete did not return its original empty204 receipt"
         );
     }
     let replayed = delete_footprint(
@@ -676,6 +699,6 @@ pub(super) async fn run(
             "expected_receipt":expected_receipt,
             "accepted":accepted,"replayed":replayed,"concurrency":concurrency,"processes":processes,"replay_requests":replay_requests,
             "replay_backend_before":replay_before,"replay_backend_after":replay_after,
-            "outcome":{"status":200,"body_bytes":0}}}),
+            "outcome":{"status":204,"body_bytes":0}}}),
     )
 }

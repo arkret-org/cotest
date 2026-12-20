@@ -60,7 +60,7 @@ pub(super) async fn join_and_add(
         group,
         base,
         members,
-        AdmissionBasis::Reserved(&admission, None),
+        AdmissionBasis::Reserved(&admission, governor, None),
     )
     .await
     .map(|(joined, accepted, _)| (joined, accepted))
@@ -68,7 +68,11 @@ pub(super) async fn join_and_add(
 
 pub(super) enum AdmissionBasis<'a> {
     Preactivation(&'a arkret_wire::StreamCommit),
-    Reserved(&'a admission::Admission, Option<&'a std::path::Path>),
+    Reserved(
+        &'a admission::Admission,
+        &'a ArkretServer,
+        Option<&'a std::path::Path>,
+    ),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -88,23 +92,25 @@ pub(super) async fn add_with_join(
 )> {
     let before = group.retained_verified_leaf_bindings()?;
     let retained = match &admission {
-        AdmissionBasis::Reserved(_, directory) => *directory,
+        AdmissionBasis::Reserved(_, _, directory) => *directory,
         _ => None,
     };
     let fresh = welcome::publish_one_retaining(target, retained).await?;
     let (claim, _, intent) = match admission {
-        AdmissionBasis::Reserved(a, _) => {
+        AdmissionBasis::Reserved(a, ..) => {
             admission::claim(owner, governor, target, site, a).await?
         }
         AdmissionBasis::Preactivation(join) => {
             welcome::claim_first_leaf(owner, governor, site, target, base, join).await?
         }
     };
-    let [record]: [_; 1] = claim
-        .claims
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("ordinary admission did not issue exactly one KeyPackage"))?;
-    let (event, welcome, material) = prepare_add(owner, target, group, base, &record).await?;
+    let [record] = claim.claims.as_slice() else {
+        anyhow::bail!("ordinary admission did not issue exactly one KeyPackage")
+    };
+    let (event, welcome, material) = prepare_add(owner, target, group, base, record).await?;
+    if let AdmissionBasis::Reserved(a, g, _) = admission {
+        admission::escrow(g, target, a, &claim, &material).await?;
+    }
     let winner =
         welcome::submit_mls_commit(&material, owner, &event, std::slice::from_ref(&welcome))
             .await?;
@@ -175,7 +181,7 @@ pub(super) async fn add_with_join(
         joined.epoch(),
     )
     .await?;
-    Ok((joined, accepted, record))
+    Ok((joined, accepted, record.clone()))
 }
 
 async fn prepare_add(

@@ -8,12 +8,12 @@ use anyhow::{Context, Result, anyhow, ensure};
 use arkret::AeadNonceReplayTracker;
 use arkret::mls::{ArkretMlsGroup, ArkretMlsIdentity, ArkretMlsSigner, SignalSenderAuthority};
 use arkret_canonical::{base64url_decode, base64url_encode};
-use arkret_signatures::{Ed25519DetachedJwsSigner, PublicKeyMaterial};
+use arkret_signatures::PublicKeyMaterial;
 use arkret_wire::{
     AccountId, ActorId, DeviceId, DidCoreId, DidUrl, EventId, RealmId, ScopeRef, SignalClass,
     SignalEncryptedPayload, SignalEnvelope, SignalKeyRef, SignalProof, StreamCommitId,
 };
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signer as _, SigningKey};
 use jiff::SignedDuration;
 
 const ALICE_SEED: [u8; 32] = [0x37; 32];
@@ -169,21 +169,21 @@ fn template() -> Result<SignalEnvelope> {
         proof: SignalProof {
             verification_method: DidUrl::new(format!("did:web:alice.example#{}", device.as_str()))
                 .map_err(|error| anyhow!(error))?,
-            signature: None,
+            signature: Some(base64url_encode([0u8; 64])),
             domain: None,
             audience: None,
-            jws: Some("a..b".to_owned()),
+            jws: None,
         },
     })
 }
 
 fn attach_proof(signal: &mut SignalEnvelope) -> Result<()> {
     let binding = signal.proof_binding_bytes()?;
-    let signer = Ed25519DetachedJwsSigner::new(
-        SigningKey::from_bytes(&ALICE_SEED),
-        signal.proof.verification_method.as_str(),
-    );
-    signal.proof.jws = Some(signer.sign_detached_jws(&binding));
+    let sig = SigningKey::from_bytes(&ALICE_SEED)
+        .sign(&binding)
+        .to_bytes();
+    signal.proof.jws = None;
+    signal.proof.signature = Some(base64url_encode(sig));
     Ok(())
 }
 
@@ -361,13 +361,10 @@ pub fn run_signal_wire_clean_break() -> Result<SignalWireExecution> {
     let valid = fixture.seal(plaintext)?;
     let mut forged = valid.clone();
     let binding = forged.proof_binding_bytes()?;
-    forged.proof.jws = Some(
-        Ed25519DetachedJwsSigner::new(
-            SigningKey::from_bytes(&BOB_SEED),
-            forged.proof.verification_method.as_str(),
-        )
-        .sign_detached_jws(&binding),
-    );
+    forged.proof.jws = None;
+    forged.proof.signature = Some(base64url_encode(
+        SigningKey::from_bytes(&BOB_SEED).sign(&binding).to_bytes(),
+    ));
     let mut sink = ConsumerSink::default();
     let mut replay = AeadNonceReplayTracker::default();
     reject_without_effect(&fixture, &forged, &mut sink, &mut replay)?;

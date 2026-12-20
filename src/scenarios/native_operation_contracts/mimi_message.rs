@@ -71,7 +71,10 @@ pub(super) async fn exercise(
         let mut target_room = room.to_owned();
         match field {
             "sender" => changed["event_submission"]["event"]["actor_id"] = json!(bob.actor),
-            "endpoint" => changed["event_submission"]["event"]["producer_proof"]["verification_method"] = json!(format!("{}#{}", bob.client.actor, bob.device)),
+            "endpoint" => {
+                changed["event_submission"]["event"]["producer_proof"]["verification_method"] =
+                    json!(format!("{}#{}", bob.client.actor, bob.device))
+            }
             "authorization" => {
                 changed["event_submission"]["event"]["authorization_ref"] =
                     json!(arkret_wire::GrantId::from_event_id(&binding.event.event_id))
@@ -432,7 +435,8 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
             .extend(slots);
     }
     let path = format!("/_arkret/peer/mimi/strands/{strand}/messages");
-    let bundle_entry: arkret_wire::EndpointAuthBundleEntry = serde_json::from_value(bundle.clone())?;
+    let bundle_entry: arkret_wire::EndpointAuthBundleEntry =
+        serde_json::from_value(bundle.clone())?;
     body["service_resolutions"] = serde_json::to_value(&resolutions)?;
     body["endpoint_auth_bundles"] = json!([bundle]);
     let method = template

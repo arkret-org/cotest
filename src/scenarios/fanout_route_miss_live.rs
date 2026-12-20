@@ -1158,19 +1158,34 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
         [SignerKeyResolution::Unavailable { .. }]
     ));
     let mut batch = request.clone();
-    batch.request_id = RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64);
+    batch.request_id =
+        RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64);
     batch.known_endpoint_bundle_ids = vec![endpoint_bundle_id.clone()];
     let mut another_wrong = request.queries[0].clone();
-    let SignerKeyQuerySelector::CurrentAdmission { sender: CurrentSignerKeyQuerySender::AccountDevice { device_id, .. } } = &mut another_wrong else { bail!("current selector changed kind"); };
+    let SignerKeyQuerySelector::CurrentAdmission {
+        sender: CurrentSignerKeyQuerySender::AccountDevice { device_id, .. },
+    } = &mut another_wrong
+    else {
+        bail!("current selector changed kind");
+    };
     *device_id = arkret_wire::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000001")?;
     let self_selector = SignerKeyQuerySelector::CurrentAdmission {
         sender: CurrentSignerKeyQuerySender::AccountDevice {
             actor: ActorId::account(bob_account.clone()),
             device_id: bob_principal.device_id.clone(),
-            verification_method: DidUrl::new(format!("{}#{}", bob_principal.did, bob_principal.device_id)).map_err(anyhow::Error::msg)?,
+            verification_method: DidUrl::new(format!(
+                "{}#{}",
+                bob_principal.did, bob_principal.device_id
+            ))
+            .map_err(anyhow::Error::msg)?,
         },
     };
-    batch.queries = vec![request.queries[0].clone(), wrong_station.queries[0].clone(), self_selector, another_wrong];
+    batch.queries = vec![
+        request.queries[0].clone(),
+        wrong_station.queries[0].clone(),
+        self_selector,
+        another_wrong,
+    ];
     let mixed = bob.sdk().signer_keys_query(&batch).await?;
     mixed.validate_for_request(&batch)?;
     ensure!(matches!(mixed.resolutions.as_slice(), [
@@ -1179,7 +1194,12 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
         SignerKeyResolution::CurrentDeviceResolved { endpoint_bundle_id: second, .. },
         SignerKeyResolution::Unavailable { .. },
     ] if first == endpoint_bundle_id && first != second));
-    ensure!(mixed.endpoint_auth_bundles.iter().all(|entry| &entry.endpoint_bundle_id != endpoint_bundle_id));
+    ensure!(
+        mixed
+            .endpoint_auth_bundles
+            .iter()
+            .all(|entry| &entry.endpoint_bundle_id != endpoint_bundle_id)
+    );
     let mut swapped = mixed.clone();
     swapped.resolutions.swap(0, 2);
     ensure!(swapped.validate_for_request(&batch).is_err());

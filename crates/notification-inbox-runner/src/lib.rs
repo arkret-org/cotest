@@ -336,7 +336,8 @@ fn deletion(case: &Value) -> Result<CaseExecutionResult> {
             &mut register,
             string(delete, "operation")?,
             required(delete, "expected_server_revision")?
-                .as_str().and_then(|v| v.parse::<u64>().ok())
+                .as_str()
+                .and_then(|v| v.parse::<u64>().ok())
                 .context("delete revision invalid")?,
             None,
         ) == WriteOutcome::Accepted
@@ -347,7 +348,8 @@ fn deletion(case: &Value) -> Result<CaseExecutionResult> {
             &mut register,
             string(stale, "operation")?,
             required(stale, "expected_server_revision")?
-                .as_str().and_then(|v| v.parse::<u64>().ok())
+                .as_str()
+                .and_then(|v| v.parse::<u64>().ok())
                 .context("stale revision invalid")?,
             required(stale, "content")?.as_str(),
         ) == WriteOutcome::Conflict {

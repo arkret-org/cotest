@@ -85,7 +85,7 @@ pub fn run_handle_claim_kat_suite() -> Result<()> {
         .context("remote handle-claim resolution failed on positive KAT")?;
 
     let mut signing_proof_value = fixture["proof_signing_input"].clone();
-    signing_proof_value["jws"] = json!("eyJhbGciOiJFZDI1NTE5In0..c2ln");
+    signing_proof_value["signature"] = json!("A".repeat(86));
     let signing_proof: PayloadProof =
         serde_json::from_value(signing_proof_value).context("parse proof_signing_input")?;
     let signing_bytes = handle_claim_proof_signing_bytes(&signing_proof)?;

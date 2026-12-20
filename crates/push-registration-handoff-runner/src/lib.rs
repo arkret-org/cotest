@@ -280,14 +280,22 @@ async fn identities(h: &Harness) -> Result<usize> {
     );
     apply(h, &source, &req).await?;
     ensure!(
-        resolve(h, &source, &variant(req.registration_id().as_str(), TARGET_B)?)
-            .await?
-            .is_none()
+        resolve(
+            h,
+            &source,
+            &variant(req.registration_id().as_str(), TARGET_B)?
+        )
+        .await?
+        .is_none()
     );
     ensure!(
-        resolve(h, &source, &variant("registration_other_0000000000", TARGET_A)?)
-            .await?
-            .is_none()
+        resolve(
+            h,
+            &source,
+            &variant("registration_other_0000000000", TARGET_A)?
+        )
+        .await?
+        .is_none()
     );
     ensure!(resolve(h, &other, &req).await?.is_none());
     let cross = active(
@@ -491,10 +499,7 @@ fn revoked(req: &PushRegistrationHandoffRequestBody) -> Result<PushRegistrationH
         json!({"registration_id":req.registration_id(),"push_target_id":req.push_target_id(),"state":"revoked"}),
     )?)
 }
-fn variant(
-    installation: &str,
-    target: &str,
-) -> Result<PushRegistrationHandoffRequestBody> {
+fn variant(installation: &str, target: &str) -> Result<PushRegistrationHandoffRequestBody> {
     Ok(serde_json::from_value(
         json!({"registration_id":installation,"push_target_id":target,"state":"active","push_key":"unused","visible_notification_opted_in":false}),
     )?)
