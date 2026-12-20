@@ -120,7 +120,8 @@ fn issuer_request(
     let url = format!("{origin}/_arkret/gate/account/recovery-completion-grants/issue");
     let proof = arkret_signatures::dpop::build_dpop_proof(
         &arkret_signatures::dpop::DpopProofRequest::new("POST", &url)
-            .access_token(&completed.handoff.account_handoff_grant),
+            .access_token(&completed.handoff.account_handoff_grant)
+            .canonical_request_digest(completed.request.canonical_request_digest.clone()),
         &completed.handoff.device_key.signing_key(),
     )?
     .proof_jwt;
