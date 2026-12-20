@@ -221,10 +221,16 @@ impl<'a> EntryGate<'a> {
             signature: None,
             jws: None,
         };
-        proof.jws = Some(arkret_signatures::sign_ed25519_detached_jws(
+        let detached = arkret_signatures::sign_ed25519_detached_jws(
             &self.station.federation_signing_key()?,
             &arkret_canonical::canonical_json_bytes(&claim.proof_binding_object(&proof)?)?,
-        )?);
+        )?;
+        proof.signature = Some(
+            detached
+                .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
+                .unwrap_or(&detached)
+                .to_owned(),
+        );
         claim.proofs.push(proof);
         let mut payload = serde_json::to_value(original.payload)?;
         payload["gate_proofs"] = json!([claim]);

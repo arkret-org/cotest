@@ -539,7 +539,7 @@ impl AgentRuntimeSession {
 
     async fn establish_direct_paired(
         server: &ArkretServer,
-        issuer: &AgentSessionIssuer<'_>,
+        _issuer: &AgentSessionIssuer<'_>,
         (controller, controller_account): (&TestActorClient, &AccountId),
         label: &str,
         scope: AgentKeyScope,

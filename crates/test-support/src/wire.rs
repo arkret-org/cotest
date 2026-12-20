@@ -2924,7 +2924,7 @@ mod tests {
             "current":{"state":"never_written"},
             "evaluated_at":canonical::format_timestamp_canonical(now),
             "expires_at":canonical::format_timestamp_canonical(now+jiff::SignedDuration::from_secs(30)),
-            "proof":{"verification_method":method,"jws":"pending"},
+            "proof":{"verification_method":method,"signature":"A".repeat(86)},
         })).unwrap();
         arkret_signatures::call_invitation::sign_consent_current_read(&mut outcome, &signer)
             .unwrap();
@@ -2954,7 +2954,7 @@ mod tests {
                     changed["expected_verification_method"] =
                         json!("did:web:another.example#federation-fanout-key")
                 }
-                "proof" => changed["outcome"]["proof"]["jws"] = json!("invalid"),
+                "proof" => changed["outcome"]["proof"]["signature"] = json!("invalid"),
                 "nonce" => {
                     changed["request"]["nonce"] = json!(canonical::base64url_encode([59; 32]))
                 }

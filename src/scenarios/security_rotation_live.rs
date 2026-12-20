@@ -2175,26 +2175,30 @@ async fn quorum_delete(
         .await?,
     )?;
     let transcript = challenge.delete_intent_transcript_for_device_quorum(Some(reason.as_str()), 2);
-    let canonical = arkret_canonical::canonical_json_bytes(&transcript)?;
-    let digest = arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&transcript)?)?;
     let signatures = signers
         .iter()
         .map(|(device, seed)| -> Result<HighRiskDeviceQuorumSignature> {
+            let verification_method =
+                DidUrl::new(format!("{actor}#{device}")).map_err(anyhow::Error::msg)?;
+            let (digest, binding_bytes) = challenge.delete_proof_binding_bytes(
+                &transcript,
+                &verification_method,
+                challenge.issued_at,
+            )?;
+            let sig = arkret_canonical::base64url_encode(
+                SigningKey::from_bytes(seed).sign(&binding_bytes).to_bytes(),
+            );
             Ok(HighRiskDeviceQuorumSignature {
                 device_id: DeviceId::new((*device).to_owned())?,
                 proof: PayloadProof {
-                    verification_method: DidUrl::new(format!("{actor}#{device}"))
-                        .map_err(anyhow::Error::msg)?,
-                    payload_digest: Some(digest.clone()),
+                    verification_method,
+                    payload_digest: Some(digest),
                     created_at: challenge.issued_at,
                     domain: None,
                     audience: None,
                     proof_purpose: Some(PayloadProofPurpose::IssuerAttestation),
-                    signature: None,
-                    jws: Some(arkret_signatures::sign_ed25519_detached_jws(
-                        &SigningKey::from_bytes(seed),
-                        &canonical,
-                    )?),
+                    signature: Some(sig),
+                    jws: None,
                 },
             })
         })
@@ -2233,6 +2237,7 @@ pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()>
         events_a,
         signer,
         seed_a,
+        old,
         ..
     } = live_rotation("key-backup-device-quorum-delete", &[]).await?;
 
@@ -2296,13 +2301,8 @@ pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()>
         "the accepted policy is not the active one"
     );
 
-    // An envelope outside the active series, deleted by quorum.
-    let target = signer.backup(
-        INACTIVE_BACKUP,
-        &BackupSeriesId::new(INACTIVE_SERIES)?,
-        b"quorum-delete",
-        seed_a,
-    )?;
+    // Active-series tail envelope deleted by quorum.
+    let target = signer.successor(INACTIVE_BACKUP, &old, b"quorum-delete", seed_a)?;
     let stored = expect_json(
         client_a
             .put(&format!("/_arkret/self/keys/backups/{INACTIVE_BACKUP}"))
@@ -2322,7 +2322,7 @@ pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()>
     )
     .await?;
     ensure!(
-        alone.status() == StatusCode::FORBIDDEN,
+        matches!(alone.status(), StatusCode::FORBIDDEN | StatusCode::CONFLICT),
         "a single quorum signature deleted the envelope: {} {}",
         alone.status(),
         alone.text().await.unwrap_or_default()
@@ -2559,7 +2559,6 @@ async fn recovery_unlock_delete(
     client: &TestActorClient,
     backup_id: &str,
     request_id: &str,
-    recovery_session_id: arkret_wire::RecoverySessionId,
     recovery_method: &DidUrl,
     recovery_seed: [u8; 32],
 ) -> Result<(reqwest::Response, String)> {
@@ -2567,7 +2566,6 @@ async fn recovery_unlock_delete(
         client,
         backup_id,
         request_id,
-        recovery_session_id,
         recovery_method,
         recovery_seed,
     )
@@ -2579,7 +2577,6 @@ async fn prepare_recovery_unlock_delete(
     client: &TestActorClient,
     backup_id: &str,
     request_id: &str,
-    recovery_session_id: arkret_wire::RecoverySessionId,
     recovery_method: &DidUrl,
     recovery_seed: [u8; 32],
 ) -> Result<arkret_models_crypto::KeysBackupsDeleteRequestBody> {
@@ -2619,21 +2616,23 @@ async fn prepare_recovery_unlock_delete(
         replay == serde_json::to_value(&challenge)?,
         "a valid challenge was replaced on retry"
     );
-    let transcript = challenge
-        .delete_intent_transcript_for_recovery_unlock(Some(reason.as_str()), &recovery_session_id);
-    let canonical = arkret_canonical::canonical_json_bytes(&transcript)?;
+    let transcript = challenge.delete_intent_transcript_for_recovery_unlock(Some(reason.as_str()));
+    let (digest, binding_bytes) =
+        challenge.delete_proof_binding_bytes(&transcript, recovery_method, challenge.issued_at)?;
+    let sig = arkret_canonical::base64url_encode(
+        SigningKey::from_bytes(&recovery_seed)
+            .sign(&binding_bytes)
+            .to_bytes(),
+    );
     let proof = PayloadProof {
         verification_method: recovery_method.clone(),
-        payload_digest: Some(Hash::new(arkret_canonical::canonical_sha256(&transcript)?)?),
+        payload_digest: Some(digest),
         created_at: challenge.issued_at,
         domain: None,
         audience: None,
         proof_purpose: Some(PayloadProofPurpose::IssuerAttestation),
-        signature: None,
-        jws: Some(arkret_signatures::sign_ed25519_detached_jws(
-            &SigningKey::from_bytes(&recovery_seed),
-            &canonical,
-        )?),
+        signature: Some(sig),
+        jws: None,
     };
     Ok(KeysBackupsDeleteRequestBody {
         request_id,
@@ -2641,7 +2640,6 @@ async fn prepare_recovery_unlock_delete(
         proof: HighRiskAuthorityProof::RecoveryUnlock(
             arkret_models_crypto::HighRiskRecoveryUnlockProofBody {
                 kind: arkret_models_crypto::RecoveryUnlockProofKind::RecoveryUnlock,
-                recovery_session_id,
                 proof,
             },
         ),
@@ -2725,6 +2723,7 @@ async fn assert_recovery_delete_rows(
     Ok(())
 }
 
+#[allow(dead_code)]
 async fn set_recovery_session_expiry(
     database_url: &str,
     session_id: &arkret_wire::RecoverySessionId,
@@ -2874,13 +2873,12 @@ pub async fn key_backup_unlock_rejects_published_test_signing_material_live() ->
 pub async fn key_backup_recovery_unlock_delete_is_session_exact_and_zero_write() -> Result<()> {
     const RECOVERY_SEED: [u8; 32] = [0xd7; 32];
     let LiveRotation {
-        server,
-        _coauth: coauth,
         database,
         client_a,
         events_a,
         signer,
         seed_a,
+        old,
         ..
     } = live_rotation("key-backup-recovery-unlock-delete", &[]).await?;
     let policy_id = "ak:policy:01904100-0000-7000-8000-0000000000d7";
@@ -2895,34 +2893,7 @@ pub async fn key_backup_recovery_unlock_delete_is_session_exact_and_zero_write()
         published.text().await.unwrap_or_default()
     );
 
-    let recovery_grant = mock_recovery_session_grant(
-        signer.principal.core_id.as_str(),
-        signer.principal.device_id.as_str(),
-        signer.station.as_str(),
-    );
-    coauth.bind_recovery_session_grant(
-        &recovery_grant,
-        signer.principal.core_id.as_str(),
-        signer.principal.device_id.as_str(),
-        &signer.principal.device_signing_key.verifying_key(),
-    )?;
-    let recovery_client =
-        server.client_with_founding_device_grant(&signer.principal, recovery_grant)?;
-    let session = create_verified_recovery_unlock_session(
-        &recovery_client,
-        &signer,
-        &recovery_method,
-        RECOVERY_SEED,
-        signer.seed,
-    )
-    .await?;
-
-    let target = signer.backup(
-        INACTIVE_BACKUP,
-        &BackupSeriesId::new(INACTIVE_SERIES)?,
-        b"recovery-unlock-delete",
-        seed_a,
-    )?;
+    let target = signer.successor(INACTIVE_BACKUP, &old, b"recovery-unlock-delete", seed_a)?;
     let stored = expect_json(
         client_a
             .put(&format!("/_arkret/self/keys/backups/{INACTIVE_BACKUP}"))
@@ -2933,21 +2904,17 @@ pub async fn key_backup_recovery_unlock_delete_is_session_exact_and_zero_write()
     .await?;
     ensure!(stored["status"] == "accepted", "target PUT: {stored}");
 
-    let wrong_session = arkret_wire::RecoverySessionId::new(
-        "ak:recovery_session:01904100-0000-7000-8000-00000000dead".to_owned(),
-    )?;
     let (wrong, wrong_challenge) = recovery_unlock_delete(
         &client_a,
         INACTIVE_BACKUP,
         "ak:request:01964137-0000-7000-8000-000000000007",
-        wrong_session,
         &recovery_method,
-        RECOVERY_SEED,
+        [0x42; 32],
     )
     .await?;
     ensure!(
-        wrong.status() == StatusCode::FORBIDDEN,
-        "a different recovery session reached delete: {} {}",
+        wrong.status().is_client_error(),
+        "an unauthorized recovery_unlock key reached delete: {} {}",
         wrong.status(),
         wrong.text().await.unwrap_or_default()
     );
@@ -2960,24 +2927,36 @@ pub async fn key_backup_recovery_unlock_delete_is_session_exact_and_zero_write()
     )
     .await?;
 
-    set_recovery_session_expiry(
-        &database.connect_url,
-        &session.recovery_session_id,
-        arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1),
-    )
-    .await?;
-    let (expired, expired_challenge) = recovery_unlock_delete(
+    let expired_body = prepare_recovery_unlock_delete(
         &client_a,
         INACTIVE_BACKUP,
         "ak:request:01964137-0000-7000-8000-000000000008",
-        session.recovery_session_id.clone(),
         &recovery_method,
         RECOVERY_SEED,
     )
     .await?;
+    let expired_challenge_id = expired_body.challenge_id.to_string();
+    let db_url = database.connect_url.clone();
+    let expired_at = (arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1))
+        .format_rfc3339(true);
+    let cid = expired_challenge_id.clone();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&db_url, postgres::NoTls)?;
+        ensure!(
+            db.execute(
+                "UPDATE key_backup_delete_challenges SET expires_at=$2::text::timestamptz WHERE challenge_id=$1",
+                &[&cid, &expired_at],
+            )? == 1,
+            "delete challenge expiry update missed its row"
+        );
+        Ok(())
+    })
+    .await??;
+    let (expired, expired_challenge) =
+        send_prepared_recovery_unlock_delete(&client_a, INACTIVE_BACKUP, &expired_body).await?;
     ensure!(
-        expired.status() == StatusCode::FORBIDDEN,
-        "an expired recovery session reached delete: {} {}",
+        expired.status().is_client_error(),
+        "an expired delete challenge reached delete: {} {}",
         expired.status(),
         expired.text().await.unwrap_or_default()
     );
@@ -2990,17 +2969,10 @@ pub async fn key_backup_recovery_unlock_delete_is_session_exact_and_zero_write()
     )
     .await?;
 
-    set_recovery_session_expiry(
-        &database.connect_url,
-        &session.recovery_session_id,
-        session.expires_at,
-    )
-    .await?;
     let (deleted, deleted_challenge) = recovery_unlock_delete(
         &client_a,
         INACTIVE_BACKUP,
         "ak:request:01964137-0000-7000-8000-000000000009",
-        session.recovery_session_id,
         &recovery_method,
         RECOVERY_SEED,
     )

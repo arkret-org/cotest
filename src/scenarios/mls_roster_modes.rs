@@ -1,9 +1,11 @@
 //! Signed full and installation roster reads through the real Account Station.
-use super::mls_lifecycle_live::Member;
+use std::collections::BTreeMap;
+
 use anyhow::{Context, Result, ensure};
 use arkret::ArkretMlsGroup;
 use arkret_models_kernel::mls_roster_authority::MlsRosterRecord;
-use std::collections::BTreeMap;
+
+use super::mls_lifecycle_live::Member;
 
 /// Capture the first full read and independent verification separately from
 /// the installation excerpt and frozen-history read. The same scenario runs

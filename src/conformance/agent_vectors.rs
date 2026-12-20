@@ -488,12 +488,11 @@ pub fn run_agent_longevity_no_expiry_vector() -> Result<()> {
         "not_before": "2026-07-12T00:00:00.000Z",
         "grant_status": "active",
         "proof": {
-            "kind": "detached_jws",
             "verification_method": "did:web:alice.example#key-1",
             "payload_digest": format!("sha256:{}", "0".repeat(64)),
             "created_at": "2026-07-12T00:00:00.000Z",
             "proof_purpose": "issuer_attestation",
-            "jws": "eyJhbGciOiJFZDI1NTE5In0..signature"
+            "signature": "A".repeat(86)
         }
     });
     let decoded: arkret_models_kernel::governance::accountability::AccountabilityGrantPayload =

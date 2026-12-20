@@ -910,8 +910,8 @@ fn head_receipt_proof(
         domain: None,
         audience: None,
         proof_purpose: None,
-        signature: None,
-        jws: Some("eyJhbGciOiJFZDI1NTE5In0..AA".to_owned()),
+        signature: Some("A".repeat(86)),
+        jws: None,
     })
 }
 

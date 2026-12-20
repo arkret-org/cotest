@@ -65,7 +65,7 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
     let key = identity.signing_key();
     let hpke =
         arkret_crypto::identity_root::derive_identity_recovery_key_material(&key.to_bytes(), 0)?;
-    let public = deployment
+    let _public = deployment
         .station
         .sdk_builder_for(deployment.station.base_url().clone())?
         .allow_insecure_localhost()

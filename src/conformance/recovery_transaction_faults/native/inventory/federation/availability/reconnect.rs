@@ -88,8 +88,14 @@ pub(super) async fn run(
             && root.root_base64url == owner_group.export_content_root(&root.root_context)?
     );
     let path = format!("/_arkret/self/keys/backups/{}", packet.backup_id);
-    let idempotency = packet.backup_id.as_str().strip_prefix("ak:backup:").context("backup UUID")?.to_owned();
-    let frozen = arkret_canonical::canonical_json_bytes(&packet.upload_for_path(&packet.backup_id)?)?;
+    let idempotency = packet
+        .backup_id
+        .as_str()
+        .strip_prefix("ak:backup:")
+        .context("backup UUID")?
+        .to_owned();
+    let frozen =
+        arkret_canonical::canonical_json_bytes(&packet.upload_for_path(&packet.backup_id)?)?;
     let request = || {
         member
             .client

@@ -448,11 +448,7 @@ async fn run_case(
         tokio::time::sleep(until_expiry + std::time::Duration::from_millis(100)).await;
         let terminal = third
             .station
-            .join_terminal_certificate(
-                &realm,
-                &reservation.admission_id,
-                &admitted.join.commit_id,
-            )
+            .join_terminal_certificate(&realm, &reservation.admission_id, &admitted.join.commit_id)
             .await?
             .context("C must issue an AdmittedAdd terminal receipt after the winning Add")?;
         ensure!(

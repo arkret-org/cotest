@@ -645,7 +645,7 @@ def push_gateway_component_fixture():
         receipt = {key:body[key] for key in ("registration_id","push_target_id","state")}
         receipt.update(request_digest="sha256:"+gate.canonical_digest(body),source_station_id=source,destination_gateway_id=destination,
                        stored_at="2026-11-16T00:00:00.000Z",proof={"verification_method":method,"audience":source,
-                       "created_at":"2026-11-16T00:00:00.000Z","jws":"component-only-not-native-signature"})
+                       "created_at":"2026-11-16T00:00:00.000Z","signature":"A"*86})
         return {"receipt":receipt}
     accepted = response(request)
     original = {"state":{"id":did,"assertionMethod":[method]}}
@@ -749,7 +749,7 @@ class NativePushGatewayProofGates(unittest.TestCase):
             value["installed"]["gateway_registrations"][0]["route_ciphertext"] = value["accepted_request"]["push_key"]
         def rewrite_receipt(value):
             receipt = json.loads(value["installed"]["gateway_registrations"][0]["receipt_json"])
-            receipt["proof"]["jws"] = "changed-original-signature"
+            receipt["proof"]["signature"] = "changed-original-signature"
             value["installed"]["gateway_registrations"][0]["receipt_json"] = json.dumps(receipt)
         def change_canonical_request(value):
             value["installed"]["push_registration_handoff_intents"][0]["canonical_request"] = "\\x00"

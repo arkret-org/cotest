@@ -55,7 +55,7 @@ const TARGETS = [
   { file: "applet-install-operations.schema.json", pointer: "#/$defs/applet_install_response_body", typeName: "AppletInstallResponseBody" },
   { file: "applet-configuration-operations.schema.json", pointer: "#/$defs/applet_configuration_execution_request_body", typeName: "AppletConfigurationExecutionRequestBody" },
   { file: "applet-authority-material.schema.json", pointer: "#/$defs/applet_authority_material_request_body", typeName: "AppletAuthorityMaterialRequestBody" },
-  { file: "applet-authority-material.schema.json", pointer: "#/$defs/response_body", typeName: "AppletAuthorityMaterialResponseBody" },
+  { file: "applet-authority-material.schema.json", pointer: "#/$defs/applet_authority_material_response_body", typeName: "AppletAuthorityMaterialResponseBody" },
   { file: "applet-device-authentication.schema.json", typeName: "AppletManagedDeviceMetadata" },
   { file: "realm-join-intake.schema.json", pointer: "#/$defs/self_prepare_request_body", typeName: "RealmJoinPrepareRequestBody" },
   { file: "message-authoring.schema.json", pointer: "#/$defs/message_authoring_intent", typeName: "MessageAuthoringIntent" },

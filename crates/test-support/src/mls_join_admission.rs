@@ -167,11 +167,12 @@ pub fn delegation(input: Value) -> Result<Value> {
     .map_err(anyhow::Error::msg)?;
     let claim_id = KeypackageClaimId::new(format!("ak:keypackage_claim:{}", r.admission_id))
         .map_err(anyhow::Error::msg)?;
-    let remove_proposal_or_commit_digest = Hash::new(arkret_canonical::canonical_sha256(&json!([
-        "remove",
-        &r.admission_id
-    ]))?)
-    .map_err(anyhow::Error::msg)?;
+    let remove_proposal_or_commit_digest =
+        Hash::new(arkret_canonical::canonical_sha256(&json!([
+            "remove",
+            &r.admission_id
+        ]))?)
+        .map_err(anyhow::Error::msg)?;
     let mut compensation = MlsJoinTimeoutCompensation {
         realm_id: input.event.require_realm_id()?,
         join_commit_id,
@@ -266,8 +267,8 @@ pub fn confirm(input: Value) -> Result<Value> {
         .mls_join_timeout_compensation
         .as_deref()
         .context("missing join timeout compensation")?;
-    let digest = Hash::new(arkret_canonical::canonical_sha256(compensation)?)
-        .map_err(anyhow::Error::msg)?;
+    let digest =
+        Hash::new(arkret_canonical::canonical_sha256(compensation)?).map_err(anyhow::Error::msg)?;
     ensure!(
         input.station_ack == input.executor_ack
             && input.station_ack.admission_id == receipt.reservation.admission_id

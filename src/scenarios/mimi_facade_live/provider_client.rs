@@ -10,14 +10,19 @@ use super::*;
 
 fn proof(server: &ArkretServer, method: &arkret_wire::DidUrl) -> Result<PayloadProof> {
     Ok(serde_json::from_value(
-        json!({"kind":"detached_jws", "verification_method":method,
+        json!({"verification_method":method,
         "payload_digest":format!("sha256:{}", "0".repeat(64)),
         "created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
-        "domain":server.trust_domain(),"audience":server.service_id(),"jws":"pending"}),
+        "domain":server.trust_domain(),"audience":server.service_id(),"signature":"A".repeat(86)}),
     )?)
 }
 fn sign(bytes: &[u8], key: &ed25519_dalek::SigningKey) -> Result<String> {
-    arkret_signatures::jws::sign_jws_ed25519(bytes, key).map_err(anyhow::Error::msg)
+    let detached =
+        arkret_signatures::jws::sign_jws_ed25519(bytes, key).map_err(anyhow::Error::msg)?;
+    Ok(detached
+        .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
+        .unwrap_or(&detached)
+        .to_owned())
 }
 async fn correlations(url: &str) -> Result<i64> {
     let url = url.to_owned();
@@ -130,8 +135,8 @@ pub(super) async fn run(
         proofs: vec![proof(server, &requester.method)?],
     };
     request.proofs[0].payload_digest = Some(request.payload_digest()?);
-    request.proofs[0].signature = None;
-    request.proofs[0].jws = Some(sign(
+    request.proofs[0].jws = None;
+    request.proofs[0].signature = Some(sign(
         &request.unsigned_proof_binding_bytes(&request.proofs[0].unsigned())?,
         &requester.key,
     )?);
@@ -200,8 +205,8 @@ pub(super) async fn run(
     };
     update.signature.payload_digest = Some(update.payload_digest()?);
     let bytes = update.unsigned_signature_binding_bytes(&update.signature.unsigned())?;
-    update.signature.signature = None;
-    update.signature.jws = Some(sign(&bytes, &requester.key)?);
+    update.signature.jws = None;
+    update.signature.signature = Some(sign(&bytes, &requester.key)?);
     let before = counts(database, pcr.as_str()).await?;
     let failure = sdk.mimi_update_consent(&update).await.unwrap_err();
     let arkret_http_client::Error::Api { error, .. } = failure else {
@@ -216,8 +221,8 @@ pub(super) async fn run(
         counts(database, pcr.as_str()).await? == before,
         "wrong actor proof changed durable state"
     );
-    update.signature.signature = None;
-    update.signature.jws = Some(sign(&bytes, &holder.key)?);
+    update.signature.jws = None;
+    update.signature.signature = Some(sign(&bytes, &holder.key)?);
     // Persist before transport; a later local recovery reuses this exact Event.
     let frozen_dir = tempfile::tempdir()?;
     let frozen_path = frozen_dir.path().join("consent-update.json");
@@ -286,8 +291,8 @@ pub(super) async fn run(
     let mut other_correlation = recovered.clone();
     other_correlation.consent_id = second.consent_id.clone();
     other_correlation.signature.payload_digest = Some(other_correlation.payload_digest()?);
-    other_correlation.signature.signature = None;
-    other_correlation.signature.jws = Some(sign(
+    other_correlation.signature.jws = None;
+    other_correlation.signature.signature = Some(sign(
         &other_correlation
             .unsigned_signature_binding_bytes(&other_correlation.signature.unsigned())?,
         &holder.key,
@@ -401,8 +406,8 @@ pub(super) async fn run(
     later.consent_event = EventAdmissionSubmission::new(later_event.clone());
     later.signature = proof(server, &holder.method)?;
     later.signature.payload_digest = Some(later.payload_digest()?);
-    later.signature.signature = None;
-    later.signature.jws = Some(sign(
+    later.signature.jws = None;
+    later.signature.signature = Some(sign(
         &later.unsigned_signature_binding_bytes(&later.signature.unsigned())?,
         &holder.key,
     )?);
@@ -427,8 +432,8 @@ pub(super) async fn run(
     relabeled.consent_id = second.consent_id.clone();
     relabeled.signature = proof(server, &holder.method)?;
     relabeled.signature.payload_digest = Some(relabeled.payload_digest()?);
-    relabeled.signature.signature = None;
-    relabeled.signature.jws = Some(sign(
+    relabeled.signature.jws = None;
+    relabeled.signature.signature = Some(sign(
         &relabeled.unsigned_signature_binding_bytes(&relabeled.signature.unsigned())?,
         &holder.key,
     )?);
@@ -444,8 +449,8 @@ pub(super) async fn run(
     let mut removal_request = request.clone();
     removal_request.proofs = vec![proof(server, &requester.method)?];
     removal_request.proofs[0].payload_digest = Some(removal_request.payload_digest()?);
-    removal_request.proofs[0].signature = None;
-    removal_request.proofs[0].jws = Some(sign(
+    removal_request.proofs[0].jws = None;
+    removal_request.proofs[0].signature = Some(sign(
         &removal_request.unsigned_proof_binding_bytes(&removal_request.proofs[0].unsigned())?,
         &requester.key,
     )?);
@@ -467,8 +472,8 @@ pub(super) async fn run(
     deny.consent_event = EventAdmissionSubmission::new(remove.clone());
     deny.signature = proof(server, &holder.method)?;
     deny.signature.payload_digest = Some(deny.payload_digest()?);
-    deny.signature.signature = None;
-    deny.signature.jws = Some(sign(
+    deny.signature.jws = None;
+    deny.signature.signature = Some(sign(
         &deny.unsigned_signature_binding_bytes(&deny.signature.unsigned())?,
         &holder.key,
     )?);
@@ -766,8 +771,8 @@ async fn revoke_expired_voice(
     let mut request = original_request.clone();
     request.proofs = vec![proof(server, &requester.method)?];
     request.proofs[0].payload_digest = Some(request.payload_digest()?);
-    request.proofs[0].signature = None;
-    request.proofs[0].jws = Some(sign(
+    request.proofs[0].jws = None;
+    request.proofs[0].signature = Some(sign(
         &request.unsigned_proof_binding_bytes(&request.proofs[0].unsigned())?,
         &requester.key,
     )?);
@@ -802,8 +807,8 @@ async fn revoke_expired_voice(
         expires_at: None,
     };
     revoke.signature.payload_digest = Some(revoke.payload_digest()?);
-    revoke.signature.signature = None;
-    revoke.signature.jws = Some(sign(
+    revoke.signature.jws = None;
+    revoke.signature.signature = Some(sign(
         &revoke.unsigned_signature_binding_bytes(&revoke.signature.unsigned())?,
         &holder.key,
     )?);

@@ -111,13 +111,13 @@ pub fn run_last_active_at_bucket_vector() -> Result<()> {
         validate_last_active_at(value)?;
         let outcome = accepted_presence(
             "000000000005",
-            json!({"state":"idle","last_active_at":value}),
+            json!({"state":"idle","last_active_window":value}),
             1,
             sent_at(),
         )?;
         let mut projection = PresenceProjection::new();
         projection.apply_verified(&outcome, sent_at())?;
-        ensure!(projection.last_active_at(&actor(), sent_at()) == Some(value));
+        ensure!(projection.last_active_window(&actor(), sent_at()) == Some(value));
     }
     for value in [
         "2026-06-22T10:34:00.000Z/PT1H",
@@ -128,7 +128,7 @@ pub fn run_last_active_at_bucket_vector() -> Result<()> {
         ensure!(validate_last_active_at(value).is_err());
         if let Ok(outcome) = accepted_presence(
             "000000000005",
-            json!({"state":"idle","last_active_at":value}),
+            json!({"state":"idle","last_active_window":value}),
             1,
             sent_at(),
         ) {

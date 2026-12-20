@@ -209,7 +209,9 @@ async fn exercise() -> Result<Value> {
     );
     live_gateway.hold_revoke(&source).await?;
     let first = expect_response(
-        source.controller.authorize(source.http.post(&path).json(&request)),
+        source
+            .controller
+            .authorize(source.http.post(&path).json(&request)),
         reqwest::StatusCode::ACCEPTED,
     )
     .await?;
@@ -223,7 +225,10 @@ async fn exercise() -> Result<Value> {
     ensure!(
         accepted_typed.application.request_id == request.request_id
             && accepted_typed.application.account_id == source.account
-            && accepted_typed.application.withdrawal_window_ends_at.is_none(),
+            && accepted_typed
+                .application
+                .withdrawal_window_ends_at
+                .is_none(),
         "native acceptance changed the exact request/Account or invented a window"
     );
     let original = originals::issuer(&source, &request).await?;
@@ -258,7 +263,9 @@ async fn exercise() -> Result<Value> {
         "first HTTP outcome changed actual durable bytes"
     );
     let replay = expect_response(
-        source.controller.authorize(source.http.post(&path).json(&request)),
+        source
+            .controller
+            .authorize(source.http.post(&path).json(&request)),
         reqwest::StatusCode::UNAUTHORIZED,
     )
     .await?;

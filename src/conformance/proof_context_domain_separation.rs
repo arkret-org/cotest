@@ -307,11 +307,11 @@ fn assert_context_alone_decides(
     }
 
     let mut signed = proof;
-    signed.signature = None;
-    signed.jws = Some(
-        sign_ed25519_detached_jws(signing_key, &forged_bytes)
+    signed.jws = None;
+    signed.signature = Some(bare_ed25519_sig(
+        &sign_ed25519_detached_jws(signing_key, &forged_bytes)
             .map_err(|error| anyhow!("sign forged-context transcript: {error}"))?,
-    );
+    )?);
     // Same key, same body digest, same verification_method / created_at /
     // domain / audience: only `context` differs, and only the forged transcript
     // verifies.
@@ -336,6 +336,13 @@ fn transcript_member(binding_bytes: &[u8], member: &str) -> Result<String> {
         .ok_or_else(|| anyhow!("proof binding transcript has no string `{member}` member"))
 }
 
+fn bare_ed25519_sig(detached_jws: &str) -> Result<String> {
+    detached_jws
+        .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| anyhow!("expected Ed25519 detached JWS header"))
+}
+
 fn unsigned_proof(payload_digest: &Hash, mimi: bool) -> Result<PayloadProof> {
     Ok(PayloadProof {
         verification_method: DidUrl::new(VERIFICATION_METHOD).map_err(anyhow::Error::msg)?,
@@ -345,11 +352,8 @@ fn unsigned_proof(payload_digest: &Hash, mimi: bool) -> Result<PayloadProof> {
         domain: mimi.then(|| MIMI_DOMAIN.to_owned()),
         audience: Some(Audience::Single(MIMI_AUDIENCE.to_owned())),
         proof_purpose: None,
-        signature: None,
-        // The carrier is overwritten by the real detached JWS a line later,
-        // but  now rejects anything that is not
-        // compact-JWS shaped, so the placeholder has to be shaped like one.
-        jws: Some("eyJhbGciOiJFZDI1NTE5In0..cGxhY2Vob2xkZXI".to_owned()),
+        signature: Some("A".repeat(86)),
+        jws: None,
     })
 }
 
@@ -361,10 +365,11 @@ fn signed_proof(
 ) -> Result<PayloadProof> {
     let mut proof = unsigned_proof(payload_digest, mimi)?;
     let binding = binding_bytes(&proof)?;
-    proof.jws = Some(
-        sign_ed25519_detached_jws(signing_key, &binding)
+    proof.jws = None;
+    proof.signature = Some(bare_ed25519_sig(
+        &sign_ed25519_detached_jws(signing_key, &binding)
             .map_err(|error| anyhow!("sign per-family proof transcript: {error}"))?,
-    );
+    )?);
     Ok(proof)
 }
 

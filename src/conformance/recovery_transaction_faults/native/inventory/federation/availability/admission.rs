@@ -181,7 +181,7 @@ impl ExecutorCustody {
             submission: submission.clone(),
             reduction_event: reduction_event.clone(),
         })?;
-        store.put(&Self::slot_key(station, admission_id), &bytes)?;
+        store.store(&Self::slot_key(station, admission_id), &bytes)?;
         Ok(())
     }
 
@@ -191,8 +191,10 @@ impl ExecutorCustody {
         admission_id: &str,
     ) -> Result<Option<(EventAdmissionSubmission, Event)>> {
         let store = self.reopen()?;
-        let Some(bytes) = store.get(&Self::slot_key(station, admission_id))? else {
-            return Ok(None);
+        let bytes = match store.load(&Self::slot_key(station, admission_id)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.is_not_found() => return Ok(None),
+            Err(error) => return Err(error.into()),
         };
         let stored: StoredCompensationOriginal = serde_json::from_slice(&bytes)?;
         Ok(Some((stored.submission, stored.reduction_event)))

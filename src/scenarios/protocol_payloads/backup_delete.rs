@@ -7,12 +7,11 @@
 //! ordinary single-device branch is rejected by the closed wire contract.
 
 use anyhow::{Result, anyhow};
-use arkret_canonical::canonical::canonical_json_bytes;
 use arkret_models_crypto::{
     KeysBackupsDeleteChallenge, KeysBackupsIssueDeleteChallengeRequestBody,
 };
 use arkret_wire::{AuditReasonText, PayloadProof, PayloadProofPurpose, RequestId};
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signer as _, SigningKey};
 use reqwest::StatusCode;
 
 use super::key_backups::BACKUP_ID;
@@ -46,25 +45,23 @@ pub async fn run(server: &ArkretServer, token: &str, actor_id: &str) -> Result<(
     //    required to delete an active-series tail.
     let (verification_method, root_key_seed) = test_principal_root_signing_authority(actor_id)?;
     let transcript = challenge.delete_intent_transcript(Some(reason.as_str()));
-    let canonical = canonical_json_bytes(&transcript)
-        .map_err(|error| anyhow!("delete-intent transcript is not canonical: {error}"))?;
-    let jws = arkret_signatures::sign_ed25519_detached_jws(
-        &SigningKey::from_bytes(&root_key_seed),
-        &canonical,
-    )?;
+    let (digest, binding_bytes) = challenge
+        .delete_proof_binding_bytes(&transcript, &verification_method, challenge.issued_at)
+        .map_err(|error| anyhow!("delete-intent binding bytes: {error}"))?;
+    let sig = arkret_canonical::base64url_encode(
+        SigningKey::from_bytes(&root_key_seed)
+            .sign(&binding_bytes)
+            .to_bytes(),
+    );
     let proof = PayloadProof {
         verification_method,
-        payload_digest: Some(
-            challenge
-                .delete_intent_digest(Some(reason.as_str()))
-                .map_err(|error| anyhow!("delete-intent digest: {error}"))?,
-        ),
+        payload_digest: Some(digest),
         created_at: challenge.issued_at,
         domain: None,
         audience: None,
         proof_purpose: Some(PayloadProofPurpose::IssuerAttestation),
-        signature: None,
-        jws: Some(jws),
+        signature: Some(sig),
+        jws: None,
     };
 
     let body = serde_json::json!({
@@ -79,7 +76,7 @@ pub async fn run(server: &ArkretServer, token: &str, actor_id: &str) -> Result<(
     expect_api_error(
         server
             .http()
-            .post(server.url(&format!("/_arkret/self/keys/backups/{BACKUP_ID}/delete")))
+            .post(server.url(&format!("/_arkret/self/keys/backups/{BACKUP_ID}/erase")))
             .bearer_auth(token)
             .header("Idempotency-Key", "protocol-payloads-key-backup-delete")
             .json(&body),

@@ -102,24 +102,22 @@ fn base_claim() -> Value {
             "source_event_ids": [],
             "proofs": [
                 {
-                    "kind": "detached_jws",
                     "verification_method": "did:web:coauth.acme.example#key-1",
                     "payload_digest":
                         "sha256:0000000000000000000000000000000000000000000000000000000000000000",
                     "created_at": "2026-05-20T00:00:00.000Z",
                     "domain": "ak.handle_claim_proof.v1",
                     "proof_purpose": "issuer_attestation",
-                    "jws": "eyJhbGciOiJFZDI1NTE5In0..signature"
+                    "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
                 },
                 {
-                    "kind": "detached_jws",
                     "verification_method": "did:web:alice.principal.example#key-1",
                     "payload_digest":
                         "sha256:0000000000000000000000000000000000000000000000000000000000000000",
                     "created_at": "2026-05-20T00:00:00.000Z",
                     "domain": "ak.handle_claim_proof.v1",
                     "proof_purpose": "holder_acceptance",
-                    "jws": "eyJhbGciOiJFZDI1NTE5In0..signature"
+                    "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
                 }
             ]
         },
@@ -130,14 +128,13 @@ fn base_claim() -> Value {
         "revocation": null,
         "cache_expires_at": "2026-05-20T00:06:00.000Z",
         "status_proof": {
-            "kind": "detached_jws",
             "verification_method": "did:web:directory.acme.example#key-1",
             "payload_digest":
                 "sha256:1111111111111111111111111111111111111111111111111111111111111111",
             "created_at": "2026-05-20T00:01:00.000Z",
             "domain": "ak.handle_claim_status.v1",
             "proof_purpose": "status_attestation",
-            "jws": "eyJhbGciOiJFZDI1NTE5In0..signature"
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
         }
     })
 }

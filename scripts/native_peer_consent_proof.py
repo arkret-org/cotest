@@ -115,7 +115,7 @@ def check(e, *, require, decode, digest):
                     request["audience_actor_id"] == {"kind": "service", "service_id": h} and
                     response["realm_id"] == realm and int(response["governance_generation"]) == 0 and
                     response["effective_stream_head"] == bundle["realm_stream_head"] and
-                    response["current"] == {"state": "never_written"} and response["proof"]["jws"] and
+                    response["current"] == {"state": "never_written"} and response["proof"]["signature"] and
                     response["request_digest"] == "sha256:" + digest(request) and
                     command["report"] == response and command["cli"]["operation"] == "inspect-consent" and
                     command["cli"]["exit_code"] == 0 and command["cli"]["pid"] > 0 and

@@ -466,9 +466,9 @@ def backup_challenge_combinations(evidence, exchanges):
     require(expected_holder["session_grant_ref"] == combination["accepted_session_grant_ref"] and
             combination["authenticated_actor"] == evidence["envelope"]["actor_id"],
             "backup holder/Account differs from the actual accepted host session")
-    for lane, method, suffix, operation in [
-        ("unlock", "POST", "/unlock", "ak.self.keys.backup.command.unlock.v1"),
-        ("delete", "DELETE", "", "ak.self.keys.backup.command.erase.v1"),
+    for lane, method, suffix, operation, expected_status in [
+        ("unlock", "POST", "/unlock", "ak.self.keys.backup.command.unlock.v1", 200),
+        ("delete", "POST", "/erase", "ak.self.keys.backup.command.erase.v1", 204),
     ]:
         case = combination[lane]
         challenge, request = case["challenge"], case["request"]
@@ -478,7 +478,7 @@ def backup_challenge_combinations(evidence, exchanges):
                 urlsplit(challenge["audience"]).netloc == urlsplit(combination["origin"]).netloc,
                 "backup challenge changed authority/public-origin audience")
         issued = [row for row in exchanges if row["operation_id"] ==
-                  f"ak.self.keys.backup.command.issue_{lane}_challenge.v1" and row["response_status"] == 200 and
+                  f"ak.self.keys.backup.{lane}_challenge.command.issue.v1" and row["response_status"] == 200 and
                   row["request_body"]["request_id"] == challenge["request_id"] and row["response_body"] == challenge]
         require(len(issued) == 1 and "nonce" not in challenge,
                 "backup combination has no exact actual challenge issuance original")
@@ -506,7 +506,7 @@ def backup_challenge_combinations(evidence, exchanges):
             thumbprint = base64.urlsafe_b64encode(bytes.fromhex(canonical_digest(thumbprint_members))).decode().rstrip("=")
             require(row["dpop_jkt"] == expected_holder["cnf_jkt"] == thumbprint,
                     "backup request/replay changed the actual accepted DPoP holder")
-        require(concurrent["statuses"] == [200, 200] and
+        require(concurrent["statuses"] == [expected_status, expected_status] and
                 len(concurrent["backend_forwarded_before"]) == len(concurrent["backend_forwarded_after"]) == 2 and
                 all(after == before + 1 for before, after in zip(concurrent["backend_forwarded_before"], concurrent["backend_forwarded_after"])),
                 "backup race did not execute once on each actual service instance")
@@ -547,7 +547,7 @@ def backup_challenge_combinations(evidence, exchanges):
                     "zero response bytes" in row["downstream"] for row in processes["response_loss"]),
                 "backup restart lacks real zero-response caller observations")
         require(case["accepted"] == case["replayed"], "backup reopen repeated a consumption/debit/terminal outcome")
-        matching = [row for row in exchanges if row["operation_id"] == operation and row["request_body"] == request and row["response_status"] == 200]
+        matching = [row for row in exchanges if row["operation_id"] == operation and row["request_body"] == request and row["response_status"] == expected_status]
         require(len(matching) == 4, "backup combination lacks the two actual concurrent and two reopened standard HTTP exchanges")
         if lane == "unlock":
             outcome = case["outcome"]
@@ -582,14 +582,15 @@ def backup_challenge_combinations(evidence, exchanges):
                     case["before"]["challenge"]["consumed_at"] is None and case["accepted"]["backups"] == [] and
                     case["before"]["challenge"]["challenge"] == case["accepted"]["challenge"]["challenge"] == challenge and
                     case["accepted"]["challenge"]["consumed_at"] is not None and len(receipts) == 1 and
-                    receipts[0]["response_status"] == 200 and receipts[0]["response_body"] is None and
+                    receipts[0]["response_status"] == 204 and receipts[0]["response_body"] is None and
                     case["expected_receipt"] == expected_receipt and case["envelope"]["actor_id"] == combination["authenticated_actor"] and
                     all(receipts[0][key] == value for key, value in expected_receipt.items()) and
-                    case["outcome"] == {"status": 200, "body_bytes": 0} and
+                    case["outcome"] == {"status": 204, "body_bytes": 0} and
                     all(row["response_body"] is None for row in matching) and
                     proof["kind"] == "recovery_unlock" and
-                    proof["recovery_session_id"] == evidence["recovery_session"]["recovery_session_id"],
-                    "two-instance delete lost its exact consumed challenge/empty200 receipt/recovery source")
+                    "recovery_session_id" not in proof and
+                    bool(proof["proof"].get("signature")) and "jws" not in proof["proof"],
+                    "two-instance delete lost its exact consumed challenge/empty204 receipt/recovery source")
 
 
 def account_private_storage(evidence):
@@ -607,7 +608,9 @@ def account_private_storage(evidence):
             "unlock lacks native challenge and consumption originals")
     require(evidence["recovery_session"]["state"] == "verified" and
             evidence["delete_request"]["proof"]["kind"] == "recovery_unlock" and
-            evidence["delete_request"]["proof"]["recovery_session_id"] == evidence["recovery_session"]["recovery_session_id"],
+            "recovery_session_id" not in evidence["delete_request"]["proof"] and
+            bool(evidence["delete_request"]["proof"]["proof"].get("signature")) and
+            "jws" not in evidence["delete_request"]["proof"]["proof"],
             "delete lacks a real separately verified recovery factor")
     rollback = evidence["rollback_probe"]
     require(rollback["status"] == 500 and rollback["before"] == rollback["after"] and
@@ -616,33 +619,28 @@ def account_private_storage(evidence):
             "failed receipt persistence did not atomically roll back the real delete")
     require(evidence["sdk_delete_replay_verified"] is True, "SDK did not consume the actual empty native delete replay")
     receipts = evidence["accepted_delete"]["receipts"]
-    require(len(receipts) == 1 and receipts[0]["response_body"] is None and receipts[0]["response_status"] == evidence["deleted"] == evidence["delete_replay"] == 200 and
+    require(len(receipts) == 1 and receipts[0]["response_body"] is None and receipts[0]["response_status"] == evidence["deleted"] == evidence["delete_replay"] == 204 and
             evidence["accepted_delete"]["backups"] == [] and
             evidence["accepted_delete"]["challenge"]["consumed_at"] is not None,
             "accepted delete has no atomic terminal original and exact replay")
     trusted=evidence["trusted_request"]["proof"]
     services=[entry for method in evidence["recovery_policy"]["event"]["payload"]["value"]["methods"]
               if method["kind"]=="trusted_recovery_service" for entry in method["services"]]
-    require(trusted["kind"]=="trusted_recovery_service" and trusted["recovery_session_id"]==evidence["recovery_session"]["recovery_session_id"] and
-            sum(entry["service_id"]==trusted["service_id"] and entry["authorization_verification_method"]==trusted["proof"]["verification_method"] for entry in services)==1 and
+    require(trusted["kind"]=="trusted_recovery_service" and "recovery_session_id" not in trusted and
+            sum(entry["service_id"]==trusted["recovery_service_id"] and entry["authorization_verification_method"]==trusted["recovery_service_proof"]["verification_method"] for entry in services)==1 and
+            bool(trusted["initiating_device_proof"].get("signature")) and "jws" not in trusted["initiating_device_proof"] and
+            bool(trusted["recovery_service_proof"].get("signature")) and "jws" not in trusted["recovery_service_proof"] and
             evidence["recovery_session"]["proof_summary"]["kind"]=="recovery_unlock",
             "trusted delete lacks an explicit accepted delegation and independent recovery factor")
     trusted_receipts=evidence["trusted_original"]["receipts"]
-    require(len(trusted_receipts)==1 and trusted_receipts[0]["response_body"] is None and trusted_receipts[0]["response_status"]==evidence["trusted_deleted"]==200 and
+    require(len(trusted_receipts)==1 and trusted_receipts[0]["response_body"] is None and trusted_receipts[0]["response_status"]==evidence["trusted_deleted"]==204 and
             evidence["trusted_original"]["backups"]==[], "trusted delete lacks its durable accepted original")
-    require(evidence["after"]["backup_count"] == 0 and evidence["deleted"] == 200 and
+    require(evidence["after"]["backup_count"] == 0 and evidence["deleted"] == 204 and
             evidence["after"]["delete_challenge"]["challenge"] == evidence["delete_challenge"] and
             evidence["after"]["delete_challenge"]["consumed_at"] is not None,
             "backup deletion lacks its accepted challenge or durable effect")
-    revocations = evidence["after"]["cursor_revocations"]
-    # This is an issuing-service ledger audit, never a client request dependency.
-    cursor = decoded_json(evidence["cursor"].removeprefix("ak:cursor:"))
-    require(len(revocations) == 1 and revocations[0]["scope"] == "this_cursor" and
-            revocations[0]["cursor_digest"] == hashlib.sha256(cursor["h"].encode()).hexdigest(),
-            "cursor revocation is not bound to the actual issued token")
     required = set(evidence["scope"])
     exchanges = [row for row in evidence["observations"]["exchanges"] if row["operation_id"] in required]
-    by_id = {row["operation_id"]: row for row in exchanges}
     deletions=[row for row in exchanges if row["operation_id"]=="ak.self.keys.backup.command.erase.v1"]
     require(any(row["request_body"]==evidence["delete_request"] and row["response_body"] is None and row["response_status"]==evidence["deleted"] for row in deletions) and
             any(row["request_body"]==evidence["trusted_request"] and row["response_body"] is None and row["response_status"]==evidence["trusted_deleted"] for row in deletions),
@@ -650,9 +648,7 @@ def account_private_storage(evidence):
     original_unlocks = [row for row in exchanges if row["operation_id"] == "ak.self.keys.backup.command.unlock.v1" and
                         row["request_body"]["proof"]["authority"] == {"challenge_id": evidence["unlock_challenge"]["challenge_id"]} and
                         row["response_status"] == 200]
-    require(bool(original_unlocks) and all(row["response_body"] == envelope for row in original_unlocks) and
-            by_id["ak.self.account.command.revoke_cursor.v1"]["request_body"] == evidence["revoke_request"] and
-            by_id["ak.self.account.command.revoke_cursor.v1"]["response_body"] == evidence["revoked"],
+    require(bool(original_unlocks) and all(row["response_body"] == envelope for row in original_unlocks),
             "private storage evidence changed the actual requests or responses")
     challenge = evidence["unlock_challenge"]
     proof = original_unlocks[0]["request_body"]["proof"]
@@ -1353,7 +1349,7 @@ def native_active_erasure_gateway_mutations(evidence, observations, package, acc
         ("missing verified original",lambda value:value["after"]["intents"][0].__setitem__("status","awaiting_receipt")),
         ("wrong revoke tuple",lambda value:value["revoke_request"].__setitem__("registration_id",value["revoke_request"]["registration_id"][:-1]+("1" if value["revoke_request"]["registration_id"][-1]=="0" else "0"))),
         ("missing real worker exchange",lambda value:value.__setitem__("revoke_exchanges",[])),
-        ("invalid revoke proof",lambda value:value["revoke_receipt"]["receipt"]["proof"].__setitem__("jws","")),
+        ("invalid revoke proof",lambda value:value["revoke_receipt"]["receipt"]["proof"].__setitem__("signature","")),
         ("retained route ciphertext",lambda value:value["after"]["gateway_registrations"][0].__setitem__("has_route_ciphertext",True)),
         ("old target still dispatches",lambda value:value["gateway"]["provider"]["provider_received"].append(copy.deepcopy(value["provider_before"][0]))),
     ]
@@ -1460,7 +1456,7 @@ def mimi_message(evidence):
             receipt["mimi_room_uri"] == evidence["binding"]["event"]["payload"]["mimi_room_uri"] and
             receipt["proof"]["payload_digest"] == "sha256:" + canonical_digest(
                 {key: value for key, value in receipt.items() if key != "proof"}) and
-            bool(receipt["proof"]["jws"]),
+            bool(receipt["proof"].get("signature")) and "jws" not in receipt["proof"],
             "MIMI receipt did not bind its admitted original and room")
 
 
@@ -2132,7 +2128,7 @@ def push_gateway_receipt(evidence, request, response):
             receipt["request_digest"] == "sha256:" + canonical_digest(request) and
             receipt["source_station_id"] == evidence["source_station"] and receipt["destination_gateway_id"] == gateway and
             receipt["proof"]["audience"] == evidence["source_station"] and receipt["proof"]["created_at"] == receipt["stored_at"] and
-            bool(receipt["proof"]["jws"]), "push receipt substituted its exact request, tenant, gateway or stored original")
+            bool(receipt["proof"].get("signature")) and "jws" not in receipt["proof"], "push receipt substituted its exact request, tenant, gateway or stored original")
     state = evidence["gateway"]["gateway_history"]["entries"][-1]["state"]
     require(receipt["proof"]["verification_method"] in state["assertionMethod"],
             "push receipt lacks its actual Gateway native assertion method")

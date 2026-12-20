@@ -690,9 +690,6 @@ async fn mock_pairing_status(req: &mut Request, depot: &mut Depot, res: &mut Res
         return;
     }
     res.render(Json(DevicePairingStatusResponseBody {
-        candidate: None,
-        candidate_digest: None,
-        candidate_pop_signature: None,
         state: DevicePairingState::ReadyForClaim,
         device_id: None,
         authorized_event_ref: None,
