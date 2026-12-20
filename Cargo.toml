@@ -42,9 +42,7 @@ members = [
     "crates/capability-relinquish-authoring-runner",
     "crates/cursor-negative-runner",
     "crates/crypto-hpke-runner",
-    "crates/key-backup-kat-runner",
     "crates/detached-object-signature-runner",
-    "crates/device-verification-runner",
     "crates/protocol-version-runner",
     "crates/notification-inbox-runner",
     "crates/producer-identity-runner",
@@ -55,7 +53,6 @@ members = [
     "crates/relation-structural-realm-runner",
     "crates/sdk-precheck-runner",
     "crates/suite-evidence",
-    "crates/signal-wire-runner",
     "crates/strand-watch-current-runner",
     "crates/string-profile-runner",
     "crates/test-support",
@@ -321,6 +318,7 @@ uuid = { version = "1.26.0", features = ["v7"] }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+arkret-crypto = { workspace = true, features = ["test-support"] }
 # Owned-process issuer-ledger input uses signed storage fixtures only in tests.
 coauth-backend = { workspace = true }
 coauth-data = { workspace = true }

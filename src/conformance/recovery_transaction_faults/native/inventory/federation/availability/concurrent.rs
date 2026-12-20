@@ -5,7 +5,7 @@ use reqwest::StatusCode;
 
 use super::super::super::rekey::{check_current, successor};
 use super::*;
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::additional_controller;
+use crate::harness::deployment::additional_controller;
 
 struct Candidate<'a> {
     author: &'a Member,

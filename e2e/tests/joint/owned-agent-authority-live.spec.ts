@@ -91,7 +91,7 @@ async function members(page: Page, realm: string, agent: string): Promise<Locato
 async function confirm(page: Page, panel: Locator, realm: string, account: unknown, agent: unknown, strand: string,
   expectedRejection?: "agent_requested_scope_commitment_invalid"): Promise<string> {
   await selectProductOptionByReference(panel.locator(".owned-agent-scope"), strand);
-  await panel.getByRole("checkbox", { name: "发送消息", exact: true }).check();
+  await panel.getByRole("checkbox", { name: /^(发送消息|Send messages)$/ }).check();
   const published = page.waitForResponse(response => {
     const request = response.request();
     if (request.method() !== "POST" || new URL(response.url()).pathname !== "/_arkret/self/events") return false;
@@ -174,7 +174,7 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
   await expect(async () => {
     const confirmButton = panel.locator(".owned-agent-confirm-authority");
     if (!await confirmButton.isVisible()) {
-      const refresh = panel.getByRole("button", { name: "刷新当前权限与管理限制", exact: true });
+      const refresh = panel.getByRole("button", { name: /^(刷新当前权限与管理限制|Refresh permissions and management restrictions)$/ });
       if (await refresh.isEnabled()) await refresh.click();
     }
     await expect(confirmButton).toBeVisible({ timeout: 1_000 });
@@ -188,7 +188,7 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     throw error;
   });
   await expect(panel.locator(".owned-agent-confirm-authority")).toBeDisabled();
-  await expect(panel.getByRole("checkbox", { name: "发送消息", exact: true })).not.toBeChecked();
+  await expect(panel.getByRole("checkbox", { name: /^(发送消息|Send messages)$/ })).not.toBeChecked();
   const agentAccount = { principal_id: agentId, station_id: jointRealm.bobSession.accountId.station_id };
   const beforeUnqualified = await footprint(realm, jointRealm.bobSession.accountId.station_id);
   const unqualified = await confirm(bob, panel, realm, jointRealm.bobSession.accountId, agentAccount, strand,
@@ -216,7 +216,7 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     await rejectedWithoutEffects(bridge, runtime.runtimeId, realm, strand, session.accountId.station_id);
     const qualifiedPanel = ownedAgentAuthorityCard(await members(bob, realm, agentId));
     const first = await confirm(bob, qualifiedPanel, realm, session.accountId, agentAccount, strand);
-    await expect(grantRow(qualifiedPanel, first)).toContainText("本地授权预判未知", { timeout: 120_000 });
+    await expect(grantRow(qualifiedPanel, first)).toContainText(/本地授权预判未知|Local check inconclusive/, { timeout: 120_000 });
     // Exercise the authoritative path with the Agent's signed message and exact read-back.
     await bridge.issueAgentContentSession(runtime.runtimeId);
     const authored = await bridge.prepareAgentMessage({ runtimeId: runtime.runtimeId, realmId: realm, strandId: strand,

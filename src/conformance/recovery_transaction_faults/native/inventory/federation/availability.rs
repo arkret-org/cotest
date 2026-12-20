@@ -20,9 +20,7 @@ use arkret_wire::{
 
 use super::*;
 use crate::harness::ArkretServer;
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
-    ActualAgentDeployment, actual_agent_deployment,
-};
+use crate::harness::deployment::{ActualAgentDeployment, actual_agent_deployment};
 use crate::scenarios::message_mls_cross_station_live::{install_bindings, submit_and_open};
 
 pub(super) async fn current(owner: &Member, realm: &RealmId) -> Result<MlsGroupValue> {

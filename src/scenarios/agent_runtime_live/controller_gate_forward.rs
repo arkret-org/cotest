@@ -27,13 +27,12 @@ use salvo::affix_state;
 use salvo::prelude::{Depot, Request, Response, Router, StatusCode as SalvoStatusCode, handler};
 use serde_json::json;
 
-use super::coauth_session_evidence::{
-    ActualAgentDeployment, additional_controller, issue_runtime_session_outcome,
-};
+use super::coauth_session_evidence::issue_runtime_session_outcome;
 use super::cross_station_agent_join::{agent_join_event, controller_join, independent_stations};
 use super::{
     AgentRuntimeSession, AgentSessionIssuer, RUNTIME_FRAGMENT, requested_scope, runtime_operations,
 };
+use crate::harness::deployment::{ActualAgentDeployment, additional_controller};
 use crate::harness::{CanonicalJsonBody, TestActorClient};
 use crate::scenarios::_helpers::mock_http::{MockServer, spawn_mock};
 use crate::scenarios::human_device_producer_live::{

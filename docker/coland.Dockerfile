@@ -33,7 +33,7 @@ RUN apt-get update \
 COPY --from=build /tmp/coland /usr/local/bin/coland
 
 ENV COLAND_BIND=0.0.0.0:8008
-ENV COLAND_DEVELOPMENT_MODE=1
+ENV COLAND_DEVELOPMENT_MODE=true
 ENV COLAND_BLOB_ROOT=/tmp/coland-blobs
 
 EXPOSE 8008

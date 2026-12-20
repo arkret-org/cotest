@@ -14,7 +14,7 @@ use arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestB
 use arkret_wire::{CommittedEventFullView, RealmId};
 
 use super::*;
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
+use crate::harness::deployment::ActualAgentDeployment;
 use crate::scenarios::agent_runtime_live::{cross_station_agent_join, ensure_controller_sidecar};
 use crate::scenarios::{
     cross_station_mls_welcome as welcome, human_device_producer_live as human,
@@ -202,7 +202,7 @@ async fn wait_prepared(
 }
 
 async fn old_sidecar(
-    home: &crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment,
+    home: &crate::harness::deployment::ActualAgentDeployment,
     member: &Member,
     project: &RealmId,
     strand: &arkret_wire::StrandId,
@@ -278,9 +278,15 @@ async fn deployments(
     Option<Vec<Member>>,
 )> {
     if size_limited || case == "federated_mixed_roster_pages" {
-        let home = crate::harness::heap_future(|| crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment_configured(
-            "sidecar-owning-h", false, Some(7), &[],
-        )).await?;
+        let home = crate::harness::heap_future(|| {
+            crate::harness::deployment::actual_agent_deployment_configured(
+                "sidecar-owning-h",
+                false,
+                Some(7),
+                &[],
+            )
+        })
+        .await?;
         let members = crate::harness::heap_future(|| roster::pages::members(&home)).await?;
         let (home, governor) = crate::harness::heap_future(|| {
             cross_station_agent_join::independent_stations_with_home(home, None)

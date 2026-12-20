@@ -533,7 +533,7 @@ export async function confirmAgentStrandMessageGrant(page: Page, realm: string, 
   // Membership supplies ordinary reads. Do not exceed the immutable provision
   // ceiling by inventing a Strand-read grant for these replies.
   for (const checkbox of await panel.getByRole("checkbox").all()) await checkbox.uncheck();
-  await panel.getByRole("checkbox", { name: "发送消息", exact: true }).check();
+  await panel.getByRole("checkbox", { name: /^(发送消息|Send messages)$/ }).check();
   const accepted = page.waitForResponse(response => response.request().method() === "POST"
     && new URL(response.url()).pathname === EVENTS_SUBMIT_PATH
     && eventSubmissions(response.request().postData()).some(event => event.kind === "ak.capability.grant"),

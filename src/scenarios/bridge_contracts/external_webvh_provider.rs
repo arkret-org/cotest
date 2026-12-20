@@ -21,7 +21,7 @@ pub async fn external_webvh_provider_is_discoverable() -> Result<()> {
         "external-webvh-provider",
         &[
             ("COLAND_DID_RESOLVER_ALLOW_METHODS", "web,key,webvh"),
-            ("COLAND_EMBEDDED_WEBVH_PROVIDER_ENABLED", "0"),
+            ("COLAND_EMBEDDED_WEBVH_PROVIDER_ENABLED", "false"),
             ("COLAND_EXTERNAL_WEBVH_PROVIDER_URL", EXTERNAL_PROVIDER_URL),
             ("COLAND_DEFAULT_WEBVH_PROVIDER_ID", "external.webvh"),
         ],

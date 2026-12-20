@@ -14,10 +14,10 @@ use arkret_wire::*;
 use ed25519_dalek::SigningKey;
 use serde_json::Value;
 
+use crate::harness::deployment::ActualAgentDeployment;
 use crate::harness::{ArkretServer, expect_json};
 pub(super) use crate::scenarios::_helpers::published_organization::entropy;
 use crate::scenarios::_helpers::published_organization::{PublishedOrganization, publish};
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
 use crate::scenarios::mls_lifecycle_live::Member;
 
 pub(super) struct Organization {

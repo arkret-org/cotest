@@ -134,10 +134,10 @@ async fn publish(
 
 pub(super) async fn run() -> Result<()> {
     let (result,observations)=observe(async {
-        let mut deployment=crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-organization-registry").await?;
+        let mut deployment=crate::harness::deployment::actual_agent_deployment("native-organization-registry").await?;
         let administrator=deployment.account.principal_id.clone();
         deployment.station.restart_with_registry_administrators(std::slice::from_ref(&administrator)).await?;
-        let external=crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-organization-provider").await?;
+        let external=crate::harness::deployment::actual_agent_deployment("native-organization-provider").await?;
         let operator=external.webvh_registration_bearer.as_str();
         let provider=&external.station;
         let root=secret()?;let next=secret()?;let future=secret()?;let control_seed=secret()?;

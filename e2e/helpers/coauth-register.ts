@@ -7,6 +7,7 @@
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
+import { ProvisioningBridge } from "./provisioning-bridge";
 import { newDeviceId } from "./ids";
 import type { NativeContentCustody } from "./native-content-custody";
 import { type APIRequestContext } from "@playwright/test";
@@ -168,85 +169,18 @@ export async function registerUnboundCoauthPasswordAccount(
   const email = args.email ?? `${args.handle}@example.test`;
   const password = args.password ?? "1amTester!";
   const displayName = args.displayName ?? `E2E ${args.handle}`;
-  const base = `${coauthBase}/_coauth/account/auth/register`;
-  const startResponse = await request.post(base, {
-    data: {
-      handle: args.handle,
-      email,
-      password,
-      password_confirm: password,
-    },
-  });
-  const started = await responseJsonRecord(
-    startResponse,
-    "coauth account-first registration",
-  );
-  if (started.status !== "success") {
-    throw new Error(
-      `coauth account-first registration was rejected: ${JSON.stringify(started)}`,
+  const bridge = ProvisioningBridge.start();
+  const inbox = mockEmailBaseUrl();
+  try {
+    await bridge.registerBrowserAccount(
+      coauthBase,
+      { handle: args.handle, email, password, displayName },
+      inbox ? { inbox } : { code: COAUTH_DEV_EMAIL_CODE },
     );
+  } finally {
+    await bridge.dispose();
   }
-  const registrationId = stringValue(started.id);
-  if (!registrationId) {
-    throw new Error("coauth account-first registration omitted id");
-  }
-  let nextStep = stringValue(started.next_step);
-  if (nextStep === "verify_email") {
-    const code = await registrationEmailCode(request, email);
-    const deadline = Date.now() + 30_000;
-    let verified: Record<string, unknown> | undefined;
-    while (Date.now() < deadline) {
-      verified = await responseJsonRecord(
-        await request.post(`${base}/${registrationId}/verify-email`, {
-          data: { code },
-        }),
-        "coauth account email verification",
-      );
-      if (verified.status === "success") {
-        break;
-      }
-      if (verified.error !== "invalid_code") {
-        throw new Error(
-          `coauth account email verification failed: ${JSON.stringify(verified)}`,
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    if (verified?.status !== "success") {
-      throw new Error(
-        `coauth account email verification timed out: ${JSON.stringify(verified)}`,
-      );
-    }
-    nextStep = stringValue(verified.next_step);
-  }
-  if (nextStep === "display_name") {
-    const named = await responseJsonRecord(
-      await request.post(`${base}/${registrationId}/display-name`, {
-        data: { display_name: displayName },
-      }),
-      "coauth account display-name step",
-    );
-    if (named.status !== "success") {
-      throw new Error(
-        `coauth display-name step failed: ${JSON.stringify(named)}`,
-      );
-    }
-    nextStep = stringValue(named.next_step);
-  }
-  if (nextStep !== "finish") {
-    throw new Error(
-      `unsupported coauth registration next_step: ${String(nextStep)}`,
-    );
-  }
-  const finished = await responseJsonRecord(
-    await request.post(`${base}/${registrationId}/finish`, { data: {} }),
-    "coauth account registration finish",
-  );
-  if (finished.status !== "success" || finished.did != null) {
-    throw new Error(
-      `coauth account-first finish returned an invalid outcome: ${JSON.stringify(finished)}`,
-    );
-  }
+  await loginBrowserAccount(request, coauthBase, { handle: args.handle, password });
   return { handle: args.handle, email, password, displayName };
 }
 
@@ -350,6 +284,16 @@ export function accountHandoffHeaders(args: {
   };
 }
 
+async function loginBrowserAccount(request: APIRequestContext, coauthBase: string, account: { handle: string; password: string }): Promise<void> {
+  const login = await responseJsonRecord(
+    await request.post(`${coauthBase}/_coauth/account/auth/login`, {
+      data: account,
+    }),
+    "coauth password authentication",
+  );
+  if (login.status !== "success") throw new Error("coauth password authentication failed");
+}
+
 export async function createCanonicalAccountHandoff(
   request: APIRequestContext,
   coauthBase: string,
@@ -362,17 +306,7 @@ export async function createCanonicalAccountHandoff(
 ): Promise<CanonicalAccountHandoff> {
   const deviceKey = args.deviceKey ?? generateDpopDeviceKey();
   if (args.account) {
-    const login = await responseJsonRecord(
-      await request.post(`${coauthBase}/_coauth/account/auth/login`, {
-        data: args.account,
-      }),
-      "coauth password authentication",
-    );
-    if (login.status !== "success") {
-      throw new Error(
-        `coauth password authentication failed: ${JSON.stringify(login)}`,
-      );
-    }
+    await loginBrowserAccount(request, coauthBase, args.account);
   }
   const authorization = await authorizeWithCurrentAccount(
     request,

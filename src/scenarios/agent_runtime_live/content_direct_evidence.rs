@@ -22,7 +22,7 @@ fn selectors(realm: &RealmId) -> RequestedAgentSessionGrantScope {
 }
 
 pub(super) async fn issue(
-    deployment: &coauth_session_evidence::ActualAgentDeployment,
+    deployment: &crate::harness::deployment::ActualAgentDeployment,
     agent: &AgentRuntimeSession,
     operations: &[&str],
     realm: &RealmId,
@@ -64,7 +64,7 @@ pub(super) async fn issue(
 }
 
 pub(super) async fn refuse(
-    deployment: &coauth_session_evidence::ActualAgentDeployment,
+    deployment: &crate::harness::deployment::ActualAgentDeployment,
     agent: &AgentRuntimeSession,
     operations: &[&str],
     realm: &RealmId,
@@ -112,7 +112,7 @@ async fn commit(controller: &TestActorClient, account: &AccountId, event: &Event
 }
 
 async fn ordinary(
-    deployment: &coauth_session_evidence::ActualAgentDeployment,
+    deployment: &crate::harness::deployment::ActualAgentDeployment,
     agent: &AgentRuntimeSession,
 ) -> Result<(RealmId, Event)> {
     let controller = &deployment.controller;
@@ -217,7 +217,7 @@ pub async fn run_agent_content_direct_production()
         );
     }
     let deployment =
-        coauth_session_evidence::actual_agent_deployment("agent-content-direct").await?;
+        crate::harness::deployment::actual_agent_deployment("agent-content-direct").await?;
     let station = &deployment.station;
     let controller = &deployment.controller;
     let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope([

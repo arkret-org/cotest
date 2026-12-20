@@ -54,14 +54,8 @@ pub async fn run_removed_origin_binding_replay_live() -> Result<()> {
         &changed,
         &wait_held(&fixture.bob, &change.event_id, HELD_WINDOW).await?,
     )?;
-    let db = Db::connect(
-        Some(&fixture._member_database.connect_url),
-        PoolTuning::default(),
-    )
-    .await?;
-    let store = PgAuthorityCommitStore {
-        pool: db.pool.context("receiver pool")?,
-    };
+    let db = Db::connect(&fixture._member_database.connect_url, PoolTuning::default()).await?;
+    let store = PgAuthorityCommitStore { pool: db.pool };
     let current = store
         .current_authority(&fixture.realm.parse()?)
         .await?
@@ -213,10 +207,8 @@ async fn activate_successor_from_material(
         .realm_stream_head;
     let change = owner.author_event(realm, EventKind::RealmGovernanceStationChange.as_str(), json!({"expected_governance_generation":"0","expected_realm_stream_commit_id":head.commit_id,"new_governance_station_id":new.service_id()})).await?;
     let changed = submit_and_expect_commit(owner, owner_account, &owner.device_id, &change).await?;
-    let db = Db::connect(Some(old_url), PoolTuning::default()).await?;
-    let store = PgAuthorityCommitStore {
-        pool: db.pool.context("outgoing pool")?,
-    };
+    let db = Db::connect(old_url, PoolTuning::default()).await?;
+    let store = PgAuthorityCommitStore { pool: db.pool };
     let mut material = store
         .realm_state_snapshot_material(&typed_realm)
         .await?
@@ -295,9 +287,9 @@ async fn activate_successor_from_material(
         frozen_group::install(old, new, &changed)
             .await
             .context("import the frozen shared Realm")?;
-        let incoming = Db::connect(Some(new_url), PoolTuning::default()).await?;
+        let incoming = Db::connect(new_url, PoolTuning::default()).await?;
         let incoming = PgAuthorityCommitStore {
-            pool: incoming.pool.context("incoming pool")?,
+            pool: incoming.pool,
         };
         incoming
             .import_management_private_state(&management, &private_bytes)
@@ -398,9 +390,9 @@ async fn activate_successor_from_material(
     if !holds_member_replica {
         new.stop_external_process().await?;
         import_private_database(old_url, new_url).await?;
-        let incoming = Db::connect(Some(new_url), PoolTuning::default()).await?;
+        let incoming = Db::connect(new_url, PoolTuning::default()).await?;
         PgAuthorityCommitStore {
-            pool: incoming.pool.context("incoming pool")?,
+            pool: incoming.pool,
         }
         .import_management_private_state(&management, &private_bytes)
         .await?;

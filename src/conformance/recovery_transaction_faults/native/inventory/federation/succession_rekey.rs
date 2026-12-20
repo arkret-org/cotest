@@ -10,7 +10,7 @@ pub use publications::{forwarded_member_post_state, forwarded_recovery_post_stat
 use super::super::rekey::check_current;
 use super::*;
 use crate::harness::ArkretServer;
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
+use crate::harness::deployment::ActualAgentDeployment;
 use crate::scenarios::call_recording_live::material_request;
 
 struct Baseline {

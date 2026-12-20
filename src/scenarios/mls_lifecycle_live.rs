@@ -55,13 +55,11 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
+use crate::harness::deployment::{ActualAgentDeployment, actual_agent_deployment_configured};
 use crate::harness::{ArkretServer, TestActorClient, TestServerGroup, expect_json};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::live_gate::skip_or_fail;
 use crate::scenarios::_helpers::native_account::NativeAccountProvisioner;
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
-    ActualAgentDeployment, actual_agent_deployment_configured,
-};
 use crate::scenarios::human_device_producer_live::{
     create_realm_with_join_rule, database, membership_payload, standard_client, station_env,
     submit_and_expect_commit,
@@ -253,10 +251,7 @@ pub async fn run_blocklist_projection(
     observe_receipt: bool,
 ) -> Result<()> {
     let deployment =
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-            "blocklist-mls-projection",
-        )
-        .await?;
+        crate::harness::deployment::actual_agent_deployment("blocklist-mls-projection").await?;
     let station = &deployment.station;
     let sender = Member::from_client(deployment.controller.clone(), deployment.account.clone())?;
     let provisioner = NativeAccountProvisioner::new(&deployment);

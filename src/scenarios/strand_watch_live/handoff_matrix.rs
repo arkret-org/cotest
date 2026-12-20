@@ -20,7 +20,7 @@ mod guard_contracts;
     reason = "Handoff matrix carries both Stations and the original accepted Watch and exact current read"
 )]
 pub(super) async fn run(
-    group: &mut [crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment],
+    group: &mut [crate::harness::deployment::ActualAgentDeployment],
     delivery: &crate::harness::ScanGapControl,
     old_url: &str,
     new_url: &str,
@@ -113,10 +113,8 @@ pub(super) async fn run(
         old.service_id().clone(),
     );
     let changed = submit_and_expect_commit(owner, &account, &owner.device_id, &change).await?;
-    let db = Db::connect(Some(old_url), PoolTuning::default()).await?;
-    let store = PgAuthorityCommitStore {
-        pool: db.pool.context("outgoing pool")?,
-    };
+    let db = Db::connect(old_url, PoolTuning::default()).await?;
+    let store = PgAuthorityCommitStore { pool: db.pool };
     let mut material = store
         .realm_state_snapshot_material(&typed_realm)
         .await?
@@ -257,9 +255,9 @@ pub(super) async fn run(
     // Realm ledgers, rather than using the public member snapshot as an import.
     group[2].station.stop_external_process().await?;
     import_private_database(old_url, new_url).await?;
-    let incoming = Db::connect(Some(new_url), PoolTuning::default()).await?;
+    let incoming = Db::connect(new_url, PoolTuning::default()).await?;
     PgAuthorityCommitStore {
-        pool: incoming.pool.context("incoming pool")?,
+        pool: incoming.pool,
     }
     .import_management_private_state(&management, &private_bytes)
     .await?;

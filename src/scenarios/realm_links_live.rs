@@ -7,10 +7,8 @@ use arkret_wire::{AccountId, EventAdmissionSubmission, EventKind};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
+use crate::harness::deployment::{actual_agent_deployment, additional_controller};
 use crate::harness::{TestActorClient, expect_json};
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
-    actual_agent_deployment, additional_controller,
-};
 use crate::scenarios::human_device_producer_live::{
     create_realm_with_join_rule, grant_realm_actions, membership_payload,
 };

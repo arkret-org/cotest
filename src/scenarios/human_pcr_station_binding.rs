@@ -26,14 +26,8 @@ pub async fn assert_station_binding(
         .as_ref()
         .context("accepted holder inception")?
         .pcr_realm_id;
-    let source = Db::connect(
-        Some(context.stations.database_url(from)?),
-        PoolTuning::default(),
-    )
-    .await?;
-    let store = PgAuthorityCommitStore {
-        pool: source.pool.context("source pool")?,
-    };
+    let source = Db::connect(context.stations.database_url(from)?, PoolTuning::default()).await?;
+    let store = PgAuthorityCommitStore { pool: source.pool };
     let before = store
         .realm_state_snapshot_material(realm)
         .await?
@@ -193,10 +187,8 @@ pub async fn run_station_binding_live() -> Result<()> {
 /// Uses owned Coauth and HTTPS Coland processes and normal OIDC registration.
 /// No mock issuer ledger or SQL device-state mutation participates in this flow.
 pub async fn run_coauth_device_boundary_live() -> Result<()> {
-    let deployment = super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-        "human-fixed-station-coauth",
-    )
-    .await?;
+    let deployment =
+        crate::harness::deployment::actual_agent_deployment("human-fixed-station-coauth").await?;
     let coauth_url = deployment.coauth.base_url().to_owned();
     let (room_owner, _) =
         super::_helpers::native_account::NativeAccountProvisioner::new(&deployment)

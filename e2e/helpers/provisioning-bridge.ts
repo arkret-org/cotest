@@ -308,6 +308,20 @@ export class ProvisioningBridge {
     };
   }
 
+  /** Browser authentication stays in the caller's cookie jar. */
+  async registerBrowserAccount(
+    coauthBaseUrl: string,
+    account: { handle: string; password: string; email: string; displayName: string },
+    verification: { inbox: string } | { code: string },
+  ): Promise<void> {
+    await this.#call("register_browser_account", {
+      coauth_base_url: coauthBaseUrl,
+      mock_email_base_url: "inbox" in verification ? verification.inbox : null,
+      verification_code: "code" in verification ? verification.code : null,
+      account: { handle: account.handle, password: account.password, email: account.email, display_name: account.displayName },
+    });
+  }
+
   /** Register an account through Coauth's product API and authenticate it. */
   async provisionUnboundAccount(
     endpoints: DeploymentEndpoints,

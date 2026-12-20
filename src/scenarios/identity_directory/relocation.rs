@@ -120,7 +120,7 @@ async fn assert_current(
 }
 
 pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> Result<()> {
-    let hosting = [("COLAND_EMBEDDED_WEBVH_PROVIDER_ENABLED", "1")];
+    let hosting = [("COLAND_EMBEDDED_WEBVH_PROVIDER_ENABLED", "true")];
     let mut a = ArkretServer::spawn_with_env("webvh-relocation-a", &hosting).await?;
     let mut b = ArkretServer::spawn_with_env("webvh-relocation-b", &hosting).await?;
     let mut c = ArkretServer::spawn_with_env("webvh-relocation-c", &hosting).await?;

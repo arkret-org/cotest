@@ -17,9 +17,9 @@ use serde_json::{Value, json};
 
 use crate::conformance::{CaseExecutionResult, SuiteExecutionResult, load_fixture_value};
 use crate::harness::CanonicalJsonBody;
+use crate::harness::deployment::{ActualAgentDeployment, actual_agent_deployment};
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows;
 use crate::scenarios::_helpers::native_account::NativeAccountProvisioner;
-use crate::scenarios::agent_runtime_live::{ActualAgentDeployment, actual_agent_deployment};
 use crate::scenarios::human_device_producer_live::{
     ensure_commit_signed_by, ensure_same_commit, grant_realm_actions, prepare_join,
     submit_and_expect_commit, wait_for_committed,

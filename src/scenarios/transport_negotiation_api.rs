@@ -7,9 +7,9 @@ use arkret_signatures::http_signature::{
 };
 use reqwest::{Request, StatusCode};
 
-use super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment;
 use super::human_device_producer_live::submit_and_expect_commit;
 use crate::harness::ArkretServer;
+use crate::harness::deployment::actual_agent_deployment;
 
 fn resign(
     request: &mut Request,

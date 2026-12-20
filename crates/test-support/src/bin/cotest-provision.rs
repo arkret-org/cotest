@@ -692,6 +692,30 @@ impl Session {
                     "service_id": facts.service_id,
                 }))
             }),
+            "register_browser_account" => Box::pin(async move {
+                #[derive(Deserialize)]
+                struct Body {
+                    coauth_base_url: String,
+                    mock_email_base_url: Option<String>,
+                    verification_code: Option<String>,
+                    account: AccountBody,
+                }
+                let body: Body =
+                    serde_json::from_value(request.body).context("parse browser account")?;
+                let account: UnboundAccount = body.account.into();
+                let inbox = body
+                    .mock_email_base_url
+                    .map(|base_url| MockEmailInbox { base_url });
+                cotest_test_support::provisioning::coauth_account::register_unbound_account(
+                    &self.http,
+                    &body.coauth_base_url,
+                    &account,
+                    inbox.as_ref(),
+                    body.verification_code.as_deref(),
+                )
+                .await?;
+                Ok(json!({ "handle": account.handle }))
+            }),
             "provision_unbound_account" => Box::pin(async move {
                 #[derive(Deserialize)]
                 struct Body {

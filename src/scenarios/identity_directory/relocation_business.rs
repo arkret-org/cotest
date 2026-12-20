@@ -117,7 +117,7 @@ fn revision(commit: &arkret_wire::StreamCommit) -> CurrentRevision {
 
 pub async fn account_business_survives_did_host_outage_and_signed_resolution_updates() -> Result<()>
 {
-    let hosting = [("COLAND_EMBEDDED_WEBVH_PROVIDER_ENABLED", "1")];
+    let hosting = [("COLAND_EMBEDDED_WEBVH_PROVIDER_ENABLED", "true")];
     let mut old = ArkretServer::spawn_with_env("resolution-business-old-host", &hosting).await?;
     let mut station =
         ArkretServer::spawn_with_env("resolution-business-account-station", &hosting).await?;

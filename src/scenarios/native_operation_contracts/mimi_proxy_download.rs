@@ -237,7 +237,7 @@ pub(super) async fn run() -> Result<()> {
         let orphan = arkret_canonical::canonical_json_bytes(&json!({"case":"native-unreferenced-asset","request_id":tag}))?;
         let refs = [BlobRef::from_bytes(&content),BlobRef::from_bytes(&private),BlobRef::from_bytes(&unlisted),BlobRef::from_bytes(&orphan)];
         let allowlist = [refs[0].clone(),refs[1].clone(),refs[3].clone()];
-        let mut deployment = crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
+        let mut deployment = crate::harness::deployment::actual_agent_deployment(
             "native-mimi-public-asset").await?;
         let station = &mut deployment.station;
         let actor = &deployment.controller;

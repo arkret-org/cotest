@@ -757,7 +757,7 @@ pub async fn calendar_rsvp_converges_across_concurrent_responses() -> Result<()>
 /// while the same Station process is killed and restarted with its retained
 /// database, public identity, keystore, and authenticated clients.
 pub async fn calendar_rsvp_persists_across_restart_and_replay() -> Result<()> {
-    use cotest::scenarios::agent_runtime_live::{actual_agent_deployment, additional_controller};
+    use cotest::harness::deployment::{actual_agent_deployment, additional_controller};
 
     let mut deployment = actual_agent_deployment("calendar-rsvp-restart").await?;
     let alice = deployment.controller.clone();

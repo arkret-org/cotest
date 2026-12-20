@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::{Value, json};
 
-pub(super) async fn query<T: Send + 'static>(
+pub(crate) async fn query<T: Send + 'static>(
     database: &str,
     read: impl FnOnce(&mut postgres::Client) -> Result<T> + Send + 'static,
 ) -> Result<T> {
@@ -17,7 +17,7 @@ pub(super) async fn query<T: Send + 'static>(
     .await?
 }
 
-pub(super) async fn database_identity(database: &str) -> Result<Value> {
+pub(crate) async fn database_identity(database: &str) -> Result<Value> {
     query(database, |db| {
         let row = db.query_one("SELECT current_database(),inet_server_addr()::text,inet_server_port()", &[])?;
         Ok(json!({"database":row.get::<_,String>(0),"server_address":row.get::<_,Option<String>>(1),"server_port":row.get::<_,Option<i32>>(2)}))
@@ -200,7 +200,7 @@ pub(super) async fn fault_hits(database: &str) -> Result<i64> {
     }).await
 }
 
-pub(super) async fn wait_for_waiters(database: &str, barrier: i32, count: usize) -> Result<Value> {
+pub(crate) async fn wait_for_waiters(database: &str, barrier: i32, count: usize) -> Result<Value> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let waiters = query(database, move |db| {

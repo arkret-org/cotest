@@ -212,6 +212,24 @@ if (-not $SkipBrowserlessLanes) {
     $browserlessLanes = Join-Path $scriptDir "tests" "browserless-lane-resources.tests.ps1"
     $results.Add((Invoke-HygieneCommand -Label "browserless-lanes" -FilePath $pwshPath -Arguments @("-NoProfile", "-File", $browserlessLanes) -RunDir $runDir -RawLog $rawLog))
 }
+$pythonPath = Resolve-CommandPath "python"
+$nodePath = Resolve-CommandPath "node"
+foreach ($folder in @("scripts", "scripts/tests")) {
+    $label = $folder.Replace("/", "-")
+    $results.Add((Invoke-HygieneCommand -Label "python-$label" -FilePath $pythonPath -Arguments @("-B", "-m", "unittest", "discover", "-s", $folder, "-p", "test_*.py") -WorkingDirectory $repoRoot -RunDir $runDir -RawLog $rawLog))
+}
+foreach ($folder in @("e2e/scripts", "scripts/tests")) {
+    $cases = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot $folder) -File |
+        Where-Object { $_.Name -match '\.test\.(mjs|ts)$' -and $_.Name -ne "provisioning-cache.test.mjs" } |
+        Sort-Object Name | Select-Object -ExpandProperty FullName)
+    if (!$cases.Count) { throw "No Node tests discovered in $folder" }
+    $label = $folder.Replace("/", "-")
+    $results.Add((Invoke-HygieneCommand -Label "node-$label" -FilePath $nodePath -Arguments (@("--test") + $cases) -WorkingDirectory (Split-Path (Join-Path $repoRoot $folder)) -RunDir $runDir -RawLog $rawLog))
+}
+foreach ($case in (Get-ChildItem -LiteralPath (Join-Path $scriptDir "tests") -Filter "*.tests.ps1" -File | Sort-Object Name)) {
+    if ($case.Name -eq "browserless-lane-resources.tests.ps1") { continue }
+    $results.Add((Invoke-HygieneCommand -Label $case.BaseName -FilePath $pwshPath -Arguments @("-NoProfile", "-File", $case.FullName) -WorkingDirectory $repoRoot -RunDir $runDir -RawLog $rawLog))
+}
 if ($results.Count -eq 0) {
     throw "No hygiene checks were selected"
 }

@@ -501,7 +501,7 @@ jobs:
       - name: Check joint consumer format
         working-directory: cotest
         run: cargo +nightly fmt --manifest-path joint/realm-bot-consumer/Cargo.toml -- --check
-      - name: Verify real consumer reply and restart
+      - name: Verify Applet and Realm admission, delivery and consumer recovery
         working-directory: cotest
         run: bash ../inkson/scripts/with-native-keystore.sh python -B scripts/run-native-rust-tests.py -- cargo +1.99.0 test --locked --manifest-path joint/realm-bot-consumer/Cargo.toml --test realm_bot_consumer -- --test-threads=1
 

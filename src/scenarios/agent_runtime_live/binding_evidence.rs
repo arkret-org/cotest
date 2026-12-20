@@ -264,7 +264,9 @@ async fn refused_claim_submission(
 
 pub async fn run_agent_runtime_binding_admission()
 -> Result<crate::conformance::SuiteExecutionResult> {
-    let deployment = actual_agent_deployment("agent-runtime-binding-production").await?;
+    let deployment =
+        crate::harness::deployment::actual_agent_deployment("agent-runtime-binding-production")
+            .await?;
     let station = &deployment.station;
     let controller = &deployment.controller;
     let account = &deployment.account;
@@ -400,11 +402,6 @@ pub async fn run_agent_runtime_binding_admission()
     let AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
         bail!("native claim authorization was not accepted: {outcome:?}");
     };
-    coauth_session_evidence::assert_native_authorization_not_mirrored(
-        &deployment.coauth.pg.connect_url,
-        &commit.event_ref,
-    )
-    .await?;
     agent.key_authorization = commit.event_ref;
     println!(
         "[agent-binding] actual_native_persistence=1 direct_claim_admission=1 lost_key_stop_and_replace=1"

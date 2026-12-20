@@ -210,10 +210,7 @@ pub(crate) async fn effective_grants(
 }
 
 pub async fn push_and_ice_contracts_work() -> Result<()> {
-    let deployment = super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-        "presence-policy",
-    )
-    .await?;
+    let deployment = crate::harness::deployment::actual_agent_deployment("presence-policy").await?;
     let alice = &deployment.controller;
     // client-sync.md: the account subscribe surface is read-only — there is no
     // `set_presence` subscribe parameter, and the stream carries no presence at

@@ -778,13 +778,12 @@ pub(super) async fn author_offline(
     let home_member = Member::from_client(h.controller.clone(), h.account.clone())?;
     let local_applicant;
     let target = if case == CompensationCase::LateReader {
-        let client =
-            crate::scenarios::agent_runtime_live::coauth_session_evidence::additional_controller(
-                g,
-                "compensation-applicant",
-                &format!("ak:device:{}", mls::fresh_uuid_v7()),
-            )
-            .await?;
+        let client = crate::harness::deployment::additional_controller(
+            g,
+            "compensation-applicant",
+            &format!("ak:device:{}", mls::fresh_uuid_v7()),
+        )
+        .await?;
         let account = arkret_wire::AccountId::new(
             client
                 .principal

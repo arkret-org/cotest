@@ -4,8 +4,8 @@ mod inventory;
 pub(crate) use inventory::activate as activate_recovery_group;
 pub(crate) use inventory::federation::availability::reserved_remote_claim;
 pub use inventory::federation::{forwarded_member_post_state, forwarded_recovery_post_state};
-mod process;
-mod sql;
+pub(crate) mod process;
+pub(crate) mod sql;
 
 use std::sync::Arc;
 
@@ -483,10 +483,8 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
         "unknown native Recovery fault case"
     );
     let deployment =
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-            &format!("recovery-native-{case}"),
-        )
-        .await?;
+        crate::harness::deployment::actual_agent_deployment(&format!("recovery-native-{case}"))
+            .await?;
     let http = deployment.http.clone();
     let origin = deployment.coauth.base_url().to_owned();
     let oidc_client_id = deployment.oidc_client_id.clone();

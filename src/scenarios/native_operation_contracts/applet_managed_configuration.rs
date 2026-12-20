@@ -83,15 +83,11 @@ enum Checks {
 
 async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)> {
     let mut governor = crate::harness::heap_future(|| {
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-            "native-managed-governor",
-        )
+        crate::harness::deployment::actual_agent_deployment("native-managed-governor")
     })
     .await?;
     let mut account_station = crate::harness::heap_future(|| {
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-            "native-managed-account",
-        )
+        crate::harness::deployment::actual_agent_deployment("native-managed-account")
     })
     .await?;
     ensure!(

@@ -437,8 +437,14 @@ pub(super) async fn run() -> Result<()> {
         EMOJIS.len(),
         arkret_canonical::canonical_json_bytes(&member.actor)?.len()
     );
-    let db = Db::connect(station.owned_database_url(), PoolTuning::default()).await?;
-    let pool = db.pool.context("native PostgreSQL pool absent")?;
+    let db = Db::connect(
+        station
+            .owned_database_url()
+            .context("Station database required")?,
+        PoolTuning::default(),
+    )
+    .await?;
+    let pool = db.pool;
     let application = AuthorityCommitApplication::new(
         PersistenceHandle::new(Arc::new(PgPersistenceStore::new(pool.clone()))),
         0,

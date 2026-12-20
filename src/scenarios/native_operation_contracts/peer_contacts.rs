@@ -13,15 +13,11 @@ const OP: &str = "ak.peer.contact.command.submit.v1";
 pub(super) async fn run() -> Result<()> {
     let (result, observations) = observe(crate::harness::heap_future(|| async {
         let mut source = crate::harness::heap_future(|| {
-            crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-                "native-contact-source",
-            )
+            crate::harness::deployment::actual_agent_deployment("native-contact-source")
         })
         .await?;
         let mut target = crate::harness::heap_future(|| {
-            crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-                "native-contact-target",
-            )
+            crate::harness::deployment::actual_agent_deployment("native-contact-target")
         })
         .await?;
         ensure!(

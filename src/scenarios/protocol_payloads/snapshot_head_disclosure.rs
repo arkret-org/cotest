@@ -96,10 +96,7 @@ pub async fn snapshot_author(server_name: &str, actor: &str) -> Result<SnapshotA
 
 pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Result<()> {
     let deployment =
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-            "snapshot-head-disclosure",
-        )
-        .await?;
+        crate::harness::deployment::actual_agent_deployment("snapshot-head-disclosure").await?;
     let author = &deployment.controller;
     let server = &deployment.station;
     let bootstrap = author
@@ -212,13 +209,12 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         StatusCode::SERVICE_UNAVAILABLE,
     )
     .await?;
-    let stranger =
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::additional_controller(
-            &deployment,
-            "snapshot-mallory",
-            "ak:device:01904100-0000-7000-8000-0000000000a2",
-        )
-        .await?;
+    let stranger = crate::harness::deployment::additional_controller(
+        &deployment,
+        "snapshot-mallory",
+        "ak:device:01904100-0000-7000-8000-0000000000a2",
+    )
+    .await?;
     // An account-specific issuance lookup must conceal a reference that
     // has never been issued to this caller.
     expect_status(
@@ -339,10 +335,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
 /// Station are exercised by `authority_reads`.
 pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_key() -> Result<()> {
     let deployment =
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-            "snapshot-by-ref-typed",
-        )
-        .await?;
+        crate::harness::deployment::actual_agent_deployment("snapshot-by-ref-typed").await?;
     let author = &deployment.controller;
     let server = &deployment.station;
     let bootstrap = author
@@ -469,13 +462,12 @@ pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_k
         ),
         "never-issued ref must be the registered unavailable refusal: {unavailable}"
     );
-    let stranger =
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::additional_controller(
-            &deployment,
-            "snapshot-dave",
-            "ak:device:01904100-0000-7000-8000-0000000000a3",
-        )
-        .await?;
+    let stranger = crate::harness::deployment::additional_controller(
+        &deployment,
+        "snapshot-dave",
+        "ak:device:01904100-0000-7000-8000-0000000000a3",
+    )
+    .await?;
     let hidden = garth::AuthorityClient::new(stranger.sdk())
         .exact_snapshot(&describe, &realm_id, &snapshot.snapshot_id)
         .await
@@ -557,10 +549,7 @@ pub fn window_positions(
 /// refused rather than degraded.
 pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> Result<()> {
     let deployment =
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-            "account-window-basis",
-        )
-        .await?;
+        crate::harness::deployment::actual_agent_deployment("account-window-basis").await?;
     let author = &deployment.controller;
     let bootstrap = author
         .create_realm_bootstrap_with(json!({

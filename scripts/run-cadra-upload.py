@@ -115,7 +115,7 @@ def main() -> int:
         env["INKSON_ASSET_DIR"] = str((root / "inkson/assets").resolve(strict=True))
     if args.local_systemd:
         worker = args.local_systemd.resolve(strict=True)
-        unit = (root / "cadra/deploy" / ("local_vm.py" if args.guest_reboot else "local_unit.py")).resolve(strict=True)
+        unit = (root / "cadra/tests/host" / ("local_vm.py" if args.guest_reboot else "local_unit.py")).resolve(strict=True)
         def mounted(path):
             return "/mnt/" + path.drive[0].lower() + path.as_posix()[2:]
         env.update(COTEST_CADRA_JOB=uuid.uuid4().hex[:20],
@@ -139,7 +139,7 @@ def main() -> int:
     deployment = run / "service"
     subprocess.run([sys.executable, "-I", "-B", root / "cadra/deploy/install.py",
                     "--worker", binaries["CADRA_WORKER"], "--destination", deployment], check=True)
-    recorder = deployment / "livekit_audio.py"
+    recorder = (root / "cadra/recorder" if os.name == "nt" else deployment) / "livekit_audio.py"
     control = root / "coland/scripts/recording_disconnect.py"
     env["COLAND_LEASE_CONTROL"] = str(control)
     print("COLAND_LEASE_CONTROL", hashlib.sha256(control.read_bytes()).hexdigest(), flush=True)
@@ -191,7 +191,7 @@ def main() -> int:
                     log.write(chunk)
                     log.flush()
             if phase == "publish" and args.checkpoint_host and not result.returncode:
-                subprocess.run([sys.executable, "-I", "-B", root / "cadra/deploy/windows_boot.py",
+                subprocess.run([sys.executable, "-I", "-B", root / "cadra/tests/host/windows_boot.py",
                                 "checkpoint", env["COTEST_CADRA_JOB"], env["COTEST_MEDIA_DISTRO"]], check=True)
         finally:
             if phase == "publish" and args.local_systemd:

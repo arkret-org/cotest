@@ -58,7 +58,7 @@ async fn originals(database: &str, holder: &arkret_wire::AccountId) -> Result<Va
 
 pub(super) async fn run() -> Result<()> {
     let (result,observations)=observe(async {
-        let deployment=crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-consent-contract").await?;
+        let deployment=crate::harness::deployment::actual_agent_deployment("native-consent-contract").await?;
         let device=DeviceId::new(arkret_identifiers::new_prefixed_uuid7("ak:device:"))?;
         let ca=deployment.station.tls_ca_path().context("owned Station CA absent")?;
         let requester_http=reqwest::Client::builder().tls_backend_rustls().tls_certs_only(reqwest::Certificate::from_pem_bundle(&std::fs::read(ca)?)?).cookie_store(true).redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(45)).build()?;

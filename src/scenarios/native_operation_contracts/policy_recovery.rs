@@ -18,7 +18,7 @@ const SCOPE: [&str; 6] = [
 
 pub(super) async fn run() -> Result<()> {
     let (result, observations) = observe(async {
-        let deployment = crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-policy-recovery").await?;
+        let deployment = crate::harness::deployment::actual_agent_deployment("native-policy-recovery").await?;
         let http = deployment.http.clone();
         let coauth_origin = deployment.coauth.base_url().to_owned();
         let issuer_database = deployment.coauth.pg.connect_url.clone();
@@ -148,10 +148,7 @@ pub(super) async fn successor_republication() -> Result<()> {
     };
 
     let deployment =
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-            "recovery-policy-successor",
-        )
-        .await?;
+        crate::harness::deployment::actual_agent_deployment("recovery-policy-successor").await?;
     let author = &deployment.controller;
     let account = &deployment.account;
     let principal = author

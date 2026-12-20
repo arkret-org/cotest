@@ -150,7 +150,7 @@ async fn withdraw_bytes(url: &str, event: &Event, commit: &StreamCommit) -> Resu
     // Exercise the production retention writer; no new HTTP carrier and no
     // manufactured membership, Commit or outbox authority is installed.
     let db = Db::connect(
-        Some(url),
+        url,
         PoolTuning {
             delivery_acquire_timeout_ms: None,
             delivery_max_concurrent: None,
@@ -159,9 +159,7 @@ async fn withdraw_bytes(url: &str, event: &Event, commit: &StreamCommit) -> Resu
         },
     )
     .await?;
-    let store = PgRetentionTombstoneStore {
-        pool: db.pool.context("retention pool")?,
-    };
+    let store = PgRetentionTombstoneStore { pool: db.pool };
     let record = RetentionTombstoneRecord {
         event_id: event.event_id.to_string(),
         realm_id: event.require_realm_id()?.to_string(),

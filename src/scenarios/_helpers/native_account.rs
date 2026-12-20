@@ -6,8 +6,8 @@ use anyhow::{Context as _, Result};
 use arkret_wire::AccountId;
 use cotest_test_support::provisioning::DeploymentEndpoints;
 
+use crate::harness::deployment::ActualAgentDeployment;
 use crate::harness::{ArkretServer, CanonicalClientRequest, TestActorClient};
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
 
 pub(crate) struct NativeAccountProvisioner {
     endpoints: DeploymentEndpoints,

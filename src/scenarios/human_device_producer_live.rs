@@ -113,7 +113,7 @@ pub fn station_env(
 ) -> Vec<(String, String)> {
     let mut env = vec![
         ("DATABASE_URL".to_owned(), database_url.to_owned()),
-        ("COLAND_FEDERATION_OUTBOUND".to_owned(), "1".to_owned()),
+        ("COLAND_FEDERATION_OUTBOUND".to_owned(), "true".to_owned()),
     ];
     env.extend(rotation_station_env(coauth));
     env
@@ -1435,9 +1435,7 @@ async fn run_durable_account_round(
 
 /// Plaintext poll admission and revision history on the real authority stream.
 pub async fn run_plaintext_poll_revision_live() -> Result<()> {
-    use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
-        actual_agent_deployment_configured, additional_controller,
-    };
+    use crate::harness::deployment::{actual_agent_deployment_configured, additional_controller};
 
     let deployment =
         actual_agent_deployment_configured("plaintext-poll-revision", false, Some(10), &[]).await?;

@@ -10,24 +10,8 @@ use std::time::Duration;
 use ed25519_dalek::Signer as _;
 
 use super::*;
+use crate::conformance::recovery_transaction_faults::{process, sql};
 use crate::harness::{ArkretServer, ServiceRouteRelay, TestActorClient};
-
-#[path = "../../../conformance/recovery_transaction_faults/native/process.rs"]
-#[allow(
-    clippy::duplicate_mod,
-    reason = "Reuse the actual native response-loss/OS process observer."
-)]
-mod process;
-#[path = "../../../conformance/recovery_transaction_faults/native/sql.rs"]
-#[expect(
-    dead_code,
-    reason = "This native composition reuses only the existing SQL observer subset."
-)]
-#[allow(
-    clippy::duplicate_mod,
-    reason = "Reuse the actual owned-database observer, not a reference model."
-)]
-mod sql;
 
 struct ChallengeLock {
     release: mpsc::Sender<()>,

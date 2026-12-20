@@ -7,9 +7,9 @@ use arkret_test_kit::service_identity::ServiceIdentityFixture;
 use arkret_wire::{AppletId, DidUrl, PayloadSigner as _, RealmId, ServiceOperationId};
 use serde_json::json;
 
+use crate::harness::deployment::ActualAgentDeployment;
 use crate::harness::{ArkretServer, reserve_port};
 use crate::scenarios::_helpers::managed_applet_host::{Launch, ManagedAppletHost};
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
 use crate::scenarios::call_recording_live::service::registered_package_signer;
 use crate::scenarios::mls_lifecycle_live::Member;
 

@@ -7,12 +7,10 @@ use coland_storage_postgres::{Db, PgAuditStore, PoolTuning};
 use reqwest::StatusCode;
 use serde_json::json;
 
+use crate::harness::deployment::{actual_agent_deployment, additional_controller};
 use crate::harness::{
     dispatch_accepted_invite_and_await_delivery, expect_audit_action, expect_json, expect_status,
     invite_create_payload, submitted_event_id,
-};
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
-    actual_agent_deployment, additional_controller,
 };
 
 pub async fn contacts_invites_listing_export_and_audit_work() -> Result<()> {
@@ -119,10 +117,14 @@ pub async fn contacts_invites_listing_export_and_audit_work() -> Result<()> {
     // Ordinary account grants do not confer deployment operator privileges.
     // Observe the actual Station's actor-scoped audit store independently of
     // its operator API; Realm effects are proven by the signed scan above.
-    let db = Db::connect(server.configured_database_url(), PoolTuning::default()).await?;
-    let store = PgAuditStore {
-        pool: db.pool.context("Station audit pool")?,
-    };
+    let db = Db::connect(
+        server
+            .configured_database_url()
+            .context("Station database required")?,
+        PoolTuning::default(),
+    )
+    .await?;
+    let store = PgAuditStore { pool: db.pool };
     let actor = deployment.account.principal_id.as_str();
     let entries = store.list_for_actor(actor).await?;
     assert!(entries.iter().all(|entry| entry["actor"] == actor));

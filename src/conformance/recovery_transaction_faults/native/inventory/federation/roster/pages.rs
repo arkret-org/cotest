@@ -2,10 +2,8 @@
 
 use super::super::availability;
 use super::*;
+use crate::harness::deployment::{ActualAgentDeployment, additional_controller};
 use crate::harness::{CanonicalJsonBody as _, expect_api_error};
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
-    ActualAgentDeployment, additional_controller,
-};
 
 /// Grow H's real signed DID history before it issues Add evidence. Each pair of
 /// production CLI migrations ends on the original service URL and method host.

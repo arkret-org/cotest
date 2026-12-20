@@ -811,10 +811,8 @@ pub async fn cross_station_native_add_roster_run() -> Result<()> {
 }
 
 async fn cross_station_mls_welcome_original_run() -> Result<()> {
-    use super::agent_runtime_live::coauth_session_evidence::{
-        actual_agent_deployment_configured, additional_controller,
-    };
     use super::agent_runtime_live::cross_station_agent_join::independent_stations_with_home;
+    use crate::harness::deployment::{actual_agent_deployment_configured, additional_controller};
 
     if !coauth_with_db_available() || locate_external_binary(&COLAND_SPEC).is_none() {
         return skip_or_fail(

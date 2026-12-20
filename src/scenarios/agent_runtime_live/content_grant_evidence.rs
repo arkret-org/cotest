@@ -15,7 +15,7 @@ pub const REVIEWED_GRANT_CONTENT_CASES: [&str; 8] = [
 ];
 
 pub(super) struct GrantFixture {
-    pub(super) deployment: coauth_session_evidence::ActualAgentDeployment,
+    pub(super) deployment: crate::harness::deployment::ActualAgentDeployment,
     pub(super) agent: AgentRuntimeSession,
     pub(super) realm: RealmId,
     pub(super) generation: EventId,
@@ -35,7 +35,7 @@ impl GrantFixture {
     }
 
     async fn establish_scoped(mls: bool) -> Result<Self> {
-        let deployment = coauth_session_evidence::actual_agent_deployment(if mls {
+        let deployment = crate::harness::deployment::actual_agent_deployment(if mls {
             "agent-content-mls"
         } else {
             "agent-content-grants"

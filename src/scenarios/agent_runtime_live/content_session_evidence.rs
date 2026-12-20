@@ -224,7 +224,8 @@ pub async fn run_agent_session_content_production()
             "review the changed real content obligation: {name}"
         );
     }
-    let deployment = coauth_session_evidence::actual_agent_deployment("agent-content-read").await?;
+    let deployment =
+        crate::harness::deployment::actual_agent_deployment("agent-content-read").await?;
     let station = &deployment.station;
     let controller = &deployment.controller;
     let created = controller

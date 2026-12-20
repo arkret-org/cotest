@@ -255,7 +255,7 @@ async fn original_rows(
     let grant = grant.to_string();
     tokio::task::spawn_blocking(move || ->Result<Value> {
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
-        let events=db.query("SELECT e.envelope,c.commit_json,p.producer_source_fact,p.outcome FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk LEFT JOIN agent_producer_signer_keys p ON p.commit_id=c.commit_id WHERE c.realm_id=$1 ORDER BY c.stream_position", &[&realm])?;
+        let events=db.query("SELECT e.envelope,c.commit_json,p.producer_source_fact,p.outcome FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk LEFT JOIN producer_signer_keys p ON p.commit_id=c.commit_id WHERE c.realm_id=$1 ORDER BY c.stream_position", &[&realm])?;
         let blob=db.query_one("SELECT to_jsonb(b) FROM blobs b WHERE id=$1", &[&blob])?.get::<_,Value>(0);
         let capture=db.query("SELECT to_jsonb(c) FROM call_component_current_states c WHERE realm_id=$1 ORDER BY selector::text", &[&realm])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         let quota=db.query("SELECT to_jsonb(q) FROM capability_quota_consumptions q WHERE grant_id=$1", &[&grant])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
@@ -294,10 +294,7 @@ fn artifact(
 
 pub async fn run() -> Result<Value> {
     let deployment =
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-            "native-call-recording-codec",
-        )
-        .await?;
+        crate::harness::deployment::actual_agent_deployment("native-call-recording-codec").await?;
     let member = Member::from_client(deployment.controller.clone(), deployment.account.clone())?;
     let recorder = service::RecorderService::start(&deployment).await?;
     let realm: RealmId = create_realm_with_join_rule(

@@ -144,7 +144,6 @@ mod sdk_precheck;
 mod security_negative;
 mod security_transaction_resilience;
 mod security_transaction_resilience_reference;
-mod session_grant_issuer_ledger;
 mod sidecar_vectors;
 mod signal_federation;
 #[cfg(test)]
@@ -264,6 +263,10 @@ pub use content_backup_source::{
     CONTENT_BACKUP_SOURCE_ENTRYPOINT, run_content_backup_source_suite,
 };
 pub use content_history_vectors::{CONTENT_HISTORY_ENTRYPOINT, run_content_history_fixture_suite};
+pub use cotest_test_support::session_grant_issuer_ledger::{
+    run_session_grant_issuance_kat_suite, run_session_grant_issuer_ledger_reference_model_suite,
+    run_session_grant_issuer_ledger_suite,
+};
 pub use crypto_hpke::{CRYPTO_HPKE_ENTRYPOINT, run_crypto_hpke_suite};
 pub use cursor_negative::{CURSOR_NEGATIVE_ENTRYPOINT, run_cursor_negative_suite};
 pub use cursor_vectors::{
@@ -500,10 +503,6 @@ pub use sdk_precheck::{
 };
 pub use security_negative::run_security_negative_profile_suite;
 pub use security_transaction_resilience::run_security_transaction_resilience_joint_gate;
-pub use session_grant_issuer_ledger::{
-    run_session_grant_issuance_kat_suite, run_session_grant_issuer_ledger_reference_model_suite,
-    run_session_grant_issuer_ledger_suite,
-};
 pub use sidecar_vectors::{
     ALL_SIDECAR_VECTOR_IDS, run_sidecar_accepted_request_identity_vector,
     run_sidecar_canonical_sibling_digest_vector, run_sidecar_context_locator_recovery_vector,

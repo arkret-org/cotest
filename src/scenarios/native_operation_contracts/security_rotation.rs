@@ -20,7 +20,7 @@ const OBSERVED: [&str; 3] = [
 
 pub(super) async fn run() -> Result<()> {
     let (result,observations)=observe(async {
-        let deployment=crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment_configured("native-security-rotation",false,None,&[("COLAND_FAILPOINTS".to_owned(),"security_rotation_first_upload=fail_after_durable_steps:0".to_owned())]).await?;
+        let deployment=crate::harness::deployment::actual_agent_deployment_configured("native-security-rotation",false,None,&[("COLAND_FAILPOINTS".to_owned(),"security_rotation_first_upload=fail_after_durable_steps:0".to_owned())]).await?;
         let aa_process=deployment.coauth.server.native_process_identity()?;
         let station_process=deployment.station.native_process_identity()?;
         let database=deployment.station.configured_database_url().context("native Rotation requires an owned isolated Station database")?.to_owned();

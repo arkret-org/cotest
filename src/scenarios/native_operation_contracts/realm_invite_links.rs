@@ -274,12 +274,12 @@ pub(crate) async fn publish_link_preview_policy(alice: &Member, realm: &RealmId)
 
 pub(super) async fn run() -> Result<()> {
     let (result,observations) = observe(crate::harness::heap_future(|| async {
-        let mut source = crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("realm-link-source").await?;
-        let mut remote = crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("realm-link-remote").await?;
+        let mut source = crate::harness::deployment::actual_agent_deployment("realm-link-source").await?;
+        let mut remote = crate::harness::deployment::actual_agent_deployment("realm-link-remote").await?;
         source.station.restart_with_federation_mesh(&[remote.station.url("")]).await?;
         remote.station.restart_with_federation_mesh(&[source.station.url("")]).await?;
-        let bob = crate::scenarios::agent_runtime_live::coauth_session_evidence::additional_controller(&source,"bob","ak:device:01904100-0000-7000-8000-000000000002").await?;
-        let carol = crate::scenarios::agent_runtime_live::coauth_session_evidence::additional_controller(&source,"carol","ak:device:01904100-0000-7000-8000-000000000003").await?;
+        let bob = crate::harness::deployment::additional_controller(&source,"bob","ak:device:01904100-0000-7000-8000-000000000002").await?;
+        let carol = crate::harness::deployment::additional_controller(&source,"carol","ak:device:01904100-0000-7000-8000-000000000003").await?;
         let alice = super::mls_interop::member(source.controller.clone(),source.station.service_id())?;
         let bob = super::mls_interop::member(bob,source.station.service_id())?;
         let carol = super::mls_interop::member(carol,source.station.service_id())?;

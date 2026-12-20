@@ -668,7 +668,7 @@ pub async fn invite_notification_wakeup_live_run() -> Result<()> {
 
 /// Check the removed self routes and the signed replacement invite delivery across real Stations.
 pub async fn cross_station_invite_notification_uses_account_data() -> Result<()> {
-    use crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment;
+    use crate::harness::deployment::actual_agent_deployment;
 
     let mut source = actual_agent_deployment("canonical-invite-source").await?;
     let mut holder = actual_agent_deployment("canonical-invite-holder").await?;

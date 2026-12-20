@@ -48,7 +48,7 @@ pub(super) async fn install(
         copy_table(&mut src, &mut dst, "canonical_realms", "SELECT * FROM canonical_realms WHERE wire_id=@realm", false)?;
         copy_table(&mut src, &mut dst, "canonical_events", "SELECT e.* FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE c.realm_id=@realm AND c.stream_ref->>'kind'='realm' AND e.state='committed'", false)?;
         copy_table(&mut src, &mut dst, "stream_commits", "SELECT * FROM stream_commits WHERE realm_id=@realm AND stream_ref->>'kind'='realm'", false)?;
-        for table in ["agent_producer_signer_keys", "forwarded_producer_device_evidence"] {
+        for table in ["producer_signer_keys", "forwarded_producer_device_evidence"] {
             copy_table(&mut src, &mut dst, table, &format!("SELECT * FROM {table} WHERE commit_id IN ({ORIGINALS})"), false)?;
         }
         copy_endpoint_originals(&mut src, &mut dst)?;
@@ -82,7 +82,7 @@ fn copy_endpoint_originals(src: &mut Transaction<'_>, dst: &mut Transaction<'_>)
         CompensationExecutorSignerFact, HistoricalProducerSignerFact as Fact,
     };
     let originals = format!("SELECT k.producer_source_fact,c.commit_json,e.envelope,c.committed_at::text
-        FROM agent_producer_signer_keys k JOIN stream_commits c ON c.commit_id=k.commit_id
+        FROM producer_signer_keys k JOIN stream_commits c ON c.commit_id=k.commit_id
         JOIN canonical_events e ON e.pk=c.event_pk WHERE k.commit_id IN ({ORIGINALS}) AND k.producer_source_fact IS NOT NULL").replace("@realm",REALM);
     for row in src.query(&originals, &[])? {
         let fact: Fact = serde_json::from_value(row.get(0))?;

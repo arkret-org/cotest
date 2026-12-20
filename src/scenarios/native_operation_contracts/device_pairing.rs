@@ -29,7 +29,7 @@ async fn pending(database: &str, request_id: &str) -> Result<Value> {
 
 pub(super) async fn run() -> Result<()> {
     let (result,observations)=observe(async {
-        let deployment=crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-device-pairing").await?;
+        let deployment=crate::harness::deployment::actual_agent_deployment("native-device-pairing").await?;
         let principal=deployment.controller.principal.as_ref().context("accepted founding Device absent")?;
         let device_id=arkret_wire::DeviceId::new(arkret_identifiers::new_prefixed_uuid7("ak:device:"))?;
         let identity=FoundingDeviceKey::generate("pairing target identity")?;

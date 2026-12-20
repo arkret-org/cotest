@@ -12,10 +12,8 @@ use arkret_wire::{
 };
 use serde_json::{Value, json};
 
+use crate::harness::deployment::{ActualAgentDeployment, actual_agent_deployment_at};
 use crate::harness::{ArkretServer, expect_json, heap_future};
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
-    ActualAgentDeployment, actual_agent_deployment_at,
-};
 use crate::scenarios::human_device_producer_live::{
     create_realm_with_join_rule, submit_and_expect_commit,
 };

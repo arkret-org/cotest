@@ -5,10 +5,8 @@ use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
+use crate::harness::deployment::{actual_agent_deployment, additional_controller};
 use crate::harness::{TestActorClient, expect_json, expect_status, member_transition_payload};
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
-    actual_agent_deployment, additional_controller,
-};
 use crate::scenarios::identity_test_support::{
     actor_did_for_service_did, spawn_with_harness_account_authority,
 };

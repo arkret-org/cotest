@@ -26,7 +26,7 @@ async fn original(database: &str, key: &ServiceRegistrationKey) -> Result<Value>
 
 pub(super) async fn run() -> Result<()> {
     let (result,observations)=observe(async {
-        let deployment=crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-service-registrations").await?;
+        let deployment=crate::harness::deployment::actual_agent_deployment("native-service-registrations").await?;
         let key=ServiceRegistrationKey::new(ServiceKind::Station,CanonicalServiceUrl::new(deployment.station.base_url().as_str())?)?;
         let database=deployment.station.owned_database_url().context("owned registry database absent")?;
         let before=original(database,&key).await?;

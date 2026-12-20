@@ -171,14 +171,14 @@ async fn diagnose_first_mode_failure(
 }
 
 async fn other_controller_content(
-    deployment: &coauth_session_evidence::ActualAgentDeployment,
+    deployment: &crate::harness::deployment::ActualAgentDeployment,
     agent: &AgentRuntimeSession,
     read: &TestActorClient,
     realm: &RealmId,
     strand: &arkret_wire::StrandId,
     own_message: &Event,
 ) -> Result<()> {
-    let client = coauth_session_evidence::additional_controller(
+    let client = crate::harness::deployment::additional_controller(
         deployment,
         "bob",
         "ak:device:01904100-0000-7000-8000-000000002302",
@@ -730,7 +730,7 @@ pub(super) async fn open_message(
 struct PendingPayload<'a> {
     read: &'a TestActorClient,
     strand: &'a arkret_wire::StrandId,
-    deployment: &'a coauth_session_evidence::ActualAgentDeployment,
+    deployment: &'a crate::harness::deployment::ActualAgentDeployment,
     actions: &'a [&'a str],
     genesis: &'a Event,
     read_positive_only: bool,
@@ -1165,7 +1165,7 @@ pub async fn run_agent_membership_discovery() -> Result<()> {
     use arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeParameters;
     use arkret_models_collaboration::sync_frames::demand_sync::RealmListMembership;
     let deployment =
-        coauth_session_evidence::actual_agent_deployment("agent-membership-discovery").await?;
+        crate::harness::deployment::actual_agent_deployment("agent-membership-discovery").await?;
     let client = &deployment.controller;
     let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope([
         ServiceOperationId::SELF_COMMITTED_EVENT_STREAM_SUBSCRIBE_V1,
@@ -1843,7 +1843,7 @@ async fn run_sidecar_production(case: SidecarCase) -> Result<()> {
             (h, Some(g))
         }
         _ => (
-            coauth_session_evidence::actual_agent_deployment("agent-content-sidecar").await?,
+            crate::harness::deployment::actual_agent_deployment("agent-content-sidecar").await?,
             None,
         ),
     };
@@ -1965,8 +1965,8 @@ async fn keep_project_view_active(client: &TestActorClient, source_realm: &Realm
 
 async fn exercise_sidecar(
     case: SidecarCase,
-    deployment: coauth_session_evidence::ActualAgentDeployment,
-    mut governor: Option<coauth_session_evidence::ActualAgentDeployment>,
+    deployment: crate::harness::deployment::ActualAgentDeployment,
+    mut governor: Option<crate::harness::deployment::ActualAgentDeployment>,
     observer: Option<tokio::net::TcpListener>,
 ) -> Result<()> {
     let read_positive_only = matches!(case, SidecarCase::LocalRead);

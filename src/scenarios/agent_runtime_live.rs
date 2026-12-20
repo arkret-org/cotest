@@ -52,9 +52,6 @@ mod act_on_behalf_conjunction;
 mod act_on_behalf_evidence;
 mod binding_evidence;
 pub(crate) mod coauth_session_evidence;
-pub use coauth_session_evidence::{
-    ActualAgentDeployment, actual_agent_deployment, additional_controller,
-};
 mod content_ceiling_evidence;
 mod content_cross_authority_evidence;
 mod content_direct_evidence;
@@ -165,7 +162,7 @@ pub use session_content_direct_evidence::run_agent_direct_content_session_bounda
 
 const GROUP: &str = "agent-runtime-session";
 const CONTROLLER_LABEL: &str = "agent-controller";
-const CONTROLLER_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002301";
+use crate::harness::deployment::{ActualAgentDeployment, CONTROLLER_DEVICE};
 const RUNTIME_FRAGMENT: &str = "agent-runtime-1";
 
 /// The service operations the fixture Agent may ever use: its recipient
@@ -470,7 +467,7 @@ impl AgentRuntimeSession {
     /// Provision the endpoint used to verify reusable-package recovery.
     pub(crate) async fn for_keypackage_upload(
         station: &ArkretServer,
-        native: Option<&coauth_session_evidence::ActualAgentDeployment>,
+        native: Option<&ActualAgentDeployment>,
         fixture: Option<&MockCoauthIntrospectionServer>,
         controller: &super::mls_lifecycle_live::Member,
     ) -> Result<Self> {
@@ -699,13 +696,6 @@ impl AgentRuntimeSession {
                 )?,
                 &scope,
             )?;
-        }
-        if let AgentSessionIssuer::Coauth { database_url, .. } = issuer {
-            coauth_session_evidence::assert_native_authorization_not_mirrored(
-                database_url,
-                &authorize.event_id,
-            )
-            .await?;
         }
         let backup_recipient_public =
             approved_recipient(controller, controller_account, &bound.recovery_recipient).await?;

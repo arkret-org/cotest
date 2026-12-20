@@ -123,7 +123,8 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         "review Agent receipt-reader role"
     );
     let scope = requested_scope(&actions.iter().map(String::as_str).collect::<Vec<_>>())?;
-    let deployment = actual_agent_deployment("savfox-mls-recipient").await?;
+    let deployment =
+        crate::harness::deployment::actual_agent_deployment("savfox-mls-recipient").await?;
     let station = &deployment.station;
     let controller = &deployment.controller;
     let owner = &deployment.account;
@@ -215,11 +216,6 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         bail!("Savfox runtime ak.agent.key.authorize was not accepted: {outcome:?}");
     };
     let authorize_event_ref = commit.event_ref;
-    coauth_session_evidence::assert_native_authorization_not_mirrored(
-        &deployment.coauth.pg.connect_url,
-        &authorize_event_ref,
-    )
-    .await?;
     let active_view: AgentGetResponseBody = serde_json::from_value(
         expect_json(
             controller.get(&format!(

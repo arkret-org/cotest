@@ -147,7 +147,7 @@ impl RotationInviteStations {
             env
         };
         let mut source_env = env(&source_db);
-        source_env.push(("COLAND_FEDERATION_OUTBOUND".to_owned(), "1".to_owned()));
+        source_env.push(("COLAND_FEDERATION_OUTBOUND".to_owned(), "true".to_owned()));
         let group = crate::harness::TestServerGroup::try_multi_external_with_node_envs(
             "invite-rotation-provenance",
             &[source_env, env(&holder_db)],

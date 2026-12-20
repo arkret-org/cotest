@@ -150,10 +150,7 @@ async fn material(
 
 async fn scenario() -> Result<Value> {
     let deployment =
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-            "native-applet-installations",
-        )
-        .await?;
+        crate::harness::deployment::actual_agent_deployment("native-applet-installations").await?;
     let member = Member::from_client(deployment.controller.clone(), deployment.account.clone())?;
     let realm: RealmId = crate::scenarios::human_device_producer_live::create_realm_with_join_rule(
         &member.client,

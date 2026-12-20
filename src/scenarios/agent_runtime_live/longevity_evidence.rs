@@ -277,7 +277,7 @@ pub(super) async fn renew_with_real_issuer(
 
 pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     let name = "agent-same-key-renewal";
-    let home = coauth_session_evidence::actual_agent_deployment(name).await?;
+    let home = crate::harness::deployment::actual_agent_deployment(name).await?;
     let station = &home.station;
     let database_url = station
         .owned_database_url()

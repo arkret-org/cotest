@@ -655,7 +655,7 @@ fn verify_native_pcr_commits(
 }
 
 async fn replay_original(
-    deployment: &super::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment,
+    deployment: &crate::harness::deployment::ActualAgentDeployment,
     original: &cotest_test_support::operation_observation::ObservedOperationExchange,
 ) -> Result<Value> {
     let crate::harness::ClientSession::Canonical { signing_key, .. } =
@@ -709,9 +709,7 @@ async fn replay_original(
 pub async fn account_identity_creation() -> Result<()> {
     validate_registered_schema_bindings()?;
     let (deployment, mut observations) = observe(
-        super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-            "native-operation-account-creation",
-        ),
+        crate::harness::deployment::actual_agent_deployment("native-operation-account-creation"),
     )
     .await;
     if let Some(directory) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {

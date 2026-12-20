@@ -115,6 +115,7 @@ pub async fn provision_unbound_account(
         &endpoints.coauth_base_url,
         account,
         endpoints.mock_email.as_ref(),
+        None,
     )
     .await?;
     coauth_account::login(

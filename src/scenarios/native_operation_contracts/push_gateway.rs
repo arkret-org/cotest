@@ -248,8 +248,8 @@ pub(super) fn verify_gateway_transports(
 
 pub(super) async fn run() -> Result<()> {
     let (result,observations) = observe(async {
-        let mut source = crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-push-source").await?;
-        let wrong = crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-push-other").await?;
+        let mut source = crate::harness::deployment::actual_agent_deployment("native-push-source").await?;
+        let wrong = crate::harness::deployment::actual_agent_deployment("native-push-other").await?;
         let provider = NativePushProvider::spawn().await?;
         let gateway = NativeFloria::spawn_required(&source.station,provider).await?;
         source.station.restart_with_native_push_gateway(&gateway.identity.resolution,&gateway.identity.verification_method).await?;

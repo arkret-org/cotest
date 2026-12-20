@@ -553,8 +553,8 @@ async fn receive(
 
 pub(super) async fn run() -> Result<()> {
     let (result, observations) = observe(crate::harness::heap_future(|| async {
-        let mut source = crate::harness::heap_future(||crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-invitation-source")).await?;
-        let mut holder = crate::harness::heap_future(||crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-invitation-holder")).await?;
+        let mut source = crate::harness::heap_future(||crate::harness::deployment::actual_agent_deployment("native-invitation-source")).await?;
+        let mut holder = crate::harness::heap_future(||crate::harness::deployment::actual_agent_deployment("native-invitation-holder")).await?;
         ensure!(source.station.service_id()!=holder.station.service_id() && source.station.owned_database_url()!=holder.station.owned_database_url(), "invitation requires independently owned Station authorities/storage");
         source.station.restart_with_federation_mesh(&[holder.station.url("")]).await?;
         holder.station.restart_with_federation_mesh(&[source.station.url("")]).await?;

@@ -168,6 +168,7 @@ async def capture(worker, binding):
         # Only Coland signs the subscriber JWT. SFU credentials stay with the fixture.
         cut, start, service = lease["cut"], lease["start"], lease["service"]
         lease.update(url=url, publisher="publisher", track=publication.sid, samples=192000 if speech else 12000)
+        print("TRACK", json.dumps([lease["room"], lease["publisher"], publication.sid]), flush=True)
         worker.stdin.write(json.dumps(lease).encode() + b"\n")
         await worker.stdin.drain()
         while True:
@@ -193,8 +194,12 @@ async def capture(worker, binding):
                     raise RuntimeError("old participant was not connected")
                 if await asyncio.to_thread(disconnect, origin, key, secret, lease):
                     raise RuntimeError("non-idempotent eviction")
-            worker.stdin.write(response.encode())
-            await worker.stdin.drain()
+            try:
+                worker.stdin.write(response.encode())
+                await worker.stdin.drain()
+            except (BrokenPipeError, ConnectionResetError):
+                if response.strip() != "deny":
+                    raise
             if response.strip() == "deny":
                 if await worker.stdout.read() or await worker.wait() == 0:
                     raise RuntimeError("revoked release")

@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use crate::harness::ClientSession;
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
+use crate::harness::deployment::ActualAgentDeployment;
 use crate::scenarios::mls_lifecycle_live::{Member, accepted_full_view};
 
 async fn post<T: Serialize, U: DeserializeOwned>(

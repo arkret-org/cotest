@@ -11,10 +11,8 @@ use arkret_models_kernel::events_payloads::consent::ConsentPeer;
 use arkret_wire::{ActorId, ConsentRequestScope, DidUrl};
 
 use super::*;
+use crate::harness::deployment::{ActualAgentDeployment, actual_agent_deployment};
 use crate::harness::{ArkretServer, expect_json};
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
-    ActualAgentDeployment, actual_agent_deployment,
-};
 
 mod effects;
 mod organization;

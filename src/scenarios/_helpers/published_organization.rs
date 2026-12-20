@@ -5,8 +5,8 @@ use arkret_signatures::webvh::{OrganizationInceptionInput, PreparedPrincipalInce
 use arkret_wire::{Did, DidUrl};
 use ed25519_dalek::SigningKey;
 
+use crate::harness::deployment::ActualAgentDeployment;
 use crate::harness::expect_json;
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
 
 pub(crate) struct PublishedOrganization {
     pub inception: PreparedPrincipalInception,

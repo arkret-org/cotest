@@ -8,8 +8,7 @@ mod transport;
 use super::*;
 use crate::harness::{expect_json, expect_response};
 
-type Deployment =
-    crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
+type Deployment = crate::harness::deployment::ActualAgentDeployment;
 const SCOPE: [&str; 5] = [
     "ak.gate.account.erasure_request.command.create.v1",
     "ak.peer.account_status.command.submit.v1",
@@ -95,12 +94,13 @@ fn verify_continuity(evidence: &Value) -> Result<()> {
 }
 
 async fn exercise() -> Result<Value> {
-    let mut source=crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_account_erasure_deployment("native-account-erasure-source").await?;
+    let mut source = crate::harness::deployment::actual_account_erasure_deployment(
+        "native-account-erasure-source",
+    )
+    .await?;
     let mut target =
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
-            "native-account-erasure-receiver",
-        )
-        .await?;
+        crate::harness::deployment::actual_agent_deployment("native-account-erasure-receiver")
+            .await?;
     let actual_configuration = std::fs::read(source.coauth.config.path())?;
     let configuration: Value = serde_saphyr::from_reader(actual_configuration.as_slice())?;
     let max_auth_age = configuration["arkret"]["erasure_request_max_auth_age"]

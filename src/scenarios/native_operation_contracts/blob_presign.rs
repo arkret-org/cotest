@@ -298,7 +298,7 @@ async fn revoke_nonce(database: &str, payload: &coland_storage::BlobPresignGrant
 }
 
 async fn commit_blob_governance(
-    deployment: &crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment,
+    deployment: &crate::harness::deployment::ActualAgentDeployment,
     realm: &RealmId,
     kind: EventKind,
     payload: Value,
@@ -399,7 +399,7 @@ async fn temporarily_hide_nonce_index(database: &str, hidden: bool) -> Result<()
 
 pub(super) async fn run() -> Result<()> {
     let (result,observations)=observe(async {
-        let deployment=crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-blob-presign").await?;
+        let deployment=crate::harness::deployment::actual_agent_deployment("native-blob-presign").await?;
         let realm:RealmId=crate::scenarios::human_device_producer_live::create_realm_with_join_rule(&deployment.controller,"Native bearer object","closed",&[&deployment.station]).await?.parse()?;
         let realm_genesis=crate::scenarios::mls_lifecycle_live::accepted_full_view(&deployment.controller,&arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256,realm.digest_bytes())).await?;
         let allowed=policy(&deployment.controller,&realm,true).await?;

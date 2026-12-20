@@ -6,7 +6,7 @@ pub(super) async fn provision_other(
     sender: &Member,
     governance: &ArkretServer,
     hosting: &ArkretServer,
-    deployment: &crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment,
+    deployment: &crate::harness::deployment::ActualAgentDeployment,
     realm: &RealmId,
 ) -> Result<(Member, arkret_wire::StreamCommit)> {
     let member = Member::provision_native(

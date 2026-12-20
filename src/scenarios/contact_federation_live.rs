@@ -587,7 +587,7 @@ pub async fn normal_round_crosses_two_stations() -> Result<()> {
     .await?;
     let station = |url: &str| {
         let mut env = station_env(url, &coauth);
-        env.push(("COLAND_FEDERATION_OUTBOUND".to_owned(), "1".to_owned()));
+        env.push(("COLAND_FEDERATION_OUTBOUND".to_owned(), "true".to_owned()));
         env
     };
     let Some(mut group) = TestServerGroup::try_multi_external_with_node_envs(
@@ -905,7 +905,7 @@ pub async fn concurrent_requests_complete_glare_round() -> Result<()> {
     .await?;
     let station = |url: &str| {
         let mut env = station_env(url, &coauth);
-        env.push(("COLAND_FEDERATION_OUTBOUND".to_owned(), "1".to_owned()));
+        env.push(("COLAND_FEDERATION_OUTBOUND".to_owned(), "true".to_owned()));
         env
     };
     let Some(group) = TestServerGroup::try_multi_external_with_node_envs(

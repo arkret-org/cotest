@@ -9,9 +9,9 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use super::_helpers::native_account::NativeAccountProvisioner;
-use super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment;
 use super::human_device_producer_live::original_human_signer_fact;
 use super::invite_service_fanout_live::prepare_explicit_invite;
+use crate::harness::deployment::actual_agent_deployment;
 use crate::harness::{ArkretServer, CanonicalJsonBody, TestActorClient, expect_json};
 
 mod locators;

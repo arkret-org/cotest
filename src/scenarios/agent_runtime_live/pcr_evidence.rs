@@ -114,7 +114,7 @@ pub(super) async fn refuse_event(
 
 pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::SuiteExecutionResult> {
     let name = "agent-pcr-profile-production";
-    let home = coauth_session_evidence::actual_agent_deployment(name).await?;
+    let home = crate::harness::deployment::actual_agent_deployment(name).await?;
     let station = &home.station;
     let database_url = station
         .owned_database_url()

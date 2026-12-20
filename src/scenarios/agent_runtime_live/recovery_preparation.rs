@@ -9,7 +9,7 @@ mod checkpoint;
 
 pub async fn run_agent_recovery_preparation() -> Result<()> {
     let deployment =
-        coauth_session_evidence::actual_agent_deployment("agent-recovery-preparation").await?;
+        crate::harness::deployment::actual_agent_deployment("agent-recovery-preparation").await?;
     crate::harness::heap_future(move || exercise(deployment, None, false)).await
 }
 
@@ -126,12 +126,6 @@ async fn exercise(
     };
     ensure!(commit.event_ref == event.event_id);
     let payload = AgentKeyAuthorizePayload::try_from(event)?;
-    coauth_session_evidence::assert_native_authorization_not_mirrored(
-        &deployment.coauth.pg.connect_url,
-        &commit.event_ref,
-    )
-    .await
-    .context("the replacement authorization remains native to the Agent PCR")?;
     let fragment = payload
         .verification_method
         .as_str()
@@ -214,7 +208,7 @@ async fn exercise(
     let native_auth = event.event_id.to_string();
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
-        let row = db.query_one("SELECT (SELECT count(*) FROM stream_commits c JOIN canonical_events e ON e.pk=c.event_pk JOIN agent_producer_signer_keys s ON s.commit_id=c.commit_id WHERE e.envelope->>'event_id'=$1 AND e.state='committed' AND s.self_admission_kind='agent_pcr_controller'), (SELECT state FROM content_recovery_episodes WHERE authorization_event_ref=$1), (SELECT count(*) FROM content_recovery_inventory_blobs WHERE authorization_event_ref=$1)", &[&native_auth])?;
+        let row = db.query_one("SELECT (SELECT count(*) FROM stream_commits c JOIN canonical_events e ON e.pk=c.event_pk JOIN producer_signer_keys s ON s.commit_id=c.commit_id WHERE e.envelope->>'event_id'=$1 AND e.state='committed' AND s.self_admission_kind='agent_pcr_controller'), (SELECT state FROM content_recovery_episodes WHERE authorization_event_ref=$1), (SELECT count(*) FROM content_recovery_inventory_blobs WHERE authorization_event_ref=$1)", &[&native_auth])?;
         let accepted: i64 = row.get(0);
         let episode: Option<String> = row.get(1);
         let inventories: i64 = row.get(2);
@@ -303,7 +297,7 @@ async fn exercise(
             "superseded runtime could access the replacement inventory"
         );
     }
-    let outsider = coauth_session_evidence::additional_controller(
+    let outsider = crate::harness::deployment::additional_controller(
         &deployment,
         "separate-history-reader",
         &format!("ak:device:{}", unique_uuid7()),
@@ -420,7 +414,7 @@ async fn exercise(
     let id = event.event_id.to_string();
     tokio::task::spawn_blocking(move || ->Result<()>{
         let mut conn=postgres::Client::connect(&db,postgres::NoTls)?;
-        let count:i64=conn.query_one("SELECT count(*) FROM content_recovery_episodes e JOIN content_recovery_inventory_blobs b USING (authorization_event_ref) JOIN stream_commits c ON c.commit_id=e.agent_authorization_commit_id JOIN agent_producer_signer_keys s ON s.commit_id=c.commit_id WHERE e.authorization_event_ref=$1 AND s.self_admission_kind='agent_pcr_controller' AND e.transaction_id IS NULL",&[&id])?.get(0);
+        let count:i64=conn.query_one("SELECT count(*) FROM content_recovery_episodes e JOIN content_recovery_inventory_blobs b USING (authorization_event_ref) JOIN stream_commits c ON c.commit_id=e.agent_authorization_commit_id JOIN producer_signer_keys s ON s.commit_id=c.commit_id WHERE e.authorization_event_ref=$1 AND s.self_admission_kind='agent_pcr_controller' AND e.transaction_id IS NULL",&[&id])?.get(0);
         ensure!(count==1,"Agent native replacement did not yield exactly one inventory");
         Ok(())
     }).await??;

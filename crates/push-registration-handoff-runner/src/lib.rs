@@ -428,7 +428,6 @@ async fn signed_http_response(
     principal.signature_public_key_hex = Some(hex::encode(expected.verifying_key().to_bytes()));
     let mut auth = NotifyAuthConfig::default();
     auth.gateway_service_did = Some(GATEWAY_DID.to_owned());
-    auth.require_message_signatures = true;
     auth.replay_window_seconds = 300;
     auth.service_principals = HashMap::from([(source.as_str().to_owned(), principal)]);
     let mut state = AppState::new(Arc::new(PushkinRegistry::new(HashMap::new())));
@@ -760,7 +759,6 @@ mod tests {
         principal.service_kind = Some("station".to_owned());
         let mut auth = NotifyAuthConfig::default();
         auth.gateway_service_did = Some(GATEWAY_DID.to_owned());
-        auth.require_message_signatures = true;
         auth.production_mode = true;
         auth.replay_window_seconds = 300;
         auth.service_principals = HashMap::from([(source.as_str().to_owned(), principal)]);

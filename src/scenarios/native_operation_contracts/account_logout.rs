@@ -3,8 +3,7 @@ use ed25519_dalek::SigningKey;
 
 use super::*;
 
-type Deployment =
-    crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
+type Deployment = crate::harness::deployment::ActualAgentDeployment;
 
 async fn authority_state(deployment: &Deployment, realm: &arkret_wire::RealmId) -> Result<Value> {
     let database = deployment

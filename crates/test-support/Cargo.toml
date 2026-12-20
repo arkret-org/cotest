@@ -34,6 +34,7 @@ arkret-identity = { workspace = true }
 arkret-models-applet.workspace = true
 arkret-models-collaboration = { workspace = true }
 arkret-models-crypto = { workspace = true }
+arkret-schema-conformance = { workspace = true }
 arkret-models-identity = { workspace = true }
 arkret-schema = { workspace = true }
 arkret-signatures = { workspace = true }
@@ -73,7 +74,6 @@ workspace = true
 [dev-dependencies]
 arkret-push.workspace = true
 arkret-models-applet = { workspace = true }
-arkret-schema-conformance = { workspace = true }
 arkret-mls = { path = "../../../arkret-rust-sdk/crates/mls", features = ["test-utils"] }
 # The live provisioning check needs a runtime and the run-scoped CA loader.
 # The bridge test drives the binary as a child process, the way a Playwright

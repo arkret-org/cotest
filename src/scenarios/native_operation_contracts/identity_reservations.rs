@@ -6,8 +6,8 @@ use arkret_models_identity::{
 use cotest_test_support::provisioning::{self, AccountHandoff, FoundingDeviceKey};
 
 use super::*;
+use crate::harness::deployment::ActualAgentDeployment;
 use crate::harness::expect_json;
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
 
 const SCOPE: [&str; 3] = [
     "ak.gate.account.identity_creation.command.abandon.v1",
@@ -137,7 +137,7 @@ async fn pcr_count(database: &str, realm: &arkret_wire::RealmId) -> Result<i64> 
 
 pub(super) async fn run() -> Result<()> {
     let (result,observations)=observe(async {
-        let mut deployment=crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-identity-reservations").await?;
+        let mut deployment=crate::harness::deployment::actual_agent_deployment("native-identity-reservations").await?;
         let bob=user(&deployment,"bob").await?;
         let holder=FoundingDeviceKey::generate("reservation-holder")?;
         let pending=handoff(&deployment,&bob,holder.clone()).await?;

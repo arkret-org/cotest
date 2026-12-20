@@ -92,11 +92,6 @@ pub async fn run_agent_content_ceiling_production()
         bail!("replacement ak.agent.key.authorize was not accepted: {outcome:?}");
     };
     let authorize_event_ref = commit.event_ref;
-    coauth_session_evidence::assert_native_authorization_not_mirrored(
-        &deployment.coauth.pg.connect_url,
-        &authorize_event_ref,
-    )
-    .await?;
     let method = &replacement.verification_method;
     let view: arkret_models_collaboration::agent_operations::AgentGetResponseBody =
         serde_json::from_value(
@@ -412,11 +407,6 @@ pub async fn run_agent_content_ceiling_production()
             && actual.supersedes.len() == 1
             && actual.supersedes[0].authorized_event_ref == second.key_authorization
     );
-    coauth_session_evidence::assert_native_authorization_not_mirrored(
-        &deployment.coauth.pg.connect_url,
-        submitted_id,
-    )
-    .await?;
     let read_actions = wider.actions.iter().map(String::as_str).collect::<Vec<_>>();
     let (credential, issued_request) = coauth_session_evidence::issue_runtime_session_with_scope(
         station,

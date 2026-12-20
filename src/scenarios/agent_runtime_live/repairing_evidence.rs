@@ -198,7 +198,7 @@ pub(super) async fn lifecycle(
 
 pub async fn run_agent_repairing_production() -> Result<crate::conformance::SuiteExecutionResult> {
     let name = "agent-repairing-production";
-    let home = coauth_session_evidence::actual_agent_deployment(name).await?;
+    let home = crate::harness::deployment::actual_agent_deployment(name).await?;
     let station = &home.station;
     let coauth = &home.coauth;
     let database_url = station

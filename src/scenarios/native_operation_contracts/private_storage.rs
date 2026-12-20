@@ -64,7 +64,7 @@ async fn delete_empty(builder: reqwest::RequestBuilder) -> Result<u16> {
 
 pub(super) async fn run() -> Result<()> {
     let (result, observations) = observe(async {
-        let deployment = crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-private-storage").await?;
+        let deployment = crate::harness::deployment::actual_agent_deployment("native-private-storage").await?;
         let mut fixture=crate::scenarios::_helpers::canonical_api::CanonicalApiFixture::from_owned(deployment.station,deployment.controller,deployment.http,deployment.endpoints,deployment.oidc_client_id);
         let client=&fixture.client;
         let private_route=super::actor_private::exercise(&fixture.server,client,&deployment.account).await?;

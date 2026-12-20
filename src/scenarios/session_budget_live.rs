@@ -7,8 +7,8 @@ use serde_json::json;
 
 use super::_helpers::canonical_api::CanonicalApiFixture;
 use super::_helpers::native_account::NativeAccountProvisioner;
-use super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment;
 use crate::harness::ClientSession;
+use crate::harness::deployment::actual_agent_deployment;
 
 pub(super) async fn observation(
     http: &reqwest::Client,

@@ -31,12 +31,12 @@ pub async fn run_agent_content_cross_authority_production()
     let mut successor = ArkretServer::spawn_with_env(
         "agent-content-successor",
         &[
-            ("COLAND_SEED_DEMO_DATA", "0"),
+            ("COLAND_SEED_DEMO_DATA", "false"),
             (
                 "COLAND_TRUST_DOMAIN",
                 scene.deployment.station.trust_domain().as_str(),
             ),
-            ("COLAND_FEDERATION_OUTBOUND", "0"),
+            ("COLAND_FEDERATION_OUTBOUND", "false"),
         ],
     )
     .await?;

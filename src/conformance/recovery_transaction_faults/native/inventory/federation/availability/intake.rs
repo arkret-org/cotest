@@ -508,13 +508,12 @@ pub(super) async fn run(
     let owner = Member::from_client(g.controller.clone(), g.account.clone())?;
     let committer = Member::from_client(c.controller.clone(), c.account.clone())?;
     let applicant = Member::from_client(h.controller.clone(), h.account.clone())?;
-    let client =
-        crate::scenarios::agent_runtime_live::coauth_session_evidence::additional_controller(
-            h,
-            "intake-racer",
-            "ak:device:01904100-0000-7000-8000-000000000009",
-        )
-        .await?;
+    let client = crate::harness::deployment::additional_controller(
+        h,
+        "intake-racer",
+        "ak:device:01904100-0000-7000-8000-000000000009",
+    )
+    .await?;
     let account = arkret_wire::AccountId::new(
         client
             .principal

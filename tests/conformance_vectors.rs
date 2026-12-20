@@ -4,6 +4,9 @@
 //!
 //! Spec-sync revision is tracked in `CHANGELOG.md`, not pinned in source.
 
+#[path = "conformance_vectors/offline.rs"]
+mod offline;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, anyhow, bail};

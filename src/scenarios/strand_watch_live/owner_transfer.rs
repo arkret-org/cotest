@@ -425,7 +425,7 @@ async fn stored_witness(database: &str, event: &Event) -> Result<AccountDeviceSi
 }
 
 pub(super) async fn run(
-    group: &mut [crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment],
+    group: &mut [crate::harness::deployment::ActualAgentDeployment],
     author: &TestActorClient,
     successor: &TestActorClient,
     realm: &str,
@@ -539,10 +539,8 @@ pub(super) async fn run(
         arkret_wire::project_did_to_core_id(&c_method)? == c_id,
         "Gov archived A/G evidence instead of C's original consent observation"
     );
-    let db = Db::connect(Some(governor_database), PoolTuning::default()).await?;
-    let store = PgAuthorityCommitStore {
-        pool: db.pool.context("Gov database pool")?,
-    };
+    let db = Db::connect(governor_database, PoolTuning::default()).await?;
+    let store = PgAuthorityCommitStore { pool: db.pool };
     let full = store
         .committed_event(&accepted.event_id)
         .await?

@@ -37,14 +37,15 @@ pub struct MockEmailInbox {
 
 /// Register an account and carry it to the point where it can authenticate.
 ///
-/// Fails closed on a deployment that asks for email verification without a mock
-/// inbox configured: continuing would leave a half-registered account and
+/// Fails closed on a deployment that asks for email verification without an explicit
+/// verification source: continuing would leave a half-registered account and
 /// surface later as an authentication failure with no obvious cause.
 pub async fn register_unbound_account(
     http: &reqwest::Client,
     coauth_base: &str,
     account: &UnboundAccount,
     inbox: Option<&MockEmailInbox>,
+    supplied_code: Option<&str>,
 ) -> Result<()> {
     let base = format!(
         "{}/_coauth/account/auth/register",
@@ -76,11 +77,11 @@ pub async fn register_unbound_account(
         .and_then(Value::as_str)
         .map(str::to_owned);
     if next_step.as_deref() == Some("verify_email") {
-        let inbox = inbox.context(
-            "this deployment requires email verification, but no mock inbox was configured; \
-             start the managed harness with -StartCoauth or request -StartMockEmail",
-        )?;
-        let code = await_verification_code(http, inbox, &account.email).await?;
+        let code = match (inbox, supplied_code) {
+            (Some(inbox), None) => await_verification_code(http, inbox, &account.email).await?,
+            (None, Some(code)) if !code.is_empty() => code.to_owned(),
+            _ => bail!("expected exactly one email verification source"),
+        };
         let verified = post_json(
             http,
             &format!("{base}/{registration_id}/verify-email"),
@@ -89,6 +90,9 @@ pub async fn register_unbound_account(
         .await
         .context("verify Coauth registration email")?;
         let verified = json_object(&verified, "Coauth email verification")?;
+        if verified.get("status").and_then(Value::as_str) != Some("success") {
+            bail!("email verification failed");
+        }
         next_step = verified
             .get("next_step")
             .and_then(Value::as_str)
@@ -104,13 +108,16 @@ pub async fn register_unbound_account(
         .await
         .context("set Coauth registration display name")?;
         let named = json_object(&named, "Coauth display name")?;
+        if named.get("status").and_then(Value::as_str) != Some("success") {
+            bail!("setting display name failed");
+        }
         next_step = named
             .get("next_step")
             .and_then(Value::as_str)
             .map(str::to_owned);
     }
 
-    if next_step.is_some() && next_step.as_deref() != Some("finish") {
+    if next_step.as_deref() != Some("finish") {
         bail!(
             "Coauth registration asked for an unsupported step {:?}; the provisioning path \
              covers verify_email, display_name and finish",
@@ -126,7 +133,9 @@ pub async fn register_unbound_account(
     .await
     .context("finish Coauth registration")?;
     let finished = json_object(&finished, "Coauth registration finish")?;
-    if finished.get("status").and_then(Value::as_str) != Some("success") {
+    if finished.get("status").and_then(Value::as_str) != Some("success")
+        || finished.get("did").is_some_and(|did| !did.is_null())
+    {
         bail!("Coauth registration did not finish: {finished:?}");
     }
     Ok(())

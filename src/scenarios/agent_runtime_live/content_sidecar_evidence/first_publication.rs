@@ -203,7 +203,7 @@ async fn worker(dir: &Path, phase: &str) -> Result<()> {
 }
 
 pub(super) async fn join_and_publish(
-    deployment: coauth_session_evidence::ActualAgentDeployment,
+    deployment: crate::harness::deployment::ActualAgentDeployment,
     controller: Member,
     mut agent: AgentRuntimeSession,
     mut group: arkret::ArkretMlsGroup,
@@ -362,7 +362,7 @@ async fn reject_other_root_inputs(
 }
 
 async fn run(
-    mut deployment: coauth_session_evidence::ActualAgentDeployment,
+    mut deployment: crate::harness::deployment::ActualAgentDeployment,
     controller: Member,
     agent: AgentRuntimeSession,
     receiver: arkret::ArkretMlsGroup,

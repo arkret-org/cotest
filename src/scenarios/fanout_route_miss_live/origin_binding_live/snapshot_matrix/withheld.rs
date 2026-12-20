@@ -61,10 +61,8 @@ pub(super) async fn run(fixture: &CurrentOriginFixture, successor_url: &str) -> 
         fixture._governance_database.connect_url.as_str(),
         successor_url,
     ] {
-        let db = Db::connect(Some(url), PoolTuning::default()).await?;
-        let tombstones = PgRetentionTombstoneStore {
-            pool: db.pool.context("serving replica retention pool")?,
-        };
+        let db = Db::connect(url, PoolTuning::default()).await?;
+        let tombstones = PgRetentionTombstoneStore { pool: db.pool };
         tombstones.put(&record).await?;
         ensure!(tombstones.get(&record.event_id).await?.is_some());
     }

@@ -31,7 +31,7 @@ async fn send(
 pub async fn run_agent_human_approval_production()
 -> Result<crate::conformance::SuiteExecutionResult> {
     let deployment =
-        coauth_session_evidence::actual_agent_deployment("agent-human-approval").await?;
+        crate::harness::deployment::actual_agent_deployment("agent-human-approval").await?;
     let station = &deployment.station;
     let controller = &deployment.controller;
     let created = controller

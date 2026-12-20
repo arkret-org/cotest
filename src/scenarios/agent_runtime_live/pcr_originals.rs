@@ -35,7 +35,7 @@ pub(super) fn verify_control(
 }
 
 pub async fn run_agent_pcr_originals() -> Result<()> {
-    let home = coauth_session_evidence::actual_agent_deployment("agent-pcr-originals").await?;
+    let home = crate::harness::deployment::actual_agent_deployment("agent-pcr-originals").await?;
     let scope = requested_scope(&runtime_operations())?;
     let agent = crate::harness::heap_future(|| {
         AgentRuntimeSession::establish_direct_observed(
@@ -120,7 +120,7 @@ pub async fn run_agent_pcr_originals() -> Result<()> {
 
     // A second independently registered Human Account cannot enumerate these
     // private originals or obtain the controller's accepted control scan.
-    let outsider = coauth_session_evidence::additional_controller(
+    let outsider = crate::harness::deployment::additional_controller(
         &home,
         "bob",
         "ak:device:01964137-0000-7000-8000-0000000000f2",

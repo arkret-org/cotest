@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
 
-pub(super) fn process_evidence(mut identity: Value) -> Result<Value> {
+pub(crate) fn process_evidence(mut identity: Value) -> Result<Value> {
     let pid = identity["pid"]
         .as_u64()
         .context("owned process PID absent")?;
@@ -62,13 +62,13 @@ pub(super) fn process_evidence(mut identity: Value) -> Result<Value> {
 /// Real TCP downstream whose response bytes are held by the test relay. The
 /// upstream is the original TLS Station URL and exact authorized request. This
 /// is a transport response-loss boundary, not a claimed server instruction hook.
-pub(super) struct HeldResponse {
+pub(crate) struct HeldResponse {
     release: mpsc::Sender<()>,
     worker: Option<thread::JoinHandle<Result<()>>>,
     downstream: Option<tokio::task::JoinHandle<Result<reqwest::Response, reqwest::Error>>>,
 }
 impl HeldResponse {
-    pub(super) async fn forward(
+    pub(crate) async fn forward(
         http: &reqwest::Client,
         request: reqwest::Request,
     ) -> Result<(Self, reqwest::StatusCode, Vec<u8>)> {
@@ -165,7 +165,7 @@ impl HeldResponse {
         let body = response.bytes().await?.to_vec();
         Ok((relay, status, body))
     }
-    pub(super) async fn lose_after_kill(mut self) -> Result<Value> {
+    pub(crate) async fn lose_after_kill(mut self) -> Result<Value> {
         self.release.send(())?;
         self.worker
             .take()

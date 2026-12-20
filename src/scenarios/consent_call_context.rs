@@ -14,9 +14,6 @@ use arkret_wire::{
 };
 
 use super::_helpers::native_account::NativeAccountProvisioner;
-use super::agent_runtime_live::coauth_session_evidence::{
-    ActualAgentDeployment, actual_agent_deployment_configured,
-};
 use super::agent_runtime_live::{current_group, install_roster};
 use super::cross_station_mls_welcome::{
     claim_first_leaf, genesis_creator_leaf_authority, join_through_invite, publish_one,
@@ -27,6 +24,7 @@ use super::mls_lifecycle_live::{
     ACTIVE_SUITE, Member, accepted_full_view, canonical, claimed_keypackage_record, fresh_uuid_v7,
     post_self_submission, signed_welcome,
 };
+use crate::harness::deployment::{ActualAgentDeployment, actual_agent_deployment_configured};
 use crate::harness::{ArkretServer, CanonicalJsonBody};
 
 /// A Human fixture cut fenced by its original authenticated live session.

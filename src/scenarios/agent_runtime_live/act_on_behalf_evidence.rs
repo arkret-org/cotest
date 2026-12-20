@@ -8,7 +8,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
     use arkret_models_collaboration::events_payloads::agent::AgentActionRequestPayload;
     use arkret_models_collaboration::events_payloads::message::MessageCreatePayload;
     let deployment =
-        coauth_session_evidence::actual_agent_deployment("agent-act-on-behalf").await?;
+        crate::harness::deployment::actual_agent_deployment("agent-act-on-behalf").await?;
     let station = &deployment.station;
     let controller = &deployment.controller;
     let created = controller
@@ -710,7 +710,7 @@ fn attributed_message(
 }
 
 async fn confirm_target(
-    deployment: &coauth_session_evidence::ActualAgentDeployment,
+    deployment: &crate::harness::deployment::ActualAgentDeployment,
     runtime: &TestActorClient,
     agent: &AgentPairedPrincipal,
     realm: &RealmId,

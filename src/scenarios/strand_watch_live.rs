@@ -715,7 +715,7 @@ async fn run_native_handoff(owner_transfer: bool, handoff: bool) -> Result<()> {
     use super::_helpers::coauth_bootstrap::coauth_with_db_available;
     use super::_helpers::external_binary::{COLAND_SPEC, locate_external_binary};
     use super::_helpers::native_account::NativeAccountProvisioner;
-    use super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment_configured;
+    use crate::harness::deployment::actual_agent_deployment_configured;
 
     if !coauth_with_db_available() || locate_external_binary(&COLAND_SPEC).is_none() {
         return skip_or_fail(scenario, "native Station and Account Authority required");

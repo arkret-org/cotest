@@ -1,12 +1,14 @@
 //! Joint Coland transport and Savfox consumer regressions.
 //! Run through `joint/realm-bot-consumer/Cargo.toml`.
-#[path = "../../../../../coland/crates/storage-postgres/tests/support/applet_authoring/mod.rs"]
-#[allow(dead_code)]
+use coland_storage_postgres::test_fixtures::ordinary_realm;
+
+mod applet_admission;
 mod applet_authoring;
+mod applet_completion_delivery;
+mod call_capture_result;
+mod call_removal_handoff;
 mod consumer;
-#[path = "../../../../../coland/crates/storage-postgres/tests/support/ordinary_realm.rs"]
-#[allow(dead_code)]
-mod ordinary_realm;
+mod realm_actor_control;
 
 async fn run_case(rotate_during_reply: bool) {
     let _ = tracing_subscriber::fmt()

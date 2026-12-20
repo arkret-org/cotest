@@ -5,7 +5,7 @@ use crate::harness::CanonicalJsonBody;
 
 pub async fn run_agent_direct_content_session_boundary() -> Result<()> {
     let deployment =
-        coauth_session_evidence::actual_agent_deployment("agent-direct-content").await?;
+        crate::harness::deployment::actual_agent_deployment("agent-direct-content").await?;
     let station = &deployment.station;
     let controller = &deployment.controller;
     let mut actions = runtime_operations().to_vec();

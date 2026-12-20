@@ -12,8 +12,7 @@ const SCOPE: [&str; 3] = [
     "ak.gate.account.session_grant.command.refresh.v1",
     "ak.gate.account.command.logout.v1",
 ];
-type Deployment =
-    crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
+type Deployment = crate::harness::deployment::ActualAgentDeployment;
 
 pub(super) async fn post<T: Serialize>(
     deployment: &Deployment,
@@ -166,7 +165,7 @@ async fn ledger(deployment: &Deployment, issued: &str, refreshed: &str) -> Resul
 
 pub(super) async fn run() -> Result<()> {
     let (result, observations) = observe(async {
-        let deployment = crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-human-session-grants").await?;
+        let deployment = crate::harness::deployment::actual_agent_deployment("native-human-session-grants").await?;
         let principal = deployment.controller.principal.as_ref().context("founding Device custody absent")?;
         let holder = FoundingDeviceKey::generate("native-human-session-holder")?;
         let authorization = provisioning::authorize_with_current_account(&deployment.http, deployment.coauth.base_url(), &deployment.oidc_client_id).await?;

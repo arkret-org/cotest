@@ -34,7 +34,7 @@ impl garth::signal::SignalDecryptor for VerifiedDecryptor<'_> {
 }
 
 async fn native_session(
-    deployment: &coauth_session_evidence::ActualAgentDeployment,
+    deployment: &crate::harness::deployment::ActualAgentDeployment,
     agent: &AgentRuntimeSession,
     operations: &[&str],
     realm: &RealmId,
@@ -78,7 +78,7 @@ async fn native_session(
 
 pub(super) async fn run_native() -> Result<()> {
     let deployment =
-        coauth_session_evidence::actual_agent_deployment("signal-native-agent").await?;
+        crate::harness::deployment::actual_agent_deployment("signal-native-agent").await?;
     let station = &deployment.station;
     let controller = &deployment.controller;
     let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope([

@@ -22,4 +22,5 @@ pub mod native_content;
 pub mod operation_observation;
 pub mod provisioning;
 pub mod session;
+pub mod session_grant_issuer_ledger;
 pub mod wire;

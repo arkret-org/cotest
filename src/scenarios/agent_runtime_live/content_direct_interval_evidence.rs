@@ -62,8 +62,8 @@ async fn contact(
 }
 
 async fn capture_contact_diagnostics(
-    local: &coauth_session_evidence::ActualAgentDeployment,
-    foreign: &coauth_session_evidence::ActualAgentDeployment,
+    local: &crate::harness::deployment::ActualAgentDeployment,
+    foreign: &crate::harness::deployment::ActualAgentDeployment,
 ) -> Result<()> {
     let mut result = serde_json::Map::new();
     for (name, deployment) in [("local", local), ("foreign", foreign)] {
@@ -189,9 +189,9 @@ pub async fn run_agent_content_direct_interval_production()
                 == json!({"resource_profile":"direct","fresh_origin_poll":false,"paths":[{"kind":"direct_participant","actions":["ak.event.read"],"resources":["A"],"complete":true,"active":true}]})
     );
     let mut local =
-        coauth_session_evidence::actual_agent_deployment("agent-direct-interval").await?;
+        crate::harness::deployment::actual_agent_deployment("agent-direct-interval").await?;
     let mut foreign =
-        coauth_session_evidence::actual_agent_deployment("agent-contact-origin").await?;
+        crate::harness::deployment::actual_agent_deployment("agent-contact-origin").await?;
     ensure!(local.station.service_id() != foreign.station.service_id());
     local
         .station
@@ -466,9 +466,10 @@ pub async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
     use arkret_models_collaboration::governance::peer_contact::ContactIntroductionEvidence;
 
     use crate::scenarios::direct_conversation_founding_live::accepted_founding;
-    let mut local = coauth_session_evidence::actual_agent_deployment("agent-direct-author").await?;
+    let mut local =
+        crate::harness::deployment::actual_agent_deployment("agent-direct-author").await?;
     let mut foreign =
-        coauth_session_evidence::actual_agent_deployment("agent-direct-governor").await?;
+        crate::harness::deployment::actual_agent_deployment("agent-direct-governor").await?;
     ensure!(local.station.service_id() != foreign.station.service_id());
     local
         .station

@@ -1968,7 +1968,6 @@ dependencies = [
  "sd-notify",
  "sentry",
  "serde",
- "serde-saphyr",
  "serde_json",
  "serde_urlencoded",
  "serde_with",
@@ -2032,7 +2031,6 @@ dependencies = [
  "arkret-canonical",
  "arkret-identifiers",
  "arkret-locale",
- "arkret-models-collaboration",
  "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-wire",
@@ -2225,7 +2223,6 @@ dependencies = [
  "arkret-identifiers",
  "arkret-identity",
  "arkret-locale",
- "arkret-models-collaboration",
  "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-signatures",
@@ -2879,17 +2876,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cotest-device-verification-runner"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "arkret-canonical",
- "arkret-models-identity",
- "arkret-wire",
- "coland-services",
-]
-
-[[package]]
 name = "cotest-inkson-client-tests"
 version = "0.3.0"
 dependencies = [
@@ -2927,23 +2913,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "zeroize",
-]
-
-[[package]]
-name = "cotest-key-backup-kat-runner"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "arkret-canonical",
- "arkret-crypto",
- "arkret-identity",
- "arkret-models-crypto",
- "base64 0.23.1",
- "chacha20poly1305",
- "ed25519-dalek",
- "hex",
- "serde_json",
- "sha2 0.11.1",
 ]
 
 [[package]]
@@ -3074,21 +3043,6 @@ dependencies = [
  "arkret-schema",
  "arkret-schema-conformance",
  "arkret-wire",
- "serde_json",
-]
-
-[[package]]
-name = "cotest-signal-wire-runner"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "arkret",
- "arkret-canonical",
- "arkret-crypto",
- "arkret-signatures",
- "arkret-wire",
- "ed25519-dalek",
- "jiff 1.1.1",
  "serde_json",
 ]
 
@@ -4263,6 +4217,7 @@ dependencies = [
  "base64 0.23.1",
  "blake2 0.11.0",
  "chacha20poly1305",
+ "deadpool",
  "ed25519-dalek",
  "getrandom 0.4.3",
  "globset",
@@ -4278,7 +4233,6 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "p256",
- "postgres",
  "prometheus",
  "r2d2",
  "rand 0.10.2",
@@ -10267,7 +10221,6 @@ dependencies = [
  "annotate-snippets",
  "base64 0.23.1",
  "encoding_rs_io",
- "figment",
  "granit-parser",
  "nohash-hasher",
  "num-traits",

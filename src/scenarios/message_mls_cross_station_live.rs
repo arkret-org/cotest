@@ -33,7 +33,7 @@ const GROUP: &str = "message-mls-cross-station";
 
 enum SignalStations {
     Legacy(TestServerGroup),
-    Native(Vec<super::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment>),
+    Native(Vec<crate::harness::deployment::ActualAgentDeployment>),
 }
 
 impl SignalStations {
@@ -477,10 +477,10 @@ async fn run_at_two_stations_inner(
     let native_welcome =
         !include_signal && observer.is_none() && std::env::var_os("COAUTH_BIN").is_some();
     let mut group = if same_actor_signal || native_welcome || observer.is_some() {
-        use super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment;
+        use crate::harness::deployment::actual_agent_deployment;
         let mut left = actual_agent_deployment("signal-native-left").await?;
         let mut right = crate::harness::heap_future(|| {
-            super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment_configured(
+            crate::harness::deployment::actual_agent_deployment_configured(
                 "signal-native-right",
                 false,
                 None,

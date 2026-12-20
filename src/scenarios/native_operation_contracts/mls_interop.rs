@@ -106,7 +106,7 @@ pub(super) async fn run() -> Result<()> {
 async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
     let (result,observations)=observe(crate::harness::heap_future(|| async {
         phase.mark("deployment", line!());
-        let deployment=crate::harness::heap_future(|| crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-keypackage-lifecycle")).await?;
+        let deployment=crate::harness::heap_future(|| crate::harness::deployment::actual_agent_deployment("native-keypackage-lifecycle")).await?;
         phase.mark("recipient_session", line!());
         let device=DeviceId::new(arkret_identifiers::new_prefixed_uuid7("ak:device:"))?;
         let ca=deployment.station.tls_ca_path().context("owned Station CA absent")?;

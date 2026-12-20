@@ -5,10 +5,20 @@
 > **Spec target**: the sibling [arkret](../arkret) checkout used by
 > the current run; cotest does not pin a stale README hash.
 
-`cotest` is an out-of-repository black-box Arkret server test harness modeled
-after Complement. It starts real server processes or real server containers,
-drives public HTTP endpoints, and uses `arkret-rust-sdk` where typed protocol
-helpers and client smoke coverage are useful.
+## Evidence boundaries
+
+- Process scenarios launch or attach to real services and drive HTTP. Identify
+  the processes, their database leases and the observed response before
+  claiming deployment coverage. A relay-generated status is fault evidence.
+- In-process cases can call production handlers and inspect storage directly.
+  They cover those paths without establishing network or restart behavior.
+- Offline vectors check representation and local behavior. The
+  `conformance_vectors` target includes the device, backup and Signal cases
+  in `tests/conformance_vectors/offline/`. These do not establish live coverage.
+- Discover current package and target names with `cargo metadata --no-deps
+  --format-version 1`. The joint consumer workspace has a separate lockfile.
+  The browser runner uses the Rust provisioning bridge for account creation
+  and authenticates the browser in its own cookie jar.
 
 ## Pre-commit hook setup
 

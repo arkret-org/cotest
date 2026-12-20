@@ -49,7 +49,7 @@ pub struct ExternalBinarySpec {
     /// supplied solely via `bind_env`.
     pub bind_arg: Option<&'static str>,
     /// Extra environment variables to inject into the child process
-    /// (e.g. `&[("COLAND_DEVELOPMENT_MODE", "1")]`).
+    /// (e.g. `&[("COLAND_DEVELOPMENT_MODE", "true")]`).
     pub extra_env: &'static [(&'static str, &'static str)],
     /// Extra CLI args appended after `--bind <addr>` (rarely needed).
     pub extra_args: &'static [&'static str],
@@ -476,7 +476,7 @@ pub const COLAND_SPEC: ExternalBinarySpec = ExternalBinarySpec {
     bin_env: "COLAND_BIN",
     bind_env: "COLAND_BIND",
     bind_arg: Some("--bind"),
-    extra_env: &[("COLAND_DEVELOPMENT_MODE", "1")],
+    extra_env: &[("COLAND_DEVELOPMENT_MODE", "true")],
     extra_args: &[],
     required_env_vars: &[],
     health_path: "/health",

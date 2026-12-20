@@ -1590,7 +1590,7 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
     .await?;
     let station = |url: &str| {
         let mut env = station_env(url, &coauth);
-        env.push(("COLAND_FEDERATION_OUTBOUND".to_owned(), "1".to_owned()));
+        env.push(("COLAND_FEDERATION_OUTBOUND".to_owned(), "true".to_owned()));
         env
     };
     let group = TestServerGroup::try_multi_external_with_node_envs(

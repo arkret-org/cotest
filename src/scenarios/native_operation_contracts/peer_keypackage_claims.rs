@@ -86,8 +86,8 @@ pub(super) async fn peer(
 
 pub(super) async fn run() -> Result<()> {
     let (result,observations)=observe(crate::harness::heap_future(||async {
-        let mut source=crate::harness::heap_future(||crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-peer-claim-source")).await?;
-        let mut destination=crate::harness::heap_future(||crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-peer-claim-destination")).await?;
+        let mut source=crate::harness::heap_future(||crate::harness::deployment::actual_agent_deployment("native-peer-claim-source")).await?;
+        let mut destination=crate::harness::heap_future(||crate::harness::deployment::actual_agent_deployment("native-peer-claim-destination")).await?;
         ensure!(source.station.service_id()!=destination.station.service_id() && source.account!=destination.account,"peer claim requires two independent native identities and Account lineages");
         source.station.restart_with_federation_mesh(&[destination.station.url("")]).await?;
         destination.station.restart_with_federation_mesh(&[source.station.url("")]).await?;

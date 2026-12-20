@@ -12,7 +12,7 @@ use salvo::conn::{Listener, TcpListener};
 use salvo::prelude::{Router, Server};
 
 use super::*;
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment_configured;
+use crate::harness::deployment::actual_agent_deployment_configured;
 use crate::scenarios::peer_semantic_union_live::realm_business_footprint;
 
 #[derive(Clone)]
@@ -24,133 +24,10 @@ impl Document {
     }
 }
 
-// Cotest owns the test login and Device. Inkson receives the actual browser callback.
-// A new cookie jar and a new DPoP holder prevent reuse of the onboarding session.
-fn write_frame(input: &mut impl Write, value: &impl serde::Serialize) -> Result<()> {
-    let bytes = zeroize::Zeroizing::new(serde_json::to_vec(value)?);
-    input.write_all(&u32::try_from(bytes.len())?.to_le_bytes())?;
-    input.write_all(&bytes)?;
-    input.flush()?;
-    Ok(())
-}
-
-async fn desktop_login(
-    input: &mut std::process::ChildStdin,
-    events: &mut BufReader<std::process::ChildStdout>,
-    deployment: &crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment,
-) -> Result<crate::harness::TestActorClient> {
-    use arkret_models_kernel::session_grants::SessionGrantResponseBody;
-    use cotest_test_support::provisioning::{self, FoundingDeviceKey};
-    let ca = std::fs::read(deployment.station.tls_ca_path().context("login CA")?)?;
-    let http = reqwest::Client::builder()
-        .no_proxy()
-        .cookie_store(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .tls_backend_rustls()
-        .tls_certs_only(reqwest::Certificate::from_pem_bundle(&ca)?)
-        .timeout(std::time::Duration::from_secs(30))
-        .build()?;
-    let base = deployment.coauth.base_url();
-    let principal = deployment
-        .controller
-        .principal
-        .as_ref()
-        .context("founding Device")?;
-    provisioning::coauth_account::login(&http, base, "alice", "1amTester!")
-        .await
-        .map_err(|_| anyhow::anyhow!("local Coauth login failed"))?;
-    let authorization = provisioning::gate::authorize_with_callback(
-        &http,
-        base,
-        &deployment.oidc_client_id,
-        |redirect, state| {
-            write_frame(input, &(redirect, state))?;
-            let mut line = String::new();
-            loop {
-                line.clear();
-                ensure!(events.read_line(&mut line)? > 0, "browser closed");
-                if line.trim() == "INKSON_CALLBACK_OK" {
-                    break;
-                }
-            }
-            eprintln!("Inkson system browser returned exact Coauth redirect");
-            Ok(())
-        },
-    )
-    .await?;
-    let holder = FoundingDeviceKey::generate("inkson-replay")?;
-    let handoff = provisioning::create_returning_account_handoff(
-        &http,
-        base,
-        deployment.station.service_id().as_str(),
-        &authorization,
-        holder.clone(),
-        &principal.core_id,
-        &principal.did,
-    )
-    .await?;
-    let jkt = arkret_canonical::base64url_encode(arkret_canonical::sha256_bytes(
-        holder.canonical_public_jwk()?.as_bytes(),
-    ));
-    let body = cotest_test_support::wire::human_session_grant_request(json!({
-        "principal_did": principal.did, "account_id": deployment.account, "device_id": principal.device_id,
-        "holder_jkt": jkt, "account_subject": handoff.account_subject, "account_handoff_grant": handoff.account_handoff_grant,
-        "handoff_expires_at": handoff.expires_at, "device_signing_seed_b64url": arkret_canonical::base64url_encode(principal.device_signing_key.to_bytes())
-    }))?;
-    let url = format!(
-        "{}/_arkret/gate/account/session-grants",
-        base.trim_end_matches('/')
-    );
-    let key = holder.signing_key();
-    let proof = arkret_signatures::dpop::build_dpop_proof(
-        &arkret_signatures::dpop::DpopProofRequest::new("POST", &url)
-            .access_token(&handoff.account_handoff_grant),
-        &key,
-    )?;
-    let issued: SessionGrantResponseBody = http
-        .post(url)
-        .header(
-            "Authorization",
-            format!("DPoP {}", handoff.account_handoff_grant),
-        )
-        .header("DPoP", proof.proof_jwt)
-        .json(&body)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
-    ensure!(
-        issued.account_id == deployment.account
-            && issued.device_id.as_ref() == Some(&principal.device_id)
-    );
-    ensure!(issued.session_public_key.thumbprint_sha256()? == jkt);
-    let state = garth::SessionGrantState {
-        account_id: issued.account_id.clone(),
-        device_id: issued.device_id.clone(),
-        grant_ref: issued.grant_ref(),
-        session_grant: issued.session_grant.clone(),
-        expires_at: issued.expires_at,
-        audience_id: issued.audience_id.clone(),
-        granted_scope: issued.granted_scope.clone(),
-        session_public_key: issued.session_public_key.as_str().to_owned(),
-        dpop_jkt: jkt,
-        pending_refresh: None,
-    };
-    let client = deployment.station.actor_client(
-        principal.did.as_str(),
-        principal.device_id.as_str(),
-        crate::harness::ClientSession::Canonical {
-            grant: issued.session_grant.into_string(),
-            signing_key: std::sync::Arc::new(key),
-        },
-        Some(principal.clone()),
-    )?;
-    deployment
-        .station
-        .bind_issued_device_session(client, state, base)
-        .await
-}
+mod desktop;
+mod governor;
+use desktop::*;
+use governor::*;
 
 pub async fn run() -> Result<()> {
     crate::harness::heap_future(run_owned).await
@@ -303,7 +180,7 @@ async fn run_owned() -> Result<()> {
             cmd.arg(station.base_url().as_str())
                 .arg(station.service_id().as_str())
                 .arg(station.trust_domain().as_str())
-                .arg(did.as_str())
+                .arg(format!("{did}#capture"))
                 .arg("recording-focus");
         }
         Ok(cmd)
@@ -338,7 +215,7 @@ async fn run_owned() -> Result<()> {
             .env("CADRA_STATION", station.base_url().as_str())
             .env("CADRA_DESTINATION", station.service_id().as_str())
             .env("CADRA_DOMAIN", station.trust_domain().as_str())
-            .env("CADRA_DID", did.as_str())
+            .env("CADRA_SIGNING_METHOD", format!("{did}#capture"))
             .env("CADRA_FOCUS", "recording-focus")
             .env("CADRA_OUTBOX", &outbox)
             .env(
@@ -676,7 +553,7 @@ async fn run_owned() -> Result<()> {
                 &verified[1].1,
                 "recording-focus".into(),
                 arkret_mls::call_recording::RecordingStreamParameters {
-                    segment_bytes: 1024,
+                    segment_bytes: 262144,
                     media_type: "text/plain".into(),
                     digest_suite: arkret_canonical::DigestSuite::Sha256,
                 },
@@ -691,7 +568,7 @@ async fn run_owned() -> Result<()> {
                 &verified[1].1,
                 "recording-focus".into(),
                 arkret_mls::call_recording::RecordingStreamParameters {
-                    segment_bytes: 1024,
+                    segment_bytes: 262144,
                     media_type: "audio/ogg".into(),
                     digest_suite: arkret_canonical::DigestSuite::Sha256,
                 },
@@ -757,6 +634,7 @@ async fn run_owned() -> Result<()> {
     } {
         ensure!(snapshot.current_state_entries.iter().any(|row| matches!(row,CurrentState::Value{selector:s,revision,..} if s==&selector && revision.commit_id==start.commit.commit_id)),"Start current absent");
     }
+    let selection;
     let audio = if let Some(mut peer) = track {
         let mut control = peer.stdin.take().context("recorder control")?;
         let mut frames = BufReader::new(peer.stdout.take().context("recorder output")?);
@@ -772,6 +650,7 @@ async fn run_owned() -> Result<()> {
                         && at > arkret_canonical::Timestamp::now().as_second()),
             "governor refused the admitted recording lease"
         );
+        let mut observed_track = None;
         eprintln!("Governor issued scoped subscriber lease at original Start");
         writeln!(
             control,
@@ -788,12 +667,25 @@ async fn run_owned() -> Result<()> {
         loop {
             line.clear();
             ensure!(frames.read_line(&mut line)? > 0, "recorder disconnected");
+            if let Some(raw) = line.strip_prefix("TRACK ") {
+                ensure!(observed_track.is_none() && seq == 0);
+                let track: [String; 3] = serde_json::from_str(raw)?;
+                ensure!(
+                    lease["room"].as_str() == Some(track[0].as_str())
+                        && track[1] == "publisher"
+                        && !track[2].is_empty()
+                );
+                observed_track = Some(track);
+                continue;
+            }
             if line.starts_with("PCM=") || line.trim() == "EVICTED_DENIED" {
+                selection = json!(observed_track.context("missing selected RTC track")?);
                 break;
             }
             let Some(request) = line.strip_prefix("CHECK ") else {
                 continue;
             };
+            ensure!(observed_track.is_some(), "unbound RTC track");
             let (number, count) = request
                 .trim()
                 .split_once(' ')
@@ -1006,6 +898,7 @@ async fn run_owned() -> Result<()> {
             encoder.wait_with_output()?
         }
     } else {
+        selection = json!([start.commit.commit_id, source, "fixture-sine"]);
         Command::new("ffmpeg")
             .args([
                 "-nostdin",
@@ -1035,11 +928,18 @@ async fn run_owned() -> Result<()> {
             pipe,
             "{}",
             if transcript {
-                json!([start, text_context, deadline, audio.stdout.len(), 4000])
+                json!([
+                    start,
+                    text_context,
+                    deadline,
+                    audio.stdout.len(),
+                    4000,
+                    selection
+                ])
             } else if product {
-                json!([start, context, deadline, audio.stdout.len(), 250])
+                json!([start, context, deadline, audio.stdout.len(), 250, selection])
             } else {
-                json!([start, context, deadline, audio.stdout.len()])
+                json!([start, context, deadline, audio.stdout.len(), selection])
             }
         )?;
         pipe.write_all(&secret)?;
@@ -1231,13 +1131,7 @@ async fn run_owned() -> Result<()> {
             drop(pipe);
             ensure!(child.wait()?.success());
             if phase == "late" {
-                let limit = stop.commit.committed_at + jiff::SignedDuration::from_secs(120);
-                if let Ok(wait) =
-                    std::time::Duration::try_from(limit - arkret_canonical::Timestamp::now())
-                {
-                    tokio::time::sleep(wait).await;
-                }
-                ensure!(arkret_canonical::Timestamp::now() >= limit);
+                await_finalization_deadline(stop.commit.committed_at).await?;
                 ensure!(
                     forward_expected(&inbox, &event, false, Some((&db, &stop.commit)), false)
                         .await?
@@ -1615,7 +1509,10 @@ async fn run_owned() -> Result<()> {
                         let mut refreshed = workspace_login;
                         while !(visible && playing && refreshed) {
                             let mut line = String::new();
-                            ensure!(events.read_line(&mut line)? != 0, "Inkson exited before playback confirmation");
+                            ensure!(
+                                events.read_line(&mut line)? != 0,
+                                "Inkson exited before playback confirmation"
+                            );
                             let line = line.trim();
                             if let Some(pid) = line.strip_prefix("INKSON_MAIN_VISIBLE ") {
                                 ensure!(pid.parse::<u32>()? == player.id());
@@ -1625,9 +1522,12 @@ async fn run_owned() -> Result<()> {
                                 let position = position.parse::<u32>()?;
                                 ensure!(position > 0);
                                 playing = true;
-                                eprintln!("Inkson window visible and waveOut position advanced to {position}");
+                                eprintln!(
+                                    "Inkson window visible and waveOut position advanced to {position}"
+                                );
                             } else if !workspace_login && line == "INKSON_REFRESH_CURRENT" {
-                                require_playback_current(&playback_session, &stream, selected).await?;
+                                require_playback_current(&playback_session, &stream, selected)
+                                    .await?;
                                 player.stdin.as_mut().context("refresh")?.write_all(&[1])?;
                                 refreshed = true;
                             }
@@ -1709,13 +1609,7 @@ async fn run_owned() -> Result<()> {
                     std::fs::remove_file(&governor_policy)?;
                     ensure!(forward(&inbox, &event, false).await?.is_none());
                     std::fs::write(&governor_policy, &policy)?;
-                    let limit = stop.commit.committed_at + jiff::SignedDuration::from_secs(120);
-                    if let Ok(wait) =
-                        std::time::Duration::try_from(limit - arkret_canonical::Timestamp::now())
-                    {
-                        tokio::time::sleep(wait).await;
-                    }
-                    ensure!(arkret_canonical::Timestamp::now() >= limit);
+                    await_finalization_deadline(stop.commit.committed_at).await?;
                     let handle = handle.context("no restart handle")?;
                     let restore = |digest: &str| -> Result<std::process::Output> {
                         Ok(
@@ -1831,412 +1725,4 @@ async fn run_owned() -> Result<()> {
     eprintln!("Call MLS current withheld after leave");
     origin.abort();
     Ok(())
-}
-
-// The test owns this disposable database. Hold one Realm authority row until both
-// writers have built candidates on the same head. Never change Station data.
-async fn race_ready(
-    database: &str,
-    member: &Member,
-    realm: &RealmId,
-    inbox: &std::path::Path,
-    event: &Event,
-    host: &str,
-) -> Result<arkret_wire::StreamCommit> {
-    let (start_tx, start_rx) = tokio::sync::oneshot::channel();
-    let (next_tx, next_rx) = tokio::sync::oneshot::channel();
-    let database = database.to_owned();
-    let realm_id = realm.to_string();
-    let host_id = host.to_owned();
-    let guard = tokio::task::spawn_blocking(move || -> Result<_> {
-        let mut pg = postgres::Client::connect(&database, postgres::NoTls)?;
-        let count = "SELECT count(*) FROM federation_signature_nonces WHERE source_service_id=$1";
-        let before: i64 = pg.query_one(count, &[&host_id])?.get(0);
-        let mut lock = pg.transaction()?;
-        lock.batch_execute(
-            "SET LOCAL lock_timeout='3s'; SET LOCAL idle_in_transaction_session_timeout='20s'",
-        )?;
-        lock.query_one(
-            "SELECT realm_id FROM realm_authorities WHERE realm_id=$1 FOR UPDATE",
-            &[&realm_id],
-        )?;
-        start_tx
-            .send(())
-            .map_err(|_| anyhow::anyhow!("writer closed"))?;
-        for (minimum, signal) in [(1, Some(next_tx)), (2, None)] {
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
-            let mut queued_since = None;
-            loop {
-                lock.simple_query("SELECT pg_stat_clear_snapshot()")?;
-                // Other background jobs also lock Realm rows. Count only this
-                // lock chain and wait for the authenticated host submission.
-                let waiting: i64 = lock
-                    .query_one(
-                        "WITH RECURSIVE blocked(pid) AS (
-                        SELECT pg_backend_pid()
-                        UNION
-                        SELECT a.pid FROM pg_stat_activity a JOIN blocked b
-                        ON b.pid=ANY(pg_blocking_pids(a.pid))
-                        WHERE a.datname=current_database() AND a.wait_event_type='Lock'
-                        AND a.state='active' AND a.query ILIKE '%realm_authorities%FOR UPDATE%'
-                    ) SELECT count(*)-1 FROM blocked",
-                        &[],
-                    )?
-                    .get(0);
-                let authenticated = minimum == 1
-                    || lock.query_one(count, &[&host_id])?.get::<_, i64>(0) == before + 1;
-                if waiting >= minimum && authenticated {
-                    // The authorization cut and the final write can issue
-                    // different SELECTs. Require a sustained queue, independent
-                    // of the selected columns and of transient background work.
-                    if queued_since
-                        .get_or_insert_with(std::time::Instant::now)
-                        .elapsed()
-                        >= std::time::Duration::from_millis(300)
-                    {
-                        break;
-                    }
-                } else {
-                    queued_since = None;
-                }
-                ensure!(
-                    std::time::Instant::now() < until,
-                    "writer {minimum} did not queue on authority"
-                );
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            if let Some(tx) = signal {
-                tx.send(()).map_err(|_| anyhow::anyhow!("Ready closed"))?;
-            }
-        }
-        eprintln!("Two actual Realm authority writers queued, releasing row lock");
-        lock.rollback()?;
-        Ok((before, database, host_id))
-    });
-    let owner = async {
-        start_rx.await?;
-        owner_event(
-            member,
-            realm,
-            EventKind::CallCreate,
-            json!({"initial_state":"ringing"}),
-        )
-        .await
-    };
-    let ready = async {
-        next_rx.await?;
-        forward_expected(inbox, event, true, None, true)
-            .await?
-            .context("retry not accepted")
-    };
-    let (locked, winner, accepted) = tokio::join!(guard, owner, ready);
-    let (before, db, source) = locked??;
-    let winner = winner?;
-    let accepted = accepted?;
-    ensure!(
-        winner.commit.stream_ref == accepted.stream_ref
-            && winner.commit.stream_position + 1 == accepted.stream_position
-            && accepted.event_ref == event.event_id
-    );
-    let after = tokio::task::spawn_blocking(move || -> Result<i64> {
-        let mut pg = postgres::Client::connect(&db, postgres::NoTls)?;
-        Ok(pg
-            .query_one(
-                "SELECT count(*) FROM federation_signature_nonces WHERE source_service_id=$1",
-                &[&source],
-            )?
-            .get(0))
-    })
-    .await??;
-    ensure!(
-        after == before + 2,
-        "expected two fresh host nonces, got {}",
-        after - before
-    );
-    eprintln!(
-        "Stream race verified, winner position {}, Ready position {}, two fresh nonces",
-        winner.commit.stream_position, accepted.stream_position
-    );
-    Ok(accepted)
-}
-
-async fn forward(
-    inbox: &std::path::Path,
-    event: &Event,
-    expect_accept: bool,
-) -> Result<Option<arkret_wire::StreamCommit>> {
-    forward_expected(inbox, event, expect_accept, None, false).await
-}
-
-async fn forward_expected(
-    inbox: &std::path::Path,
-    event: &Event,
-    expect_accept: bool,
-    expired: Option<(&str, &arkret_wire::StreamCommit)>,
-    require_retry: bool,
-) -> Result<Option<arkret_wire::StreamCommit>> {
-    use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitResponseBody;
-    let input = inbox.join("ready.json");
-    let output = inbox.join("result.json");
-    let staging = inbox.join("ready.tmp");
-    std::fs::write(&staging, arkret_canonical::canonical_json_bytes(event)?)?;
-    std::fs::rename(staging, &input)?;
-    for _ in 0..900 {
-        if output.is_file() {
-            let result: Value = serde_json::from_slice(&std::fs::read(&output)?)?;
-            std::fs::remove_file(&input)?;
-            std::fs::remove_file(&output)?;
-            ensure!(
-                result["event_id"] == json!(event.event_id),
-                "host did not forward: {result}"
-            );
-            let status = result["status"].as_u64().context("missing status")?;
-            if require_retry {
-                let attempts = result["transient_attempts"]
-                    .as_array()
-                    .with_context(|| format!("missing transient attempts, final HTTP {status}"))?;
-                ensure!(
-                    attempts.len() == 1 && status == 200,
-                    "expected one retry, got {attempts:?} then {status}"
-                );
-                let first = &attempts[0];
-                ensure!(
-                    first["status"] == 503
-                        && first["code"] == "temporarily_unavailable"
-                        && first["stream_head_advanced"] == true
-                        && first["delay_ms"].as_u64().is_some_and(|m| m >= 100)
-                );
-                ensure!(first["body_sha256"].as_str().is_some_and(|v| v.len() == 64));
-                eprintln!(
-                    "Ready stream head advanced 503, original request SHA256 {}, delay {} ms, subsequent HTTP 200",
-                    first["body_sha256"], first["delay_ms"]
-                );
-            }
-            let answer = result["response"].clone();
-            if let Some((database, stop)) = expired {
-                let detail = answer["detail"].as_str().unwrap_or_default();
-                eprintln!(
-                    "Late first Ready HTTP {status} {detail}, previous attempts {}",
-                    result["transient_attempts"]
-                );
-                ensure!(status == 409);
-                if detail != "Capture finalization window closed" {
-                    ensure!(
-                        matches!(
-                            detail,
-                            "Capture result revision changed" | "capture result no longer pending"
-                        ),
-                        "unexpected late Ready error {detail}"
-                    );
-                    // The deadline worker can win the race. A stale revision is
-                    // evidence only with the governing timeout for this exact Stop.
-                    let database = database.to_owned();
-                    let stop = stop.clone();
-                    tokio::task::spawn_blocking(move || -> Result<()> {
-                        let mut pg=postgres::Client::connect(&database,postgres::NoTls)?;
-                        let row=pg.query_one("SELECT c.commit_json,e.envelope FROM stream_commits c
-                            JOIN canonical_events e ON e.pk=c.event_pk WHERE e.state='committed'
-                            AND e.envelope->'payload'->'recording_transition'->'timeout_basis'->>'stopped_state_commit_id'=$1",
-                            &[&stop.commit_id.to_string()])?;
-                        let close:arkret_wire::StreamCommit=serde_json::from_value(row.get(0))?;
-                        let terminal:Event=serde_json::from_value(row.get(1))?;
-                        ensure!(close.event_ref==terminal.event_id && close.stream_ref==stop.stream_ref
-                            && close.committed_at>=stop.committed_at+jiff::SignedDuration::from_secs(120)
-                            && terminal.kind==EventKind::CallState
-                            && terminal.payload["recording_transition"]["to"]=="failed");
-                        eprintln!("Verified governing timeout for the same Stop at position {}",close.stream_position);
-                        Ok(())
-                    }).await??;
-                }
-            }
-            if let Ok(PeerAuthoritySubmitResponseBody::AuthorityForward(outcome)) =
-                serde_json::from_value(answer.clone())
-            {
-                outcome.response_body.validate_shape()?;
-                let arkret_models_kernel::authority_commit::ForwardedAuthorityResponseBody::Ordinary(reply)=outcome.response_body else {anyhow::bail!("wrong Ready outcome family")};
-                match reply {
-                    arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } => {
-                        ensure!(expect_accept && status == 200);
-                        return Ok(Some(commit));
-                    }
-                    arkret_wire::AuthoritySubmitResponseBody::Rejected { reason_code, .. } => {
-                        eprintln!("Ready rejected {reason_code}");
-                        ensure!(!expect_accept);
-                        return Ok(None);
-                    }
-                }
-            }
-            eprintln!(
-                "Station response {status} code={} detail={}",
-                answer["code"], answer["detail"]
-            );
-            ensure!(
-                !expect_accept && matches!(status, 403 | 409),
-                "unexpected Ready response {status}"
-            );
-            return Ok(None);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    anyhow::bail!("host did not finish forwarding")
-}
-
-async fn playback(
-    member: &Member,
-    group: &ArkretMlsGroup,
-    history: [&CommittedEventFullView; 3],
-    context: &CallRecordingEncryptionContext,
-    ciphertext: &[u8],
-) -> Result<zeroize::Zeroizing<Vec<u8>>> {
-    use arkret_models_identity::signer_key_operations::{
-        HistoricalSignerKeyQuerySender, SignerKeyQuerySelector, SignerKeyResolution,
-        SignerKeysQueryRequestBody,
-    };
-    use arkret_models_kernel::authority_commit::{
-        CallServiceHistoricalSignerFact, CallServiceHistoricalSignerFactKind,
-    };
-    use arkret_signatures::PublicKeyMaterial;
-    let originals = &history;
-    let mut entropy = [0; 32];
-    getrandom::fill(&mut entropy)?;
-    let request = arkret_wire::RealmAuthorityBundleRequestBody {
-        realm_id: originals
-            .first()
-            .context("originals absent")?
-            .commit
-            .require_realm_id()?
-            .clone(),
-        nonce: Base64UrlString::new(arkret_canonical::base64url_encode(entropy))
-            .map_err(anyhow::Error::msg)?,
-    };
-    let http = member.client.sdk();
-    let bundle = http.realm_authority_bundle(&request).await?;
-    let commits: Vec<_> = originals.iter().map(|full| &full.commit).collect();
-    let keys = garth::fetch_historical_station_keys_for_commits(&http, &bundle, &commits)
-        .await
-        .context("resolve the original Station receipts at their signing coordinates")?;
-    let authority = arkret_identity::verify_realm_authority_bundle(
-        &bundle,
-        &arkret_identity::RealmAuthorityFreshness::new(
-            arkret_canonical::Timestamp::now(),
-            request.nonce,
-        ),
-        &keys,
-    )?;
-
-    for original in history {
-        VerifiedStreamCommit::verify(original.commit.clone(), &authority, &keys)?;
-    }
-    let ready = history[2];
-    let event = &ready.event;
-    let proof = event
-        .producer_proof
-        .as_ref()
-        .context("missing Ready proof")?;
-    let actor = event.actual_signer().clone();
-    let reference = arkret_wire::CommittedEventRef {
-        event_id: event.event_id.clone(),
-        commit_id: ready.commit.commit_id.clone(),
-        stream_ref: ready.commit.stream_ref.clone(),
-        stream_position: ready.commit.stream_position,
-    };
-    let target =
-        arkret_models_identity::HistoricalTargetRef::for_stream(&reference, &event.stream_ref()?)?;
-    let request = SignerKeysQueryRequestBody {
-        known_endpoint_bundle_ids: vec![],
-        request_id: arkret_wire::RequestId::new(arkret_identifiers::new_prefixed_uuid7(
-            "ak:request:",
-        ))
-        .map_err(anyhow::Error::msg)?,
-        stream_ref: ready.commit.stream_ref.clone(),
-        recipient_account_id: member.actor.as_account_id().cloned(),
-        recipient_actor_id: None,
-        queries: vec![SignerKeyQuerySelector::HistoricalEvent {
-            sender: HistoricalSignerKeyQuerySender::Service {
-                actor: actor.clone(),
-                verification_method: proof.verification_method.clone(),
-                committed_event_ref: target,
-            },
-        }],
-    };
-    let own = http
-        .own_station_result_client()?
-        .context("recipient session")?;
-    let outcome = own.signer_keys_query(&request).await?.into_value()?;
-    outcome.validate_for_request(&request)?;
-    let [
-        SignerKeyResolution::HistoricalCallServiceResolved {
-            key, accepted_at, ..
-        },
-    ] = outcome.resolutions.as_slice()
-    else {
-        anyhow::bail!("missing exact Service signer history");
-    };
-    let fact = CallServiceHistoricalSignerFact {
-        kind: CallServiceHistoricalSignerFactKind::CallService,
-        event_id: event.event_id.clone(),
-        actor,
-        verification_method: proof.verification_method.clone(),
-        key: key.clone(),
-        accepted_at: *accepted_at,
-    };
-    let service = arkret_canonical::base64url_decode(key.public_key_base64url.as_str())?;
-    let key = arkret_mls::derive_rtc_recording_key(group, context)?;
-    let segment = zeroize::Zeroizing::new(<[u8; 32]>::try_from(key.as_slice())?);
-    own.check_session()?;
-    Ok(garth::mls::content_roots::open_service_recording(
-        history,
-        |_| Ok(fact),
-        ciphertext,
-        arkret_canonical::Timestamp::now(),
-        |row| {
-            Ok(PublicKeyMaterial::Ed25519Raw {
-                bytes: if row.commit.commit_id == ready.commit.commit_id {
-                    service.clone()
-                } else {
-                    member.key.verifying_key().to_bytes().to_vec()
-                },
-            })
-        },
-        |_| Ok(segment),
-    )?)
-}
-
-async fn audit(database: &str, event: &Event, accepted: bool) -> Result<()> {
-    let database = database.to_owned();
-    let id = event.event_id.to_string();
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut pg=postgres::Client::connect(&database,postgres::NoTls)?;
-        let row=pg.query_one("SELECT (SELECT count(*) FROM stream_commits c JOIN canonical_events e ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=$1 AND e.state='committed'),(SELECT count(*) FROM capture_blob_commits WHERE charged_bytes=size_bytes AND size_bytes>0),(SELECT count(*) FROM capture_blob_attempts WHERE reserved_bytes<>0)",&[&id])?;
-        ensure!((row.get::<_,i64>(0),row.get::<_,i64>(1),row.get::<_,i64>(2))==(i64::from(accepted),1,0),"unexpected Ready count or quota");
-        Ok(())
-    }).await?
-}
-
-async fn station_lease(
-    inbox: &std::path::Path,
-    start: &CommittedEventFullView,
-    source: &arkret_wire::DidCoreId,
-) -> Result<Value> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
-    let challenge = format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    );
-    let job = json!({"start":start.event.event_id,"cut":start.commit.commit_id,"service":source,
-        "focus":"recording-focus","port":listener.local_addr()?.port(),"challenge":challenge});
-    let file = inbox.join("lease.tmp");
-    std::fs::write(&file, serde_json::to_vec(&job)?)?;
-    std::fs::rename(file, inbox.join("lease.json"))?;
-    tokio::time::timeout(std::time::Duration::from_secs(6), async {
-        let (mut stream, _) = listener.accept().await?;
-        stream.write_all(challenge.as_bytes()).await?;
-        let mut response = zeroize::Zeroizing::new(Vec::new());
-        stream.take(8192).read_to_end(&mut response).await?;
-        Ok(serde_json::from_slice(&response)?)
-    })
-    .await
-    .context("recording issuer timed out")?
 }
