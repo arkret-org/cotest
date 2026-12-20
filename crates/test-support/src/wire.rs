@@ -288,6 +288,10 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
     };
     let basis = &preview.authoring_request["basis"];
     let now = canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    ensure!(
+        request.issued_at <= now && now < request.expires_at,
+        "authoring window closed"
+    );
     let document: arkret_models_identity::W3cDidDocument =
         serde_json::from_value(input.inception["didDocument"].clone())?;
     let entry = input.inception["entry"].clone();
@@ -340,7 +344,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
                 "method_proofs":[{"kind":"webvh_log","history_head":head,"witnesses":[],
                     "witness_proofs_digest":canonical::canonical_sha256(&Vec::<Value>::new())?}]},
             "log_entries":[entry],"witness_records":[]},
-        "control_method_kid":method,"expires_at":request.expires_at,
+        "control_method_kid":method,"expires_at":now + jiff::SignedDuration::from_hours(2),
         "recovery":recovery,
     });
     if basis["request_id"] != candidate["request_id"] {
@@ -555,6 +559,26 @@ mod realm_actor_fixture_tests {
             assert!(outcome.get("managed_actor_bundle").is_none());
             let payload: arkret::RealmActorCreatePayload =
                 serde_json::from_value(serde_json::to_value(&event.payload).unwrap()).unwrap();
+            let deadline = payload.expires_at;
+            assert!(
+                arkret_identity::verify_realm_actor_initial_resolution(
+                    &payload,
+                    event.created_at + jiff::SignedDuration::from_mins(30)
+                )
+                .is_ok()
+            );
+            assert!(
+                arkret_identity::verify_realm_actor_initial_resolution(
+                    &payload,
+                    deadline - jiff::SignedDuration::from_millis(1)
+                )
+                .is_ok()
+            );
+            for at in [deadline, deadline + jiff::SignedDuration::from_millis(1)] {
+                assert!(
+                    arkret_identity::verify_realm_actor_initial_resolution(&payload, at).is_err()
+                );
+            }
             // Verify the real method-native inception/SCID, controller proof,
             // and archive relationship together, rather than trusting a flag.
             let document =

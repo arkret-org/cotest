@@ -19,6 +19,8 @@ async fn authority_admission_candidate(
         .parse()
         .unwrap();
     assert_eq!(candidate.actor_role, RealmActorCreatePayloadActorRole::Bot);
+    candidate.expires_at =
+        candidate.control_signature.created_at + jiff::SignedDuration::from_hours(2);
     candidate.control_signature = sign_detached_object(
         &candidate.creation_transcript(),
         DetachedSignatureContext::RealmActorCreation,
@@ -89,7 +91,7 @@ async fn retain_candidate_preview(
         serde_json::from_value(basis).unwrap(),
         governor,
         issued_at,
-        candidate.expires_at,
+        issued_at + jiff::SignedDuration::from_mins(5),
         &signer,
     )
     .unwrap();
@@ -291,7 +293,10 @@ pub(super) async fn run_authority_admission(pool: PgPool) {
         serde_json::from_value(replay).unwrap();
     replay.validate_for_request(&request).unwrap();
     let arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody::Ordinary(
-        arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. },
+        arkret_wire::AuthoritySubmitResponseBody::Accepted {
+            commit,
+            status: arkret_wire::AuthorityCommitStatus::Committed,
+        },
     ) = replay
     else {
         panic!("independently hosted Bot retry must recover its original Commit")

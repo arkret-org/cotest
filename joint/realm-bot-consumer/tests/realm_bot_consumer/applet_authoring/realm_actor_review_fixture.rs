@@ -65,7 +65,13 @@ fn management_vote(
             serde_json::from_value::<arkret_canonical::Timestamp>(value.clone()).unwrap()
         })
     };
-    let issued_at = timestamp("issued_at").unwrap_or(event.created_at);
+    let issued_at = if event.kind == EventKind::RealmActorCreate {
+        let payload: RealmActorCreatePayload =
+            serde_json::from_value(json!(event.payload)).unwrap();
+        payload.control_signature.created_at
+    } else {
+        timestamp("issued_at").unwrap_or(event.created_at)
+    };
     let expires_at =
         timestamp("expires_at").unwrap_or_else(|| issued_at + jiff::SignedDuration::from_secs(300));
     realm_review_vote(
@@ -690,6 +696,21 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
         accepted.commit
     );
     assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, after);
+    if bot {
+        let (status, bare) =
+            boxed_step(|| realm_review_service_submit(&context, &event, &[])).await;
+        assert_eq!(status, StatusCode::OK, "{bare}");
+        assert_eq!(bare["status"], "duplicate");
+        assert_eq!(bare["commit"], json!(accepted.commit));
+        let mut forged = votes.clone();
+        forged[0].proof.signature = arkret_canonical::base64url_encode([0u8; 64]);
+        for changed in [forged, vec![votes[0].clone()]] {
+            let (status, problem) =
+                boxed_step(|| realm_review_service_submit(&context, &event, &changed)).await;
+            assert!(status.is_client_error(), "{problem}");
+            assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, after);
+        }
+    }
 }
 
 pub(super) async fn run_reviews(pool: PgPool) {
