@@ -272,7 +272,7 @@ pub struct TestServerGroup {
 }
 
 enum SutHandle {
-    Local(Child),
+    Local(crate::harness::external_binary::OwnedChild),
     Docker {
         container_name: String,
     },
@@ -996,58 +996,25 @@ async fn wait_until_process_healthy(
 
 async fn wait_until_healthy_inner(
     base_url: Url,
-    mut child: Option<&mut Child>,
+    child: Option<&mut Child>,
     log_path: Option<&Path>,
     tls: Option<&HarnessTls>,
 ) -> Result<()> {
     let client = probe_http_client(tls)?;
     let health_url = base_url.join("health")?;
-    let mut last_error = None;
     let attempts = std::env::var("COTEST_SUT_HEALTH_ATTEMPTS")
         .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|value| *value > 0)
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|n| *n > 0)
         .unwrap_or(480);
-
-    for _ in 0..attempts {
-        if let Some(status) = child
-            .as_deref_mut()
-            .map(Child::try_wait)
-            .transpose()
-            .context("inspect Coland child status during startup")?
-            .flatten()
-        {
-            let log = log_path
-                .and_then(|path| fs::read_to_string(path).ok())
-                .unwrap_or_default();
-            let detail = log.trim();
-            if detail.is_empty() {
-                return Err(anyhow!(
-                    "Coland exited before becoming healthy with status {status}"
-                ));
-            }
-            return Err(anyhow!(
-                "Coland exited before becoming healthy with status {status}; service log:\n{detail}"
-            ));
-        }
-        match client.get(health_url.clone()).send().await {
-            Ok(response) if response.status().is_success() => return Ok(()),
-            Ok(response) => {
-                let status = response.status();
-                let body = response.text().await.unwrap_or_default();
-                let body = body.trim();
-                last_error = Some(if body.is_empty() {
-                    anyhow!("health status {status}")
-                } else {
-                    anyhow!("health status {status}: {body}")
-                });
-            }
-            Err(error) => last_error = Some(error.into()),
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-
-    Err(last_error.unwrap_or_else(|| anyhow!("server did not become healthy")))
+    crate::harness::external_binary::probe(
+        &client,
+        health_url,
+        child,
+        Duration::from_millis(250) * attempts,
+    )
+    .await
+    .with_context(|| format!("Coland startup failed, log {log_path:?}"))
 }
 
 fn test_trust_domain(name: &str) -> String {

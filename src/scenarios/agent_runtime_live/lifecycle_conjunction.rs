@@ -13,8 +13,8 @@ pub async fn run_agent_controller_lifecycle_production()
             && issuer.cases[0].assertions == 4,
         "real lifecycle issuer did not complete its canonical live case"
     );
-    let root = crate::scenarios::_helpers::external_binary::workspace_root()
-        .context("binding source workspace")?;
+    let root =
+        crate::harness::external_binary::workspace_root().context("binding source workspace")?;
     let fixture: serde_json::Value = serde_json::from_slice(&std::fs::read(
         root.join("arkret/spec/v1/artifacts/fixtures/agent-vectors-fixture.json"),
     )?)?;

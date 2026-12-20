@@ -1,14 +1,11 @@
 //! Storage-formed legal shape followed by actual whole-Snapshot HTTP reads.
 //! Seed Events traverse the production UoW, not a claimed per-Event HTTP lane.
 
-use std::sync::Arc;
-
 use coland_services::authority_commit::AuthorityCommitApplication;
-use coland_services::persistence::PersistenceHandle;
 use coland_storage::{EventBatchCommitRequest, EventCommitRequest, EventCommitUnitOfWork};
-use coland_storage_postgres::{Db, PgEventCommitUnitOfWork, PgPersistenceStore, PoolTuning};
 
 use super::*;
+use crate::harness::whitebox;
 
 const BATCH: usize = 64;
 const HOUR_MS: i64 = 3_600_000;
@@ -437,19 +434,12 @@ pub(super) async fn run() -> Result<()> {
         EMOJIS.len(),
         arkret_canonical::canonical_json_bytes(&member.actor)?.len()
     );
-    let db = Db::connect(
+    let (application, uow) = whitebox::seed_writer(
         station
             .owned_database_url()
             .context("Station database required")?,
-        PoolTuning::default(),
     )
     .await?;
-    let pool = db.pool;
-    let application = AuthorityCommitApplication::new(
-        PersistenceHandle::new(Arc::new(PgPersistenceStore::new(pool.clone()))),
-        0,
-    );
-    let uow = PgEventCommitUnitOfWork::new(pool);
     let mut seed = Seed {
         station,
         member: &member,

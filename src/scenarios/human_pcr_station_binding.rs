@@ -5,13 +5,13 @@ use anyhow::{Context, Result, ensure};
 use arkret_wire::{
     Base64UrlString, EventAdmissionSubmission, EventKind, RealmAuthorityBundleRequestBody,
 };
-use coland_storage::AuthorityCommitStore;
-use coland_storage_postgres::{Db, PgAuthorityCommitStore, PoolTuning};
+use coland_storage::authority_ports::*;
 
 use super::consent_call_context::{
     ConsentCallContext, read_peer_current, replace_peer_permissions,
 };
-use crate::harness::CanonicalJsonBody as _;
+use crate::harness::whitebox::PrivateArchive as _;
+use crate::harness::{CanonicalJsonBody as _, whitebox};
 
 pub async fn assert_station_binding(
     context: &ConsentCallContext,
@@ -26,8 +26,7 @@ pub async fn assert_station_binding(
         .as_ref()
         .context("accepted holder inception")?
         .pcr_realm_id;
-    let source = Db::connect(context.stations.database_url(from)?, PoolTuning::default()).await?;
-    let store = PgAuthorityCommitStore { pool: source.pool };
+    let store = whitebox::authority(context.stations.database_url(from)?).await?;
     let before = store
         .realm_state_snapshot_material(realm)
         .await?

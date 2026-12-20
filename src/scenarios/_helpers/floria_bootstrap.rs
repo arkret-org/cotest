@@ -19,11 +19,10 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use tempfile::NamedTempFile;
 
-use crate::harness::reserve_port;
-use crate::scenarios::_helpers::external_binary::{
+use crate::harness::external_binary::{
     ExternalBinarySpec, SpawnedExternalProcess, locate_external_binary,
 };
-use crate::scenarios::_helpers::health::wait_for_health;
+use crate::harness::reserve_port;
 
 /// Aggregated handle for a spawned floria: rendered config + server.
 pub struct SpawnedFloria {
@@ -125,10 +124,14 @@ pub async fn spawn_floria_with_custom_pushkin_url(
         Err(_) => return Ok(None),
     };
     let base_url = format!("http://{bind_addr}");
-    let server =
+    let mut server =
         SpawnedExternalProcess::from_child(base_url.clone(), floria_bin, child, vec![bind_port]);
 
-    if !wait_for_health(&base_url, Duration::from_secs(30)).await {
+    if server
+        .wait_ready(&base_url, "/health", Duration::from_secs(30))
+        .await
+        .is_err()
+    {
         return Ok(None);
     }
 

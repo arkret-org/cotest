@@ -457,7 +457,21 @@ pub(super) async fn run_configuration(pool: PgPool) {
                     "applet_target":{"kind":"all"},"applet_operations":["create_bot"],
                     "review_requirement":{"approver_actor_ids":[administrator],"min_approver_count":1,"max_age_ms":3600000}}]}
         }));
-    boxed_step(|| configuration_admin_event(&factory.fixture, policy)).await;
+    let policy_commit = boxed_step(|| realm_review_admin_event(&factory.fixture, policy))
+        .await
+        .commit
+        .commit_id;
+    let scope = request.intent.effective_scope.clone();
+    let approve_creation = |event: &Event| {
+        management_vote(
+            &factory.fixture,
+            &policy_commit,
+            event,
+            scope.clone(),
+            arkret_wire::ManagementOperation::CreateBot,
+            arkret_wire::CapabilityActionId::AppletBotProvision,
+        )
+    };
     request.intent.request_id = format!("ak:request:{}", uuid::Uuid::now_v7())
         .parse()
         .unwrap();
@@ -484,33 +498,7 @@ pub(super) async fn run_configuration(pool: PgPool) {
             .unwrap()
             .is_none()
     );
-    let review_id = review_for_configuration(&factory.fixture, &pending).await;
-    let material = factory
-        .fixture
-        .state
-        .test_persistence()
-        .agents()
-        .management_review_material(
-            &ActorId::service(package.service_id.clone()),
-            review_id.as_str(),
-            &[],
-        )
-        .await
-        .unwrap();
-    let reference = material.request.configuration_ref.as_ref().unwrap();
-    assert_eq!(reference.request_id, request.intent.request_id);
-    assert_eq!(reference.intent_digest, pending.intent_digest);
-    assert_eq!(
-        material
-            .request
-            .target
-            .canonical_target_digest()
-            .unwrap()
-            .as_str(),
-        arkret_canonical::canonical_sha256(candidate).unwrap()
-    );
-    let vote =
-        configuration_review_vote(&factory.fixture, &factory.fixture, &material.request).await;
+    let vote = approve_creation(candidate);
     // The registered configuration command carries the original approval on recovery.
     request.approval_signatures = Some(vec![vote]);
     *native.managed_router.lock().unwrap() = Some(make_router());
@@ -528,22 +516,6 @@ pub(super) async fn run_configuration(pool: PgPool) {
             .as_deref(),
         Some(candidate)
     );
-    let material = factory
-        .fixture
-        .state
-        .test_persistence()
-        .agents()
-        .management_review_material(
-            &ActorId::service(package.service_id.clone()),
-            review_id.as_str(),
-            &[],
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        material.outcome.status,
-        coland_storage::management_review::ManagementReviewStatus::Consumed
-    );
     request.approval_signatures = None;
     request.intent.request_id = arkret_wire::new_prefixed_uuid7("ak:request:")
         .parse()
@@ -557,22 +529,14 @@ pub(super) async fn run_configuration(pool: PgPool) {
     );
     let pending: Outcome = serde_json::from_value(pending).unwrap();
     assert_eq!(pending.admission_status, Admission::Pending);
-    let review_id = review_for_configuration(&factory.fixture, &pending).await;
-    let material = factory
-        .fixture
-        .state
-        .test_persistence()
-        .agents()
-        .management_review_material(
-            &ActorId::service(package.service_id.clone()),
-            review_id.as_str(),
-            &[],
-        )
-        .await
+    let candidate = pending
+        .source_response_body
+        .as_ref()
+        .unwrap()
+        .create_event
+        .as_deref()
         .unwrap();
-    request.approval_signatures = Some(vec![
-        configuration_review_vote(&factory.fixture, &factory.fixture, &material.request).await,
-    ]);
+    request.approval_signatures = Some(vec![approve_creation(candidate)]);
     request.command = Command::Recover;
     let (status, accepted) = boxed_step(|| submit(request.clone())).await;
     assert_eq!(
@@ -581,21 +545,9 @@ pub(super) async fn run_configuration(pool: PgPool) {
         "configuration carries the original real Account vote: {accepted}"
     );
     assert_eq!(accepted["admission_status"], "accepted");
-    let material = factory
-        .fixture
-        .state
-        .test_persistence()
-        .agents()
-        .management_review_material(
-            &ActorId::service(package.service_id.clone()),
-            review_id.as_str(),
-            &[],
-        )
-        .await
-        .unwrap();
     assert_eq!(
-        material.outcome.status,
-        coland_storage::management_review::ManagementReviewStatus::Consumed
+        accepted["source_response_body"]["create_event"],
+        json!(candidate)
     );
 
     request.intent.request_id = format!("ak:request:{}", uuid::Uuid::now_v7())
@@ -606,6 +558,12 @@ pub(super) async fn run_configuration(pool: PgPool) {
     let (status, pending) = boxed_step(|| submit(request.clone())).await;
     assert_eq!(status, StatusCode::OK, "pending before handoff: {pending}");
     assert_eq!(pending["admission_status"], "pending");
+    // Collect once before handoff. The successor must accept the frozen
+    // Policy revision even though the Realm stream head has advanced.
+    let original: Event =
+        serde_json::from_value(pending["source_response_body"]["create_event"].clone()).unwrap();
+    let mut approved_request = request.clone();
+    approved_request.approval_signatures = Some(vec![approve_creation(&original)]);
     let destination_database = coland_storage_postgres::test_database::TestDatabase::lease().await;
     let (next_governor, _next_server) =
         boxed_step(|| network_fixture(destination_database.pool())).await;
@@ -729,7 +687,7 @@ pub(super) async fn run_configuration(pool: PgPool) {
         configuration_handoff_resume(
             &factory.fixture,
             &next_governor,
-            &request,
+            &approved_request,
             &manifest,
             &bytes,
             &pending,
@@ -1325,28 +1283,11 @@ async fn configuration_handoff_resume(
     assert_eq!(commit.commit_id, completion.creation_ref.commit_id);
     let outcome: arkret_models_applet::AppletConfigurationResponseBody =
         serde_json::from_value(pending.clone()).unwrap();
-    let reference = review_for_configuration(next, &outcome).await;
     let candidate = outcome.source_response_body.unwrap().create_event.unwrap();
     let candidate_payload: RealmActorCreatePayload =
         serde_json::from_value(json!(candidate.payload)).unwrap();
-    let actor = ActorId::service(candidate_payload.service_id.clone());
-    let review = next
-        .state
-        .test_persistence()
-        .agents()
-        .management_review_material(&actor, reference.as_str(), &[])
-        .await
-        .unwrap();
-    assert_eq!(
-        review.outcome.status,
-        coland_storage::management_review::ManagementReviewStatus::Pending,
-        "handoff preserves unchanged review pins for independent current revalidation"
-    );
     let mut continued = request.clone();
     continued.command = arkret_models_applet::AppletConfigurationCommand::Recover;
-    continued.approval_signatures = Some(vec![
-        configuration_review_vote(previous, next, &review.request).await,
-    ]);
     let path = format!(
         "/_arkret/self/applets/{}/configuration",
         candidate_payload.applet_id
@@ -1430,52 +1371,6 @@ async fn configuration_handoff_resume(
         status.delivered,
         "the exact original creation receives a durable network acknowledgement"
     );
-}
-
-async fn configuration_review_vote(
-    fixture: &Fixture,
-    governor: &Fixture,
-    request: &coland_storage::management_review::ManagementReviewRequestBody,
-) -> arkret_wire::ApprovalSignature {
-    use arkret_wire::*;
-    let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-    let root = SigningKey::from_bytes(&[70; 32]);
-    let multibase =
-        arkret_canonical::ed25519_pubkey_to_did_key_multibase(root.verifying_key().as_bytes());
-    let method = DidUrl::new(format!("did:key:{multibase}#{multibase}")).unwrap();
-    let coland_storage::management_review::ManagementReviewTarget::Event { event } =
-        &request.target;
-    let mut vote = ApprovalSignature {
-        input: ApprovalSignatureInput {
-            approval_context: management_vote_context(governor, request).await,
-            approval_target: ApprovalTarget::Event {
-                event_id: event.event_id.clone(),
-            },
-            request_canonical_digest: request.target.canonical_target_digest().unwrap(),
-            operation: ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1.into(),
-            action: CapabilityActionId::AppletBotProvision,
-            realm_id: event.require_realm_id().expect("Realm fixture"),
-            initiating_actor_id: event.actual_signer().clone(),
-            approver_did: fixture.pcr.history.did.clone(),
-            approved_at: at,
-            nonce: format!(
-                "{}{}",
-                uuid::Uuid::new_v4().simple(),
-                uuid::Uuid::new_v4().simple()
-            ),
-        },
-        proof: ApprovalSignatureProof {
-            verification_method: method.clone(),
-            signature: String::new(),
-        },
-    };
-    vote.proof.signature =
-        arkret_signatures::Ed25519DetachedJwsSigner::from_seed([70; 32], method.as_str())
-            .sign_raw_base64url(
-                &arkret_signatures::approval_signature::approval_signature_signing_bytes(&vote)
-                    .unwrap(),
-            );
-    vote
 }
 
 async fn cross_station_configuration(
@@ -1890,23 +1785,4 @@ pub(super) async fn handoff_runtime_realm(previous: &Fixture, next: &Fixture) {
             .is_err(),
         "the former governor cannot issue another outgoing archive after activation"
     );
-}
-
-async fn review_for_configuration(
-    fixture: &Fixture,
-    outcome: &arkret_models_applet::AppletConfigurationResponseBody,
-) -> String {
-    use diesel::sql_types::{Jsonb, Text};
-    use diesel_async::RunQueryDsl;
-    #[derive(diesel::QueryableByName)]
-    struct Row {
-        #[diesel(sql_type=Text)]
-        request_id: String,
-    }
-    let mut conn = fixture.pool.get().await.unwrap();
-    let mut rows=diesel::sql_query("SELECT request_id FROM management_review_requests WHERE realm_id=$1 AND request_body->'configuration_ref'=$2")
-    .bind::<Text,_>(fixture.realm.as_str()).bind::<Jsonb,_>(json!({"request_id":outcome.request_id,"intent_digest":outcome.intent_digest}))
-    .load::<Row>(&mut conn).await.unwrap();
-    assert_eq!(rows.len(), 1);
-    rows.pop().unwrap().request_id
 }

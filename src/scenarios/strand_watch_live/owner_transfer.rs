@@ -18,12 +18,11 @@ use arkret_wire::{
     AccountId, Base64UrlString, CurrentSelector, CurrentState, DidUrl, Hash,
     RealmAuthorityRootValue, RequestId, ScopeRef,
 };
-use coland_storage::AuthorityCommitStore as _;
-use coland_storage_postgres::{Db, PgAuthorityCommitStore, PoolTuning};
+use coland_storage::authority_ports::*;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::harness::{ArkretServer, CanonicalJsonBody as _};
+use crate::harness::{ArkretServer, CanonicalJsonBody as _, whitebox};
 use crate::scenarios::peer_semantic_union_live::realm_business_footprint;
 
 fn now() -> arkret_canonical::Timestamp {
@@ -412,18 +411,6 @@ async fn event(
         .await
 }
 
-async fn stored_witness(database: &str, event: &Event) -> Result<AccountDeviceSignerEvidence> {
-    let database = database.to_owned();
-    let id = event.event_id.to_string();
-    tokio::task::spawn_blocking(move || -> Result<_> {
-        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
-        let value: Value = db.query_one(
-            "SELECT successor_device_evidence_json FROM canonical_events WHERE envelope->>'event_id'=$1 AND state='committed'", &[&id],
-        )?.get(0);
-        Ok(serde_json::from_value(value)?)
-    }).await?
-}
-
 pub(super) async fn run(
     group: &mut [crate::harness::deployment::ActualAgentDeployment],
     author: &TestActorClient,
@@ -521,7 +508,8 @@ pub(super) async fn run(
             && after.authority_generation == previous.authority_generation,
         "actual Gov did not make the exact root transition"
     );
-    let retained = stored_witness(governor_database, &accepted).await?;
+    let retained =
+        whitebox::stored_witness(governor_database, accepted.event_id.to_string()).await?;
     arkret_identity::account_device_signer_evidence::verify_owner_transfer_successor_evidence(
         &retained,
         &component.intent,
@@ -539,8 +527,7 @@ pub(super) async fn run(
         arkret_wire::project_did_to_core_id(&c_method)? == c_id,
         "Gov archived A/G evidence instead of C's original consent observation"
     );
-    let db = Db::connect(governor_database, PoolTuning::default()).await?;
-    let store = PgAuthorityCommitStore { pool: db.pool };
+    let store = whitebox::authority(governor_database).await?;
     let full = store
         .committed_event(&accepted.event_id)
         .await?
@@ -601,8 +588,9 @@ pub(super) async fn run(
         "exact self replay created a new Gov outcome"
     );
     ensure!(
-        serde_json::to_value(stored_witness(governor_database, &accepted).await?)?
-            == serde_json::to_value(&retained)?,
+        serde_json::to_value(
+            whitebox::stored_witness(governor_database, accepted.event_id.to_string()).await?
+        )? == serde_json::to_value(&retained)?,
         "accepted replay replaced immutable W1"
     );
     println!(

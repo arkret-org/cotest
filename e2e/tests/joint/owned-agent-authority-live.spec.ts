@@ -2,23 +2,21 @@ import { accountActorId, authHeaders } from "../../helpers/coland-api";
 import { actorRow, ownedAgentAuthorityCard } from "../../helpers/product-locators";
 import { selectProductOptionByReference } from "../../helpers/product-select";
 import { selectProductOptionByLabel } from "../../helpers/product-select";
-import { enterSecretText } from "../../helpers/secret-input";
 // A normal member confirms a narrow owned source through Inkson, without an
 // admin granting capability-management actions. Immutable private scope evidence
 // is required before authorization; pairing itself must not grant content rights.
 import { test, expect } from "../../helpers/joint-fixture";
-import type { Page, Locator, APIRequestContext, Request, Route } from "../../helpers/arkret-test";
+import type { Page, Locator, APIRequestContext, Route } from "../../helpers/arkret-test";
 import { coauthBaseUrl, colandBaseUrl, mockEmailBaseUrl, requiredEnv } from "../../helpers/env";
 import { grantInviteConsentArkret, deliverInviteWithConsentGrant } from "../../helpers/contact-api";
 import { assertAuthoritySubmitOutcome, buildCapabilityGrantEnvelope, canonicalJson, grantCapabilityEventApi, rawSubmitSignedEventApi, refreshEventEnvelopeProof, resolveDefaultStrandId, retypeEventDerivedId, signedEventEnvelope, wireErrCode } from "../../helpers/coland-api";
 import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
-import { openDpopUserPageFromSession, registeredSubjectIdentityControl, type JointUserPage } from "../../helpers/users";
-import { createHash } from "node:crypto";
+import { openDpopUserPageFromSession, type JointUserPage } from "../../helpers/users";
 import { ProvisioningBridge } from "../../helpers/provisioning-bridge";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 test.setTimeout(720_000);
@@ -598,188 +596,7 @@ test("normal administrator default denial admits an exact controller exception @
   expect(outcome.commit?.event_id).toBe(built.envelope.event_id);
 });
 
-function managementReviewPanel(page: Page): Locator {
-  return page.locator(".management-review-principal")
-    .locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' event ')][1]");
-}
-
-async function reviewPanel(user: JointUserPage, realm: string) {
-  await user.gotoRealmAdminSection(realm, "access");
-  const panel = managementReviewPanel(user.page);
-  await expect(panel).toHaveCount(1);
-  await expect(panel).toBeVisible({ timeout: 120_000 });
-  return panel;
-}
-
-type ReviewObservation = {
-  status: () => number;
-  request: () => Request;
-  json: () => Promise<Record<string, any>>;
-};
-
-async function reviewResponse(page: Page, operation: "requests" | "status" | "decisions",
-  click: () => Promise<void>, requestId?: string): Promise<ReviewObservation> {
-  const pattern = `**/_arkret/self/management-reviews/${operation}`;
-  let settle!: (value: ReviewObservation) => void;
-  let fail!: (error: unknown) => void;
-  const observed = new Promise<ReviewObservation>((resolve, reject) => { settle = resolve; fail = reject; });
-  void observed.catch(() => {});
-  const timeout = setTimeout(() => fail(new Error("original management response timeout")), 180_000);
-  const handler = async (route: Route) => {
-    const original = route.request();
-    if (original.method() !== "POST"
-      || (requestId !== undefined && original.postDataJSON()?.request_id !== requestId)) {
-      await route.fallback();
-      return;
-    }
-    try {
-      // Forward exactly once to the real Station and deliver its unchanged
-      // bytes/status/headers to the browser. No synthesized review outcome.
-      const actual = await route.fetch({ timeout: 180_000, maxRedirects: 0, maxRetries: 0 });
-      const body = await actual.body();
-      const status = actual.status();
-      const origin = original.headers()["origin"];
-      if (origin) expect(actual.headers()["access-control-allow-origin"] === origin,
-        "the real Station supplies the browser's original CORS authority").toBe(true);
-      await route.fulfill({ response: actual });
-      settle({ status: () => status, request: () => original,
-        json: async () => JSON.parse(body.toString("utf8")) });
-    } catch (error) {
-      await route.abort("failed").catch(() => {});
-      fail(error);
-    }
-  };
-  let installed = false;
-  try {
-    await page.route(pattern, handler);
-    installed = true;
-    await click();
-    const captured = await observed;
-    expect(captured.status(), "original management response status").toBe(200);
-    return captured;
-  } finally {
-    clearTimeout(timeout);
-    if (installed) await page.unroute(pattern, handler);
-  }
-}
-
-async function confirmReview(panel: Locator) {
-  await panel.getByRole("checkbox", { name: /^I checked this Realm, / }).check();
-}
-
-async function loseAcceptedReviewResponse(page: Page, operation: "requests" | "decisions", click: () => Promise<void>) {
-  const pattern = `**/_arkret/self/management-reviews/${operation}`;
-  let settle!: (value: { body: Record<string, any>; outcome: Record<string, any> }) => void;
-  let fail!: (error: unknown) => void;
-  let retained: { body: Record<string, any>; outcome: Record<string, any> } | undefined;
-  const observed = new Promise<{ body: Record<string, any>; outcome: Record<string, any> }>((resolve, reject) => {
-    settle = resolve; fail = reject;
-  });
-  void observed.catch(() => {});
-  const timeout = setTimeout(() => fail(new Error("accepted management response was not observed")), 180_000);
-  const handler = async (route: Route) => {
-    try {
-      if (retained) {
-        expect(canonicalJson(route.request().postDataJSON()) === canonicalJson(retained.body), "transport retry preserves its original request").toBe(true);
-        await route.abort("failed");
-        return;
-      }
-      // The actual governing Station accepts first. Only the response to the
-      // browser is lost; the test never synthesizes an approval or outcome.
-      const accepted = await route.fetch({ timeout: 180_000, maxRedirects: 0, maxRetries: 0 });
-      expect(accepted.status()).toBe(200);
-      const value = { body: route.request().postDataJSON(), outcome: await accepted.json() };
-      retained = value;
-      await route.abort("failed");
-      settle(value);
-    } catch (error) { fail(error); }
-  };
-  await page.route(pattern, handler);
-  try {
-    await click();
-    const value = await observed;
-    await expect(managementReviewPanel(page).locator(".write-status")).toContainText("The request was denied or could not be verified. Keep the original request and refresh its status.", { timeout: 180_000 });
-    return value;
-  } finally {
-    clearTimeout(timeout);
-    await page.unroute(pattern, handler);
-  }
-}
-
-async function sharedReview(panel: Locator, candidate: Record<string, any>) {
-  const json = await panel.getByRole("textbox", { name: "Review request to share", exact: true }).inputValue();
-  // Both sides retain the complete signed candidate. Boolean equality keeps
-  // unexpected producer signatures out of Playwright diagnostics.
-  expect(canonicalJson(JSON.parse(json)) === canonicalJson(candidate)).toBe(true);
-  return json;
-}
-
-async function switchReviewRealmAndReload(user: JointUserPage, originalRealm: string, otherRealm: string,
-  share: string, expectedStatus: string) {
-  const page = user.page;
-  const documentOrigin = await page.evaluate(() => performance.timeOrigin);
-  await page.bringToFront();
-  for (const realm of [otherRealm, originalRealm]) {
-    // Switch Realm and return to Access through the visible product navigation
-    // in the original authenticated document.
-    const settings = `/realms/${realm}/settings`;
-    const access = `${settings}/access`;
-    await page.locator(`a[href="/realms/${realm}"]`).first().click();
-    await expect(page).toHaveURL(url => decodeURIComponent(url.pathname) === `/realms/${realm}`);
-    const realmNavigation = page.locator(".realm-action-row").filter({
-      has: page.locator(`a[href="/realms/${realm}"]`),
-    });
-    const trigger = realmNavigation.locator(".realm-row-actions-trigger");
-    await realmNavigation.hover();
-    await trigger.click();
-    const menu = page.locator(".realm-row-actions-panel:visible");
-    try {
-      // The canonical destination is independent of the account's UI locale.
-      await menu.locator(`a[href="${settings}"]`).click();
-    } catch (error) {
-      const publicMenu = await menu.evaluate(element => ({
-        destinations: Array.from(element.querySelectorAll<HTMLAnchorElement>("a"))
-          .map(link => ({ href: link.getAttribute("href"), label: link.textContent })),
-      }), undefined, { timeout: 1_000 }).catch(() => ({ unavailable: true }));
-      const file = test.info().outputPath(`realm-review-menu-${createHash("sha256").update(realm).digest("hex").slice(0, 12)}.json`);
-      await writeFile(file, JSON.stringify(publicMenu));
-      await test.info().attach("realm-review-public-navigation", { path: file, contentType: "application/json" });
-      throw error;
-    }
-    await expect(page).toHaveURL(url => decodeURIComponent(url.pathname) === settings);
-    await page.locator(".realm-admin-nav-item-access").click();
-    await expect(page).toHaveURL(url => decodeURIComponent(url.pathname) === access);
-    const panel = managementReviewPanel(page);
-    await expect(panel).toBeVisible({ timeout: 120_000 });
-    await expect(panel.locator(".management-review-frozen-candidate")).toHaveCount(0);
-    await expect(panel.getByRole("textbox", { name: "Review request to share", exact: true })).toHaveCount(0);
-    await expect(panel.locator(".management-review-request-json").locator("input, textarea")).toHaveValue("");
-    await expect(panel.getByLabel("Recovery key (used only for this signature)", { exact: true })).toHaveCount(0);
-    await expect(panel.locator(".management-review-retry-decision")).toHaveCount(0);
-    await expect(panel.locator(".management-review-submit")).toHaveCount(0);
-    await expect(panel.locator(".management-review-request")).toHaveText("Request review");
-    // Check the Realm captured by the mounted navigation buttons.
-    await page.locator(".realm-admin-nav-item-overview").click();
-    await expect(page).toHaveURL(url => decodeURIComponent(url.pathname) === settings);
-    await page.locator(".realm-admin-nav-item-access").click();
-    await expect(page).toHaveURL(url => decodeURIComponent(url.pathname) === access);
-    expect(await page.evaluate(() => performance.timeOrigin), "Realm switch keeps the original document").toBe(documentOrigin);
-  }
-  const panel = managementReviewPanel(page);
-  await panel.locator(".management-review-request-json").locator("input, textarea").fill(share);
-  const request = JSON.parse(share);
-  const loaded = await reviewResponse(page, "status",
-    () => panel.locator(".management-review-load").click(), request.request_id);
-  expect(loaded.status()).toBe(200);
-  const outcome = await loaded.json();
-  expect(outcome.status).toBe(expectedStatus);
-  expect(outcome.request_id).toBe(request.request_id);
-  await expect(panel.locator(".management-review-frozen-candidate"))
-    .toContainText(request.target.event.event_id);
-  await expect(panel.locator(".management-review-retry-decision")).toHaveCount(0);
-}
-
-test("normal controller requests join and public review, distinct administrator signs native control and exact durable Events commit @agent-management-review", async ({ jointRealm, request }) => {
+test("administrator freezes join and publish approval requirements at a Policy revision @agent-policy-admin", async ({ jointRealm, request }) => {
   const realm = jointRealm.realmId;
   const station = jointRealm.bobSession.accountId.station_id;
   const consent = await grantInviteConsentArkret(request, await jointRealm.bobPage.currentSessionGrant(), jointRealm.bob, jointRealm.alice.id);
@@ -788,39 +605,6 @@ test("normal controller requests join and public review, distinct administrator 
     consentGrantRef: consent.eventRef, originServer: "server1", recipientServer: "server1" });
   expect(delivery.outcome.disclosed_outcome).toBe("delivered");
   await jointRealm.bobPage.acceptInvite(realm);
-  const agent = await provisionOwnedAgent(jointRealm.bobPage);
-  const secondAccepted = jointRealm.alicePage.page.waitForResponse(response =>
-    response.request().method() === "POST" && new URL(response.url()).pathname === "/_arkret/self/events"
-    && decodeIngressEvents(response.request().postData()).some(value => value.kind === "ak.realm.create"),
-  { timeout: 180_000 });
-  const otherRealm = await jointRealm.alicePage.createRealm({ title: "Management review state isolation", joinRule: "invite" });
-  const created = await secondAccepted;
-  expect(created.status()).toBe(200);
-  const createdEvents = decodeIngressEvents(created.request().postData());
-  const contract = JSON.parse(await readFile(fileURLToPath(new URL(
-    "../../../../arkret/spec/v1/artifacts/registry/contract-registry.json", import.meta.url,
-  )), "utf8"));
-  // This normal wizard declares plaintext visibility and requests no alias.
-  // Derive the one registered order instead of keeping a second slot list.
-  const slots = contract.realm_bootstrap_registry.ordinary_collaboration.ordered_slots as
-    Array<{ event_kind: string; presence: string }>;
-  expect(createdEvents.map(event => event.kind)).toEqual(slots
-    .filter(slot => slot.presence !== "optional").map(slot => slot.event_kind));
-  const createdEvent = createdEvents[0];
-  const createdOutcome = await created.json();
-  expect(createdEvent.scope_ref).toEqual({ kind: "realm_genesis" });
-  expect(retypeEventDerivedId(createdEvent.event_id!, "realm")).toBe(otherRealm);
-  expect(createdOutcome.unit_kind).toBe("ordinary_realm_bootstrap");
-  expect(createdOutcome.status).toBe("committed");
-  expect(createdOutcome.commits).toHaveLength(createdEvents.length);
-  for (const [index, event] of createdEvents.entries()) {
-    const commit = createdOutcome.commits[index];
-    assertAuthoritySubmitOutcome({ status: createdOutcome.status, commit }, event,
-      `management isolation Realm bootstrap ${index}`);
-    expect(commit.stream_position).toBe(index);
-    expect(commit.previous_commit_id ?? null).toBe(index ? createdOutcome.commits[index - 1].commit_id : null);
-  }
-  expect(otherRealm).not.toBe(realm);
   const editor = await loadPolicyEditor(jointRealm.alicePage, realm);
   await selectProductOptionByLabel(editor.getByLabel("Default effect", { exact: true }), "allow");
   const rule = editor.locator(".agent-policy-rules > .event");
@@ -834,176 +618,15 @@ test("normal controller requests join and public review, distinct administrator 
   ]));
   await rule.getByLabel("Minimum approver count", { exact: true }).fill("1");
   await rule.getByLabel("Approval lifetime seconds (1–86400)", { exact: true }).fill("3600");
-  await assertPolicyCurrent(request, jointRealm.alicePage, realm,
+  const current = await assertPolicyCurrent(request, jointRealm.alicePage, realm,
     await savePolicyEditor(jointRealm.alicePage, editor, realm));
-  const controller = await reviewPanel(jointRealm.bobPage, realm);
-  const administrator = await reviewPanel(jointRealm.alicePage, realm);
-  await controller.getByLabel("Agent principal ID", { exact: true }).fill(agent);
-  await controller.getByLabel("Agent account Station ID", { exact: true }).fill(station);
-  for (const terminal of ["cancel", "reject"] as const) {
-    const before = await footprint(realm, station);
-    let lostRequest: Record<string, any> | undefined;
-    if (terminal === "cancel") {
-      const lost = await loseAcceptedReviewResponse(jointRealm.bobPage.page, "requests",
-        () => controller.locator(".management-review-request").click());
-      lostRequest = lost.body;
-      expect(lost.outcome.status).toBe("pending");
-      await expect(controller.locator(".write-status")).toContainText("The request was denied or could not be verified. Keep the original request and refresh its status.");
-      await expect(controller.locator(".management-review-request")).toBeEnabled();
-      await expect(controller.getByLabel("Agent principal ID", { exact: true })).toBeDisabled();
-      await expect(controller.getByLabel("Agent account Station ID", { exact: true })).toBeDisabled();
-    }
-    const response = await reviewResponse(jointRealm.bobPage.page, "requests",
-      () => controller.locator(".management-review-request").click());
-    expect(response.status()).toBe(200);
-    const candidate = response.request().postDataJSON() as Record<string, any>;
-    if (lostRequest) expect(canonicalJson(candidate) === canonicalJson(lostRequest), "request response loss retries its exact retained signed request").toBe(true);
-    expect((await response.json()).status).toBe("pending");
-    let decidingPanel = controller;
-    let decidingPage = jointRealm.bobPage.page;
-    if (terminal === "reject") {
-      await administrator.locator(".management-review-request-json").locator("input, textarea").fill(await sharedReview(controller, candidate));
-      const loaded = await reviewResponse(jointRealm.alicePage.page, "status",
-        () => administrator.locator(".management-review-load").click(), candidate.request_id);
-      expect((await loaded.json()).status).toBe("pending");
-      decidingPanel = administrator;
-      decidingPage = jointRealm.alicePage.page;
-    }
-    await confirmReview(decidingPanel);
-    if (terminal === "reject") {
-      const share = await sharedReview(controller, candidate);
-      const lost = await loseAcceptedReviewResponse(decidingPage, "decisions",
-        () => decidingPanel.locator(".management-review-reject").click());
-      expect(lost.outcome.status).toBe("rejected");
-      await expect(decidingPanel.locator(".management-review-retry-decision")).toBeVisible();
-      await switchReviewRealmAndReload(jointRealm.alicePage, realm, otherRealm, share, "rejected");
-    } else {
-      const refused = await reviewResponse(decidingPage, "decisions",
-        () => decidingPanel.locator(".management-review-cancel").click(), candidate.request_id);
-      expect(refused.status()).toBe(200);
-      expect((await refused.json()).status).toBe("cancelled");
-    }
-    const after = await footprint(realm, station, candidate.target.event.event_id);
-    expect(canonicalJson(after.tables) === canonicalJson(before.tables)).toBe(true);
-    expect(Object.values(after.candidate_absence!)).toEqual([0, 0, 0, 0, 0, 0]);
-    await expect(decidingPanel.locator(".management-review-submit")).toHaveCount(0);
-  }
-  for (const operation of ["join", "publish"] as const) {
-    await selectProductOptionByLabel(
-      controller.getByRole("combobox", { name: "Requested change", exact: true }),
-      operation === "join" ? "Join this Realm" : "Publish Agent interaction for this Realm",
-    );
-    const before = await footprint(realm, station);
-    const response = await reviewResponse(jointRealm.bobPage.page, "requests",
-      () => controller.locator(".management-review-request").click());
-    expect(response.status()).toBe(200);
-    const candidate = response.request().postDataJSON() as Record<string, any>;
-    const pending = await response.json();
-    expect(pending.status).toBe("pending");
-    expect(candidate.management_operation).toBe(operation);
-    expect(candidate.target.kind).toBe("event");
-    const event = candidate.target.event;
-    expect(event.kind).toBe(operation === "join" ? "ak.member.state" : "ak.agent.interaction.set");
-    expect(canonicalJson(event.actor_id) === canonicalJson({ kind: "account", account_id: jointRealm.bobSession.accountId })).toBe(true);
-    expect(event.executed_by === undefined).toBe(true);
-    expect(pending.target_digest).toBe(`sha256:${createHash("sha256").update(canonicalJson(event)).digest("hex")}`);
-    const inactive = await footprint(realm, station, event.event_id);
-    expect(canonicalJson(inactive.tables) === canonicalJson(before.tables)).toBe(true);
-    expect(Object.values(inactive.candidate_absence!)).toEqual([0, 0, 0, 0, 0, 0]);
-    await expect(controller.locator(".management-review-submit")).toHaveCount(0);
-    await expect(controller.locator(".management-review-approve")).toHaveCount(0);
-    const share = await sharedReview(controller, candidate);
-    await administrator.locator(".management-review-request-json").locator("input, textarea").fill(share);
-    const statusResponse = await reviewResponse(jointRealm.alicePage.page, "status",
-      () => administrator.locator(".management-review-load").click(), candidate.request_id);
-    expect((await statusResponse.json()).target_digest).toBe(pending.target_digest);
-    await expect(administrator.locator(".management-review-frozen-candidate")).toContainText(event.event_id);
-    await confirmReview(administrator);
-    // This accepted principal's Recovery Key is typed into the normal password
-    // form. The browser resolves and verifies native history, then derives and
-    // signs with its effective update key; no Device/registration VM substitute.
-    await enterSecretText(jointRealm.alicePage.page,
-      administrator.getByLabel("Recovery key (used only for this signature)", { exact: true }),
-      registeredSubjectIdentityControl(jointRealm.alice).recoveryKey);
-    if (operation === "join") {
-      expect((await administrator.getByLabel("Recovery key (used only for this signature)", { exact: true }).inputValue()).length > 0).toBe(true);
-      await switchReviewRealmAndReload(jointRealm.alicePage, realm, otherRealm, share, "pending");
-      await expect(administrator.getByLabel("Recovery key (used only for this signature)", { exact: true })).toHaveValue("");
-      await confirmReview(administrator);
-      await enterSecretText(jointRealm.alicePage.page,
-        administrator.getByLabel("Recovery key (used only for this signature)", { exact: true }),
-        registeredSubjectIdentityControl(jointRealm.alice).recoveryKey);
-    }
-    let approved: Record<string, any>;
-    if (operation === "join") {
-      const lost = await loseAcceptedReviewResponse(jointRealm.alicePage.page, "decisions",
-        () => administrator.locator(".management-review-approve").click());
-      expect(lost.outcome.status).toBe("approved");
-      await expect(administrator.locator(".write-status")).toContainText("The request was denied or could not be verified. Keep the original request and refresh its status.");
-      await expect(administrator.locator(".management-review-approve")).toHaveCount(0);
-      await confirmReview(administrator);
-      const reconciled = await reviewResponse(jointRealm.alicePage.page, "status",
-        () => administrator.locator(".management-review-retry-decision").click(), candidate.request_id);
-      approved = await reconciled.json();
-      expect(canonicalJson(approved.approval_signatures) === canonicalJson(lost.body.approval_signatures),
-        "accepted response loss observes the exact original signature and timestamp").toBe(true);
-      await expect(administrator.locator(".management-review-retry-decision")).toHaveCount(0);
-    } else {
-      const decision = await reviewResponse(jointRealm.alicePage.page, "decisions",
-        () => administrator.locator(".management-review-approve").click(), candidate.request_id);
-      expect(decision.status()).toBe(200);
-      approved = await decision.json();
-    }
-    expect(approved.status).toBe("approved");
-    expect(approved.target_digest).toBe(pending.target_digest);
-    expect(approved.approval_signatures.length).toBe(1);
-    const signature = approved.approval_signatures[0];
-    expect(signature.proof.verification_method).toMatch(/^did:key:/);
-    expect(signature.input.approver_did).toBe(jointRealm.alice.did);
-    expect(signature.input.approval_context.request_id).toBe(candidate.request_id);
-    expect(signature.input.approval_target.event_id).toBe(event.event_id);
-    expect(signature.input.request_canonical_digest).toBe(pending.target_digest);
-    await expect(administrator.getByLabel("Recovery key (used only for this signature)", { exact: true })).toHaveCount(0);
-    const stillInactive = await footprint(realm, station, event.event_id);
-    expect(canonicalJson(stillInactive) === canonicalJson(inactive)).toBe(true);
-    const refresh = await reviewResponse(jointRealm.bobPage.page, "status",
-      () => controller.locator(".management-review-refresh").click(), candidate.request_id);
-    expect((await refresh.json()).status).toBe("approved");
-    await expect(controller.locator(".management-review-submit")).toBeVisible();
-    await confirmReview(controller);
-    const submittedResponse = jointRealm.bobPage.page.waitForResponse(response =>
-      response.request().method() === "POST" && new URL(response.url()).pathname === "/_arkret/self/events"
-      && decodeIngressEvents(response.request().postData()).some(value => value.event_id === event.event_id),
-    { timeout: 180_000 });
-    await controller.locator(".management-review-submit").click();
-    const submitted = await submittedResponse;
-    expect(submitted.status()).toBe(200);
-    const actualEvent = decodeIngressEvents(submitted.request().postData()).find(value => value.event_id === event.event_id);
-    expect(canonicalJson(actualEvent) === canonicalJson(event), "exact original signed candidate").toBe(true);
-    expect(canonicalJson(submitted.request().postDataJSON().approval_signatures)
-      === canonicalJson(approved.approval_signatures), "exact original approved signature set").toBe(true);
-    const outcome = await submitted.json();
-    expect(outcome.status).toBe("committed");
-    expect(outcome.commit?.event_id).toBe(event.event_id);
-    await expect(controller.locator(".write-status")).toContainText("Proposal submitted:", { timeout: 180_000 });
-    const lookupUrl = `${colandBaseUrl()}/_arkret/self/management-reviews/status`;
-    const consumed = await request.post(lookupUrl, { headers: authHeaders(await jointRealm.bobPage.currentSessionGrant(), "POST", lookupUrl),
-      data: canonicalJson({ request_id: candidate.request_id }) });
-    expect(consumed.status()).toBe(200);
-    expect((await consumed.json()).status).toBe("consumed");
-    if (operation === "publish") {
-      const url = `${colandBaseUrl()}/_arkret/self/current-state/exact`;
-      const current = await request.post(url, { headers: authHeaders(await jointRealm.bobPage.currentSessionGrant(), "POST", url),
-        data: canonicalJson({ stream_ref: { kind: "realm", realm_id: realm }, selector: { kind: "agent_interaction", agent_account_id: {
-          principal_id: agent, station_id: station } } }) });
-      expect(current.status()).toBe(200);
-      const read = await current.json();
-      expect(read.effective_stream_head.stream_ref).toEqual({ kind: "realm", realm_id: realm });
-      expect(read.status).toBe("present");
-      expect(read.current_state.selector).toEqual({ kind: "agent_interaction",
-        agent_account_id: { principal_id: agent, station_id: station } });
-      expect(read.current_state.value.interaction_mode).toBe("public");
-      expect(read.current_state.revision.commit_id).toBe(outcome.commit.commit_id);
-    }
-  }
+  expect(current.document.rules).toHaveLength(1);
+  expect(current.document.rules[0]).toMatchObject({
+    effect: "require_review",
+    review_requirement: {
+      approver_actor_ids: [{ kind: "account", account_id: jointRealm.aliceSession.accountId }],
+      min_approver_count: 1,
+      max_age_ms: 3_600_000,
+    },
+  });
 });

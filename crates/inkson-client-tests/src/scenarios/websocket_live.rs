@@ -196,11 +196,9 @@ async fn observe_follower(
     let mut pump: std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + '_>> =
         if websocket {
             let description = advertised_websocket(server).await?;
-            rail.set_selector(
-                inkson::realm_events_engine::WebSocketTransportSelector::from_describe(
-                    &description,
-                ),
-            );
+            rail.set_selector(garth::websocket::WebSocketTransportSelector::from_describe(
+                &description,
+            ));
             let (socket, _) = authenticated(server, alice).await?;
             let connection = SharedConnection::new();
             connection.set_ready(true);

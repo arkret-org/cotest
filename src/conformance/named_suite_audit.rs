@@ -248,7 +248,7 @@ const RUNNERS: &[(&str, Runner)] = &[
     ),
     (
         "ak.suite.pin.admission_and_scope.v1",
-        Runner::Cases(super::pin_admission::run_pin_admission_suite),
+        Runner::Cases(super::coland_components::pin_admission::run_pin_admission_suite),
     ),
     (
         "ak.suite.mimi.admission_guards.v1",

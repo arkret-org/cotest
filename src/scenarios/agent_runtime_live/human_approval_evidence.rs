@@ -406,8 +406,7 @@ pub async fn run_agent_human_approval_production()
         issuer == issuer_state(issuer_url).await?
             && revoked == acceptance_rows_with_agent_stores(&database, true).await?
     );
-    let root = crate::scenarios::_helpers::external_binary::workspace_root()
-        .context("source workspace")?;
+    let root = crate::harness::external_binary::workspace_root().context("source workspace")?;
     let fixture: serde_json::Value = serde_json::from_slice(&std::fs::read(
         root.join("arkret/spec/v1/artifacts/fixtures/agent-vectors-fixture.json"),
     )?)?;

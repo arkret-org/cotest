@@ -33,7 +33,6 @@ pub(super) async fn native_business_footprint(fixture: &Fixture) -> Value {
         "member_state_current_states",
         "actor_profile_current_states",
         "applet_managed_identities",
-        "management_review_requests",
     ] {
         let row = diesel::sql_query(format!(
             "SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb) AS value FROM {table} r"

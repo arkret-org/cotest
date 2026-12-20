@@ -6,13 +6,14 @@ use arkret_wire::{
     Base64UrlString, DetachedSignatureContext, Hash, RealmAuthorityBundleRequestBody,
     RealmAuthorityHandoff, RealmAuthorityHandoffId, RealmAuthorityTransition,
 };
-use coland_storage::AuthorityCommitStore;
-use coland_storage_postgres::{Db, PgAuthorityCommitStore, PoolTuning};
+use coland_storage::authority_ports::*;
 
 use super::idempotency_live::{
     first_stored_request, manual_current_origin_fixture_with_successor, snapshot,
 };
 use super::*;
+use crate::harness::whitebox;
+use crate::harness::whitebox::PrivateArchive as _;
 
 mod frozen_group;
 pub mod snapshot_matrix;
@@ -54,8 +55,7 @@ pub async fn run_removed_origin_binding_replay_live() -> Result<()> {
         &changed,
         &wait_held(&fixture.bob, &change.event_id, HELD_WINDOW).await?,
     )?;
-    let db = Db::connect(&fixture._member_database.connect_url, PoolTuning::default()).await?;
-    let store = PgAuthorityCommitStore { pool: db.pool };
+    let store = whitebox::authority(&fixture._member_database.connect_url).await?;
     let current = store
         .current_authority(&fixture.realm.parse()?)
         .await?
@@ -75,13 +75,8 @@ pub async fn run_removed_origin_binding_replay_live() -> Result<()> {
     let request_hash = arkret_canonical::sha256_digest(&frozen_body)
         .as_str()
         .to_owned();
-    let url = fixture._member_database.connect_url.clone();
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut client = postgres::Client::connect(&url, postgres::NoTls)?;
-        let count: i64 = client.query_one("SELECT count(*) FROM idempotency_keys WHERE operation_id='ak.peer.events.command.submit.v1' AND request_hash=$1 AND response_body->'outcome'->>'status'='stored'", &[&request_hash])?.get(0);
-        ensure!(count == 1, "matching original Stored receipt must still exist");
-        Ok(())
-    }).await??;
+    whitebox::require_stored_receipt(fixture._member_database.connect_url.clone(), request_hash)
+        .await?;
     let before = snapshot(&fixture).await?;
     ensure!(
         request.headers() == &frozen_headers
@@ -207,8 +202,7 @@ async fn activate_successor_from_material(
         .realm_stream_head;
     let change = owner.author_event(realm, EventKind::RealmGovernanceStationChange.as_str(), json!({"expected_governance_generation":"0","expected_realm_stream_commit_id":head.commit_id,"new_governance_station_id":new.service_id()})).await?;
     let changed = submit_and_expect_commit(owner, owner_account, &owner.device_id, &change).await?;
-    let db = Db::connect(old_url, PoolTuning::default()).await?;
-    let store = PgAuthorityCommitStore { pool: db.pool };
+    let store = whitebox::authority(old_url).await?;
     let mut material = store
         .realm_state_snapshot_material(&typed_realm)
         .await?
@@ -287,10 +281,7 @@ async fn activate_successor_from_material(
         frozen_group::install(old, new, &changed)
             .await
             .context("import the frozen shared Realm")?;
-        let incoming = Db::connect(new_url, PoolTuning::default()).await?;
-        let incoming = PgAuthorityCommitStore {
-            pool: incoming.pool,
-        };
+        let incoming = whitebox::authority(new_url).await?;
         incoming
             .import_management_private_state(&management, &private_bytes)
             .await
@@ -389,13 +380,11 @@ async fn activate_successor_from_material(
     // Realm ledgers, rather than using the public member snapshot as an import.
     if !holds_member_replica {
         new.stop_external_process().await?;
-        import_private_database(old_url, new_url).await?;
-        let incoming = Db::connect(new_url, PoolTuning::default()).await?;
-        PgAuthorityCommitStore {
-            pool: incoming.pool,
-        }
-        .import_management_private_state(&management, &private_bytes)
-        .await?;
+        whitebox::import_private_database(old_url, new_url).await?;
+        whitebox::authority(new_url)
+            .await?
+            .import_management_private_state(&management, &private_bytes)
+            .await?;
         new.start_external_process().await?;
     }
     let (status, body) = new
@@ -425,35 +414,4 @@ async fn activate_successor_from_material(
         String::from_utf8_lossy(&body)
     );
     Ok((change, changed))
-}
-
-async fn import_private_database(source: &str, destination: &str) -> Result<()> {
-    let source = source.to_owned();
-    let destination = destination.to_owned();
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut own=postgres::Client::connect(&destination,postgres::NoTls)?;
-        let mut rows=Vec::new();
-        for table in ["device_inventory_station","devices","service_identity","webvh_documents","webvh_log_events"] {
-            rows.push((table,own.query(&format!("SELECT to_jsonb(r) FROM {table} r"),&[])?.into_iter().map(|r|r.get::<_,serde_json::Value>(0)).collect::<Vec<_>>()));
-        }
-        drop(own);
-        let path=std::env::temp_dir().join(format!("2345c-private-handoff-{}.sql",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
-        let dump=std::process::Command::new(std::env::var_os("COTEST_PG_DUMP").unwrap_or_else(|| "pg_dump".into())).args(["--clean","--if-exists","--no-owner","--no-privileges","--file"]).arg(&path).arg(&source).output()?;
-        ensure!(dump.status.success(),"private pg_dump: {}",String::from_utf8_lossy(&dump.stderr));
-        let restore=std::process::Command::new(std::env::var_os("COTEST_PSQL").unwrap_or_else(|| "psql".into())).args(["--single-transaction","--set=ON_ERROR_STOP=1","--file"]).arg(&path).arg(&destination).output()?;
-        std::fs::remove_file(path)?;
-        ensure!(restore.status.success(),"private psql import: {}",String::from_utf8_lossy(&restore.stderr));
-        let mut own=postgres::Client::connect(&destination,postgres::NoTls)?;
-        let mut txn=own.transaction()?;
-        txn.execute("DELETE FROM service_identity",&[])?;
-        txn.execute("DELETE FROM devices",&[])?;
-        txn.execute("DELETE FROM device_inventory_station",&[])?;
-        for (table,records) in rows {
-            for record in records {
-                txn.execute(&format!("INSERT INTO {table} SELECT * FROM jsonb_populate_record(NULL::{table},$1) ON CONFLICT DO NOTHING"),&[&record])?;
-            }
-        }
-        txn.commit()?;
-        Ok(())
-    }).await?
 }

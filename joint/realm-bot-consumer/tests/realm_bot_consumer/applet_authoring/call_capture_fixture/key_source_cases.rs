@@ -408,7 +408,7 @@ pub(super) async fn race_join(fixture: &Fixture, join: &Event, issuer: &arkret_w
         CallVoluntaryJoinContext, CallVoluntaryJoinKind,
     };
     use arkret_models_collaboration::objects::media::CallMediaTokenExchangeRequestBody;
-    use coland_storage::AuthorityCommitStore as _;
+    use coland_storage::authority_ports::*;
     let store = coland_storage_postgres::PgAuthorityCommitStore {
         pool: fixture.pool.clone(),
     };
@@ -629,7 +629,8 @@ pub(super) async fn check_removal_projection(
     use arkret_models_kernel::mls_roster_authority::{
         MlsRemovalTargetsReadRequestBody, MlsRemovalTargetsReadResponseBody,
     };
-    use coland_storage::{AuthorityCommitStore as _, MlsRemovalTargetsRead};
+    use coland_storage::MlsRemovalTargetsRead;
+    use coland_storage::authority_ports::*;
     let history = &fixture.pcr.history;
     let group = coland_storage_postgres::PgMlsGroupCurrentStore {
         pool: fixture.pool.clone(),

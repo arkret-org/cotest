@@ -26,7 +26,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use reqwest::Client;
@@ -69,11 +69,37 @@ pub struct ExternalBinarySpec {
 pub struct SpawnedExternalProcess {
     pub base_url: String,
     pub bin_path: PathBuf,
-    child: Option<Child>,
+    child: Option<OwnedChild>,
     _port_reservations: Vec<ReservedPort>,
 }
 
 impl SpawnedExternalProcess {
+    pub(crate) async fn wait_ready(
+        &mut self,
+        base: &str,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<()> {
+        let client = Client::builder()
+            .timeout(Duration::from_secs(2))
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        self.wait_with_client(&client, reqwest::Url::parse(base)?.join(path)?, timeout)
+            .await
+    }
+    pub(crate) async fn wait_with_client(
+        &mut self,
+        client: &Client,
+        url: reqwest::Url,
+        timeout: Duration,
+    ) -> Result<()> {
+        let child = self
+            .child
+            .as_deref_mut()
+            .context("no running service process")?;
+        probe(client, url, Some(child), timeout).await
+    }
     pub(crate) fn native_process_identity(&self) -> Result<serde_json::Value> {
         let child = self
             .child
@@ -107,7 +133,7 @@ impl SpawnedExternalProcess {
         Self {
             base_url,
             bin_path,
-            child: Some(child),
+            child: Some(OwnedChild(child)),
             _port_reservations: port_reservations,
         }
     }
@@ -124,20 +150,12 @@ impl SpawnedExternalProcess {
 
     /// Install a replacement child after [`Self::kill_and_wait`].
     pub(crate) fn replace_child(&mut self, child: Child) -> Result<()> {
+        let child = OwnedChild(child);
         if self.child.is_some() {
             bail!("cannot replace a running external service child");
         }
         self.child = Some(child);
         Ok(())
-    }
-}
-
-impl Drop for SpawnedExternalProcess {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
     }
 }
 
@@ -403,14 +421,15 @@ pub async fn try_spawn_with_extra_env(
     })?;
 
     // Wrap the child immediately so any early-return below kills it via Drop.
-    let handle = SpawnedExternalProcess {
+    let mut handle = SpawnedExternalProcess {
         base_url: base_url.clone(),
         bin_path,
-        child: Some(child),
+        child: Some(OwnedChild(child)),
         _port_reservations: vec![port],
     };
 
-    wait_until_healthy(&base_url, spec.health_path, spec.health_timeout)
+    handle
+        .wait_ready(&base_url, spec.health_path, spec.health_timeout)
         .await
         .with_context(|| format!("`{}` failed liveness probe", spec.service))?;
 
@@ -440,20 +459,70 @@ pub async fn spawn_required(spec: &ExternalBinarySpec) -> Result<SpawnedExternal
     }
 }
 
-async fn wait_until_healthy(base_url: &str, path: &str, timeout: Duration) -> Result<Client> {
-    let client = Client::builder().timeout(Duration::from_secs(2)).build()?;
-    let url = format!("{base_url}{path}");
-    let deadline = Instant::now() + timeout;
-    let mut last_err: Option<String> = None;
-    while Instant::now() < deadline {
-        match client.get(&url).send().await {
-            Ok(resp) if resp.status().is_success() => return Ok(client),
-            Ok(resp) => last_err = Some(format!("status {}", resp.status())),
-            Err(e) => last_err = Some(e.to_string()),
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+/// Own the child before the first await, including cancellation during startup.
+pub(crate) struct OwnedChild(pub(crate) Child);
+impl std::ops::Deref for OwnedChild {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
     }
-    bail!("liveness probe {url} did not become healthy in {timeout:?}: {last_err:?}")
+}
+impl std::ops::DerefMut for OwnedChild {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+impl Drop for OwnedChild {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+pub(crate) async fn probe(
+    client: &Client,
+    url: reqwest::Url,
+    mut child: Option<&mut Child>,
+    timeout: Duration,
+) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut last = None;
+    loop {
+        if let Some(status) = child
+            .as_deref_mut()
+            .map(Child::try_wait)
+            .transpose()?
+            .flatten()
+        {
+            bail!("service at {url} exited during startup with {status}")
+        }
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        match tokio::time::timeout_at(deadline, client.get(url.clone()).send()).await {
+            Ok(Ok(response)) if response.status().is_success() => {
+                if let Some(status) = child
+                    .as_deref_mut()
+                    .map(Child::try_wait)
+                    .transpose()?
+                    .flatten()
+                {
+                    bail!("service at {url} exited during probe with {status}")
+                }
+                return Ok(());
+            }
+            Ok(Ok(response)) => last = Some(response.status()),
+            Ok(Err(_)) => {}
+            Err(_) => break,
+        }
+        tokio::time::sleep_until(
+            deadline.min(tokio::time::Instant::now() + Duration::from_millis(250)),
+        )
+        .await;
+    }
+    bail!("health probe {url} failed after {timeout:?}, last status {last:?}")
 }
 
 /// Resolve the `arkret/` workspace root by walking up from the cotest

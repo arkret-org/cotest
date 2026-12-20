@@ -103,13 +103,14 @@ mod realm_invite_links;
 pub use realm_invite_links::run_realm_invite_link_proof_suite;
 mod sdk_event_type_axes;
 pub use sdk_event_type_axes::{SDK_EVENT_TYPE_AXES_ENTRYPOINT, run_sdk_event_type_axes_suite};
+mod coland_components;
 mod non_governance_receiver;
 mod notification_inbox;
 mod object_addressing_vectors;
 mod object_identity_collision;
 mod operation_clause_registry;
 mod operation_registry_gate;
-mod pin_admission;
+pub use coland_components::moderation::run_moderation_dismiss_and_concurrent_fold_vector;
 mod poll_reducer;
 mod presence_signal;
 mod primary_handle_vectors;
@@ -297,7 +298,6 @@ pub use direct_conversation_admission::{
 pub use direct_conversation_flow::run_direct_conversation_flow_suite;
 pub use downstream_impact::{
     run_downstream_impact_contract_suite, run_error_status_context_vector,
-    run_moderation_dismiss_and_concurrent_fold_vector,
 };
 pub use encoding::run_encoding_fixture_suite;
 pub use envelope::run_event_envelope_fixture_suite;

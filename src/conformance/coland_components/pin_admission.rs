@@ -2,7 +2,7 @@
 
 use anyhow::{Result, anyhow};
 
-use super::{CaseExecutionResult, SuiteExecutionResult};
+use super::super::{CaseExecutionResult, SuiteExecutionResult};
 
 pub fn run_pin_admission_suite() -> Result<SuiteExecutionResult> {
     // The audit is synchronous and can run inside an existing Tokio runtime.

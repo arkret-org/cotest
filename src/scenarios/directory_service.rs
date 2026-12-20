@@ -11,10 +11,10 @@ use reqwest::{Client, StatusCode};
 use serde_json::Value as JsonValue;
 
 use crate::harness::NonProtocolTestBody;
-use crate::scenarios::_helpers::coauth_bootstrap::{EphemeralPg, spawn_ephemeral_postgres_for};
-use crate::scenarios::_helpers::external_binary::{
+use crate::harness::external_binary::{
     FLAGON_SPEC, locate_external_binary, try_spawn_with_extra_env,
 };
+use crate::scenarios::_helpers::coauth_bootstrap::{EphemeralPg, spawn_ephemeral_postgres_for};
 
 enum DirectoryTarget {
     Attached(String),
@@ -22,7 +22,7 @@ enum DirectoryTarget {
 }
 
 struct OwnedDirectory {
-    process: crate::scenarios::_helpers::external_binary::SpawnedExternalProcess,
+    process: crate::harness::external_binary::SpawnedExternalProcess,
     // The process drops before its independently leased database.
     _database: EphemeralPg,
 }

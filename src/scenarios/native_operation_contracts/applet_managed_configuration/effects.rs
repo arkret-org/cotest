@@ -119,7 +119,6 @@ pub(super) async fn snapshot(
             ("actors","SELECT to_jsonb(r) FROM realm_actor_creations r WHERE realm_id=$1 AND applet_id=$2 ORDER BY to_jsonb(r)::text"),
             ("actor_current","SELECT to_jsonb(r) FROM realm_actor_current_states r WHERE realm_id=$1 AND $2<>'' ORDER BY to_jsonb(r)::text"),
             ("configurations","SELECT to_jsonb(r) FROM applet_configurations r WHERE realm_id=$1 AND applet_id=$2 ORDER BY to_jsonb(r)::text"),
-            ("reviews","SELECT to_jsonb(r) FROM management_review_requests r WHERE realm_id=$1 AND $2<>'' ORDER BY to_jsonb(r)::text"),
             ("completions","SELECT to_jsonb(r) FROM applet_authoring_completions r WHERE realm_id=$1 AND applet_id=$2 ORDER BY to_jsonb(r)::text"),
         ] {
             let rows=db.query(sql,&[&realm,&applet])?;

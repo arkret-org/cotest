@@ -6,12 +6,12 @@ use arkret_wire::{
     Base64UrlString, DetachedSignatureContext, DidUrl, Hash, RealmAuthorityBundleRequestBody,
     RealmAuthorityHandoff, RealmAuthorityHandoffId, RealmAuthorityTransition,
 };
-use coland_storage::AuthorityCommitStore;
-use coland_storage_postgres::{Db, PgAuthorityCommitStore, PoolTuning};
+use coland_storage::authority_ports::*;
 use serde_json::json;
 
 use super::*;
-use crate::harness::CanonicalJsonBody;
+use crate::harness::whitebox::PrivateArchive as _;
+use crate::harness::{CanonicalJsonBody, whitebox};
 
 mod guard_contracts;
 
@@ -113,8 +113,7 @@ pub(super) async fn run(
         old.service_id().clone(),
     );
     let changed = submit_and_expect_commit(owner, &account, &owner.device_id, &change).await?;
-    let db = Db::connect(old_url, PoolTuning::default()).await?;
-    let store = PgAuthorityCommitStore { pool: db.pool };
+    let store = whitebox::authority(old_url).await?;
     let mut material = store
         .realm_state_snapshot_material(&typed_realm)
         .await?
@@ -254,13 +253,11 @@ pub(super) async fn run(
     // Preserve the incoming deployment identity while importing all private
     // Realm ledgers, rather than using the public member snapshot as an import.
     group[2].station.stop_external_process().await?;
-    import_private_database(old_url, new_url).await?;
-    let incoming = Db::connect(new_url, PoolTuning::default()).await?;
-    PgAuthorityCommitStore {
-        pool: incoming.pool,
-    }
-    .import_management_private_state(&management, &private_bytes)
-    .await?;
+    whitebox::import_private_database(old_url, new_url).await?;
+    whitebox::authority(new_url)
+        .await?
+        .import_management_private_state(&management, &private_bytes)
+        .await?;
     group[2].station.start_external_process().await?;
     let old = &group[1].station;
     let new = &group[2].station;
@@ -389,35 +386,4 @@ pub(super) async fn run(
         "[watch-handoff] three_native_stations=1 independent_private_import=1 signed_peer_activation=1 generation_one=1 own_event_exact_replay=1 late_old_tenure_reply_refused=1 three_station_cold_restart=1"
     );
     Ok(())
-}
-
-async fn import_private_database(source: &str, destination: &str) -> Result<()> {
-    let source = source.to_owned();
-    let destination = destination.to_owned();
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut own=postgres::Client::connect(&destination,postgres::NoTls)?;
-        let mut rows=Vec::new();
-        for table in ["device_inventory_station","devices","service_identity","webvh_documents","webvh_log_events"] {
-            rows.push((table,own.query(&format!("SELECT to_jsonb(r) FROM {table} r"),&[])?.into_iter().map(|r|r.get::<_,serde_json::Value>(0)).collect::<Vec<_>>()));
-        }
-        drop(own);
-        let path=std::env::temp_dir().join(format!("2136-private-handoff-{}.sql",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
-        let dump=std::process::Command::new(std::env::var_os("COTEST_PG_DUMP").unwrap_or_else(|| "pg_dump".into())).args(["--clean","--if-exists","--no-owner","--no-privileges","--file"]).arg(&path).arg(&source).output()?;
-        ensure!(dump.status.success(),"private pg_dump: {}",String::from_utf8_lossy(&dump.stderr));
-        let restore=std::process::Command::new(std::env::var_os("COTEST_PSQL").unwrap_or_else(|| "psql".into())).args(["--single-transaction","--set=ON_ERROR_STOP=1","--file"]).arg(&path).arg(&destination).output()?;
-        std::fs::remove_file(path)?;
-        ensure!(restore.status.success(),"private psql import: {}",String::from_utf8_lossy(&restore.stderr));
-        let mut own=postgres::Client::connect(&destination,postgres::NoTls)?;
-        let mut txn=own.transaction()?;
-        txn.execute("DELETE FROM service_identity",&[])?;
-        txn.execute("DELETE FROM devices",&[])?;
-        txn.execute("DELETE FROM device_inventory_station",&[])?;
-        for (table,records) in rows {
-            for record in records {
-                txn.execute(&format!("INSERT INTO {table} SELECT * FROM jsonb_populate_record(NULL::{table},$1) ON CONFLICT DO NOTHING"),&[&record])?;
-            }
-        }
-        txn.commit()?;
-        Ok(())
-    }).await?
 }

@@ -3,7 +3,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
 use base64::Engine as _;
@@ -21,9 +21,9 @@ use tempfile::{NamedTempFile, TempDir};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::task::{JoinHandle, JoinSet};
 
+use crate::harness::external_binary::SpawnedExternalProcess;
 use crate::harness::{ArkretServer, reserve_port};
 use crate::scenarios::_helpers::coauth_bootstrap::{EphemeralPg, spawn_ephemeral_postgres_for};
-use crate::scenarios::_helpers::external_binary::SpawnedExternalProcess;
 
 const PROVIDER_HOST: &str = "1.1.1.1";
 const PROVIDER_AUTHORITY: &str = "1.1.1.1:443";
@@ -563,7 +563,7 @@ impl NativeFloria {
             child,
             vec![port, private],
         );
-        let instance = Self {
+        let mut instance = Self {
             server,
             identity,
             database,
@@ -575,19 +575,21 @@ impl NativeFloria {
             forwarded,
             relay,
         };
-        let cutoff = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < cutoff {
-            if let Ok(response) = station.http().get(public.join("health")?).send().await
-                && response.status().is_success()
-            {
-                return Ok(instance);
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        anyhow::bail!(
-            "required native Floria did not become healthy; actual child log: {}",
-            std::fs::read_to_string(instance.log.path())?
-        )
+        instance
+            .server
+            .wait_with_client(
+                &station.http(),
+                public.join("health")?,
+                Duration::from_secs(30),
+            )
+            .await
+            .with_context(|| {
+                format!(
+                    "native Floria startup failed, log {}",
+                    instance.log.path().display()
+                )
+            })?;
+        Ok(instance)
     }
 
     pub fn observations(&self) -> Result<Value> {

@@ -50,12 +50,12 @@ use jiff::SignedDuration as ChronoDuration;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
+use crate::harness::external_binary::{COLAND_SPEC, locate_external_binary};
 use crate::harness::{
     ArkretServer, TestServerGroup, expect_json, invite_create_payload, test_service_signing_key,
 };
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::coauth_bootstrap::coauth_with_db_available;
-use crate::scenarios::_helpers::external_binary::{COLAND_SPEC, locate_external_binary};
 use crate::scenarios::_helpers::live_gate::skip_or_fail;
 use crate::scenarios::human_device_producer_live::{
     create_realm_with_join_rule, database, ensure_commit_signed_by, grant_realm_actions,

@@ -38,7 +38,7 @@ async fn run_owned() -> Result<()> {
     let phase = std::env::var("COTEST_CAPTURE_PHASE").unwrap_or_else(|_| "publish".to_owned());
     ensure!(matches!(
         phase.as_str(),
-        "transcript" | "publish" | "after" | "during" | "late" | "lease" | "rekey"
+        "transcript" | "publish" | "after" | "during" | "late" | "lease" | "rekey" | "track-loss"
     ));
     let transcript = phase == "transcript";
     let speech = if transcript {
@@ -165,7 +165,7 @@ async fn run_owned() -> Result<()> {
     std::fs::create_dir(&outbox)?;
     let product = matches!(
         phase.as_str(),
-        "transcript" | "publish" | "late" | "lease" | "rekey"
+        "transcript" | "publish" | "late" | "lease" | "rekey" | "track-loss"
     );
     let systemd = desktop && std::env::var_os("COTEST_CADRA_UNIT").is_some();
     let unit = |action: &str| -> Result<Command> {
@@ -477,7 +477,10 @@ async fn run_owned() -> Result<()> {
         &mut start_event,
         member.key.to_bytes(),
     )?;
-    let track = if matches!(phase.as_str(), "transcript" | "publish" | "lease" | "rekey") {
+    let track = if matches!(
+        phase.as_str(),
+        "transcript" | "publish" | "lease" | "rekey" | "track-loss"
+    ) {
         let mut cmd = if cfg!(windows) {
             let mut wsl = Command::new("wsl.exe");
             wsl.args([
@@ -678,7 +681,7 @@ async fn run_owned() -> Result<()> {
                 observed_track = Some(track);
                 continue;
             }
-            if line.starts_with("PCM=") || line.trim() == "EVICTED_DENIED" {
+            if line.starts_with("PCM=") || matches!(line.trim(), "EVICTED_DENIED" | "TRACK_LOST") {
                 selection = json!(observed_track.context("missing selected RTC track")?);
                 break;
             }
@@ -697,6 +700,10 @@ async fn run_owned() -> Result<()> {
             );
             let samples = count.parse::<usize>()?;
             ensure!(samples <= if transcript { 192000 } else { 12000 });
+            if phase == "track-loss" && samples > 0 {
+                writeln!(control, "unpublish")?;
+                continue;
+            }
             if phase == "rekey" && samples > 0 {
                 let binding = MlsGovernanceBindingPayload::new(
                     scope.clone(),
@@ -808,9 +815,14 @@ async fn run_owned() -> Result<()> {
         }
         drop(control);
         ensure!(peer.wait()?.success());
-        if matches!(phase.as_str(), "lease" | "rekey") {
-            ensure!(revoked && line.trim() == "EVICTED_DENIED");
-            eprintln!("SFU evicted old subscriber and confirmed absence");
+        if matches!(phase.as_str(), "lease" | "rekey" | "track-loss") {
+            if phase == "track-loss" {
+                ensure!(!revoked && line.trim() == "TRACK_LOST");
+                eprintln!("Selected track disappeared while its frame permit was pending");
+            } else {
+                ensure!(revoked && line.trim() == "EVICTED_DENIED");
+                eprintln!("SFU evicted old subscriber and confirmed absence");
+            }
             writeln!(pipe, "abort")?;
             ensure!(child.wait()?.success());
             tokio::task::spawn_blocking(move || -> Result<()> {
@@ -820,7 +832,11 @@ async fn run_owned() -> Result<()> {
                 Ok(())
             }).await??;
             origin.abort();
-            eprintln!("Revoked recorder released no samples, reservation or Blob");
+            if phase == "track-loss" {
+                eprintln!("Lost track released no samples, reservation or Blob");
+            } else {
+                eprintln!("Revoked recorder released no samples, reservation or Blob");
+            }
             return Ok(());
         }
         ensure!(!revoked && seq >= 3);

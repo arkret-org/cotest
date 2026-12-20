@@ -186,6 +186,15 @@ async def capture(worker, binding):
                 subscribed.set()
             print("CHECK", sequence, count, flush=True)
             response = await asyncio.to_thread(sys.stdin.readline)
+            if response.strip() == "unpublish":
+                if count <= 0:
+                    raise RuntimeError("no media to interrupt")
+                # Leave the unrelated track live and withhold the current permit.
+                # Only loss of the selected publication should cancel the capture.
+                await sender.local_participant.unpublish_track(publication.sid)
+                if await asyncio.wait_for(worker.stdout.read(), 3) or await worker.wait() == 0:
+                    raise RuntimeError("track loss did not cancel the pending frame")
+                return "TRACK_LOST"
             if response.strip() == "deny":
                 # Keep the RTC worker blocked on a sample until the SFU has evicted it.
                 disconnect = runpy.run_path(sys.argv[4])["disconnect"]

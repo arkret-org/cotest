@@ -1,12 +1,11 @@
 //! Actual source acceptance and dispatcher outcomes for frozen fanout authority.
 use coland_storage::{RetentionTombstoneRecord, RetentionTombstoneStore};
-use coland_storage_postgres::{Db, PgRetentionTombstoneStore, PoolTuning};
 
 use super::terminal_restart_live::{
     ensure_same_intent, fanout, qualified_ordinary_candidate, sql, tombstone,
 };
 use super::*;
-use crate::harness::CanonicalJsonBody;
+use crate::harness::{CanonicalJsonBody, whitebox};
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows;
 
 pub(super) async fn hold_schedule(url: &str, messages_only: bool) -> Result<()> {
@@ -149,17 +148,7 @@ async fn withdraw_bytes(url: &str, event: &Event, commit: &StreamCommit) -> Resu
     }
     // Exercise the production retention writer; no new HTTP carrier and no
     // manufactured membership, Commit or outbox authority is installed.
-    let db = Db::connect(
-        url,
-        PoolTuning {
-            delivery_acquire_timeout_ms: None,
-            delivery_max_concurrent: None,
-            max_size: Some(1),
-            acquire_timeout_seconds: Some(10),
-        },
-    )
-    .await?;
-    let store = PgRetentionTombstoneStore { pool: db.pool };
+    let store = whitebox::retention(url).await?;
     let record = RetentionTombstoneRecord {
         event_id: event.event_id.to_string(),
         realm_id: event.require_realm_id()?.to_string(),

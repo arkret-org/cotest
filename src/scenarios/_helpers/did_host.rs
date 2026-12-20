@@ -6,8 +6,8 @@
 //!    *same* counters the TypeScript specs read (`e2e/helpers/did-host.ts`), so a cross-process
 //!    claim like "this operation made zero additional authority network calls" means the same thing
 //!    on both sides. cotest has no Cargo dependency on coland / flagon / coauth / floria (they are
-//!    pre-built sibling binaries driven over HTTP — see [`super::external_binary`]), so the wire is
-//!    the only place their DID fetches are observable.
+//!    pre-built sibling binaries driven over HTTP — see [`crate::harness::external_binary`]), so
+//!    the wire is the only place their DID fetches are observable.
 //!
 //! 2. [`CountingDidResolver`] — an in-process [`DidResolver`] spy for scenarios that exercise the
 //!    SDK directly and never leave the process. It answers from a preloaded document table and
@@ -102,7 +102,7 @@ impl DidHostClient {
 
     /// Build from `COTEST_MOCK_DID_HOST_BASE_URL`, or `Ok(None)` when the mock
     /// is not part of this run — scenarios skip rather than fail, matching the
-    /// `try_spawn` convention in [`super::external_binary`].
+    /// `try_spawn` convention in [`crate::harness::external_binary`].
     pub fn from_env() -> Result<Option<Self>> {
         match std::env::var(DID_HOST_BASE_URL_ENV) {
             Ok(value) if !value.trim().is_empty() => Self::new(value.trim()).map(Some),

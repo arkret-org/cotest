@@ -4,7 +4,7 @@
 //!
 //! The task's original shape was an in-process `DidResolver` spy. cotest has no
 //! Cargo dependency on coland / flagon / coauth / floria — they are
-//! pre-built sibling binaries driven over HTTP ([`super::external_binary`]) —
+//! pre-built sibling binaries driven over HTTP ([`crate::harness::external_binary`]) —
 //! so a Rust trait spy cannot be injected. The network-layer alternative (the
 //! counting DID host in [`super::did_host`]) is implemented and self-tested but
 //! **cannot be wired to the services**: DID → URL derivation hard-codes
@@ -314,7 +314,7 @@ impl ServiceMetricsClient {
 
     /// Build from the service's env var, or `Ok(None)` when the metrics
     /// listener is not part of this run. Scenarios skip rather than fail,
-    /// matching the `try_spawn` convention in [`super::external_binary`].
+    /// matching the `try_spawn` convention in [`crate::harness::external_binary`].
     pub fn from_env(service: MeteredService) -> Result<Option<Self>> {
         match std::env::var(service.base_url_env()) {
             Ok(value) if !value.trim().is_empty() => Self::new(service, value).map(Some),

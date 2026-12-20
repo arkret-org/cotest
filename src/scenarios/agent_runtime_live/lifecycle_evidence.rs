@@ -412,8 +412,8 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
 }
 
 fn registry_bindings() -> Result<()> {
-    let root = crate::scenarios::_helpers::external_binary::workspace_root()
-        .context("binding source workspace")?;
+    let root =
+        crate::harness::external_binary::workspace_root().context("binding source workspace")?;
     let registry: serde_json::Value = serde_json::from_slice(&std::fs::read(
         root.join("arkret/spec/v1/artifacts/registry/contract-registry.json"),
     )?)?;

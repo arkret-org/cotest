@@ -47,11 +47,10 @@ use anyhow::{Context, Result};
 use base64::Engine as _;
 use tempfile::NamedTempFile;
 
-use crate::harness::{ReservedPort, reserve_port};
-use crate::scenarios::_helpers::external_binary::{
+use crate::harness::external_binary::{
     ExternalBinarySpec, SpawnedExternalProcess, locate_external_binary, workspace_root,
 };
-use crate::scenarios::_helpers::health::wait_for_health;
+use crate::harness::{ReservedPort, reserve_port};
 
 pub const JOINT_TRUST_DOMAIN: &str = "ak:trust_domain:127.0.0.1";
 
@@ -274,7 +273,12 @@ impl SpawnedCoauth {
             .spawn()
             .context("restart coauth from retained config")?;
         self.server.replace_child(child)?;
-        if !wait_for_health(&self.internal_base_url, Duration::from_secs(60)).await {
+        if self
+            .server
+            .wait_ready(&self.internal_base_url, "/health", Duration::from_secs(60))
+            .await
+            .is_err()
+        {
             self.server.kill_and_wait()?;
             anyhow::bail!(
                 "restarted coauth did not become healthy at {}",
@@ -298,7 +302,11 @@ pub struct PreparedCoauth {
 
 impl PreparedCoauth {
     pub fn base_url(&self) -> String {
-        format!("{}://{}", if self.tls { "https" } else { "http" }, self.bind_addr)
+        format!(
+            "{}://{}",
+            if self.tls { "https" } else { "http" },
+            self.bind_addr
+        )
     }
 
     /// Enable the same run-scoped TLS identity used by the native Station.
@@ -380,10 +388,14 @@ impl PreparedCoauth {
             .spawn()
             .context("spawn prepared coprivate authentication process")?;
         let base_url = format!("{}://{bind_addr}", if tls { "https" } else { "http" });
-        let server =
+        let mut server =
             SpawnedExternalProcess::from_child(base_url, coauth_bin, child, vec![bind_port]);
         let internal_base_url = format!("http://{}", bundle.internal_addr);
-        if !wait_for_health(&internal_base_url, Duration::from_secs(60)).await {
+        if server
+            .wait_ready(&internal_base_url, "/health", Duration::from_secs(60))
+            .await
+            .is_err()
+        {
             anyhow::bail!("prepared coauth did not become healthy at {internal_base_url}");
         }
         Ok(SpawnedCoauth {
@@ -1090,7 +1102,7 @@ pub async fn spawn_coauth_with_db() -> Result<Option<SpawnedCoauth>> {
         }
     };
     let base_url = format!("http://{bind_addr}");
-    let server =
+    let mut server =
         SpawnedExternalProcess::from_child(base_url.clone(), coauth_bin, child, vec![bind_port]);
 
     // The `health` resource lives on the SEPARATE internal listener
@@ -1099,7 +1111,11 @@ pub async fn spawn_coauth_with_db() -> Result<Option<SpawnedCoauth>> {
     // and accepting traffic on both ports.
     let internal_health = format!("http://{}", bundle.internal_addr);
     step!("waiting for /health at {internal_health}");
-    if !wait_for_health(&internal_health, Duration::from_secs(60)).await {
+    if server
+        .wait_ready(&internal_health, "/health", Duration::from_secs(60))
+        .await
+        .is_err()
+    {
         step!("health probe never succeeded within deadline");
         fail_summary!("waiting for coauth /health");
         return Ok(None);

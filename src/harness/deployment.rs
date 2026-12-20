@@ -8,11 +8,11 @@ use anyhow::{Context as _, Result, ensure};
 use cotest_test_support::provisioning::{DeploymentEndpoints, MockEmailInbox};
 use serde_json::json;
 
+use crate::harness::external_binary::{SpawnedExternalProcess, workspace_root};
 use crate::harness::{ArkretServer, CanonicalClientRequest, ClientSession, reserve_port};
 use crate::scenarios::_helpers::coauth_bootstrap::{
     JOINT_TRUST_DOMAIN, prepare_coauth_with_db_required,
 };
-use crate::scenarios::_helpers::external_binary::{SpawnedExternalProcess, workspace_root};
 
 pub(crate) const CONTROLLER_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002301";
 

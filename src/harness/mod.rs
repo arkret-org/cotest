@@ -18,11 +18,13 @@ mod client;
 pub mod content;
 pub mod deployment;
 mod event_builder;
+pub mod external_binary;
 mod invite_delivery;
 mod native_session;
 mod principal;
 mod proof;
 mod server;
+pub(crate) mod whitebox;
 mod wire_body;
 
 pub(crate) use assertions::send_recorded;

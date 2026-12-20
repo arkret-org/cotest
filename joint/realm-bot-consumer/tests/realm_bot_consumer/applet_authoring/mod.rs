@@ -28,10 +28,11 @@ use base64::Engine as _;
 use coland_http::config::AppConfig;
 use coland_http::service;
 use coland_http::state::AppState;
+use coland_storage::authority_ports::*;
 use coland_storage::contract_tests::{
     AppletFormalCommitFactory, AppletFormalCommitUnit, AppletFormalFinalizer,
 };
-use coland_storage::{AppletStore as _, AuthorityCommitStore, PersistenceError, PersistenceResult};
+use coland_storage::{AppletStore as _, PersistenceError, PersistenceResult};
 use coland_storage_postgres::{PgAppletStore, PgAuthorityCommitStore, PgPool};
 use coland_test_support::AppStateTestExt as _;
 use coland_test_support::pcr_genesis::PcrGenesisFixture;

@@ -2555,7 +2555,7 @@ def evidence_coverage(document, directory: Path, execution: Path):
                 "bridges/crates/runtime/src/web.rs",
                 "bridges/crates/runtime/src/applet_configuration.rs",
                 "bridges/crates/runtime/src/managed_authoring.rs",
-                "coland/crates/http/src/routing/management_review.rs",
+                "coland/crates/storage-postgres/src/approval_admission.rs",
                 "coland/crates/http/src/routing/extensions/applet_bridge/configuration.rs",
             }
             require(required_applet <= source_fence.keys(), "native Applet management source provenance is incomplete")

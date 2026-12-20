@@ -16,7 +16,7 @@ impl TestServerGroup {
         name: &str,
         node_envs: &[Vec<(String, String)>],
     ) -> Result<Option<Self>> {
-        use crate::scenarios::_helpers::external_binary::{COLAND_SPEC, locate_external_binary};
+        use crate::harness::external_binary::{COLAND_SPEC, locate_external_binary};
 
         let Some(bin_path) = locate_external_binary(&COLAND_SPEC) else {
             return Ok(None);
@@ -166,9 +166,7 @@ impl TestServerGroup {
         // ServiceDescribe (see `spawn_external_federated`). Docker mode uses
         // the container path below.
         if sut_runtime_mode() == SutRuntimeMode::Process {
-            use crate::scenarios::_helpers::external_binary::{
-                COLAND_SPEC, locate_external_binary,
-            };
+            use crate::harness::external_binary::{COLAND_SPEC, locate_external_binary};
             if let Some(bin_path) = locate_external_binary(&COLAND_SPEC) {
                 let servers = Self::spawn_external_federated(name, count, &bin_path).await?;
                 return Ok(Self {

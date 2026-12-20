@@ -50,163 +50,36 @@ fn realm_review_vote(
     vote
 }
 
-/// These fixtures install one review policy. Read the frozen revision and
-/// validity window on the Station that actually holds the pending review.
-async fn management_vote_context(
+/// Each fixture installs a single matching policy. Freeze its own Commit
+/// at installation even when unrelated Realm commits follow.
+fn management_vote(
     fixture: &Fixture,
-    request: &coland_storage::management_review::ManagementReviewRequestBody,
-) -> arkret_wire::ApprovalContext {
-    use diesel_async::RunQueryDsl as _;
-    #[derive(diesel::QueryableByName)]
-    struct Review {
-        #[diesel(sql_type = diesel::sql_types::Jsonb)]
-        requirements: serde_json::Value,
-        #[diesel(sql_type = diesel::sql_types::Jsonb)]
-        immutable_pins: serde_json::Value,
-        #[diesel(sql_type = diesel::sql_types::Timestamptz)]
-        created_at: arkret_canonical::Timestamp,
-        #[diesel(sql_type = diesel::sql_types::Timestamptz)]
-        expires_at: arkret_canonical::Timestamp,
-    }
-    let mut conn = fixture.pool.get().await.unwrap();
-    let row = diesel::sql_query(
-        "SELECT requirements, immutable_pins, created_at, expires_at FROM management_review_requests WHERE request_id=$1 AND target_digest=$2",
-    )
-    .bind::<diesel::sql_types::Text, _>(&request.request_id)
-    .bind::<diesel::sql_types::Text, _>(request.target.canonical_target_digest().unwrap().to_string())
-    .get_result::<Review>(&mut conn)
-    .await
-    .unwrap();
-    let [requirement] = row.requirements.as_array().unwrap().as_slice() else {
-        panic!("expected exactly one management review requirement");
-    };
-    let mut revisions = row.immutable_pins["policy_revisions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|pin| pin["policy_id"] == requirement[0]);
-    let revision = revisions.next().expect("matching policy revision");
-    assert!(revisions.next().is_none());
-    arkret_wire::ApprovalContext::Management {
-        management_operation: request.management_operation,
-        effective_scope: request.effective_scope.clone(),
-        expected_commit_id: serde_json::from_value(revision["current_commit_id"].clone()).unwrap(),
-        issued_at: row.created_at,
-        expires_at: row.expires_at,
-    }
-}
-
-async fn realm_review_open_and_approve(
-    fixture: &Fixture,
-    package: &AppletPackage,
+    expected_commit_id: &arkret_wire::StreamCommitId,
     event: &Event,
     effective_scope: ScopeRef,
-    operation: arkret_wire::ManagementOperation,
+    management_operation: arkret_wire::ManagementOperation,
     action: arkret_wire::CapabilityActionId,
-) -> (
-    coland_storage::management_review::ManagementReviewRequestBody,
-    arkret_wire::ApprovalSignature,
-) {
-    use coland_storage::management_review::{ManagementReviewRequestBody, ManagementReviewTarget};
-    let request = ManagementReviewRequestBody {
-        configuration_ref: None,
-        request_id: format!("realm-native-review-{}", uuid::Uuid::now_v7()),
-        effective_scope,
-        management_operation: operation,
-        requester_actor_id: ActorId::service(package.service_id.clone()),
-        target: ManagementReviewTarget::Event {
-            event: Box::new(event.clone()),
-        },
+) -> arkret_wire::ApprovalSignature {
+    let timestamp = |key: &str| {
+        event.payload.get(key).map(|value| {
+            serde_json::from_value::<arkret_canonical::Timestamp>(value.clone()).unwrap()
+        })
     };
-    request.validate().unwrap();
-    // Registration is a private station operation. The final Event still
-    // traverses the signed Service submit route with the original approval.
-    let admin = fixture.pcr.history.account.clone();
-    let current =
-        coland_http::test_review_current(&fixture.state, [admin.clone()].into(), &request.target)
-            .await
-            .unwrap();
-    let store = fixture.state.test_persistence();
-    let pending = store
-        .agents()
-        .management_review_request(
-            &request.requester_actor_id,
-            &request,
-            None,
-            &current,
-            arkret_canonical::Timestamp::now(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        pending.status,
-        coland_storage::management_review::ManagementReviewStatus::Pending
-    );
-    let material = fixture
-        .state
-        .test_persistence()
-        .agents()
-        .management_review_material(&request.requester_actor_id, &request.request_id, &[])
-        .await
-        .unwrap();
-    assert_eq!(
-        material
-            .request
-            .target
-            .canonical_target_digest()
-            .unwrap()
-            .as_str(),
-        arkret_canonical::canonical_sha256(event).unwrap()
-    );
-    assert_eq!(json!(material.request.target), json!(request.target));
-    let vote = realm_review_vote(
+    let issued_at = timestamp("issued_at").unwrap_or(event.created_at);
+    let expires_at =
+        timestamp("expires_at").unwrap_or_else(|| issued_at + jiff::SignedDuration::from_secs(300));
+    realm_review_vote(
         fixture,
         event,
-        management_vote_context(fixture, &request).await,
+        arkret_wire::ApprovalContext::Management {
+            management_operation,
+            effective_scope,
+            expected_commit_id: expected_commit_id.clone(),
+            issued_at,
+            expires_at,
+        },
         action,
-    );
-    use coland_storage::management_review::{
-        ManagementReviewDecision, ManagementReviewDecisionRequestBody, ManagementReviewStatus,
-    };
-    let decision = ManagementReviewDecisionRequestBody {
-        request_id: request.request_id.clone(),
-        expected_status: ManagementReviewStatus::Pending,
-        decision: ManagementReviewDecision::Approve,
-        approval_signatures: vec![vote.clone()],
-    };
-    let at = arkret_canonical::Timestamp::now();
-    let methods =
-        coland_http::test_review_methods(&fixture.state, &decision.approval_signatures, at)
-            .await
-            .unwrap();
-    let mut accounts = material
-        .accounts
-        .into_iter()
-        .collect::<std::collections::BTreeSet<_>>();
-    accounts.insert(admin.clone());
-    let current = coland_http::test_review_current(&fixture.state, accounts, &request.target)
-        .await
-        .unwrap();
-    let approved = store
-        .agents()
-        .management_review_decide(&ActorId::account(admin), &decision, &methods, &current, at)
-        .await
-        .unwrap();
-    assert_eq!(approved.status, ManagementReviewStatus::Approved);
-    {
-        use diesel_async::SimpleAsyncConnection;
-        let mut conn = fixture.pool.get().await.unwrap();
-        conn.batch_execute(
-            "UPDATE policy_current_states SET updated_at=now();
-            UPDATE member_state_current_states SET updated_at=now();
-            UPDATE capability_grant_current_states SET updated_at=now();
-            UPDATE realm_authority_root_current_states SET updated_at=now();
-            UPDATE realm_policy_bundle_current_states SET updated_at=now();",
-        )
-        .await
-        .unwrap();
-    }
-    (request, vote)
+    )
 }
 
 async fn realm_review_footprint(fixture: &Fixture) -> Value {
@@ -411,7 +284,7 @@ async fn realm_review_policy(
     fixture: &Fixture,
     operations: &[&str],
     target: arkret_models_kernel::governance::operation_wire::AppletPolicyTarget,
-) {
+) -> arkret_wire::StreamCommitId {
     let id = format!("ak:policy:{}", uuid::Uuid::now_v7());
     let account = ActorId::account(fixture.pcr.history.account.clone());
     let event = fixture.admin_event(EventKind::PolicySet, ScopeRef::Realm { realm_id:fixture.realm.clone() }, json!({
@@ -420,7 +293,10 @@ async fn realm_review_policy(
         "rules":[{"rule_id":"current_realm_review","kind":"applet","effect":"require_review","applet_target":target,"applet_operations":operations,
             "review_requirement":{"approver_actor_ids":[account],"min_approver_count":1,"max_age_ms":3600000}}]}
     }));
-    boxed_step(|| realm_review_admin_event(fixture, event)).await;
+    boxed_step(|| realm_review_admin_event(fixture, event))
+        .await
+        .commit
+        .commit_id
 }
 
 async fn realm_review_governance(fixture: &Fixture, action: &str) {
@@ -582,23 +458,7 @@ fn realm_review_assert_required(status: StatusCode, problem: &Value) {
     assert_eq!(problem["reason_code"], "approval_required");
 }
 
-async fn realm_review_assert_consumed(
-    fixture: &Fixture,
-    request: &coland_storage::management_review::ManagementReviewRequestBody,
-    event: &Event,
-) {
-    let material = fixture
-        .state
-        .test_persistence()
-        .agents()
-        .management_review_material(&request.requester_actor_id, &request.request_id, &[])
-        .await
-        .unwrap();
-    assert_eq!(json!(material.request.target), json!(request.target));
-    assert_eq!(
-        material.outcome.status,
-        coland_storage::management_review::ManagementReviewStatus::Consumed
-    );
+async fn realm_review_assert_committed(fixture: &Fixture, event: &Event) {
     let accepted = fixture
         .state
         .test_persistence()
@@ -626,7 +486,7 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
         ManagementOperation::MapGhost
     };
     let grant = boxed_step(|| realm_review_creation_grant(&context, action.as_str(), true)).await;
-    let (event, candidate) = if bot {
+    let event = if bot {
         let (candidate, signer) = realm_review_candidate(&context, &grant).await;
         let event = realm_review_create_event(&candidate, &signer);
         // Keep a genuinely valid Service signature while corrupting only the
@@ -652,7 +512,7 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
             "a valid Service signature cannot repair invalid native control possession: {problem}"
         );
         assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, before);
-        (event, Some((candidate, signer)))
+        event
     } else {
         use arkret_models_kernel::events_payloads::realm::{
             GhostExternalRef, RealmGhostCreatePayload,
@@ -684,10 +544,10 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
             Some(&grant),
             &signer,
         );
-        (event, None)
+        event
     };
     let reviewed_operations = [if bot { "create_bot" } else { "map_ghost" }];
-    boxed_step(|| {
+    let policy_commit = boxed_step(|| {
         realm_review_policy(
             fixture,
             &reviewed_operations,
@@ -700,47 +560,16 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
     let (status, problem) = boxed_step(|| realm_review_service_submit(&context, &event, &[])).await;
     realm_review_assert_required(status, &problem);
     assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, before);
-    // Keep the original Station preview valid, but let this exact controlled
-    // candidate expire after registration and before final approval consumption.
-    let (expires_at, event) = if let Some((mut short, signer)) = candidate {
-        short.expires_at = arkret_canonical::normalize_timestamp_canonical(
-            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(15),
-        )
-        .min(short.expires_at);
-        short.control_signature = sign_detached_object(
-            &short.creation_transcript(),
-            DetachedSignatureContext::RealmActorCreation,
-            short.control_method_kid.clone(),
-            short.control_signature.created_at,
-            &SigningKey::from_bytes(&[33; 32]),
-        )
-        .unwrap();
-        let event = realm_review_create_event(&short, &signer);
-        (Some(short.expires_at), event)
-    } else {
-        (None, event)
-    };
-    let (request, management) = boxed_step(|| {
-        realm_review_open_and_approve(
-            fixture,
-            &context.package,
-            &event,
-            ScopeRef::Realm {
-                realm_id: fixture.realm.clone(),
-            },
-            operation,
-            action,
-        )
-    })
-    .await;
-    if let Some(expires_at) = expires_at {
-        if let Ok(remaining) =
-            std::time::Duration::try_from(expires_at - arkret_canonical::Timestamp::now())
-        {
-            tokio::time::sleep(remaining).await;
-        }
-        assert!(arkret_canonical::Timestamp::now() >= expires_at);
-    }
+    let management = management_vote(
+        fixture,
+        &policy_commit,
+        &event,
+        ScopeRef::Realm {
+            realm_id: fixture.realm.clone(),
+        },
+        operation,
+        action,
+    );
     let grant_vote = realm_review_vote(
         fixture,
         &event,
@@ -823,7 +652,7 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
         StatusCode::OK,
         "complete current creation approval: {result}"
     );
-    boxed_step(|| realm_review_assert_consumed(fixture, &request, &event)).await;
+    boxed_step(|| realm_review_assert_committed(fixture, &event)).await;
     let accepted = fixture
         .state
         .test_persistence()
@@ -915,8 +744,7 @@ async fn realm_review_governance_only_creation(pool: PgPool) {
         assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, before);
     }
     // A qualifying grant-context vote may also satisfy the governance
-    // tightening requirement on that exact dependency; no Management ledger
-    // or extra administrator interaction is invented for an allow Policy.
+    // tightening requirement on that exact dependency.
     let votes = vec![realm_review_vote(
         fixture,
         &event,
@@ -932,19 +760,14 @@ async fn realm_review_governance_only_creation(pool: PgPool) {
     realm_review_assert_required(status, &problem);
     assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, before);
     let permission = boxed_step(|| realm_review_voter_permission(fixture)).await;
-    let before = boxed_step(|| realm_review_footprint(fixture)).await;
     let (status, result) =
         boxed_step(|| realm_review_service_submit(&context, &event, &votes)).await;
     assert_eq!(
         status,
         StatusCode::OK,
-        "grant approval without a management ledger: {result}"
+        "grant approval for allow policy: {result}"
     );
     let after = boxed_step(|| realm_review_footprint(fixture)).await;
-    assert_eq!(
-        after["management_review_requests"],
-        before["management_review_requests"]
-    );
     let original = fixture
         .state
         .test_persistence()
@@ -959,7 +782,7 @@ async fn realm_review_governance_only_creation(pool: PgPool) {
     assert_eq!(
         status,
         StatusCode::OK,
-        "same approved original without management ledger: {result}"
+        "same approved original under allow policy: {result}"
     );
     assert_eq!(
         fixture
@@ -1186,7 +1009,7 @@ async fn realm_review_join_case(pool: PgPool) {
     let fixture = &context.factory.fixture;
     let (candidate, _, device) = boxed_step(|| realm_review_current_actor(&context)).await;
     let event = realm_review_join_event(&context, &candidate, &device);
-    boxed_step(|| {
+    let policy_commit = boxed_step(|| {
         realm_review_policy(
             fixture,
             &["join"],
@@ -1200,37 +1023,37 @@ async fn realm_review_join_case(pool: PgPool) {
             .await;
     realm_review_assert_required(status, &problem);
     assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, before);
-    let (request, vote) = boxed_step(|| {
-        realm_review_open_and_approve(
+    let approve = |revision: &arkret_wire::StreamCommitId| {
+        management_vote(
             fixture,
-            &context.package,
+            revision,
             &event,
             candidate.creation_scope.clone(),
             ManagementOperation::Join,
             CapabilityActionId::AppletJoin,
         )
-    })
-    .await;
-    let approved = boxed_step(|| realm_review_footprint(fixture)).await;
-    let unrecorded = realm_review_vote(
-        fixture,
-        &event,
-        vote.input.approval_context.clone(),
-        CapabilityActionId::AppletJoin,
-    );
+    };
+    // Another real commit on the same Realm stream cannot identify this Policy.
+    let registration = fixture
+        .state
+        .test_persistence()
+        .authority_commits()
+        .committed_event(&context.registration.event_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mismatched = approve(&registration.commit.commit_id);
     let (status, problem) = boxed_step(|| {
-        realm_review_device_submit(&context, &candidate, &device, &event, vec![unrecorded])
+        realm_review_device_submit(&context, &candidate, &device, &event, vec![mismatched])
     })
     .await;
-    assert_eq!(
-        status,
-        StatusCode::NOT_FOUND,
-        "a correctly signed unrecorded vote must not expose the private ledger: {problem}"
+    assert!(
+        status.is_client_error(),
+        "approval bound to unrelated Commit: {problem}"
     );
-    assert_eq!(
-        boxed_step(|| realm_review_footprint(fixture)).await,
-        approved
-    );
+    let vote = approve(&policy_commit);
+    let approved = boxed_step(|| realm_review_footprint(fixture)).await;
+    assert_eq!(approved, before);
     use diesel_async::SimpleAsyncConnection as _;
     {
         let mut conn = fixture.pool.get().await.unwrap();
@@ -1262,7 +1085,7 @@ async fn realm_review_join_case(pool: PgPool) {
         StatusCode::OK,
         "actual approved Device join: {result}"
     );
-    boxed_step(|| realm_review_assert_consumed(fixture, &request, &event)).await;
+    boxed_step(|| realm_review_assert_committed(fixture, &event)).await;
     let accepted = fixture
         .state
         .test_persistence()
@@ -1461,7 +1284,7 @@ async fn realm_review_profile_case(pool: PgPool) {
         .await
         .unwrap()
         .unwrap();
-    boxed_step(|| {
+    let policy_commit = boxed_step(|| {
         realm_review_policy(
             fixture,
             &["publish"],
@@ -1485,17 +1308,14 @@ async fn realm_review_profile_case(pool: PgPool) {
             .await;
     realm_review_assert_required(status, &problem);
     assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, before);
-    let (_, stale_vote) = boxed_step(|| {
-        realm_review_open_and_approve(
-            fixture,
-            &context.package,
-            &stale,
-            candidate.creation_scope.clone(),
-            ManagementOperation::Publish,
-            CapabilityActionId::AppletPublish,
-        )
-    })
-    .await;
+    let stale_vote = management_vote(
+        fixture,
+        &policy_commit,
+        &stale,
+        candidate.creation_scope.clone(),
+        ManagementOperation::Publish,
+        CapabilityActionId::AppletPublish,
+    );
     let updated = realm_review_profile_update(
         &context,
         &candidate,
@@ -1530,32 +1350,20 @@ async fn realm_review_profile_case(pool: PgPool) {
         StatusCode::CONFLICT,
         "stale reviewed Profile must preserve exact postimage revision: {problem}"
     );
-    let mut after = boxed_step(|| realm_review_footprint(fixture)).await;
-    let mut business_before = before;
-    business_before
-        .as_object_mut()
-        .unwrap()
-        .remove("management_review_requests");
-    after
-        .as_object_mut()
-        .unwrap()
-        .remove("management_review_requests");
+    let after = boxed_step(|| realm_review_footprint(fixture)).await;
     assert_eq!(
-        business_before, after,
+        before, after,
         "stale review cannot mutate Profile/Commit/approval nonce"
     );
     let public = make_public(&updated_current);
-    let (request, vote) = boxed_step(|| {
-        realm_review_open_and_approve(
-            fixture,
-            &context.package,
-            &public,
-            candidate.creation_scope.clone(),
-            ManagementOperation::Publish,
-            CapabilityActionId::AppletPublish,
-        )
-    })
-    .await;
+    let vote = management_vote(
+        fixture,
+        &policy_commit,
+        &public,
+        candidate.creation_scope.clone(),
+        ManagementOperation::Publish,
+        CapabilityActionId::AppletPublish,
+    );
     let approved = boxed_step(|| realm_review_footprint(fixture)).await;
     use diesel_async::SimpleAsyncConnection as _;
     for table in [
@@ -1600,7 +1408,7 @@ async fn realm_review_profile_case(pool: PgPool) {
         StatusCode::OK,
         "actual reviewed public transition: {result}"
     );
-    boxed_step(|| realm_review_assert_consumed(fixture, &request, &public)).await;
+    boxed_step(|| realm_review_assert_committed(fixture, &public)).await;
     let after = boxed_step(|| realm_review_footprint(fixture)).await;
     let (status, result) = boxed_step(|| {
         realm_review_control_submit(&context, &candidate, &creation, &public, vec![vote])

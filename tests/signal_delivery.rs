@@ -36,3 +36,33 @@ async fn queued_and_delayed_signal_after_last_member_ban() -> Result<()> {
 async fn queued_and_delayed_signal_after_tombstone_on_websocket() -> Result<()> {
     cotest::scenarios::signal_live::run_terminal().await
 }
+
+#[test]
+fn signal_entry_future_keeps_large_child_state_on_the_heap() {
+    fn check<F: std::future::Future>(_: impl FnOnce() -> F) {
+        assert!(
+            std::mem::size_of::<F>() < 64 * 1024,
+            "Signal entry future must not inline its large fixture state"
+        );
+    }
+    check(cotest::scenarios::signal_live::run);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn accepted_signal_self_peer_recipient_and_read_only_denials() -> Result<()> {
+    cotest::scenarios::signal_live::run().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn peer_carrier_union_consumes_original_commits_and_rejects_invalid_branches_with_zero_business_writes()
+-> Result<()> {
+    cotest::scenarios::peer_semantic_union_live::run().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn mimi_provider_signature_and_observer_have_no_bearer_shortcut_or_effects() -> Result<()> {
+    cotest::scenarios::mimi_facade_live::run().await
+}

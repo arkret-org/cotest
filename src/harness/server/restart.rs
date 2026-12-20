@@ -95,32 +95,26 @@ impl ArkretServer {
         for (key, value) in &config.extra_env {
             command.env(key, value);
         }
-        let mut restarted = command.spawn().with_context(|| {
+        let restarted = command.spawn().with_context(|| {
             format!(
                 "failed to restart external Coland binary at {}",
                 config.bin_path.display()
             )
         })?;
-        if let Err(error) = wait_until_process_healthy(
+        let mut restarted = crate::harness::external_binary::OwnedChild(restarted);
+        wait_until_process_healthy(
             self.base_url.clone(),
             &mut restarted,
             self.log_path.as_deref(),
             self._tls.as_deref(),
         )
-        .await
-        {
-            let _ = restarted.kill();
-            let _ = restarted.wait();
-            return Err(error);
-        }
+        .await?;
         let (service_id, service_did, trust_domain) =
             fetch_service_identity(&self.base_url, self._tls.as_deref()).await?;
         if service_id != self.service_id
             || service_did != self.service_did
             || trust_domain != self.trust_domain
         {
-            let _ = restarted.kill();
-            let _ = restarted.wait();
             return Err(anyhow!(
                 "restarted Coland changed durable identity: {} / {}",
                 service_id,

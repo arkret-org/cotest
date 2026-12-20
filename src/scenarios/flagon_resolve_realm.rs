@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use arkret_models_discovery::DirectoryResolveRealmRequestBody;
 use arkret_wire::{Problem, RealmId};
 
-use crate::scenarios::_helpers::external_binary::{FLAGON_SPEC, spawn_required};
+use crate::harness::external_binary::{FLAGON_SPEC, spawn_required};
 
 pub async fn flagon_resolve_realm_unknown_is_blinded_run() -> Result<()> {
     let proc = spawn_required(&FLAGON_SPEC)

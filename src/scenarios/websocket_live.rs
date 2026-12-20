@@ -773,7 +773,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
     if let WebSocketServerFrame::Data {
         payload: WebSocketDataPayload::Events(frame),
         ..
-    } = data
+    } = &data
     {
         ensure!(
             frame
@@ -787,11 +787,51 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
                 == realm
         );
     }
-    eprintln!("[websocket-live] accepted member tail received; normal close begins");
-    finish(&mut socket)
-        .await
-        .context("normal close after committed tail")?;
+    // Lose the connection after delivery, before persisting the cursor. No
+    // WebSocket close handshake or timing race is involved.
     drop(socket);
+    let (mut replay, _) = authenticated(&server, &alice).await?;
+    open(
+        &mut replay,
+        "redelivery",
+        events(&realm, Some(events_cursor))?,
+        committed,
+    )
+    .await?;
+    let WebSocketServerFrame::Data {
+        payload: WebSocketDataPayload::Events(original),
+        ..
+    } = &data
+    else {
+        bail!("expected committed delivery")
+    };
+    let expected = original
+        .committed_event()
+        .context("original event")?
+        .commit()
+        .event_ref
+        .clone();
+    tokio::time::timeout(WAIT,async {
+        let mut observed=0;
+        loop {
+            match next(&mut replay).await? {
+                WebSocketServerFrame::Data {channel_id,payload:WebSocketDataPayload::Events(frame)}
+                    if channel_id=="redelivery" => {
+                        if frame.committed_event().context("replayed event")?.commit().event_ref==expected {
+                            observed+=1;
+                        }
+                    }
+                WebSocketServerFrame::ChannelControl {channel_id,payload:WebSocketChannelControlPayload::Events(frame),..}
+                    if channel_id=="redelivery" && frame.kind==arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind::CatchupComplete => break,
+                WebSocketServerFrame::ChannelError {error,..}=>bail!("replay failed: {}",error.code),
+                _=>{}
+            }
+        }
+        ensure!(observed==1,"interrupted delivery was not replayed exactly once in catchup");
+        Ok::<_,anyhow::Error>(())
+    }).await??;
+    finish(&mut replay).await?;
+    drop(replay);
     let (mut resumed, _) = authenticated(&server, &alice).await?;
     open(
         &mut resumed,

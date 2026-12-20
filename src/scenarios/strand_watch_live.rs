@@ -713,9 +713,9 @@ async fn run_native_handoff(owner_transfer: bool, handoff: bool) -> Result<()> {
         "own-watch-three-station-handoff-live"
     };
     use super::_helpers::coauth_bootstrap::coauth_with_db_available;
-    use super::_helpers::external_binary::{COLAND_SPEC, locate_external_binary};
     use super::_helpers::native_account::NativeAccountProvisioner;
     use crate::harness::deployment::actual_agent_deployment_configured;
+    use crate::harness::external_binary::{COLAND_SPEC, locate_external_binary};
 
     if !coauth_with_db_available() || locate_external_binary(&COLAND_SPEC).is_none() {
         return skip_or_fail(scenario, "native Station and Account Authority required");

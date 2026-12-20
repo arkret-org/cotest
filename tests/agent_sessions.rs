@@ -1,3 +1,5 @@
+use anyhow::Result;
+
 #[tokio::test(flavor = "multi_thread")]
 async fn attributed_agent_requires_a_real_narrow_scope_and_selected_confirmation()
 -> anyhow::Result<()> {
@@ -75,4 +77,71 @@ async fn same_key_controller_renewal_replaces_the_exact_dot_and_refuses_stale_ba
 #[tokio::test(flavor = "multi_thread")]
 async fn terminal_agent_cannot_supply_current_keys_packages_or_new_events() -> anyhow::Result<()> {
     cotest::scenarios::agent_runtime_live::run_agent_keypackage_terminal_live().await
+}
+
+// Live Agent provision → PCR genesis → runtime pairing → Agent session.
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_and_service_indefinite_grants_are_admitted_at_every_risk_tier() -> anyhow::Result<()>
+{
+    cotest::scenarios::agent_runtime_live::run_agent_capability_longevity_live().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_is_provisioned_founded_paired_and_reads_its_queue_with_its_session()
+-> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_runtime_session_live().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_runtime_authors_actor_private_requests_and_drafts_for_its_controller()
+-> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_actor_private_events_live().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_publishes_persisted_keypackage_with_its_runtime_key() -> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_keypackage_upload_live().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_discovers_offline_membership_using_its_own_service_session() -> anyhow::Result<()> {
+    cotest::harness::heap_future(|| {
+        cotest::scenarios::agent_runtime_live::run_agent_membership_discovery()
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn controller_signed_agent_profile_uses_its_own_pcr() -> anyhow::Result<()> {
+    let execution =
+        cotest::scenarios::agent_runtime_live::run_agent_pcr_profile_admission().await?;
+    assert_eq!(execution.cases.len(), 1);
+    assert_eq!(execution.cases[0].case_id, "agent_pcr_separation");
+    assert_eq!(execution.cases[0].assertions, 9);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn controller_reads_its_agent_authorization_and_revocation_originals() -> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_pcr_originals().await
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn paired_replacement_reads_its_original_agent_preparation() -> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_recovery_preparation().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replacement_runtime_recovers_its_remote_realm_roster() -> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_recovery_roster().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn current_agent_endpoints_complete_remote_recovery_roster() -> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_current_endpoint_recovery_roster().await
+}
+
+#[test]
+fn agent_pairing_request_loss_response_loss_activation_and_invalidation() -> Result<()> {
+    cotest::conformance::run_agent_pairing_durable_coordination_matrix()
 }

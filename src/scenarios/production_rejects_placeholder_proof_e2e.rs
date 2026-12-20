@@ -45,9 +45,7 @@ use reqwest::StatusCode;
 use serde_json::json;
 
 use crate::harness::NonProtocolTestBody;
-use crate::scenarios::_helpers::external_binary::{
-    COLAND_SPEC, skip_reason, try_spawn_with_extra_env,
-};
+use crate::harness::external_binary::{COLAND_SPEC, skip_reason, try_spawn_with_extra_env};
 
 /// Coland production target MUST refuse the inkson dev-proof placeholder.
 pub async fn production_rejects_placeholder_proof_e2e_run() -> Result<()> {

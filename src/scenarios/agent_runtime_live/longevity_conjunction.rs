@@ -6,8 +6,8 @@ pub async fn run_agent_longevity_production() -> Result<crate::conformance::Suit
     run_agent_same_key_renewal_boundary().await?;
     run_agent_capability_longevity_live().await?;
     run_agent_longevity_session_boundary().await?;
-    let root = crate::scenarios::_helpers::external_binary::workspace_root()
-        .context("binding source workspace")?;
+    let root =
+        crate::harness::external_binary::workspace_root().context("binding source workspace")?;
     let fixture: serde_json::Value = serde_json::from_slice(&std::fs::read(
         root.join("arkret/spec/v1/artifacts/fixtures/agent-vectors-fixture.json"),
     )?)?;

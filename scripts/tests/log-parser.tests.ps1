@@ -24,19 +24,7 @@ Set-StrictMode -Version Latest
 
 $scriptRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = Split-Path -Parent $scriptRoot
-$runCotest = Join-Path $scriptRoot "run-server-conformance.ps1"
-
-# Load only the function under test: dot-sourcing the whole script would execute
-# a full run. Extract the function body and evaluate it in this session.
-$source = Get-Content -Raw -LiteralPath $runCotest
-$match = [regex]::Match(
-    $source,
-    '(?ms)^function Parse-CotestLog \{.*?^\}'
-)
-if (-not $match.Success) {
-    throw "Parse-CotestLog not found in $runCotest"
-}
-Invoke-Expression $match.Value
+. (Join-Path $scriptRoot "lib/conformance-results.ps1")
 
 $failures = New-Object System.Collections.Generic.List[string]
 

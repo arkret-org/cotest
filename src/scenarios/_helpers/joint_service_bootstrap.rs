@@ -23,13 +23,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 
+use crate::harness::external_binary::{
+    COLAND_SPEC, FLAGON_SPEC, SpawnedExternalProcess, locate_external_binary, skip_reason,
+    try_spawn,
+};
 use crate::harness::{ArkretServer, reserve_port};
 use crate::scenarios::_helpers::coauth_bootstrap::{
     JOINT_TRUST_DOMAIN, SpawnedCoauth, coauth_with_db_available, prepare_coauth_with_db_required,
-};
-use crate::scenarios::_helpers::external_binary::{
-    COLAND_SPEC, FLAGON_SPEC, SpawnedExternalProcess, locate_external_binary, skip_reason,
-    try_spawn,
 };
 
 /// Per-service env wiring used when spinning up the joint service stack.

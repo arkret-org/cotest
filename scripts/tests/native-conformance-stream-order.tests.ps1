@@ -6,13 +6,14 @@ $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $RepoRoot 'scripts/run-server-conformance.ps1'), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'Invalid production runner syntax' }
-$definitions = foreach ($name in @('Add-RawLogLine', 'ConvertTo-NativeCommandLineArgument', 'Invoke-CargoTestInvocation', 'Parse-CotestLog')) {
+$definitions = foreach ($name in @('Add-RawLogLine', 'ConvertTo-NativeCommandLineArgument', 'Invoke-CargoTestInvocation')) {
     $node = $ast.Find({param($value)
         $value -is [Management.Automation.Language.FunctionDefinitionAst] -and $value.Name -eq $name
     }, $true)
     if (-not $node) { throw "Missing production function $name" }
     $node.Extent.Text
 }
+$definitions += Get-Content -Raw -LiteralPath (Join-Path $RepoRoot 'scripts/lib/conformance-results.ps1')
 $artifactRoot = [IO.Path]::GetFullPath((Join-Path $RepoRoot 'artifacts/tool-tests'))
 $scratch = Join-Path $artifactRoot ('native stream fixture ' + [Guid]::NewGuid().ToString('N'))
 foreach ($directory in @('scripts', 'src', 'tests')) {

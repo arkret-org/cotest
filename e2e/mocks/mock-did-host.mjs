@@ -6,7 +6,7 @@
 // counted per DID / purpose. cotest has **no Cargo dependency** on coland /
 // flagon / coauth / floria — they are launched as pre-built sibling
 // binaries and driven over HTTP (see
-// `src/scenarios/_helpers/external_binary.rs`). A Rust trait spy therefore
+// `src/harness/external_binary.rs`). A Rust trait spy therefore
 // cannot be injected into those processes. The only place a cross-process
 // "authority fetch" is observable is the wire, so the spy lives here: a DID
 // document host that counts every document / log / witness fetch per DID.

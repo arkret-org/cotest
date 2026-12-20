@@ -1,5 +1,5 @@
 //! Protocol reference decisions and native SDK cryptographic component checks.
-//! Live management review and managed Device delivery remain separate acceptance.
+//! Client-collected approvals are exercised by the Realm actor joint fixtures.
 use anyhow::Result;
 pub use cotest_managed_governance_runner::MANAGED_GOVERNANCE_ENTRYPOINT;
 

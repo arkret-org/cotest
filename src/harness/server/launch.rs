@@ -145,35 +145,23 @@ impl ArkretServer {
         // from re-selecting them).
         port.release();
         metrics_port.release();
-        let mut child = command.spawn().with_context(|| {
+        let child = command.spawn().with_context(|| {
             format!(
                 "failed to start external coland binary at {}",
                 bin_path.display()
             )
         })?;
 
-        if let Err(error) = wait_until_process_healthy(
+        let mut child = crate::harness::external_binary::OwnedChild(child);
+        wait_until_process_healthy(
             base_url.clone(),
             &mut child,
             log_path.as_deref(),
             Some(&tls),
         )
-        .await
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(error);
-        }
+        .await?;
         let (service_id, service_did, trust_domain) =
-            match fetch_service_identity(&base_url, Some(&tls)).await {
-                Ok(identity) => identity,
-                Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(error);
-                }
-            };
-
+            fetch_service_identity(&base_url, Some(&tls)).await?;
         Ok(Self {
             handle: SutHandle::Local(child),
             http_client: probe_http_client(Some(&tls))?,
@@ -210,7 +198,7 @@ impl ArkretServer {
     pub(super) async fn spawn_process(name: &str, extra_env: &[(&str, &str)]) -> Result<Self> {
         // Process mode requires a pre-built binary supplied explicitly or
         // found in the sibling checkout. Test execution never compiles a SUT.
-        use crate::scenarios::_helpers::external_binary::{COLAND_SPEC, locate_external_binary};
+        use crate::harness::external_binary::{COLAND_SPEC, locate_external_binary};
         if let Some(bin_path) = locate_external_binary(&COLAND_SPEC) {
             return Self::spawn_external_binary_with_env(name, &bin_path, extra_env).await;
         }
