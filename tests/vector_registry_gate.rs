@@ -357,14 +357,9 @@ fn current_spec_vector_registry_artifact_gate_validates() -> Result<()> {
 
 #[test]
 fn runner_kind_registry_is_closed_and_fully_owned() -> Result<()> {
-    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("arkret")
-        .join("spec")
-        .join("v1")
-        .join("artifacts");
+    let artifacts = cotest::conformance::spec_artifacts_root();
     let registry: Value = serde_json::from_slice(&fs::read(
-        artifacts.join("registry").join("runner-kind-registry.json"),
+        artifacts.join("registry/vector-registry.json"),
     )?)?;
     let rows = registry["runner_kinds"]
         .as_array()
@@ -401,26 +396,27 @@ fn runner_kind_registry_is_closed_and_fully_owned() -> Result<()> {
     .map(str::to_owned)
     .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(registered, supported, "runner dispatcher closure drifted");
+    assert_eq!(registered.len(), rows.len(), "duplicate runner kind");
 
+    let mut used = std::collections::BTreeSet::new();
     for entry in fs::read_dir(artifacts.join("fixtures"))? {
         let path = entry?.path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
         }
         let fixture: Value = serde_json::from_slice(&fs::read(&path)?)?;
-        if let Some(kind) = fixture.pointer("/runner/kind").and_then(Value::as_str) {
-            assert!(
-                registered.contains(kind),
-                "{} declares unknown runner kind {kind}",
-                path.display()
-            );
-        }
+        let kind = fixture
+            .pointer("/runner/kind")
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("{} has no runner kind", path.display()));
+        assert!(
+            registered.contains(kind),
+            "{} declares unknown runner kind {kind}",
+            path.display()
+        );
+        used.insert(kind.to_owned());
     }
-
-    assert!(
-        !registered.contains("unknown_runner_kind"),
-        "unknown runner kinds must fail closed"
-    );
+    assert_eq!(registered, used, "registered runner kind has no fixtures");
     Ok(())
 }
 
