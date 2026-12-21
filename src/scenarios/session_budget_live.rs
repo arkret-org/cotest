@@ -72,8 +72,7 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
     let limits = serde_json::from_value(json!({
         "constraint_kind": "temporal",
         "effect": "allow",
-        "max_session_duration": "PT2H",
-        "evaluation_class": "external",
+        "max_session_duration_ms": 7200000,
     }))?;
     let (grant, _) = owner
         .grant_realm_actions_with_constraints_to(&realm, &member.actor, &actions, vec![limits])
@@ -90,7 +89,7 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
             &actions,
             vec![serde_json::from_value(
                 json!({"constraint_kind":"temporal","effect":"allow",
-            "max_session_duration":"PT0S","evaluation_class":"external"}),
+            "max_session_duration_ms":0}),
             )?],
         )
         .await?;
@@ -196,7 +195,7 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         accepted.status()
     );
     let duration = serde_json::from_value(json!({"constraint_kind":"temporal","effect":"allow",
-        "max_duration":"PT30S"}))?;
+        "max_duration_ms":30000}))?;
     let (timed, _) = fixture
         .client
         .grant_realm_actions_with_constraints_to(

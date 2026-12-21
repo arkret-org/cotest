@@ -207,7 +207,7 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
     let actions = ["ak.message.create"];
     let limit = serde_json::from_value(
         serde_json::json!({"constraint_kind":"temporal","effect":"allow",
-        "max_session_duration":"PT2H","evaluation_class":"external"}),
+        "max_session_duration_ms":7200000}),
     )?;
     let (permission, _) = room_owner
         .grant_realm_actions_with_constraints_to(

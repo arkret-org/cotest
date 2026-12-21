@@ -673,10 +673,10 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
     use crate::scenarios::session_budget_live::observation;
     let scene = GrantFixture::establish().await?;
     let limit = serde_json::from_value(json!({"constraint_kind":"temporal","effect":"allow",
-        "evaluation_class":"external","max_session_duration":"PT60S"}))?;
+        "max_session_duration_ms":60000}))?;
     let zero = vec![serde_json::from_value(
         json!({"constraint_kind":"temporal","effect":"allow",
-        "evaluation_class":"external","max_session_duration":"PT0S"}),
+        "max_session_duration_ms":0}),
     )?];
     let expired = scene
         .grant_with_constraints(&scene.a, &["ak.message.create"], zero.clone())
@@ -878,7 +878,7 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
             == before_alternative
     );
     let deny = serde_json::from_value(json!({"constraint_kind":"temporal","effect":"deny",
-        "evaluation_class":"external","max_session_duration":"PT2H"}))?;
+        "max_session_duration_ms":7200000}))?;
     let deny_grant = scene
         .grant_with_constraints(&scene.a, &["ak.message.create"], vec![deny])
         .await?;
