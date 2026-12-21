@@ -230,7 +230,7 @@ pub(super) async fn exercise(
                 .clone(),
         ),
         known_revision: direction.head_operation.revision(),
-        grant_event_refs: refs,
+        grant_event_ids: refs,
         contact_address: PeerContactAddress::for_recipient(
             ContactPeer::Human {
                 account_id: bob.account.clone(),

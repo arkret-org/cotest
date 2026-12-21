@@ -9,7 +9,6 @@ use anyhow::{Context, Result, bail, ensure};
 use arkret_models_identity::handle_claim::{
     HandleClaim, HandleClaimCore, HandleClaimRevocation, handle_claim_proof_signing_bytes,
 };
-use arkret_wire::PayloadProof;
 use serde_json::{Value, json};
 
 use super::load_artifact_json;
@@ -84,11 +83,9 @@ pub fn run_handle_claim_kat_suite() -> Result<()> {
         )
         .context("remote handle-claim resolution failed on positive KAT")?;
 
-    let mut signing_proof_value = fixture["proof_signing_input"].clone();
-    signing_proof_value["signature"] = json!("A".repeat(86));
-    let signing_proof: PayloadProof =
-        serde_json::from_value(signing_proof_value).context("parse proof_signing_input")?;
-    let signing_bytes = handle_claim_proof_signing_bytes(&signing_proof)?;
+    // Validation fixes the issuer attestation at slot 0. Build the transcript
+    // from that wire proof independently of the expected signing object.
+    let signing_bytes = handle_claim_proof_signing_bytes(&core.proofs[0])?;
     let expected_signing_bytes =
         arkret_canonical::canonical_json_bytes(&fixture["proof_signing_input"])?;
     ensure!(
@@ -103,12 +100,40 @@ pub fn run_handle_claim_kat_suite() -> Result<()> {
         !negative_cases.is_empty(),
         "handle-claim KAT negative_cases must not be empty"
     );
-    for case_value in negative_cases {
-        let name = case_value
-            .as_str()
-            .context("negative_cases entry must be a string")?;
-        run_negative_case(name, core_value, revocation_value, status_value)?;
+    let mut seen = std::collections::BTreeSet::new();
+    for case in negative_cases {
+        let id = case["case_id"].as_str().context("negative case_id")?;
+        ensure!(seen.insert(id), "duplicate negative case {id}");
+        let (base, mutation, expected) = match id {
+            "bare_core_hash" => ("core", "omit_domain", "digest_mismatch"),
+            "omitted_nullable_audience" => ("core", "remove_audience", "decode_error"),
+            "swapped_proof_role" => ("core", "first_proof_as_holder_acceptance", "invalid"),
+            "stale_status" => ("status", "resolve_at_cache_expires_at", "invalid"),
+            "expired_core" => ("status", "resolve_at_claim_expires_at", "invalid"),
+            "revoker_account_station_mismatch" => (
+                "revocation",
+                "substitute_revoker_station_and_rebind_digests",
+                "invalid",
+            ),
+            "revocation_digest_mismatch" => (
+                "revocation",
+                "zero_proof_digest_and_rebind_status",
+                "invalid",
+            ),
+            "unknown_extension" => ("status", "add_unknown_extension", "decode_error"),
+            _ => bail!("unregistered handle claim case {id}"),
+        };
+        ensure!(
+            case["input"] == json!({"base":base, "mutation":mutation}),
+            "{id}: incorrect mutation"
+        );
+        run_negative_case(id, core_value, revocation_value, status_value)?;
+        ensure!(case["expected"] == expected, "{id}: wrong rejection stage");
     }
+    ensure!(
+        seen.len() == 8,
+        "incomplete negative handle claim inventory"
+    );
 
     Ok(())
 }

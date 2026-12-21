@@ -73,7 +73,7 @@ pub fn run_applet_managed_actor_authority_suite() -> Result<()> {
     record_vector_event(
         "applet.managed_actor.realm_actor_successor",
         &json!({"entrypoint": MANAGED_ACTOR_ENTRYPOINT, "acceptance_groups": groups}),
-        &json!({"executor": "tools.test_realm_actor_contract", "nonempty": true}),
+        &json!({"executor": "tools.checks.check_realm_actor_contract", "nonempty": true}),
         &json!({"executed_tests": executed, "exit_success": true, "production_sut_claim": false}),
     );
     Ok(())

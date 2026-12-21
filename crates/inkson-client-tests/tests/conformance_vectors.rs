@@ -144,6 +144,12 @@ fn named_suite_audit_executes_registered_runners_and_exposes_every_gap() -> Resu
         .collect::<Vec<_>>();
     assert!(missing_federation.is_empty());
     for contract in [
+        "ak.suite.media.backend_execution.v1",
+        "ak.suite.mls.roster_authority.v1",
+        "ak.suite.mls.roster_client_roles.v1",
+        "ak.suite.peer.event_submit.semantic_union.v1",
+        "ak.suite.protocol.edge_cases.v1",
+        "ak.suite.signer_key.historical_commit_coordinate.v1",
         "ak.suite.call.force_mute_v1_boundary.v1",
         "ak.suite.current.cas_failure_read_boundary.v1",
         "ak.suite.direct_conversation.admission_producers.v1",
@@ -154,18 +160,7 @@ fn named_suite_audit_executes_registered_runners_and_exposes_every_gap() -> Resu
         assert!(report.executed_entrypoints.iter().any(|id| id == contract));
         assert!(report.unproved_entrypoints.iter().any(|id| id == contract));
     }
-    for required_gap in [
-        "ak.suite.peer.event_submit.semantic_union.v1",
-        "ak.suite.signer_key.historical_commit_coordinate.v1",
-    ] {
-        assert!(
-            report
-                .unwired_entrypoints
-                .iter()
-                .any(|entrypoint| entrypoint == required_gap),
-            "audit must keep the unimplemented priority suite visible: {required_gap}"
-        );
-    }
+    assert!(report.unwired_entrypoints.is_empty());
     Ok(())
 }
 

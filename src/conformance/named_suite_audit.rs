@@ -98,14 +98,7 @@ pub fn missing_sync_production_cases(
 /// total number of unwired suites happened to stay constant.
 // Content-key KATs run in arkret-mls; complete authorized-checkpoint
 // remains owned by 0805. Terminal live scenarios execute below.
-const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 6] = [
-    "ak.suite.media.backend_execution.v1",
-    "ak.suite.mls.roster_authority.v1",
-    "ak.suite.mls.roster_client_roles.v1",
-    "ak.suite.peer.event_submit.semantic_union.v1",
-    "ak.suite.protocol.edge_cases.v1",
-    "ak.suite.signer_key.historical_commit_coordinate.v1",
-];
+const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 0] = [];
 
 #[derive(Clone, Copy)]
 enum Runner {
@@ -325,12 +318,18 @@ const RUNNERS: &[(&str, Runner)] = &[
     ("ak.suite.direct_conversation.admission_producers.v1", Runner::Contract(&[("direct-conversation-admission-fixture.json", &["/rules"]), ("direct-conversation-runtime-endpoint-repair-fixture.json", &["/owned_agent_runtime_repair/cases"])])),
     ("ak.suite.encoding.content_bound_event_id.v1", Runner::Contract(&[("content-bound-event-id-fixture.json", &["/cases"])])),
     ("ak.suite.identity.independent_admission.v1", Runner::Contract(&[("independent-admission-fixture.json", &["/control_finality_cases", "/semantic_cases"])])),
+    ("ak.suite.media.backend_execution.v1", Runner::Contract(&[("media-backend-execution-fixture.json", &["/cases"])])),
     ("ak.suite.message.forwarded_content_block.v1", Runner::Contract(&[("message-forwarded-content-fixture.json", &["/cases"])])),
     ("ak.suite.message.poll_reducer.v1", Runner::Contract(&[("message-poll-reducer-fixture.json", &["/cases"])])),
+    ("ak.suite.mls.roster_authority.v1", Runner::Contract(&[("mls-roster-authority-fixture.json", &["/cases", "/invite_transaction_cases", "/schema_validation_cases"])])),
+    ("ak.suite.mls.roster_client_roles.v1", Runner::Contract(&[("mls-roster-client-roles-fixture.json", &["/cases", "/historical_cut_vectors", "/schema_validation_cases"])])),
     ("ak.suite.mls.welcome_recipient_delivery_queue.v1", Runner::Contract(&[("mls-welcome-recipient-delivery-queue-fixture.json", &["/cases"])])),
+    ("ak.suite.peer.event_submit.semantic_union.v1", Runner::Contract(&[("peer-event-submit-semantic-union-fixture.json", &["/cases"])])),
+    ("ak.suite.protocol.edge_cases.v1", Runner::Contract(&[("protocol-edge-cases-fixture.json", &["/cases"])])),
     ("ak.suite.reaction.authority_order.v1", Runner::Contract(&[("reaction-authority-order-fixture.json", &["/cases"])])),
     ("ak.suite.realm_actor.content_backup.v1", Runner::Contract(&[("realm-actor-content-backup-fixture.json", &["/decision_cases", "/schema_validation_cases"])])),
     ("ak.suite.realm_actor.contract.v1", Runner::Contract(&[("realm-actor-signature-kat-fixture.json", &["/cases"])])),
+    ("ak.suite.signer_key.historical_commit_coordinate.v1", Runner::Contract(&[("signer-key-historical-coordinate-fixture.json", &["/execution_cases"])])),
     ("ak.suite.space.rank_rebalance.v1", Runner::Contract(&[("space-rank-rebalance-fixture.json", &["/cases"])])),
     (AGENT_EVIDENCE, Runner::CasesAcross { run: agent_evidence_contract, pointers: AGENT_SECTIONS }),
     (EVENT_ACCEPTANCE, Runner::CasesAcross { run: event_acceptance_contract, pointers: EVENT_SECTIONS }),
@@ -1146,6 +1145,31 @@ pub fn inspect_named_suite_execution_with_clients(
     })
 }
 
+// Compare the complete published input before accepting an on-disk result.
+// Only the declared case collections are unordered. Steps and timelines
+// remain byte-for-byte significant after JSON parsing.
+fn contract_input(mut doc: Value, pointers: &[&str]) -> Result<Value> {
+    for pointer in pointers {
+        let rows = doc.pointer_mut(pointer)
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| anyhow!("missing case collection {pointer}"))?;
+        for row in rows.iter_mut() {
+            for field in ["variants", "probes", "scenarios"] {
+                if let Some(items) = row.get_mut(field).and_then(Value::as_array_mut)
+                    && items.iter().all(|v| v["variant_id"].is_string())
+                {
+                    items.sort_by_cached_key(|v| v["variant_id"].as_str().unwrap().to_owned());
+                }
+            }
+        }
+        rows.sort_by_cached_key(|row| {
+            let case = if *pointer == "/rules" { &row["positive"] } else { row };
+            case["case_id"].as_str().map(str::to_owned)
+        });
+    }
+    Ok(doc)
+}
+
 fn execute_runner(entrypoint: &str, runner: Runner, fixture: &Value) -> Result<RunnerExecution> {
     match runner {
         Runner::Contract(files) => {
@@ -1154,7 +1178,13 @@ fn execute_runner(entrypoint: &str, runner: Runner, fixture: &Value) -> Result<R
                 .find(|(id, _)| *id == entrypoint)
                 .ok_or_else(|| anyhow!("unknown reference contract {entrypoint}"))?;
             for &(file, pointers) in files {
-                if &super::load_fixture_value(file)? == fixture {
+                // Shared entrypoints can carry disjoint sections in different files.
+                if !pointers.iter().all(|path| fixture.pointer(path).is_some()) {
+                    continue;
+                }
+                if contract_input(super::load_fixture_value(file)?, pointers)?
+                    == contract_input(fixture.clone(), pointers)?
+                {
                     let result = run_contract_at(id, file, Some(pointers))?;
                     result.assert_complete_against_cases(&case_sections(fixture, pointers)?)?;
                     return Ok(RunnerExecution::Cases(result));
@@ -1362,6 +1392,15 @@ mod tests {
                     anyhow::bail!("{id}: missing results");
                 };
                 ensure!(result.fixture == name.as_str() && !result.cases.is_empty());
+                let (_, pointers) = files.iter().find(|(file, _)| *file == name.as_str())
+                    .context("missing case pointers")?;
+                let mut reordered = doc.clone();
+                for pointer in *pointers {
+                    reordered.pointer_mut(pointer).and_then(Value::as_array_mut)
+                        .context("missing case section")?.reverse();
+                }
+                ensure!(contract_input(doc.clone(), pointers)? == contract_input(reordered.clone(), pointers)?);
+                result.assert_complete_against_cases(&case_sections(&reordered, pointers)?)?;
                 println!("{id} {name} in_tree_contract {}", result.cases.len());
             }
         }
@@ -1431,8 +1470,20 @@ mod tests {
                 .ok_or_else(|| anyhow!("{name}: unknown kind {kind}"))?;
             *count += 1;
         }
-        ensure!(all.len() == 152 && counts.len() == 9 && counts.values().all(|n| *n > 0));
-        ensure!(counts.get("named_suite") == Some(&106));
+        let digests: Value = serde_json::from_slice(&fs::read(
+            spec_artifacts_root().join("reports/fixture-digests.json"),
+        )?)?;
+        let mut declared = BTreeSet::new();
+        for record in digests["files"].as_array().context("missing fixture digests")? {
+            let path = record["path"]
+                .as_str()
+                .and_then(|path| path.strip_prefix("spec/v1/artifacts/"))
+                .context("invalid fixture digest path")?;
+            ensure!(declared.insert(path), "duplicate fixture digest {path}");
+        }
+        ensure!(declared == all.keys().map(String::as_str).collect());
+        ensure!(counts.len() == 9 && counts.values().all(|n| *n > 0));
+        ensure!(counts.get("named_suite") == Some(&107));
         println!(
             "{}",
             serde_json::json!({"inventory":counts,"execution_credit":false})
@@ -1630,8 +1681,9 @@ mod tests {
         added.insert("unregistered_test_entrypoint".to_owned(), Vec::new());
         ensure!(assert_named_gap_inventory(&added, &registered).is_err());
         let mut removed = fixtures.clone();
-        ensure!(removed.remove(KNOWN_UNWIRED_ENTRYPOINTS[0]).is_some());
-        ensure!(assert_named_gap_inventory(&removed, &registered).is_err());
+        ensure!(removed.remove("ak.suite.protocol.edge_cases.v1").is_some());
+        ensure!(orphaned.is_empty());
+        ensure!(orphaned_entrypoints(&removed, &registered) == ["ak.suite.protocol.edge_cases.v1"]);
         println!(
             "[named-preflight] canonical_fixtures={} canonical_entrypoints={} root_registered={} client_registered={} acknowledged_unwired={} orphaned_registered={orphaned:?} added_rejected=1 removed_rejected=1 runtime_credit=0",
             fixtures.values().map(Vec::len).sum::<usize>(),
