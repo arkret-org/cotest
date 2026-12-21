@@ -62,9 +62,13 @@ export async function expectIdentityEntry(
     const states = await page.evaluate(() => {
       const panels = [".auth-panel", ".login-container", ".onboarding-panel",
         ".device-setup-required", ".auth-error", ".auth-status", ".shell.app",
-        ".choose-new-identity", ".station-connection-review", ".registration-panel"];
-      const status = document.querySelector(".auth-panel .auth-status")?.textContent?.toLowerCase() ?? "";
-      const markers = ["superseded", "another", "replaced", "callback", "station", "oidc", "issuer",
+        ".choose-new-identity", ".station-connection-review", ".registration-panel", ".onboarding-refresh-error", ".onboarding-authenticate"];
+      const status = Array.from(document.querySelectorAll(".auth-panel .auth-status, .onboarding-error-detail, .onboarding-panel h2"))
+        .map(node => node.textContent ?? "").join(" ").toLowerCase();
+      const markers = ["checking identity", "restoring identity", "could not be verified",
+        "all set", "handoff", "authority", "grant", "credential", "store", "snapshot", "lease", "parse",
+        "onboarding", "deserialize", "decode", "field", "binding", "proof", "http", "403", "401", "422", "400", "500",
+        "superseded", "another", "replaced", "callback", "station", "oidc", "issuer",
         "dpop", "pending", "scaffold", "redirect", "registration", "account", "device",
         "state", "session", "stale", "handoff", "proof", "challenge", "code exchange",
         "invalid", "failed", "changed", "missing", "unavailable", "verification", "storage",

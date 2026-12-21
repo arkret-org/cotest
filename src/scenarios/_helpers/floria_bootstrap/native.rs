@@ -79,7 +79,7 @@ impl ProviderSink {
             let body: Value = serde_json::from_slice(&raw)?;
             ensure!(body["app_id"] == APP_ID, "provider app route");
             ensure!(req.uri().path().eq("/deliver/wakeup"), "provider device route");
-            self.captures.lock().unwrap().push(json!({"method":req.method().as_str(),"uri":req.uri().to_string(),"headers":headers(req.headers()),"raw_body_base64":bytes(&raw),"body":body}));
+            self.captures.lock().unwrap().push(json!({"method":req.method().as_str(),"uri":req.uri().path_and_query().context("provider request target")?.as_str(),"headers":headers(req.headers()),"raw_body_base64":bytes(&raw),"body":body}));
             Ok::<_,anyhow::Error>(())
         }.await;
         match result {

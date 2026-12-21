@@ -492,7 +492,7 @@ async function writeProfileName(user: JointUserPage, name: string) {
   const [response] = await Promise.all([
     user.page.waitForResponse(r => r.request().method() === "POST"
       && new URL(r.url()).pathname === "/_arkret/self/events"
-      && /^ak\.profile\.(?:create|update)$/.test(r.request().postDataJSON()?.event?.kind), { timeout: 120_000 }),
+      && /^ak\.actor_profile\.(?:create|update)$/.test(r.request().postDataJSON()?.event?.kind), { timeout: 120_000 }),
     user.page.locator(".settings-profile-save").click(),
   ]);
   const result = await response.json();
@@ -519,7 +519,7 @@ async function publishRecoveryAvatar(user: JointUserPage) {
   const [published] = await Promise.all([
     user.page.waitForResponse(r => r.request().method() === "POST"
       && new URL(r.url()).pathname === "/_arkret/self/events"
-      && /^ak\.profile\.(?:create|update)$/.test(r.request().postDataJSON()?.event?.kind), { timeout: 120_000 }),
+      && /^ak\.actor_profile\.(?:create|update)$/.test(r.request().postDataJSON()?.event?.kind), { timeout: 120_000 }),
     crop.click(),
   ]);
   expect(published.ok()).toBe(true);

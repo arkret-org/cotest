@@ -367,7 +367,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
             .as_ref()
             .map(|i| i.round.contact_round_id.clone()),
         known_revision: *removed_revision,
-        grant_event_refs: vec![old_grant.clone()],
+        grant_event_ids: vec![old_grant.clone()],
         contact_address: PeerContactAddress::for_recipient(
             peer,
             arkret_models_identity::ServiceResolutionCarrier::ResolutionUrl {

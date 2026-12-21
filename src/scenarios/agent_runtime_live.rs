@@ -1539,6 +1539,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     let operations = [
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_READ_SCAN_V1,
+        ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
         ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
         ServiceOperationId::SELF_MLS_ROSTER_AUTHORITY_READ_RESOLVE_V1,
         ServiceOperationId::SELF_MLS_GROUP_STATE_MATERIAL_READ_RESOLVE_V1,
@@ -1550,6 +1551,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
         "ak.event.read",
+        "ak.object.read",
         "ak.message.create",
     ];
     let mut operations = operations.to_vec();
@@ -1565,7 +1567,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let agent = AgentRuntimeSession::establish_with_operations(
+    let mut agent = AgentRuntimeSession::establish_with_operations(
         station,
         &coauth,
         &controller,
@@ -1574,6 +1576,9 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         &operations,
     )
     .await?;
+    agent.runtime = station
+        .bind_native_host_session(agent.runtime, &coauth)
+        .await?;
     let actor = ActorId::account(agent.agent_account.clone());
     let identity = ArkretMlsIdentity::new_agent(
         actor.clone(),
