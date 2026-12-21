@@ -14,7 +14,7 @@
 //! fixture against its real transport, authorization and shared persistence
 //! before advertising the profile.
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use arkret_canonical::Timestamp;
 use arkret_models_collaboration::sync_frames::websocket::{
     WebSocketClientFrame, WebSocketConnectionLimits, WebSocketConnectionPhase,
@@ -61,7 +61,8 @@ const MULTIPLEX_STEPS: &[&str] = &[
     "open signal-1",
     "opened signal-1",
     "account-1 data delta advances only account durable cursor",
-    "events-1 data event advances only events durable cursor",
+    "events-1 initial checkpoint anchors the empty stream",
+    "events-1 data event does not advance a durable cursor",
     "events-1 control heartbeat advances no cursor",
     "signal-1 control heartbeat creates no cursor or catch-up state",
     "events-1 channel error and closed leave account-1 and signal-1 open",
@@ -908,6 +909,8 @@ struct WireNegativeCase {
     #[serde(default)]
     channel_operation: Option<WebSocketOperationId>,
     #[serde(default)]
+    cursor_advanced: Option<bool>,
+    #[serde(default)]
     expected_channel_result: Option<String>,
     #[serde(default)]
     connection_remains_open: Option<bool>,
@@ -938,8 +941,8 @@ fn run_wire_negative_cases(
     limits: &FixtureLimits,
 ) -> Result<usize> {
     let cases = &fixture.wire_negative_cases;
-    if cases.len() != 8 {
-        bail!("{FIXTURE} must execute all eight wire negative cases");
+    if cases.len() != 9 {
+        bail!("{FIXTURE} must execute all nine wire negative cases");
     }
     let codec = WebSocketFrameIngress::new(limits.fixture_advertised_max_frame_bytes, None);
 
@@ -1069,6 +1072,90 @@ fn run_wire_negative_cases(
                     .ok_or_else(|| anyhow!("wire negative {} was accepted", case.name))?;
                 if case.expected_close_code.is_none() || rejection.to_string().is_empty() {
                     bail!("wire negative {} must fail the whole connection", case.name);
+                }
+            }
+            "channel_filter_scope" => {
+                // Evaluate the channel selector independently of the envelope
+                // codec. A schema rejection alone cannot establish this case.
+                let open = frame_case(
+                    &fixture.frame_schema_cases,
+                    "frame_schema_cases_open_events",
+                )?;
+                let selected: Value = serde_json::from_str(&open.wire_utf8)?;
+                let allowed: Vec<arkret_wire::StreamRef> =
+                    serde_json::from_value(selected["parameters"]["stream_refs"].clone())?;
+                let raw: Value = serde_json::from_str(
+                    case.wire_utf8
+                        .as_deref()
+                        .context("missing events candidate")?,
+                )?;
+                let candidate: arkret_wire::StreamRef = serde_json::from_value(
+                    raw["payload"]["payload"]["commit"]["stream_ref"].clone(),
+                )?;
+                let positive: Value = serde_json::from_str(
+                    &frame_case(
+                        &fixture.frame_schema_cases,
+                        "frame_schema_cases_events_data",
+                    )?
+                    .wire_utf8,
+                )?;
+                let accepted: arkret_wire::StreamRef = serde_json::from_value(
+                    positive["payload"]["payload"]["commit"]["stream_ref"].clone(),
+                )?;
+                let mut state = authenticated_state(limits)?;
+                let request = codec
+                    .decode_client_frame(open.wire_utf8.as_bytes())
+                    .map_err(|e| anyhow!("{}", e.message))?;
+                state.observe_client(&request)?;
+                open_channel(
+                    &mut state,
+                    "account-1",
+                    WebSocketOperationId::AccountStreamSubscribe,
+                )?;
+                // Isolate routing from the legacy negative's forbidden fields.
+                // Build a second structurally valid peer of the positive case,
+                // with a fresh content address for the different stream.
+                let mut outside = positive.clone();
+                let body = &mut outside["payload"]["payload"]["commit"];
+                body["stream_ref"] = serde_json::to_value(&candidate)?;
+                let basis = arkret_canonical::canonical::unsigned_value(
+                    &*body,
+                    &["signature", "commit_id"],
+                )?;
+                body["commit_id"] =
+                    serde_json::to_value(arkret_wire::StreamCommitId::from_digest(
+                        arkret_canonical::canonical::sha256_bytes(
+                            arkret_canonical::canonical::canonical_json_bytes(&basis)?,
+                        ),
+                    ))?;
+                let frame = codec
+                    .decode_server_frame(&serde_json::to_vec(&outside)?)
+                    .map_err(|e| anyhow!("{}", e.message))?;
+                let WebSocketServerFrame::Data{payload:arkret_models_collaboration::sync_frames::websocket::WebSocketDataPayload::Events(event),..}=frame else{bail!("expected event data")};
+                let projection = event
+                    .read_projection(false)?
+                    .context("expected an ordinary projection")?;
+                let channel = selected["channel_id"].as_str().context("event channel")?;
+                if raw["channel_id"] != channel
+                    || raw["kind"] != "data"
+                    || case.channel_operation
+                        != Some(WebSocketOperationId::CommittedEventStreamSubscribe)
+                    || !allowed.contains(&accepted)
+                    || allowed.contains(&projection.commit().stream_ref)
+                    || case.cursor_advanced != Some(false)
+                    || case.expected_channel_result.as_deref() != Some("error_then_closed")
+                {
+                    bail!("invalid channel rejection contract {}", case.name)
+                }
+                state.observe_server(&WebSocketServerFrame::Closed{channel_id:channel.to_owned(),reason:arkret_models_collaboration::sync_frames::websocket::WebSocketClosedReason::Error})?;
+                if case.connection_remains_open != Some(true)
+                    || state
+                        .open_channels()
+                        .map(|c| c.channel_id.as_str())
+                        .collect::<Vec<_>>()
+                        != vec!["account-1"]
+                {
+                    bail!("out-of-filter delivery affected another channel")
                 }
             }
             "channel_operation_schema" => {
@@ -1271,6 +1358,16 @@ fn run_multiplex_trace(
                     .decode_server_frame(case.wire_utf8.as_bytes())
                     .map_err(|rejection| anyhow!("{}", rejection.message))?;
                 state.observe_server(&frame)?;
+                if matches!(
+                    name.as_str(),
+                    "events_checkpoint" | "events_data" | "channel_control"
+                ) && state
+                    .channel("events-1")
+                    .and_then(|c| c.resume_cursor.as_deref())
+                    != Some(trace.expected.events_cursor.as_str())
+                {
+                    bail!("events checkpoint lost after {name}");
+                }
             }
         }
     }
