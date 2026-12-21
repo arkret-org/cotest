@@ -195,7 +195,7 @@ pub fn run_protocol_version_suite() -> Result<ProtocolVersionExecution> {
 
     let mut results = Vec::new();
     for case in cases {
-        let case_id = case["name"]
+        let case_id = case["case_id"]
             .as_str()
             .context("protocol-version case has no name")?;
         let carrier = Carrier::parse(

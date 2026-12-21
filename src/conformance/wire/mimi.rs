@@ -151,7 +151,7 @@ pub fn run_read_receipt_policy_fixture_suite() -> Result<()> {
         anyhow::ensure!(
             valid == case["expected_valid"].as_bool().unwrap_or(false),
             "receipt schema case failed: {}",
-            case["name"]
+            case["case_id"]
         );
         emit_vector(
             "read_receipt.scope_policy.schema",
@@ -164,7 +164,7 @@ pub fn run_read_receipt_policy_fixture_suite() -> Result<()> {
         .ok_or_else(|| anyhow!("missing decision cases"))?;
     let names = cases
         .iter()
-        .map(|case| required_str(case, "name"))
+        .map(|case| required_str(case, "case_id"))
         .collect::<Result<std::collections::BTreeSet<_>>>()?;
     anyhow::ensure!(
         names.len() == cases.len()
@@ -184,7 +184,7 @@ pub fn run_read_receipt_policy_fixture_suite() -> Result<()> {
         anyhow::ensure!(
             actual == case["expected"],
             "receipt scope decision failed: {}",
-            case["name"]
+            case["case_id"]
         );
         emit_vector("read_receipt.scope_policy.decision", case, actual);
     }
@@ -211,7 +211,7 @@ pub fn run_read_receipt_policy_fixture_suite() -> Result<()> {
         anyhow::ensure!(
             json!(displays) == case["expected_display"],
             "receipt display update failed: {}",
-            case["name"]
+            case["case_id"]
         );
         emit_vector(
             "read_receipt.scope_policy.updates",

@@ -39,7 +39,7 @@ pub async fn run_agent_provision_production() -> Result<SuiteExecutionResult> {
         .as_array()
         .context("canonical Agent cases")?
         .iter()
-        .find(|case| case["name"] == "agent_provision")
+        .find(|case| case["case_id"] == "agent_provision")
         .context("canonical Agent provision case")?;
     ensure!(
         provision["assertions"]

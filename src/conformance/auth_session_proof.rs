@@ -114,7 +114,7 @@ fn case_by_name<'a>(fixture: &'a AuthSessionProofFixture, name: &str) -> Result<
     fixture
         .cases
         .iter()
-        .find(|case| case.get("name").and_then(Value::as_str) == Some(name))
+        .find(|case| case.get("case_id").and_then(Value::as_str) == Some(name))
         .ok_or_else(|| anyhow!("auth session proof fixture missing case {name}"))
 }
 

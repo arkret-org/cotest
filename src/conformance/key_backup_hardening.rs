@@ -830,7 +830,7 @@ pub fn run_key_backup_hardening_suite() -> Result<super::SuiteExecutionResult> {
 
     let mut results = Vec::with_capacity(fixture.cases.len());
     for case in &fixture.cases {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let vector_id = required_str(case, "vector_id")?;
         let kind = required_str(case, "kind")?;
         let (expected_vector, expected_kind, execute): (&str, &str, fn() -> Result<()>) = match name

@@ -46,7 +46,9 @@ struct FixtureRunner {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureCase {
-    name: String,
+    case_id: String,
+    #[serde(rename = "name")]
+    _display_name: Option<String>,
     covers_decision_points: Vec<String>,
     expected: Expected,
     agent_id: String,
@@ -260,7 +262,7 @@ fn admit_and_encrypt(
     )
     .map_err(|_| AdmissionRejection::AgentMlsLeafBindingMismatch)?;
 
-    sink.encrypt(&case.name);
+    sink.encrypt(&case.case_id);
     Ok(())
 }
 
@@ -303,36 +305,40 @@ pub fn run_agent_mls_keypackage_authorization_suite()
         let outcome = admit_and_encrypt(case, &mut sink);
         let expected_accept = case.expected.decision == "accepted";
         ensure!(
-            expected_accept == (case.name == "current_agent_authorization_is_accepted"),
+            expected_accept == (case.case_id == "current_agent_authorization_is_accepted"),
             "unknown or misclassified fixture case {}",
-            case.name
+            case.case_id
         );
         ensure!(
             expected_accept || case.expected.decision == "rejected",
             "unknown decision in {}",
-            case.name
+            case.case_id
         );
         ensure!(
             outcome.is_ok() == expected_accept,
             "{} produced {outcome:?}, expected {}",
-            case.name,
+            case.case_id,
             case.expected.decision
         );
         ensure!(
-            outcome.as_ref().err().copied() == expected_rejection(&case.name),
+            outcome.as_ref().err().copied() == expected_rejection(&case.case_id),
             "{} reached the wrong rejection branch: {outcome:?}",
-            case.name
+            case.case_id
         );
         if expected_accept {
             ensure!(case.expected.encryption_may_proceed == Some(true));
             ensure!(sink.encrypted_cases.len() == before.len() + 1);
-            ensure!(sink.encrypted_cases.last() == Some(&case.name));
+            ensure!(sink.encrypted_cases.last() == Some(&case.case_id));
         } else {
             ensure!(case.expected.encryption_attempted == Some(false));
-            ensure!(sink.encrypted_cases == before, "{} changed sink", case.name);
+            ensure!(
+                sink.encrypted_cases == before,
+                "{} changed sink",
+                case.case_id
+            );
         }
         results.push(CaseExecutionResult {
-            case_id: case.name.clone(),
+            case_id: case.case_id.clone(),
             assertions: case.covers_decision_points.len() + 3,
             accepted_effects: usize::from(expected_accept),
             rejected_zero_effects: usize::from(!expected_accept),
@@ -373,8 +379,12 @@ mod tests {
                 encrypted_cases: vec!["sentinel".to_owned()],
             };
             let before = sink.encrypted_cases.clone();
-            assert!(admit_and_encrypt(case, &mut sink).is_err(), "{}", case.name);
-            assert_eq!(sink.encrypted_cases, before, "{}", case.name);
+            assert!(
+                admit_and_encrypt(case, &mut sink).is_err(),
+                "{}",
+                case.case_id
+            );
+            assert_eq!(sink.encrypted_cases, before, "{}", case.case_id);
         }
     }
 }

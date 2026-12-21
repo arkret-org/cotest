@@ -38,7 +38,7 @@ pub fn run_keypackage_lifecycle_suite() -> Result<SuiteExecutionResult> {
     let fixture = keypackage_fixture()?;
     let mut results = Vec::with_capacity(fixture.cases.len());
     for case in &fixture.cases {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let kind = required_str(case, "kind")?;
         let mut tally = Tally::default();
         match (name, kind) {

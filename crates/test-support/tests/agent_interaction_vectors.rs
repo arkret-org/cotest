@@ -21,7 +21,7 @@ fn agent_interaction_payload_vectors_match_the_closed_sdk_type() {
             actual,
             case["expect_valid"].as_bool().unwrap(),
             "{}",
-            case["name"]
+            case["case_id"]
         );
     }
     assert!(checked >= 7, "formal Agent mode cases must not disappear");
@@ -76,7 +76,7 @@ fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
             valid,
             case["expect_valid"].as_bool().unwrap(),
             "{}",
-            case["name"]
+            case["case_id"]
         );
         checked += 1;
     }

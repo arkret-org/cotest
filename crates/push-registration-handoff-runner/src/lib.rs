@@ -57,7 +57,9 @@ struct Fixture {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Case {
-    name: String,
+    case_id: String,
+    #[serde(rename = "name")]
+    _display_name: Option<String>,
     #[serde(default)]
     steps: Vec<String>,
     #[serde(default)]
@@ -131,18 +133,28 @@ pub fn run_push_registration_handoff_lifecycle_with_database_url(
 async fn execute(h: &Harness, cases: Vec<Case>) -> Result<PushRegistrationHandoffExecution> {
     let mut results = Vec::new();
     for case in cases {
-        let assertions = match case.name.as_str() {
-            "exact_replay_after_lost_response" => replay(h).await?,
-            "same_registration_id_different_body_conflicts" => conflict(h).await?,
-            "successor_tombstones_predecessor_atomically" => supersede(h).await?,
-            "revoke_wins_over_delayed_install" => revoke(h).await?,
-            "source_destination_and_device_are_exact" => identities(h).await?,
-            "tenant_isolation" => tenants(h).await?,
+        let assertions = match case.case_id.as_str() {
+            "registration_handoff_lifecycle_cases_exact_replay_after_lost_response" => {
+                replay(h).await?
+            }
+            "registration_handoff_lifecycle_cases_same_registration_id_different_body_conflicts" => {
+                conflict(h).await?
+            }
+            "registration_handoff_lifecycle_cases_successor_tombstones_predecessor_atomically" => {
+                supersede(h).await?
+            }
+            "registration_handoff_lifecycle_cases_revoke_wins_over_delayed_install" => {
+                revoke(h).await?
+            }
+            "registration_handoff_lifecycle_cases_source_destination_and_device_are_exact" => {
+                identities(h).await?
+            }
+            "registration_handoff_lifecycle_cases_tenant_isolation" => tenants(h).await?,
             other => bail!("unexecuted handoff case {other}"),
         };
-        ensure!(assertions > 0, "{} executed no assertions", case.name);
+        ensure!(assertions > 0, "{} executed no assertions", case.case_id);
         results.push(CaseExecutionResult {
-            case_id: case.name,
+            case_id: case.case_id,
             assertions,
         });
     }
@@ -557,11 +569,18 @@ fn fixture() -> Result<Vec<Case>> {
     let parsed: Fixture = serde_json::from_slice(
         &std::fs::read(&path).with_context(|| format!("read {}", path.display()))?,
     )?;
+    let mut actual = parsed.registration_handoff_lifecycle_cases;
+    let mut reviewed = expected();
+    for case in &mut actual {
+        case._display_name = None;
+    }
+    actual.sort_by(|a, b| a.case_id.cmp(&b.case_id));
+    reviewed.sort_by(|a, b| a.case_id.cmp(&b.case_id));
     ensure!(
-        parsed.registration_handoff_lifecycle_cases == expected(),
+        actual == reviewed,
         "handoff fixture drifted from closed executable mapping"
     );
-    Ok(parsed.registration_handoff_lifecycle_cases)
+    Ok(actual)
 }
 fn fixture_path() -> PathBuf {
     if let Some(root) = std::env::var_os("COTEST_SPEC_ARTIFACTS_ROOT") {
@@ -578,7 +597,8 @@ fn fixture_path() -> PathBuf {
 }
 fn c(name: &str, steps: &[&str], variants: &[&str], expected: &str) -> Case {
     Case {
-        name: name.into(),
+        case_id: name.into(),
+        _display_name: None,
         steps: steps.iter().map(|v| (*v).into()).collect(),
         variants: variants.iter().map(|v| (*v).into()).collect(),
         expected: expected.into(),
@@ -639,7 +659,7 @@ fn gateway_resolution() -> arkret_models_identity::AuthenticatedServiceResolutio
 fn expected() -> Vec<Case> {
     vec![
         c(
-            "exact_replay_after_lost_response",
+            "registration_handoff_lifecycle_cases_exact_replay_after_lost_response",
             &[
                 "gateway_durable_commit_active",
                 "response_lost",
@@ -649,7 +669,7 @@ fn expected() -> Vec<Case> {
             "byte_identical_signed_receipt_and_one_active_installation",
         ),
         c(
-            "same_registration_id_different_body_conflicts",
+            "registration_handoff_lifecycle_cases_same_registration_id_different_body_conflicts",
             &[
                 "install_active",
                 "replay_same_source_and_registration_id_with_different_push_key",
@@ -658,7 +678,7 @@ fn expected() -> Vec<Case> {
             "duplicate_conflict_and_zero_mutation",
         ),
         c(
-            "successor_tombstones_predecessor_atomically",
+            "registration_handoff_lifecycle_cases_successor_tombstones_predecessor_atomically",
             &[
                 "install_registration_0001",
                 "install_registration_0002_superseding_0001",
@@ -668,7 +688,7 @@ fn expected() -> Vec<Case> {
             "registration_0002_active_and_0001_terminal_without_old_route_revival",
         ),
         c(
-            "revoke_wins_over_delayed_install",
+            "registration_handoff_lifecycle_cases_revoke_wins_over_delayed_install",
             &[
                 "install_registration_0001",
                 "commit_revoked_tombstone_for_registration_0001",
@@ -678,7 +698,7 @@ fn expected() -> Vec<Case> {
             "terminal_revoked_and_provider_route_absent",
         ),
         c(
-            "source_destination_and_device_are_exact",
+            "registration_handoff_lifecycle_cases_source_destination_and_device_are_exact",
             &[],
             &[
                 "wrong_source_station",
@@ -690,7 +710,7 @@ fn expected() -> Vec<Case> {
             "reject_before_route_mutation_or_disclosure",
         ),
         c(
-            "tenant_isolation",
+            "registration_handoff_lifecycle_cases_tenant_isolation",
             &[],
             &[
                 "same_registration_id_from_two_source_stations",
@@ -744,7 +764,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|case| case["name"] == "target_level_failure_is_expanded_per_device")
+                .find(|case| case["case_id"] == "target_level_failure_is_expanded_per_device")
                 .unwrap()["instance"]
                 .clone(),
         )

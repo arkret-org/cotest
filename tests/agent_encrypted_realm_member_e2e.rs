@@ -31,7 +31,7 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
     let named = |name: &str| {
         cases
             .iter()
-            .find(|case| case["name"] == name)
+            .find(|case| case["case_id"] == name)
             .with_context(|| format!("missing case {name}"))
     };
     assert_eq!(

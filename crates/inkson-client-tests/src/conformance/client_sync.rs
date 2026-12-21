@@ -2866,7 +2866,7 @@ pub async fn run_sync_production_cases(
         .as_array()
         .context("gap fixture")?
         .iter()
-        .filter(|case| case["name"] == STREAM_GAP_CASE)
+        .filter(|case| case["case_id"] == STREAM_GAP_CASE)
         .collect::<Vec<_>>();
     ensure!(
         gap_cases.len() == 1
@@ -2882,7 +2882,7 @@ pub async fn run_sync_production_cases(
         .as_array()
         .context("second Realm tail fixture")?
         .iter()
-        .filter(|case| case["name"] == SECOND_REALM_TAIL_CASE)
+        .filter(|case| case["case_id"] == SECOND_REALM_TAIL_CASE)
         .collect::<Vec<_>>();
     ensure!(
         second_realm_cases.len() == 1
@@ -2905,7 +2905,7 @@ pub async fn run_sync_production_cases(
         .as_array()
         .context("ordering cases")?
         .iter()
-        .find(|case| case["name"] == BASELINE_CASE)
+        .find(|case| case["case_id"] == BASELINE_CASE)
         .context("ordering fixture")?;
     ensure!(
         ordering["expected"] == "accepted"
@@ -2921,10 +2921,10 @@ pub async fn run_sync_production_cases(
         .context("checkpoint cases")?;
     for name in CASES {
         ensure!(
-            cases.iter().filter(|case| case["name"] == name).count() == 1,
+            cases.iter().filter(|case| case["case_id"] == name).count() == 1,
             "fixture lost or duplicated {name}"
         );
-        let case = cases.iter().find(|case| case["name"] == name).unwrap();
+        let case = cases.iter().find(|case| case["case_id"] == name).unwrap();
         let steps = case["steps"].as_array().context("checkpoint steps")?;
         let delivered = steps
             .iter()
@@ -2956,10 +2956,10 @@ pub async fn run_sync_production_cases(
     for (index, name) in RECOVERY_CASES.into_iter().enumerate() {
         let cases = fixture["reconnect"].as_array().context("reconnect cases")?;
         ensure!(
-            cases.iter().filter(|case| case["name"] == name).count() == 1,
+            cases.iter().filter(|case| case["case_id"] == name).count() == 1,
             "fixture lost or duplicated {name}"
         );
-        let case = cases.iter().find(|case| case["name"] == name).unwrap();
+        let case = cases.iter().find(|case| case["case_id"] == name).unwrap();
         ensure!(
             case["expected"] == if index == 0 { "resume" } else { "reset" }
                 && case["baseline_redone"] == (index != 0)
@@ -3014,7 +3014,7 @@ pub async fn run_sync_production_cases(
         .as_array()
         .context("stream-tail cases")?
         .iter()
-        .filter(|case| case["name"] == STREAM_AND_DELIVERY_CASES[0])
+        .filter(|case| case["case_id"] == STREAM_AND_DELIVERY_CASES[0])
         .collect::<Vec<_>>();
     ensure!(
         tail.len() == 1
@@ -3031,7 +3031,7 @@ pub async fn run_sync_production_cases(
         .as_array()
         .context("Realm tail fixtures")?
         .iter()
-        .find(|case| case["name"] == STREAM_AND_DELIVERY_CASES[2])
+        .find(|case| case["case_id"] == STREAM_AND_DELIVERY_CASES[2])
         .context("Realm continuous tail fixture")?;
     let commits = realm_tail["commits"]
         .as_array()
@@ -3053,7 +3053,7 @@ pub async fn run_sync_production_cases(
         .as_array()
         .context("delivery cases")?
         .iter()
-        .filter(|case| case["name"] == STREAM_AND_DELIVERY_CASES[1])
+        .filter(|case| case["case_id"] == STREAM_AND_DELIVERY_CASES[1])
         .collect::<Vec<_>>();
     ensure!(
         delivery.len() == 1
@@ -3068,7 +3068,7 @@ pub async fn run_sync_production_cases(
             .context("ACK cases")?;
         let matches = cases
             .iter()
-            .filter(|case| case["name"] == name)
+            .filter(|case| case["case_id"] == name)
             .collect::<Vec<_>>();
         ensure!(
             matches.len() == 1
@@ -3084,7 +3084,7 @@ pub async fn run_sync_production_cases(
             .context("queue cases")?;
         let matches = cases
             .iter()
-            .filter(|case| case["name"] == name)
+            .filter(|case| case["case_id"] == name)
             .collect::<Vec<_>>();
         ensure!(
             matches.len() == 1
@@ -3120,7 +3120,7 @@ pub async fn run_sync_production_cases(
         .as_array()
         .context("reconnect cases")?
         .iter()
-        .filter(|case| case["name"] == MISSING_REALM_CASE)
+        .filter(|case| case["case_id"] == MISSING_REALM_CASE)
         .collect::<Vec<_>>();
     ensure!(
         missing_realm.len() == 1

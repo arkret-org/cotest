@@ -2519,7 +2519,7 @@ pub async fn run_consent_cache_suite_live() -> Result<super::SuiteExecutionResul
         "Consent required case count changed"
     );
     for (case, name) in declared.iter().zip(CASE_NAMES) {
-        ensure!(case["name"] == name, "Consent case contract changed");
+        ensure!(case["case_id"] == name, "Consent case contract changed");
     }
     // These original production flows are required predecessors of cases 1, 2 and 11.
     cotest::harness::heap_future(

@@ -1227,7 +1227,7 @@ pub fn run_agent_session_content_authority_vector() -> Result<usize> {
         .ok_or_else(|| anyhow!("required content cases absent"))?;
     let mut seen = BTreeSet::new();
     for case in cases {
-        let name = case["name"]
+        let name = case["case_id"]
             .as_str()
             .ok_or_else(|| anyhow!("content case has no name"))?;
         if !seen.insert(name) {

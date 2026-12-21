@@ -50,7 +50,7 @@ pub fn run_push_route_revision_suite() -> Result<()> {
 
     let lifecycle = cases
         .iter()
-        .find(|case| case["name"] == "create_rotate_revoke")
+        .find(|case| case["case_id"] == "device_push_route_revision_cases_create_rotate_revoke")
         .context("push fixture omits create_rotate_revoke")?;
     let mut current_revision = None;
     let mut current_value = None;
@@ -85,7 +85,10 @@ pub fn run_push_route_revision_suite() -> Result<()> {
 
     let conflict = cases
         .iter()
-        .find(|case| case["name"] == "stale_sibling_and_replay_fail_closed")
+        .find(|case| {
+            case["case_id"]
+                == "device_push_route_revision_cases_stale_sibling_and_replay_fail_closed"
+        })
         .context("push fixture omits stale_sibling_and_replay_fail_closed")?;
     let initial_revision = conflict["initial_revision"].as_u64().unwrap_or_default();
     let mut current_revision = Some(initial_revision);
@@ -116,7 +119,10 @@ pub fn run_push_route_revision_suite() -> Result<()> {
 
     let gc = cases
         .iter()
-        .find(|case| case["name"] == "privacy_gc_keeps_revision_high_water")
+        .find(|case| {
+            case["case_id"]
+                == "device_push_route_revision_cases_privacy_gc_keeps_revision_high_water"
+        })
         .context("push fixture omits privacy_gc_keeps_revision_high_water")?;
     let revision = arkret_canonical::serde_helpers::nonnegative_int64_decimal::deserialize(
         &gc["initial"]["revision"],
@@ -136,7 +142,7 @@ pub fn run_push_route_revision_suite() -> Result<()> {
 
 fn verify_closed_sdk_payloads(fixture: &PushNotifyOutcomeFixture) -> Result<()> {
     for case in fixture.schema_validation_cases.iter().filter(|case| {
-        case["name"]
+        case["case_id"]
             .as_str()
             .is_some_and(|name| name.starts_with("device_push_route_"))
     }) {
@@ -145,7 +151,7 @@ fn verify_closed_sdk_payloads(fixture: &PushNotifyOutcomeFixture) -> Result<()> 
         if accepted != case["expect_valid"].as_bool().unwrap_or(false) {
             bail!(
                 "SDK device push-route DTO disagrees with schema case {}",
-                case["name"]
+                case["case_id"]
             );
         }
     }

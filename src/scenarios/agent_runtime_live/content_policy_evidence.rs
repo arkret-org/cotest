@@ -381,7 +381,7 @@ pub async fn run_agent_content_policy_production()
     ] {
         let rows = declared
             .iter()
-            .filter(|case| case["name"] == name)
+            .filter(|case| case["case_id"] == name)
             .collect::<Vec<_>>();
         ensure!(
             rows.len() == 1 && rows[0]["input"] == input && rows[0]["expected"] == expected,
@@ -511,7 +511,7 @@ pub async fn run_agent_content_policy_production()
         cases: declared
             .iter()
             .filter_map(|case| {
-                let name = case["name"].as_str()?;
+                let name = case["case_id"].as_str()?;
                 REVIEWED_POLICY_CONTENT_CASES.contains(&name).then(|| {
                     crate::conformance::CaseExecutionResult {
                         case_id: name.to_owned(),

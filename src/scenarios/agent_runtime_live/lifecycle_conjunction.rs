@@ -22,7 +22,7 @@ pub async fn run_agent_controller_lifecycle_production()
         .as_array()
         .context("canonical Agent cases")?
         .iter()
-        .filter(|case| case["name"] == "agent_controller_lifecycle")
+        .filter(|case| case["case_id"] == "agent_controller_lifecycle")
         .collect::<Vec<_>>();
     let [case] = declared.as_slice() else {
         bail!("lifecycle case is not uniquely declared");

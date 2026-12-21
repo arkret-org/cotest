@@ -194,7 +194,7 @@ fn validate_schema_cases(fixture: &SecurityTransactionResilienceFixture) -> Resu
     let named = |name: &str| {
         cases
             .iter()
-            .find(|case| case.get("name").and_then(Value::as_str) == Some(name))
+            .find(|case| case.get("case_id").and_then(Value::as_str) == Some(name))
             .ok_or_else(|| format!("fixture is missing schema case {name}"))
     };
     let binding_value = named("backup_rotation_binding_is_closed_per_kind")?
@@ -369,28 +369,46 @@ fn validate_fixture(fixture: &SecurityTransactionResilienceFixture) -> Result<()
 const EXPECTED_ROTATION_CASES: &[(&str, usize)] = &[
     // Reserved upload ids alone prove nothing: only revoke is accepted.
     (
-        "reserved_upload_ids_without_durable_envelopes_do_not_accept_step",
+        "rotation_cases_reserved_upload_ids_without_durable_envelopes_do_not_accept_step",
         1,
     ),
     // Upload is refused before it appends: only revoke is accepted.
-    ("backup_envelope_digest_or_order_mismatch_rejected", 1),
+    (
+        "rotation_cases_backup_envelope_digest_or_order_mismatch_rejected",
+        1,
+    ),
     // The switch is accepted and erase is worker-only: a client cannot drive it.
-    ("self_erase_attempt_cannot_drive_worker_step", 3),
+    (
+        "rotation_cases_self_erase_attempt_cannot_drive_worker_step",
+        3,
+    ),
     // The coordinator prefix is complete; the client-attested local commit is refused.
     ("local_commit_method_uses_wrong_device_fragment", 4),
     ("local_commit_method_key_revoked_at_accepted_pcr_cut", 4),
-    ("partial_secret_storage_erase_then_restart", 5),
+    (
+        "rotation_cases_partial_secret_storage_erase_then_restart",
+        5,
+    ),
     // An unrelated PCR Commit between attempts does not stale the frozen
     // old-backup manifest: the resume reuses the first request bytes.
-    ("partial_erase_resumes_after_unrelated_pcr_commit", 5),
+    (
+        "rotation_cases_partial_erase_resumes_after_unrelated_pcr_commit",
+        5,
+    ),
     // The secret_storage pointer changed between attempts: the resume stops
     // before any further old backup is deleted.
-    ("erase_resume_after_secret_storage_pointer_changed", 3),
+    (
+        "rotation_cases_erase_resume_after_secret_storage_pointer_changed",
+        3,
+    ),
     // The pointer switch has not been accepted: revoke and upload only.
-    ("erase_before_secret_storage_pointer_switch", 2),
+    (
+        "rotation_cases_erase_before_secret_storage_pointer_switch",
+        2,
+    ),
     // The switch was accepted, then the authorizing device stopped being
     // current: erase is refused before any old backup is deleted.
-    ("erase_after_authorizing_device_revoked", 3),
+    ("rotation_cases_erase_after_authorizing_device_revoked", 3),
 ];
 
 fn validate_rotation_case(case: &Value, name: &str) -> Result<String, String> {
@@ -406,7 +424,7 @@ fn validate_rotation_case(case: &Value, name: &str) -> Result<String, String> {
     };
     let expected_label = |label: &str| case.get("expected").and_then(Value::as_str) == Some(label);
     let valid = match name {
-        "reserved_upload_ids_without_durable_envelopes_do_not_accept_step" => {
+        "rotation_cases_reserved_upload_ids_without_durable_envelopes_do_not_accept_step" => {
             case.get("prepared_plan_has_reserved_new_backups")
                 .and_then(Value::as_bool)
                 == Some(true)
@@ -416,13 +434,13 @@ fn validate_rotation_case(case: &Value, name: &str) -> Result<String, String> {
                     .is_some_and(Vec::is_empty)
                 && expected_label("do_not_append_accepted_step")
         }
-        "backup_envelope_digest_or_order_mismatch_rejected" => {
+        "rotation_cases_backup_envelope_digest_or_order_mismatch_rejected" => {
             case.get("new_backup_envelopes_match_binding")
                 .and_then(Value::as_bool)
                 == Some(false)
                 && expected_label("reject_without_side_effect")
         }
-        "self_erase_attempt_cannot_drive_worker_step" => {
+        "rotation_cases_self_erase_attempt_cannot_drive_worker_step" => {
             case.get("driver").and_then(Value::as_str) == Some("external_client")
                 && expected_label("no_public_operation")
         }
@@ -438,7 +456,7 @@ fn validate_rotation_case(case: &Value, name: &str) -> Result<String, String> {
                 == Some(false)
                 && expected_label("reject_without_side_effect")
         }
-        "partial_secret_storage_erase_then_restart" => {
+        "rotation_cases_partial_secret_storage_erase_then_restart" => {
             members(case, "authoritative_new_pointers") == ["secret_storage"]
                 && case
                     .pointer("/first_outcome/secret_storage")
@@ -460,7 +478,7 @@ fn validate_rotation_case(case: &Value, name: &str) -> Result<String, String> {
                     .and_then(Value::as_u64)
                     == Some(1)
         }
-        "partial_erase_resumes_after_unrelated_pcr_commit" => {
+        "rotation_cases_partial_erase_resumes_after_unrelated_pcr_commit" => {
             members(case, "authoritative_new_pointers") == ["secret_storage"]
                 && case
                     .pointer("/first_outcome/secret_storage")
@@ -495,7 +513,7 @@ fn validate_rotation_case(case: &Value, name: &str) -> Result<String, String> {
                     .and_then(Value::as_u64)
                     == Some(1)
         }
-        "erase_resume_after_secret_storage_pointer_changed" => {
+        "rotation_cases_erase_resume_after_secret_storage_pointer_changed" => {
             members(case, "authoritative_new_pointers") == ["secret_storage"]
                 && case
                     .pointer("/first_outcome/secret_storage")
@@ -513,8 +531,8 @@ fn validate_rotation_case(case: &Value, name: &str) -> Result<String, String> {
                     .and_then(Value::as_bool)
                     == Some(false)
         }
-        "erase_before_secret_storage_pointer_switch" => rejects_without_delete(case),
-        "erase_after_authorizing_device_revoked" => {
+        "rotation_cases_erase_before_secret_storage_pointer_switch" => rejects_without_delete(case),
+        "rotation_cases_erase_after_authorizing_device_revoked" => {
             rejects_without_delete(case)
                 && case
                     .get("authorizing_device_current")
@@ -529,8 +547,10 @@ fn validate_rotation_case(case: &Value, name: &str) -> Result<String, String> {
     // A refusal names its reason; a case with no terminal decision keeps its
     // fixture label, as the recovery cases do.
     Ok(match name {
-        "partial_secret_storage_erase_then_restart"
-        | "partial_erase_resumes_after_unrelated_pcr_commit" => "completed".to_owned(),
+        "rotation_cases_partial_secret_storage_erase_then_restart"
+        | "rotation_cases_partial_erase_resumes_after_unrelated_pcr_commit" => {
+            "completed".to_owned()
+        }
         _ => case
             .pointer("/expected/reason")
             .or_else(|| case.get("expected"))
@@ -546,7 +566,7 @@ fn run_rotation_cases(
     let declared = fixture
         .rotation_cases
         .iter()
-        .filter_map(|case| case.get("name").and_then(Value::as_str))
+        .filter_map(|case| case.get("case_id").and_then(Value::as_str))
         .collect::<BTreeSet<_>>();
     let expected = EXPECTED_ROTATION_CASES
         .iter()

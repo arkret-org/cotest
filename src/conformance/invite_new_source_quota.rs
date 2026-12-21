@@ -36,40 +36,40 @@ pub const VECTOR_ID_NEW_SOURCE_QUOTA_EFFECTIVE_BOUNDS: &str =
 const IDENTITY_KEY_COMPONENTS: [&str; 2] = ["holder_account_id", "source_peer_principal_id"];
 
 const REQUIRED_EFFECTIVE_BOUNDS_CASES: [&str; 10] = [
-    "holder_override_above_deployment_max_is_clamped",
-    "holder_override_below_default_narrows",
-    "holder_zero_override_is_legal_and_narrows_to_zero",
-    "max_below_default_rejects_the_whole_constraints_object",
-    "max_retention_below_default_retention_rejects_the_whole_constraints_object",
-    "omitted_constraints_object_takes_specification_defaults",
-    "omitted_members_take_specification_defaults",
-    "partial_holder_override_takes_the_deployment_default_for_the_omitted_member",
-    "retention_shorter_than_window_rejects_the_whole_constraints_object",
-    "zero_deployment_member_rejects_the_whole_constraints_object",
+    "effective_bounds_cases_holder_override_above_deployment_max_is_clamped",
+    "effective_bounds_cases_holder_override_below_default_narrows",
+    "effective_bounds_cases_holder_zero_override_is_legal_and_narrows_to_zero",
+    "effective_bounds_cases_max_below_default_rejects_the_whole_constraints_object",
+    "effective_bounds_cases_max_retention_below_default_retention_rejects_the_whole_constraints_object",
+    "effective_bounds_cases_omitted_constraints_object_takes_specification_defaults",
+    "effective_bounds_cases_omitted_members_take_specification_defaults",
+    "effective_bounds_cases_partial_holder_override_takes_the_deployment_default_for_the_omitted_member",
+    "effective_bounds_cases_retention_shorter_than_window_rejects_the_whole_constraints_object",
+    "effective_bounds_cases_zero_deployment_member_rejects_the_whole_constraints_object",
 ];
 
 const REQUIRED_ADMISSION_CASES: [&str; 10] = [
-    "deduplicated_replay_is_not_evaluated",
-    "denied_source_is_not_ledgered_and_stays_new_next_window",
-    "require_explicit_consent_profile_has_no_quarantine_face",
-    "retention_ceiling_denies_even_with_short_window_room",
-    "retention_prune_frees_the_long_window",
-    "seen_source_is_enqueued_without_recharge_or_refresh",
-    "short_window_ceiling_admits_then_drops_while_a_charged_source_still_enters",
-    "sliding_short_window_readmits_after_the_window_passes",
-    "window_and_retention_boundaries_are_exact",
-    "zero_holder_override_locks_the_inbox",
+    "admission_cases_deduplicated_replay_is_not_evaluated",
+    "admission_cases_denied_source_is_not_ledgered_and_stays_new_next_window",
+    "admission_cases_require_explicit_consent_profile_has_no_quarantine_face",
+    "admission_cases_retention_ceiling_denies_even_with_short_window_room",
+    "admission_cases_retention_prune_frees_the_long_window",
+    "admission_cases_seen_source_is_enqueued_without_recharge_or_refresh",
+    "admission_cases_short_window_ceiling_admits_then_drops_while_a_charged_source_still_enters",
+    "admission_cases_sliding_short_window_readmits_after_the_window_passes",
+    "admission_cases_window_and_retention_boundaries_are_exact",
+    "admission_cases_zero_holder_override_locks_the_inbox",
 ];
 
 const REQUIRED_IDENTITY_KEY_CASES: [&str; 3] = [
-    "holder_dimension_is_the_complete_account_id",
-    "source_dimension_is_the_peer_principal_not_the_transport_source",
-    "two_peers_behind_one_transport_source_stay_distinct",
+    "identity_key_cases_holder_dimension_is_the_complete_account_id",
+    "identity_key_cases_source_dimension_is_the_peer_principal_not_the_transport_source",
+    "identity_key_cases_two_peers_behind_one_transport_source_stay_distinct",
 ];
 
 const REQUIRED_CONCURRENCY_CASES: [&str; 2] = [
-    "concurrent_distinct_first_contacts_cannot_overshoot",
-    "concurrent_first_contacts_from_one_source_charge_exactly_once",
+    "concurrency_cases_concurrent_distinct_first_contacts_cannot_overshoot",
+    "concurrency_cases_concurrent_first_contacts_from_one_source_charge_exactly_once",
 ];
 
 /// The five-way equivalence class of section 6.1.1. A quota drop is one member
@@ -144,6 +144,7 @@ struct AccountRef {
 
 #[derive(Debug, Deserialize)]
 struct EffectiveBoundsCase {
+    #[serde(rename = "case_id")]
     name: String,
     deployment_constraints: Option<NewSourceQuotaConstraints>,
     holder_override: Option<NewSourceQuotaOverride>,
@@ -169,6 +170,7 @@ struct ExpectedEffective {
 
 #[derive(Debug, Deserialize)]
 struct IdentityKeyCase {
+    #[serde(rename = "case_id")]
     name: String,
     left: IdentityKeyOperand,
     right: IdentityKeyOperand,
@@ -190,6 +192,7 @@ struct IdentityKeyExpectation {
 
 #[derive(Debug, Deserialize)]
 struct AdmissionCase {
+    #[serde(rename = "case_id")]
     name: String,
     deployment_constraints_profile: String,
     holder_override: Option<NewSourceQuotaOverride>,
@@ -244,6 +247,7 @@ struct AdmissionExpectation {
 
 #[derive(Debug, Deserialize)]
 struct ConcurrencyCase {
+    #[serde(rename = "case_id")]
     name: String,
     deployment_constraints_profile: String,
     holder_override: Option<NewSourceQuotaOverride>,

@@ -507,7 +507,7 @@ pub async fn run_agent_content_grant_production() -> Result<crate::conformance::
     ] {
         let rows = declared
             .iter()
-            .filter(|case| case["name"] == name)
+            .filter(|case| case["case_id"] == name)
             .collect::<Vec<_>>();
         ensure!(
             rows.len() == 1 && rows[0]["input"] == input,
@@ -655,7 +655,7 @@ pub async fn run_agent_content_grant_production() -> Result<crate::conformance::
         cases: declared
             .iter()
             .filter_map(|case| {
-                let name = case["name"].as_str()?;
+                let name = case["case_id"].as_str()?;
                 REVIEWED_GRANT_CONTENT_CASES.contains(&name).then(|| {
                     crate::conformance::CaseExecutionResult {
                         case_id: name.to_owned(),

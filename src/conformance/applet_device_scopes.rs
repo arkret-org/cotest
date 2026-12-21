@@ -21,7 +21,7 @@ pub fn run_applet_device_scopes_suite() -> Result<SuiteExecutionResult> {
     );
     let mut results = Vec::new();
     for case in cases {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let parsed = serde_json::from_value::<AppletManagedDeviceScopes>(case["scopes"].clone());
         let valid = parsed.is_ok();
         ensure!(

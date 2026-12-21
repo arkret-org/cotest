@@ -243,7 +243,7 @@ pub(super) async fn execute_ingress_case(index: usize) -> Result<CaseExecutionRe
     );
     let fixture = load_fixture_value(FIXTURE)?;
     let case = &fixture["cases"][index];
-    let name = case["name"].as_str().context("canonical MLS case")?;
+    let name = case["case_id"].as_str().context("canonical MLS case")?;
     let scene = crate::harness::heap_future(Scene::establish).await?;
     let mut publication = crate::harness::heap_future(|| scene.publication()).await?;
     let variants = case["variants"]

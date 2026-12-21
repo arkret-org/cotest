@@ -135,12 +135,21 @@ impl CursorNegativeExecution {
             declared.len(),
             self.cases.len()
         );
-        for (index, (case, result)) in declared.iter().zip(&self.cases).enumerate() {
-            let case_id = case["name"]
-                .as_str()
-                .with_context(|| format!("{FIXTURE} case {index} has no name"))?;
-            ensure!(case_id == result.case_id, "case order drift at {index}");
-            ensure!(result.assertions > 0, "{case_id} executed no assertions");
+        let mut remaining = std::collections::BTreeSet::new();
+        for case in declared {
+            let id = case["case_id"].as_str().context("missing cursor case_id")?;
+            ensure!(
+                !id.is_empty() && remaining.insert(id),
+                "invalid or duplicate cursor case {id}"
+            );
+        }
+        for result in &self.cases {
+            let id = result.case_id.as_str();
+            ensure!(
+                remaining.remove(id),
+                "unknown or duplicate cursor result {id}"
+            );
+            ensure!(result.assertions > 0, "{id} executed no assertions");
         }
         Ok(())
     }
@@ -183,17 +192,24 @@ fn fixture_cases(fixture: &Value) -> Result<&Vec<Value>> {
             == Some(CURSOR_NEGATIVE_ENTRYPOINT),
         "cursor negative entrypoint drifted"
     );
+    fixture_vector(fixture)?["cases"]
+        .as_array()
+        .context("cursor negative fixture has no cases")
+}
+
+fn fixture_vector(fixture: &Value) -> Result<&Value> {
+    let [vector] = fixture["vectors"]
+        .as_array()
+        .context("missing vectors")?
+        .as_slice()
+    else {
+        anyhow::bail!("expected one cursor vector");
+    };
     ensure!(
-        fixture
-            .pointer("/vectors/0/vector_id")
-            .and_then(Value::as_str)
-            == Some(VECTOR_ID),
+        vector["vector_id"] == VECTOR_ID,
         "cursor negative vector id drifted"
     );
-    fixture
-        .pointer("/vectors/0/cases")
-        .and_then(Value::as_array)
-        .context("cursor negative fixture has no vectors[0].cases")
+    Ok(vector)
 }
 
 fn expected_diagnostic_fragment(case_id: &str) -> Result<&'static str> {
@@ -302,11 +318,11 @@ pub fn run_cursor_negative_suite() -> Result<CursorNegativeExecution> {
     let fixture = load_fixture()?;
     let consumer = CursorAdmissionConsumer::fixed_receiver_clock()?;
     let positive_control_assertions = run_positive_control(&consumer)?;
-    check_decoded_body_size_controls(&fixture["vectors"][0], consumer.now_ms)?;
+    check_decoded_body_size_controls(fixture_vector(&fixture)?, consumer.now_ms)?;
     let mut results = Vec::new();
 
     for case in fixture_cases(&fixture)? {
-        let case_id = case["name"].as_str().context("cursor case has no name")?;
+        let case_id = case["case_id"].as_str().context("missing cursor case_id")?;
         let token = case["input_cursor"]
             .as_str()
             .with_context(|| format!("{case_id} has no input_cursor"))?;

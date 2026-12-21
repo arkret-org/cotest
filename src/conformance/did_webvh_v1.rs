@@ -49,7 +49,7 @@ pub fn run_did_webvh_v1_adapter_fixture_suite() -> Result<()> {
 }
 
 fn run_case(case: &Value) -> Result<()> {
-    let name = required_str(case, "name")?;
+    let name = required_str(case, "case_id")?;
     let input = case
         .get("input")
         .ok_or_else(|| anyhow!("{name} missing input"))?;

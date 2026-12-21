@@ -325,7 +325,7 @@ pub fn run_content_backup_source_suite() -> Result<SuiteExecutionResult> {
         .as_array()
         .context("declared source cases")?
     {
-        let id = case["name"].as_str().context("case id")?;
+        let id = case["case_id"].as_str().context("case id")?;
         let assertions =
             execute_case(case, &fixture).with_context(|| format!("source case {id}"))?;
         cases.push(CaseExecutionResult {

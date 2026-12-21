@@ -39,7 +39,9 @@ struct Runner {
 
 #[derive(Debug, Deserialize)]
 struct VectorCase {
-    name: String,
+    case_id: String,
+    #[serde(rename = "name")]
+    _display_name: Option<String>,
     #[serde(default)]
     vector_id: Option<String>,
     #[serde(default)]
@@ -128,6 +130,8 @@ impl PushConsumer {
         let client: PushRule = serde_json::from_value(json!({
             "rule_id": "ak.rule.cotest.client-only",
             "kind": "underride",
+            "enabled": true,
+            "conditions": [],
             "evaluation_locus": "client",
             "actions": []
         }))?;
@@ -140,6 +144,8 @@ impl PushConsumer {
         let server = serde_json::from_value::<PushRule>(json!({
             "rule_id": "ak.rule.cotest.server",
             "kind": "underride",
+            "enabled": true,
+            "conditions": [],
             "evaluation_locus": "server",
             "actions": []
         }));
@@ -205,8 +211,8 @@ impl PushConsumer {
         );
 
         match decision {
-            ShouldNotify::Notify => self.state.visible_notifications.push(case.name.clone()),
-            ShouldNotify::BlindWakeup => self.state.blind_wakeups.push(case.name.clone()),
+            ShouldNotify::Notify => self.state.visible_notifications.push(case.case_id.clone()),
+            ShouldNotify::BlindWakeup => self.state.blind_wakeups.push(case.case_id.clone()),
             ShouldNotify::DontNotify => {}
         }
         let delivery_effects = self.state.visible_notifications.len()
@@ -221,7 +227,7 @@ impl PushConsumer {
         );
 
         Ok(CaseExecutionResult {
-            case_id: case.name.clone(),
+            case_id: case.case_id.clone(),
             assertions: 10,
             delivery_effects,
             decision: match decision {
@@ -307,7 +313,7 @@ pub fn run_push_rule_core_suite() -> Result<PushRuleCoreExecution> {
     }
     ensure!(results.len() == fixture.cases.len());
     for (case, result) in fixture.cases.iter().zip(&results) {
-        ensure!(case.name == result.case_id);
+        ensure!(case.case_id == result.case_id);
         ensure!(result.assertions > 0);
         ensure!(result.rejected_state_unchanged);
     }

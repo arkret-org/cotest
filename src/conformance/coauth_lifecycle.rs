@@ -35,7 +35,7 @@ pub fn run_coauth_account_lifecycle_fixture_suite() -> Result<()> {
 
     let mut covered = BTreeSet::new();
     for case in cases {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let phase = required_str(case, "phase")?;
         let expect = required_str(case, "expect")?;
         match expect {
@@ -216,7 +216,7 @@ fn require_local_oidc_provider(name: &str, case: &Value) -> Result<()> {
 }
 
 fn require_operation(case: &Value, operation: &str) -> Result<()> {
-    let name = required_str(case, "name")?;
+    let name = required_str(case, "case_id")?;
     let operations = string_array(case, "operations")?;
     if !operations.iter().any(|item| item == operation) {
         bail!("{name} missing operations entry {operation}");

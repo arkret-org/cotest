@@ -11,41 +11,63 @@ use serde_json::{Value, json};
 
 use super::{CaseExecutionResult, SuiteExecutionResult};
 
+fn base_vector<'a>(vectors: &'a [Value], case: &Value) -> Result<&'a Value> {
+    let id = match case["base_vector"]
+        .as_str()
+        .context("base vector reference")?
+    {
+        "ak.vector.authz.approval_signature_bytes.v1" => {
+            "vectors_ak_vector_authz_approval_signature_bytes_v1"
+        }
+        "ak.vector.authz.approval_signature_governance_context.v1" => {
+            "vectors_ak_vector_authz_approval_signature_governance_context_v1"
+        }
+        "ak.vector.authz.approval_signature_operation_target.v1" => {
+            "vectors_ak_vector_authz_approval_signature_operation_target_v1"
+        }
+        other => anyhow::bail!("unregistered base vector {other}"),
+    };
+    let mut matching = vectors.iter().filter(|vector| vector["case_id"] == id);
+    let base = matching.next().context("missing approval base vector")?;
+    ensure!(matching.next().is_none(), "duplicate base vector {id}");
+    Ok(base)
+}
+
 pub const APPROVAL_SIGNATURE_ENTRYPOINT: &str = "ak.suite.authz.approval_signature.v1";
 pub const FIXTURE: &str = "approval-signature-kat-fixture.json";
 pub(super) const REVIEWED_CASES: [&str; 32] = [
-    "ak.vector.authz.approval_signature_bytes.v1",
-    "ak.vector.authz.approval_signature_governance_context.v1",
-    "ak.vector.authz.approval_signature_operation_target.v1",
-    "reject_substituted_request_canonical_digest",
-    "reject_substituted_event_id",
-    "reject_substituted_realm_id",
-    "reject_substituted_action",
-    "reject_substituted_operation",
-    "reject_substituted_initiating_actor_station",
-    "reject_substituted_grant_id",
-    "reject_substituted_approval_context_branch",
-    "reject_substituted_nonce",
-    "reject_substituted_approved_at",
-    "reject_substituted_approver_did",
-    "reject_operation_target_digest_substituted",
-    "reject_signature_over_input_without_domain_prefix",
-    "reject_signature_over_a_digest_of_the_input",
-    "reject_producer_proof_jws_presented_as_approval_proof",
-    "reject_flipped_signature_bit",
-    "reject_non_empty_jws_payload_segment",
-    "reject_substituted_verification_method",
-    "reject_missing_input_member",
-    "reject_null_filled_absent_member",
-    "reject_extra_input_member",
-    "reject_proof_inside_input",
-    "reject_governance_context_carrying_grant_id",
-    "reject_governance_context_carrying_governance_configuration_reference",
-    "reject_event_target_without_event_id",
-    "reject_operation_target_carrying_event_id",
-    "reject_unregistered_operation_token",
-    "reject_short_nonce",
-    "reject_present_and_empty_approval_signatures",
+    "vectors_ak_vector_authz_approval_signature_bytes_v1",
+    "vectors_ak_vector_authz_approval_signature_governance_context_v1",
+    "vectors_ak_vector_authz_approval_signature_operation_target_v1",
+    "negative_cases_reject_substituted_request_canonical_digest",
+    "negative_cases_reject_substituted_event_id",
+    "negative_cases_reject_substituted_realm_id",
+    "negative_cases_reject_substituted_action",
+    "negative_cases_reject_substituted_operation",
+    "negative_cases_reject_substituted_initiating_actor_station",
+    "negative_cases_reject_substituted_grant_id",
+    "negative_cases_reject_substituted_approval_context_branch",
+    "negative_cases_reject_substituted_nonce",
+    "negative_cases_reject_substituted_approved_at",
+    "negative_cases_reject_substituted_approver_did",
+    "negative_cases_reject_operation_target_digest_substituted",
+    "negative_cases_reject_signature_over_input_without_domain_prefix",
+    "negative_cases_reject_signature_over_a_digest_of_the_input",
+    "negative_cases_reject_producer_proof_jws_presented_as_approval_proof",
+    "negative_cases_reject_flipped_signature_bit",
+    "negative_cases_reject_non_empty_jws_payload_segment",
+    "negative_cases_reject_substituted_verification_method",
+    "negative_cases_reject_missing_input_member",
+    "negative_cases_reject_null_filled_absent_member",
+    "negative_cases_reject_extra_input_member",
+    "negative_cases_reject_proof_inside_input",
+    "negative_cases_reject_governance_context_carrying_grant_id",
+    "negative_cases_reject_governance_context_carrying_governance_configuration_reference",
+    "negative_cases_reject_event_target_without_event_id",
+    "negative_cases_reject_operation_target_carrying_event_id",
+    "negative_cases_reject_unregistered_operation_token",
+    "negative_cases_reject_short_nonce",
+    "negative_cases_reject_present_and_empty_approval_signatures",
 ];
 
 fn string<'a>(row: &'a Value, key: &str) -> Result<&'a str> {
@@ -77,8 +99,11 @@ pub fn run_approval_signature_production_suite() -> Result<SuiteExecutionResult>
     ensure!(vectors.len() == 3);
 
     let mut results = Vec::new();
-    for (vector, reviewed) in vectors.iter().zip(&REVIEWED_CASES[..3]) {
-        ensure!(vector["name"] == *reviewed);
+    for reviewed in &REVIEWED_CASES[..3] {
+        let vector = vectors
+            .iter()
+            .find(|row| row["case_id"] == *reviewed)
+            .context("missing reviewed approval vector")?;
         let signature: ApprovalSignature =
             serde_json::from_value(vector["approval_signature"].clone())?;
         signature.validate()?;
@@ -123,7 +148,7 @@ pub fn run_approval_signature_production_suite() -> Result<SuiteExecutionResult>
     for reviewed in &REVIEWED_CASES[3..21] {
         let matching = negatives
             .iter()
-            .filter(|case| case["name"] == *reviewed)
+            .filter(|case| case["case_id"] == *reviewed)
             .collect::<Vec<_>>();
         ensure!(
             matching.len() == 1,
@@ -134,10 +159,7 @@ pub fn run_approval_signature_production_suite() -> Result<SuiteExecutionResult>
             case["expected"]["decision"] == "reject"
                 && case["expected"]["error_code"] == "signature_invalid"
         );
-        let base = vectors
-            .iter()
-            .find(|vector| vector["name"] == case["base_vector"])
-            .context("approval base vector")?;
+        let base = base_vector(vectors, case)?;
         let mut signature: ApprovalSignature =
             serde_json::from_value(base["approval_signature"].clone())?;
         let original = signature.clone();
@@ -193,7 +215,7 @@ pub fn run_approval_signature_production_suite() -> Result<SuiteExecutionResult>
     for reviewed in &REVIEWED_CASES[21..] {
         let matching = negatives
             .iter()
-            .filter(|case| case["name"] == *reviewed)
+            .filter(|case| case["case_id"] == *reviewed)
             .collect::<Vec<_>>();
         ensure!(
             matching.len() == 1,
@@ -201,10 +223,7 @@ pub fn run_approval_signature_production_suite() -> Result<SuiteExecutionResult>
         );
         let case = matching[0];
         ensure!(case["expected"]["error_code"] == "schema_violation");
-        let base = vectors
-            .iter()
-            .find(|vector| vector["name"] == case["base_vector"])
-            .context("shape base vector")?;
+        let base = base_vector(vectors, case)?;
         let control: ApprovalSignature =
             serde_json::from_value(base["approval_signature"].clone())?;
         control.validate()?;
@@ -231,7 +250,7 @@ pub fn run_approval_signature_production_suite() -> Result<SuiteExecutionResult>
                 rejected.is_err(),
                 "production approval validator accepted {reviewed}"
             );
-            if *reviewed == "reject_unregistered_operation_token" {
+            if *reviewed == "negative_cases_reject_unregistered_operation_token" {
                 ensure!(
                     arkret_wire::ServiceOperationId::from_wire(string(
                         &case["mutated_input"],

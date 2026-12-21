@@ -48,7 +48,7 @@ pub fn run_capability_lineage_lifetime_suite() -> Result<SuiteExecutionResult> {
 
     let mut results = Vec::with_capacity(cases.len());
     for case in cases {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let op = required_str(case, "operation")?;
         match op {
             "window" => run_window_case(name, case)?,

@@ -58,7 +58,7 @@ pub fn run_station_certification_gate_suite() -> Result<()> {
     let mut saw_full_reject = false;
     let mut saw_full_pass = false;
     for case in cases {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let expected = required_str(case, "expect")?;
         let describe = case
             .get("describe")

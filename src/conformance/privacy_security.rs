@@ -16,7 +16,7 @@ pub fn run_actor_accountability_grant_required_vector() -> Result<()> {
         .and_then(Value::as_array)
         .and_then(|cases| {
             cases.iter().find(|case| {
-                case.get("name").and_then(Value::as_str)
+                case.get("case_id").and_then(Value::as_str)
                     == Some(ACTOR_ACCOUNTABILITY_GRANT_REQUIRED_CASE)
             })
         })

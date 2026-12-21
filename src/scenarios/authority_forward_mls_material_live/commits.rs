@@ -16,7 +16,7 @@ mod recovery;
 pub(super) async fn execute() -> Result<CaseExecutionResult> {
     let fixture = load_fixture_value(FIXTURE)?;
     let case = &fixture["cases"][6];
-    let name = case["name"].as_str().context("Commit material case")?;
+    let name = case["case_id"].as_str().context("Commit material case")?;
     ensure!(name == "every_commit_publishes_exact_post_state");
     let variants = case["variants"]
         .as_array()

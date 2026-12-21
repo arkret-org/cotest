@@ -10,11 +10,14 @@ use serde_json::Value;
 /// Object steps use JSON Pointer escaping. Array steps must identify exactly one row.
 pub fn resolve_evidence<'a>(fixture: &'a Value, path: &str) -> Option<&'a Value> {
     let mut node = fixture;
+    let mut parent = String::new();
     for raw in path.strip_prefix('/')?.split('/') {
         let token = raw.replace("~1", "/").replace("~0", "~");
         node = if let Some(rows) = node.as_array() {
             let (field, value) = token.strip_prefix('@')?.split_once('=')?;
-            if value.is_empty()
+            if (parent == "cases" && field != "case_id")
+                || (parent == "variants" && field != "variant_id")
+                || value.is_empty()
                 || !matches!(
                     field,
                     "case_id" | "variant_id" | "name" | "vector_id" | "action" | "case"
@@ -31,6 +34,7 @@ pub fn resolve_evidence<'a>(fixture: &'a Value, path: &str) -> Option<&'a Value>
             }
             found
         } else {
+            parent.clone_from(&token);
             node.as_object()?.get(&token)?
         };
     }
@@ -218,16 +222,20 @@ pub fn audit_decision_points(
                         paths.insert(path) && resolve_evidence(fixture, path).is_some(),
                         "{fixture_ref}: duplicate or unresolved evidence {path} for {id}"
                     );
-                    // Only a top-level executed case can credit its observations.
-                    // Keep section-only obligations explicit until a runner reports them.
-                    let case_id = path
-                        .strip_prefix("/cases/@")
-                        .and_then(|s| s.split('/').next())
-                        .and_then(|s| s.split_once('='))
-                        .map_or(path, |(_, value)| value);
+                    // An executed parent cannot discharge a specific variant by itself.
+                    let mut address = None;
+                    for part in path.split('/') {
+                        if let Some(id) = part.strip_prefix("@case_id=") {
+                            address = Some(id.to_owned());
+                        } else if let Some(variant) = part.strip_prefix("@variant_id=") {
+                            let case = address.as_mut().context("variant lacks parent case_id")?;
+                            case.push_str("::");
+                            case.push_str(variant);
+                        }
+                    }
                     required.insert(CaseRef {
                         fixture_ref: fixture_ref.clone(),
-                        case_id: case_id.to_owned(),
+                        case_id: address.unwrap_or_else(|| path.to_owned()),
                     });
                 }
             }
@@ -251,18 +259,18 @@ fn collect_cases(
     fixture_ref: &str,
     vectors: &BTreeSet<String>,
     carriers: &mut BTreeMap<String, Vec<(CaseRef, BTreeSet<String>)>>,
-    seen_names: &mut BTreeSet<String>,
+    seen_ids: &mut BTreeSet<String>,
 ) -> Result<()> {
     match node {
         Value::Object(object) => {
             if let Some(points) = object.get("covers_decision_points") {
-                let name = node["name"]
+                let name = node["case_id"]
                     .as_str()
                     .filter(|name| !name.trim().is_empty())
-                    .context("decision-point case has no name")?;
+                    .context("decision-point case has no case_id")?;
                 ensure!(
-                    seen_names.insert(name.to_owned()),
-                    "{fixture_ref}: ambiguous case name {name}"
+                    seen_ids.insert(name.to_owned()),
+                    "{fixture_ref}: ambiguous case_id {name}"
                 );
                 let expected = node
                     .get("expected")
@@ -300,12 +308,12 @@ fn collect_cases(
                 }
             }
             for child in object.values() {
-                collect_cases(child, fixture_ref, vectors, carriers, seen_names)?;
+                collect_cases(child, fixture_ref, vectors, carriers, seen_ids)?;
             }
         }
         Value::Array(values) => {
             for child in values {
-                collect_cases(child, fixture_ref, vectors, carriers, seen_names)?;
+                collect_cases(child, fixture_ref, vectors, carriers, seen_ids)?;
             }
         }
         _ => {}
@@ -335,8 +343,8 @@ mod tests {
             ]
         }]}}]}});
         let fixture = json!({"covers_vectors":["vector"],"cases":[
-            {"name":"first","expected":{"decision":"reject"},"covers_decision_points":["AK-SDK-001/point"]},
-            {"name":"second","expected":{"decision":"accept"},"covers_decision_points":["AK-SDK-001/point"]}
+            {"case_id":"first","expected":{"decision":"reject"},"covers_decision_points":["AK-SDK-001/point"]},
+            {"case_id":"second","expected":{"decision":"accept"},"covers_decision_points":["AK-SDK-001/point"]}
         ]});
         (
             profiles,
@@ -388,7 +396,7 @@ mod tests {
             .truncate(1);
         points.push(json!({"id":"other", "vectors":["vector"]}));
         let second = &mut fixtures.get_mut(&first.fixture_ref).unwrap()["cases"][1];
-        second["name"] = json!("first");
+        second["case_id"] = json!("first");
         second["covers_decision_points"] = json!(["AK-SDK-001/other"]);
         assert!(audit_decision_points(&profiles, &fixtures, &BTreeSet::new()).is_err());
         let (profiles, mut fixtures, first, _) = inputs();

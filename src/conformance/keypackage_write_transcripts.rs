@@ -50,7 +50,7 @@ pub fn run_keypackage_write_transcripts_suite() -> Result<SuiteExecutionResult> 
 
     let mut results = Vec::new();
     for case in value_array(required_field(&fixture, "cases")?, "cases")? {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let domain = required_str(case, "domain")?;
         ensure!(domain.ends_with('\n'), "{name}: domain must end in one LF");
         ensure!(

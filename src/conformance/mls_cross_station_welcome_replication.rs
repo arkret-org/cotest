@@ -183,7 +183,7 @@ fn verify_schema_cases(fixture: &Value) -> Result<()> {
         required_field(fixture, "schema_validation_cases")?,
         "schema_validation_cases",
     )?)? {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let schema_ref = required_str(case, "schema_ref")?;
         let expect_valid = case["expect_valid"]
             .as_bool()

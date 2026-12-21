@@ -15,7 +15,7 @@ pub async fn run_agent_longevity_production() -> Result<crate::conformance::Suit
         .as_array()
         .context("canonical Agent cases")?
         .iter()
-        .filter(|case| case["name"] == "agent_longevity_no_expiry")
+        .filter(|case| case["case_id"] == "agent_longevity_no_expiry")
         .collect::<Vec<_>>();
     let [case] = declared.as_slice() else {
         bail!("longevity is not uniquely declared");

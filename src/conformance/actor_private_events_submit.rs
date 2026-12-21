@@ -57,16 +57,16 @@ const OUTCOME_SCHEMA: &str =
 
 /// The executed script: every case and variant the fixture must carry, in
 /// order. A renamed, added or dropped variant fails instead of being skipped.
-const EXECUTED_CASES: [(&str, &[&str]); 7] = [
+const EXECUTED_CASES: [(&str, &[&str]); 8] = [
     (
-        "push_route_revision_cas_and_exact_retry",
+        "push_route_inline_registration_gate_and_exact_retry",
         &[
-            "push_route_create",
+            "push_route_register_inline",
             "push_route_create_exact_retry",
             "push_route_create_same_event_id_different_bytes",
-            "push_route_stale_revision",
-            "push_route_skipped_revision",
-            "push_route_revoke_at_current_revision",
+            "push_route_standalone_initial_rejected",
+            "push_route_standalone_new_revision_rejected",
+            "push_route_unregister_inline_at_current_revision",
             "push_route_create_exact_retry_after_successor",
         ],
     ),
@@ -86,12 +86,20 @@ const EXECUTED_CASES: [(&str, &[&str]); 7] = [
         ],
     ),
     (
+        "agent_action_request",
+        &[
+            "action_request_exact_retry",
+            "action_request_same_event_id_different_bytes",
+        ],
+    ),
+    (
         "owner_account_station_binding",
         &[
             "push_route_owner_on_other_station",
             "action_request_controller_on_other_station",
             "action_reject_signer_on_other_station",
-            "push_route_owner_on_this_station",
+            "push_route_standalone_owner_on_this_station_requires_inline_registration",
+            "account_data_owner_on_this_station",
         ],
     ),
     (
@@ -100,7 +108,8 @@ const EXECUTED_CASES: [(&str, &[&str]); 7] = [
             "push_route_on_shared_submit",
             "action_request_on_shared_submit",
             "action_reject_on_shared_submit",
-            "push_route_after_shared_refusal",
+            "push_route_standalone_after_shared_refusal_rejected",
+            "account_data_after_shared_refusal",
             "account_data_set_on_shared_submit",
             "read_cursor_advance_on_shared_submit",
         ],
@@ -142,7 +151,7 @@ const DECISION_POINTS: [&str; 9] = [
     "submit_surface",
     "exact_retry_first_outcome",
     "duplicate_conflict_zero_writes",
-    "push_route_cas",
+    "push_route_inline_registration_gate",
     "owner_station",
     "shared_submit_refusal",
     "rejection_target",
@@ -167,22 +176,21 @@ pub fn run_actor_private_events_submit_suite() -> Result<SuiteExecutionResult> {
         EXECUTED_CASES.len()
     );
     let mut results = Vec::with_capacity(cases.len());
-    for (case, (case_name, variant_names)) in cases.iter().zip(EXECUTED_CASES) {
-        let name = required_str(case, "name")?;
-        ensure!(
-            name == case_name,
-            "fixture case {name} is not the executed case {case_name}"
-        );
-        let variants = value_array(required_field(case, "variants")?, "variants")?;
-        let declared = variants
-            .iter()
-            .map(|variant| required_str(variant, "name"))
-            .collect::<Result<Vec<_>>>()?;
-        ensure!(
-            declared == variant_names,
-            "{name}: variants drifted from the executed script: {declared:?}"
-        );
-        let assertions = run_case(&world, name, variants)?;
+    for (name, mut variants) in super::suite_execution::scripted_cases(&fixture, &EXECUTED_CASES)? {
+        // The replay-only probe depends on the original signed request, not on fixture order.
+        if name == "agent_action_request" {
+            let original = cases
+                .iter()
+                .find(|case| case["case_id"] == "agent_action_request_and_rejection")
+                .and_then(|case| case["variants"].as_array())
+                .and_then(|rows| {
+                    rows.iter()
+                        .find(|v| v["variant_id"] == "action_request_create")
+                })
+                .context("missing replay prerequisite")?;
+            variants.insert(0, original);
+        }
+        let assertions = run_case(&world, name, &variants)?;
         results.push(CaseExecutionResult {
             case_id: name.to_owned(),
             assertions,
@@ -229,7 +237,7 @@ fn verify_schema_cases(fixture: &Value) -> Result<BTreeMap<String, Value>> {
     )?;
     let mut instances = BTreeMap::<String, Value>::new();
     for case in super::schema_validation_fixture::dependency_order(cases)? {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let schema_ref = required_str(case, "schema_ref")?;
         let expect_valid = case
             .get("expect_valid")
@@ -322,8 +330,7 @@ fn verify_decision_points(fixture: &Value) -> Result<()> {
                 let pointer = pointer
                     .as_str()
                     .with_context(|| format!("{id}: {side} pointer is not a string"))?;
-                let variant = fixture
-                    .pointer(pointer)
+                let variant = cotest_suite_evidence::resolve_evidence(fixture, pointer)
                     .with_context(|| format!("{id}: unresolved evidence pointer {pointer}"))?;
                 let decision = required_str(required_field(variant, "expected")?, "decision")?;
                 ensure!(
@@ -673,7 +680,15 @@ impl Station {
                 Ok(Err(ErrorCode::UnsupportedEventKind))
             }
             ServiceOperationId::SELF_ACTOR_PRIVATE_EVENTS_COMMAND_SUBMIT_V1 => {
-                Ok(self.submit_actor_private(world, caller, event))
+                Ok(self.submit_actor_private(world, caller, event, false))
+            }
+            ServiceOperationId::EDGE_PUSH_DEVICE_REGISTRATION_COMMAND_REGISTER_V1
+            | ServiceOperationId::EDGE_PUSH_DEVICE_REGISTRATION_COMMAND_UNREGISTER_V1 => {
+                ensure!(
+                    event.kind == EventKind::DevicePushRoute,
+                    "inline operation requires a push route"
+                );
+                Ok(self.submit_actor_private(world, caller, event, true))
             }
             other => bail!("fixture names an operation outside this vector: {other}"),
         }
@@ -688,6 +703,7 @@ impl Station {
         world: &World,
         caller: &AccountId,
         event: &Event,
+        inline: bool,
     ) -> Result<Observed, ErrorCode> {
         // The published request schema closes both the kind set and, through
         // the envelope, each kind's payload; the SDK splits the same decision
@@ -718,6 +734,12 @@ impl Station {
         }
         admit_branch(world, event, &owner, &decoded)?;
         let digest = canonical_digest(event).map_err(|_| ErrorCode::SchemaViolation)?;
+        if matches!(&decoded, Decoded::PushRoute(_))
+            && !inline
+            && !self.ledger.contains_key(event.event_id.as_str())
+        {
+            return Err(ErrorCode::FailedPrecondition);
+        }
         self.transaction(world, event, &owner, &decoded, digest)
     }
 
@@ -1076,13 +1098,13 @@ fn admit_branch(
 // Case execution
 // ---------------------------------------------------------------------------
 
-fn run_case(world: &World, case_name: &str, variants: &[Value]) -> Result<usize> {
+fn run_case(world: &World, case_name: &str, variants: &[&Value]) -> Result<usize> {
     let mut station = Station::default();
     let mut authored = BTreeMap::<String, (String, Authored)>::new();
     let mut first_outcomes = FirstOutcomes::new();
     let mut assertions = 0;
     for variant in variants {
-        let name = required_str(variant, "name")?;
+        let name = required_str(variant, "variant_id")?;
         let (operation, event) = match variant.get("retry_of").and_then(Value::as_str) {
             Some(original) => {
                 let (operation, first) = authored
@@ -1093,7 +1115,13 @@ fn run_case(world: &World, case_name: &str, variants: &[Value]) -> Result<usize>
                     "same_event_id_new_producer_proof" => first.resigned()?,
                     other => bail!("{name}: unknown retry_bytes {other}"),
                 };
-                (operation.clone(), event)
+                (
+                    variant["operation_id"]
+                        .as_str()
+                        .unwrap_or(operation)
+                        .to_owned(),
+                    event,
+                )
             }
             None => (
                 required_str(variant, "operation_id")?.to_owned(),
@@ -1157,7 +1185,9 @@ fn render(
                 "{name}: the SDK outcome violates the closed outcome schema"
             );
             ensure!(
-                operation == ServiceOperationId::SELF_ACTOR_PRIVATE_EVENTS_COMMAND_SUBMIT_V1,
+                operation == ServiceOperationId::SELF_ACTOR_PRIVATE_EVENTS_COMMAND_SUBMIT_V1
+                    || matches!(operation, ServiceOperationId::EDGE_PUSH_DEVICE_REGISTRATION_COMMAND_REGISTER_V1
+                        | ServiceOperationId::EDGE_PUSH_DEVICE_REGISTRATION_COMMAND_UNREGISTER_V1),
                 "{name}: an actor-private kind was accepted on {operation}"
             );
             ensure!(
@@ -1191,6 +1221,14 @@ fn render(
             );
             rendered.insert("decision".to_owned(), json!("reject"));
             rendered.insert("rejected_as".to_owned(), json!(code.as_str()));
+            if matches!(code, ErrorCode::FailedPrecondition)
+                && event.kind == EventKind::DevicePushRoute
+            {
+                rendered.insert(
+                    "reason_code".into(),
+                    json!("push_route_inline_registration_required"),
+                );
+            }
         }
     }
     rendered.insert("private_writes".to_owned(), json!(private_writes));

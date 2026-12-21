@@ -60,7 +60,7 @@ pub fn run_unlock_proof_crypto_kat() -> Result<()> {
         .as_array()
         .context("fixture cases missing")?
         .iter()
-        .find(|case| case["name"] == "unlock_proof")
+        .find(|case| case["case_id"] == "unlock_proof")
         .context("unlock_proof case missing")?;
     ensure!(
         case["expected"]["valid_unlock"] == "test_signing_material_denied",

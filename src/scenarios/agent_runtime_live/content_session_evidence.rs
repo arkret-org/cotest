@@ -117,7 +117,11 @@ pub async fn run_agent_session_content_production()
         .context("content authority cases")?;
     for name in REVIEWED_CONTENT_CASES {
         ensure!(
-            declared.iter().filter(|case| case["name"] == name).count() == 1,
+            declared
+                .iter()
+                .filter(|case| case["case_id"] == name)
+                .count()
+                == 1,
             "reviewed content case is not uniquely declared: {name}"
         );
     }
@@ -217,7 +221,7 @@ pub async fn run_agent_session_content_production()
     ] {
         let case = declared
             .iter()
-            .find(|case| case["name"] == name)
+            .find(|case| case["case_id"] == name)
             .context("reviewed content case")?;
         ensure!(
             case["input"] == input && case["expected"] == expected,
@@ -778,7 +782,7 @@ pub async fn run_agent_session_content_production()
         cases: declared
             .iter()
             .filter_map(|case| {
-                let name = case["name"].as_str()?;
+                let name = case["case_id"].as_str()?;
                 REVIEWED_CONTENT_CASES.contains(&name).then(|| {
                     crate::conformance::CaseExecutionResult {
                         case_id: name.to_owned(),

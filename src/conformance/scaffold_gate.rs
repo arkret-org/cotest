@@ -60,7 +60,7 @@ fn run_gate_fixture(
     let mut saw_full_claim_501_reject = false;
 
     for case in cases {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let expected = required_str(case, "expect")?;
         let describe = case
             .get("describe")

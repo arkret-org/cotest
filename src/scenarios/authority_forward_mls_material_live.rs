@@ -374,26 +374,42 @@ impl Scene {
     }
 }
 
+fn reviewed_case<'a>(fixture: &'a Value, id: &str) -> Result<&'a Value> {
+    let mut rows = fixture["cases"]
+        .as_array()
+        .context("MLS cases")?
+        .iter()
+        .filter(|row| row["case_id"] == id);
+    let found = rows.next().context("missing MLS case")?;
+    ensure!(rows.next().is_none(), "duplicate MLS case {id}");
+    Ok(found)
+}
+
+fn check_variants(case: &Value, expected: &[&str]) -> Result<()> {
+    let variants = case["variants"]
+        .as_array()
+        .context("canonical MLS variants")?;
+    ensure!(variants.len() == expected.len());
+    for id in expected {
+        ensure!(
+            variants.iter().filter(|v| v["variant_id"] == *id).count() == 1,
+            "missing or duplicate MLS variant {id}"
+        );
+    }
+    Ok(())
+}
+
 /// Execute the native Genesis forwarding and material holding groups.
 async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
     let fixture = load_fixture_value(FIXTURE)?;
     ensure!(fixture["runner"]["entrypoint"] == ENTRYPOINT);
-    let case = &fixture["cases"][0];
-    ensure!(case["name"] == GENESIS_CASE);
+    let case = reviewed_case(&fixture, GENESIS_CASE)?;
     let variants = [
         "forward_with_inline_material",
         "group_state_material_serves_the_carried_bytes",
         "exact_replay_returns_the_original_commit",
     ];
-    ensure!(
-        case["variants"]
-            .as_array()
-            .context("canonical MLS baseline")?
-            .iter()
-            .map(|v| v["name"].as_str().unwrap_or(""))
-            .collect::<Vec<_>>()
-            == variants
-    );
+    check_variants(case, &variants)?;
     let scene = crate::harness::heap_future(Scene::establish).await?;
     let publication = crate::harness::heap_future(|| scene.publication()).await?;
 
@@ -536,17 +552,8 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
     .into_iter()
     .enumerate()
     {
-        let case = &fixture["cases"][index];
-        ensure!(case["name"] == reviewed[index]);
-        ensure!(
-            case["variants"]
-                .as_array()
-                .context("canonical MLS variants")?
-                .iter()
-                .map(|v| v["name"].as_str().unwrap_or(""))
-                .collect::<Vec<_>>()
-                == expected
-        );
+        let case = reviewed_case(&fixture, reviewed[index])?;
+        check_variants(case, expected)?;
     }
     Ok(SuiteExecutionResult {
         entrypoint: ENTRYPOINT,

@@ -291,7 +291,7 @@ fn assert_case_contract(
     reason: Option<&str>,
 ) -> Result<()> {
     ensure!(
-        required_str(case, "name")? == name,
+        required_str(case, "case_id")? == name,
         "fixture case order drifted"
     );
     ensure!(
@@ -307,7 +307,7 @@ fn assert_case_contract(
 
 fn case_result(case: &serde_json::Value, assertions: usize) -> Result<CaseExecutionResult> {
     Ok(CaseExecutionResult {
-        case_id: required_str(case, "name")?.to_owned(),
+        case_id: required_str(case, "case_id")?.to_owned(),
         assertions,
     })
 }

@@ -18,13 +18,13 @@ fn variant(name: &str) -> Result<Value> {
         .as_array()
         .context("material cases")?
         .iter()
-        .find(|row| row["name"] == "every_commit_publishes_exact_post_state")
+        .find(|row| row["case_id"] == "every_commit_publishes_exact_post_state")
         .context("Commit publication group")?;
     let row = group["variants"]
         .as_array()
         .context("Commit variants")?
         .iter()
-        .find(|row| row["name"] == name)
+        .find(|row| row["variant_id"] == name)
         .context("registered positive variant")?;
     ensure!(
         row["operation_id"] == "ak.peer.events.command.submit.v1"

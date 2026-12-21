@@ -16,14 +16,14 @@ use super::load_fixture_value;
 const FIXTURE: &str = "agent-membership-cascade-fixture.json";
 const VECTOR: &str = "ak.vector.agent.membership_cascade.v1";
 const REQUIRED_CASES: [&str; 8] = [
-    "effective_membership_is_exact_controller_generation_and",
-    "controller_rejoin_does_not_revive_old_agent_join",
-    "self_leave_requires_complete_atomic_set",
-    "third_party_terminal_is_not_blocked_by_cleanup",
-    "emergency_cleanup_requires_original_initiator_and_exact_set",
-    "cleanup_replay_and_conflict_are_durable",
-    "cleanup_overdue_never_restores_authority",
-    "membership_cause_is_non_authorizing",
+    "semantic_cases_effective_membership_is_exact_controller_generation_and",
+    "semantic_cases_controller_rejoin_does_not_revive_old_agent_join",
+    "semantic_cases_self_leave_requires_complete_atomic_set",
+    "semantic_cases_third_party_terminal_is_not_blocked_by_cleanup",
+    "semantic_cases_emergency_cleanup_requires_original_initiator_and_exact_set",
+    "semantic_cases_cleanup_replay_and_conflict_are_durable",
+    "semantic_cases_cleanup_overdue_never_restores_authority",
+    "semantic_cases_membership_cause_is_non_authorizing",
 ];
 
 pub fn run_agent_membership_cascade_suite() -> Result<()> {
@@ -48,7 +48,7 @@ fn validate_fixture_identity(fixture: &serde_json::Value) -> Result<()> {
         .context("Agent membership cascade semantic_cases")?
         .iter()
         .map(|case| {
-            case["name"]
+            case["case_id"]
                 .as_str()
                 .context("Agent membership cascade semantic case name")
         })
@@ -67,7 +67,7 @@ fn validate_membership_payload(
         .context("Agent membership cascade schema cases")?
         .iter()
         .find(|case| {
-            case["name"]
+            case["case_id"]
                 == "agent_cleanup_membership_payload_accepts_cause_and_exact_controller_binding"
         })
         .context("Agent cleanup membership payload case")?;

@@ -86,7 +86,7 @@ fn validate_rotation_cases(value: &Value) -> Result<()> {
         .ok_or_else(|| anyhow!("rotation_cases must be an array"))?;
     let partial = cases
         .iter()
-        .find(|case| case["name"] == "partial_secret_storage_erase_then_restart")
+        .find(|case| case["case_id"] == "rotation_cases_partial_secret_storage_erase_then_restart")
         .ok_or_else(|| anyhow!("missing partial erase/restart case"))?;
     // v1 has exactly one backup class (decision 0097): the restart
     // expectation names secret_storage and nothing else.
@@ -105,17 +105,17 @@ fn validate_rotation_cases(value: &Value) -> Result<()> {
     }
     for (name, missing) in [
         (
-            "erase_before_secret_storage_pointer_switch",
+            "rotation_cases_erase_before_secret_storage_pointer_switch",
             "erase-before-pointer",
         ),
         (
-            "erase_after_authorizing_device_revoked",
+            "rotation_cases_erase_after_authorizing_device_revoked",
             "erase-after-revoked-authorizer",
         ),
     ] {
         let case = cases
             .iter()
-            .find(|case| case["name"] == name)
+            .find(|case| case["case_id"] == name)
             .ok_or_else(|| anyhow!("missing {missing} case"))?;
         if case["expected"]["decision"] != "reject"
             || case["expected"]["reason"] != "failed_precondition"
@@ -126,7 +126,7 @@ fn validate_rotation_cases(value: &Value) -> Result<()> {
     }
     let revoked = cases
         .iter()
-        .find(|case| case["name"] == "erase_after_authorizing_device_revoked")
+        .find(|case| case["case_id"] == "rotation_cases_erase_after_authorizing_device_revoked")
         .expect("checked above");
     if revoked["authorizing_device_current"] != false {
         bail!("erase-after-revoked-authorizer case does not revoke the authorizing device");

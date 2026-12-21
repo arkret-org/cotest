@@ -112,7 +112,7 @@ fn verify_continue_cases(cases: &[Value]) -> Result<()> {
     let mut saw_prefix_refusal = false;
     let mut saw_recovery_refusal = false;
     for case in cases {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let kind = required_str(case, "transaction_kind")?;
         kinds.insert(kind);
         if kind == "recovery" {

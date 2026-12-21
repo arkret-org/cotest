@@ -143,12 +143,18 @@ fn named_suite_audit_executes_registered_runners_and_exposes_every_gap() -> Resu
         .map(|case| case.case_id.as_str())
         .collect::<Vec<_>>();
     assert!(missing_federation.is_empty());
-    for required_gap in [
+    for contract in [
         "ak.suite.call.force_mute_v1_boundary.v1",
         "ak.suite.current.cas_failure_read_boundary.v1",
         "ak.suite.direct_conversation.admission_producers.v1",
         "ak.suite.direct_conversation.signal_admission.v1",
         "ak.suite.reaction.authority_order.v1",
+        "ak.suite.account.private_state.v1",
+    ] {
+        assert!(report.executed_entrypoints.iter().any(|id| id == contract));
+        assert!(report.unproved_entrypoints.iter().any(|id| id == contract));
+    }
+    for required_gap in [
         "ak.suite.peer.event_submit.semantic_union.v1",
         "ak.suite.signer_key.historical_commit_coordinate.v1",
     ] {

@@ -164,7 +164,7 @@ fn load_fixture() -> Result<FixtureRoot> {
 }
 
 fn case_name(case: &Value) -> Result<&str> {
-    case.get("name")
+    case.get("case_id")
         .and_then(Value::as_str)
         .context("fixture case has no name")
 }

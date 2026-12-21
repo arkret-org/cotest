@@ -230,7 +230,7 @@ fn run_sidecar_view_state_fixture() -> Result<()> {
         ensure!(
             Some(accepted) == case["expect_valid"].as_bool() && sdk_accepted == accepted,
             "Sidecar view-state case {} drifted",
-            case["name"]
+            case["case_id"]
         );
     }
     Ok(())

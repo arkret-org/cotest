@@ -26,7 +26,7 @@ pub async fn run_agent_content_ceiling_production()
             .as_array()
             .context("content cases")?
             .iter()
-            .find(|case| case["name"] == name)
+            .find(|case| case["case_id"] == name)
             .context("ceiling case")?;
         ensure!(
             case["input"] == input && case["expected"] == "deny",

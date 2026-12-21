@@ -276,7 +276,7 @@ fn named_case<'a>(fixture: &'a FinalConformanceClosureFixture, name: &str) -> Re
     fixture
         .cases
         .iter()
-        .find(|case| case.get("name").and_then(Value::as_str) == Some(name))
+        .find(|case| case.get("case_id").and_then(Value::as_str) == Some(name))
         .ok_or_else(|| anyhow!("final conformance closure fixture missing named case {name}"))
 }
 
@@ -1275,7 +1275,7 @@ fn run_direct_revision_device_recognition_case(case: &Value) -> Result<()> {
     let method_c = DidUrl::new("did:web:alice.example#key-c").map_err(anyhow::Error::msg)?;
 
     for sample in required_array(case, "samples")? {
-        let name = required_str(sample, "name")?;
+        let name = required_str(sample, "variant_id")?;
         let cut = required_u64(sample, "cut")?;
         let observed = if let Some(verified_device) =
             sample.get("verified_device").and_then(Value::as_str)
@@ -1412,7 +1412,7 @@ fn run_independent_comparison_and_one_introduction_case(case: &Value) -> Result<
     let samples = required_array(case, "samples")?;
     ensure!(samples.len() == 1, "expected 1 contact verification sample");
     let sample = &samples[0];
-    let name = required_str(sample, "name")?;
+    let name = required_str(sample, "variant_id")?;
 
     let comparison =
         ContactComparison::from_canonical_bytes(&canonical_json_bytes(&sample["comparison"])?)?;

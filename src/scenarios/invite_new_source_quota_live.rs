@@ -42,12 +42,12 @@ use crate::scenarios::invite_service_fanout_live::{
 /// contacts all fall inside a single short window, so a live Station can replay
 /// it without controlling the clock.
 const REPLAYABLE_ADMISSION_CASE: &str =
-    "short_window_ceiling_admits_then_drops_while_a_charged_source_still_enters";
-const ZERO_OVERRIDE_CASE: &str = "zero_holder_override_locks_the_inbox";
+    "admission_cases_short_window_ceiling_admits_then_drops_while_a_charged_source_still_enters";
+const ZERO_OVERRIDE_CASE: &str = "admission_cases_zero_holder_override_locks_the_inbox";
 /// `ak.vector.invite.new_source_quota_holder_admission.v1` step 7: the holder
 /// runs the `require_explicit_consent` profile, so the quota never evaluates.
 const REQUIRE_EXPLICIT_CONSENT_CASE: &str =
-    "require_explicit_consent_profile_has_no_quarantine_face";
+    "admission_cases_require_explicit_consent_profile_has_no_quarantine_face";
 
 /// Distinct source principals recorded in the holder's quarantine cell, oldest
 /// first and with repeats preserved: a repeat contact from an already-charged

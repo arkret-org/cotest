@@ -131,6 +131,7 @@ pub struct SchemaValidationFixture {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct SchemaValidationCase {
+    #[serde(rename = "case_id")]
     pub name: String,
     pub schema_ref: String,
     #[serde(default = "default_true")]
@@ -144,6 +145,7 @@ pub struct SchemaValidationCase {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct SchemaSemanticCase {
+    #[serde(rename = "case_id")]
     pub name: String,
     pub semantic_rule: String,
     pub semantic_outcome: String,
@@ -172,6 +174,7 @@ struct SchemaDefinitionValidatorKatRunner {
 
 #[derive(Clone, Debug, Deserialize)]
 struct SchemaDefinitionValidatorCase {
+    #[serde(rename = "case_id")]
     name: String,
     payload: Value,
     expected_valid: bool,
@@ -360,7 +363,7 @@ fn run_key_transparency_semantic_cases(
 pub(super) fn dependency_order(cases: &[Value]) -> Result<Vec<&Value>> {
     let mut pending = std::collections::BTreeMap::new();
     for case in cases {
-        let name = case["name"]
+        let name = case["case_id"]
             .as_str()
             .filter(|s| !s.is_empty())
             .context("missing schema case identity")?;
@@ -408,9 +411,9 @@ pub(crate) fn resolve_derived_case_instances(fixture: &mut Value) -> Result<()> 
             .as_object_mut()
             .ok_or_else(|| anyhow!("schema_validation_cases entry must be an object"))?;
         let name = case_object
-            .get("name")
+            .get("case_id")
             .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("schema_validation_cases entry missing name"))?
+            .ok_or_else(|| anyhow!("schema_validation_cases entry missing case_id"))?
             .to_owned();
         let instance = if let Some(instance) = case_object.get("instance") {
             instance.clone()
@@ -963,12 +966,12 @@ mod schema_preflight {
     #[test]
     fn named_preflight_schema_dependency_order() -> Result<()> {
         let mut rows =
-            json!([{"name":"derived","instance_from":"base"}, {"name":"base","instance":{}}]);
+            json!([{"case_id":"derived","instance_from":"base"}, {"case_id":"base","instance":{}}]);
         let cases = rows.as_array_mut().unwrap();
-        assert_eq!(dependency_order(cases)?[0]["name"], "base");
+        assert_eq!(dependency_order(cases)?[0]["case_id"], "base");
         cases.reverse();
-        assert_eq!(dependency_order(cases)?[0]["name"], "base");
-        cases[0] = json!({"name":"base","instance_from":"derived"});
+        assert_eq!(dependency_order(cases)?[0]["case_id"], "base");
+        cases[0] = json!({"case_id":"base","instance_from":"derived"});
         assert!(dependency_order(cases).is_err());
         cases.pop();
         assert!(dependency_order(cases).is_err());

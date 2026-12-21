@@ -119,7 +119,7 @@ impl Probe {
     }
 
     fn record(&self, case: &Value, assertions: usize) -> Result<()> {
-        let name = case["name"]
+        let name = case["case_id"]
             .as_str()
             .context("timestamp case has no name")?;
         ensure!(
@@ -298,7 +298,7 @@ impl MlsGenesisObserver for Probe {
                                 .context("missing mismatch code")?
                         ),
                 "{}: expected timestamp refusal, got {status} {problem}",
-                case["name"]
+                case["case_id"]
             );
             ensure!(
                 problem["reason_code"] == case["expected"]["mismatch_reason_code"],
@@ -369,7 +369,7 @@ async fn run(cases: &[Value]) -> Result<Vec<CaseExecutionResult>> {
     let expected = cases
         .iter()
         .map(|case| {
-            case["name"]
+            case["case_id"]
                 .as_str()
                 .context("unnamed timestamp case")
                 .map(str::to_owned)

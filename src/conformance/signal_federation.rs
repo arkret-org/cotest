@@ -122,7 +122,7 @@ pub fn run_signal_device_authorization_domain_vector() -> Result<()> {
         .and_then(Value::as_array)
         .and_then(|cases| {
             cases.iter().find(|case| {
-                case.get("name").and_then(Value::as_str) == Some("device_authorization_domain")
+                case.get("case_id").and_then(Value::as_str) == Some("device_authorization_domain")
                     && case.get("vector_id").and_then(Value::as_str)
                         == Some(VECTOR_ID_SIGNAL_DEVICE_AUTHORIZATION_DOMAIN)
             })
@@ -257,7 +257,7 @@ pub fn run_signal_federation_fixture_suite() -> Result<()> {
         .and_then(Value::as_array)
         .ok_or_else(|| anyhow!("Signal federation fixture missing cases[]"))?;
     for case in cases {
-        if case.get("name").and_then(Value::as_str) == Some("device_authorization_domain") {
+        if case.get("case_id").and_then(Value::as_str) == Some("device_authorization_domain") {
             continue;
         }
         let generator = case
@@ -496,7 +496,7 @@ fn validate_agent_mutation_contract(case: &Value) -> Result<()> {
 /// `signal_recipient` tests.
 fn validate_role_case_contract(case: &Value) -> Result<()> {
     let expected = &case["expected"];
-    match required_str(case, "name")? {
+    match required_str(case, "case_id")? {
         "destination_without_remote_directory_relays" => {
             if expected["remote_directory_queries"] != 0
                 || expected["producer_signature_verifications"] != 0

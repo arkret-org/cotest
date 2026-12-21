@@ -96,7 +96,9 @@ struct Runner {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureCase {
-    name: String,
+    case_id: String,
+    #[serde(rename = "name")]
+    _display_name: Option<String>,
     vector_id: String,
     runner: String,
     assertions: Vec<String>,
@@ -705,7 +707,7 @@ pub fn run_call_state_core_suite() -> Result<CallStateCoreExecution> {
         ensure!(case.vector_id == *vector_id);
         ensure!(!case.runner.trim().is_empty());
         ensure!(!case.assertions.is_empty());
-        let (committed_effects, rejected_zero_effects) = (match case.name.as_str() {
+        let (committed_effects, rejected_zero_effects) = (match case.case_id.as_str() {
             "participant_binding_invalid" => participant_case(),
             "initial_state_accepts_allowed" => initial_case(),
             "transition_matrix" => transition_matrix_case(),
@@ -715,9 +717,9 @@ pub fn run_call_state_core_suite() -> Result<CallStateCoreExecution> {
             "axis_result_split" => axis_case(),
             other => anyhow::bail!("unmapped call-state case {other}"),
         })
-        .with_context(|| format!("call-state core case {}", case.name))?;
+        .with_context(|| format!("call-state core case {}", case.case_id))?;
         cases.push(CaseExecutionResult {
-            case_id: case.name.clone(),
+            case_id: case.case_id.clone(),
             assertions: case.assertions.len(),
             committed_effects,
             rejected_zero_effects,

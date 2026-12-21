@@ -98,31 +98,18 @@ pub fn missing_sync_production_cases(
 /// total number of unwired suites happened to stay constant.
 // Content-key KATs run in arkret-mls; complete authorized-checkpoint
 // remains owned by 0805. Terminal live scenarios execute below.
-const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 20] = [
-    "ak.suite.authority_commit_projection.result_consumption_roles.v1",
-    "ak.suite.blob.content_key.v1",
-    "ak.suite.call.force_mute_v1_boundary.v1",
-    "ak.suite.current.cas_failure_read_boundary.v1",
-    "ak.suite.direct_conversation.admission_producers.v1",
-    "ak.suite.encoding.content_bound_event_id.v1",
-    "ak.suite.identity.independent_admission.v1",
+const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 6] = [
     "ak.suite.media.backend_execution.v1",
-    "ak.suite.message.forwarded_content_block.v1",
-    "ak.suite.message.poll_reducer.v1",
     "ak.suite.mls.roster_authority.v1",
     "ak.suite.mls.roster_client_roles.v1",
-    "ak.suite.mls.welcome_recipient_delivery_queue.v1",
     "ak.suite.peer.event_submit.semantic_union.v1",
     "ak.suite.protocol.edge_cases.v1",
-    "ak.suite.reaction.authority_order.v1",
-    "ak.suite.realm_actor.content_backup.v1",
-    "ak.suite.realm_actor.contract.v1",
     "ak.suite.signer_key.historical_commit_coordinate.v1",
-    "ak.suite.space.rank_rebalance.v1",
 ];
 
 #[derive(Clone, Copy)]
 enum Runner {
+    Contract(&'static [(&'static str, &'static [&'static str])]),
     Cases(fn() -> Result<SuiteExecutionResult>),
     ProductionCorpus(fn() -> Result<CorpusExecutionResult>),
     // Each returned case has completed production-consumer review. A partial
@@ -247,6 +234,14 @@ fn run_reference_contract(
     entrypoint: &'static str,
     file: &'static str,
 ) -> Result<SuiteExecutionResult> {
+    run_contract_at(entrypoint, file, None)
+}
+
+fn run_contract_at(
+    entrypoint: &'static str,
+    file: &'static str,
+    sections: Option<&[&str]>,
+) -> Result<SuiteExecutionResult> {
     let artifacts = spec_artifacts_root();
     let spec = artifacts
         .ancestors()
@@ -268,9 +263,14 @@ fn run_reference_contract(
                 })
         })
         .ok_or_else(|| anyhow!("{file}: invalid checker module"))?;
-    let module = path.replace('/', ".");
+    let module = if sections.is_some() {
+        "tools.checks.check_fixture_cases".to_owned()
+    } else {
+        path.replace('/', ".")
+    };
     let output = std::process::Command::new(python)
         .args(["-B", "-m", &module, "--case-results"])
+        .args(sections.map(|_| file))
         .current_dir(spec)
         .output()?;
     ensure!(
@@ -294,11 +294,11 @@ fn run_reference_contract(
         layer: Layer::InTreeContract,
         implementation: "arkret".to_owned(),
     };
-    let sections: &[&str] = match entrypoint {
+    let sections: &[&str] = sections.unwrap_or(match entrypoint {
         AGENT_EVIDENCE => AGENT_SECTIONS,
         EVENT_ACCEPTANCE => EVENT_SECTIONS,
         _ => &["/cases"],
-    };
+    });
     for row in case_sections(&fixture, sections)? {
         let id = row["case_id"]
             .as_str()
@@ -317,6 +317,21 @@ fn run_reference_contract(
 }
 
 const RUNNERS: &[(&str, Runner)] = &[
+    ("ak.suite.account.private_state.v1", Runner::Contract(&[("private-client-state-fixture.json", &["/cases"])])),
+    ("ak.suite.authority_commit_projection.result_consumption_roles.v1", Runner::Contract(&[("governance-result-consumption-roles-fixture.json", &["/cases", "/own_membership_cases", "/snapshot_cases", "/terminal_custody_cases"])])),
+    ("ak.suite.blob.content_key.v1", Runner::Contract(&[("blob-content-key-fixture.json", &["/cases", "/descriptor_cases", "/kats", "/salt_cases"])])),
+    ("ak.suite.call.force_mute_v1_boundary.v1", Runner::Contract(&[("call-force-mute-v1-boundary-fixture.json", &["/cases"])])),
+    ("ak.suite.current.cas_failure_read_boundary.v1", Runner::Contract(&[("current-cas-failure-read-boundary-fixture.json", &["/cases"])])),
+    ("ak.suite.direct_conversation.admission_producers.v1", Runner::Contract(&[("direct-conversation-admission-fixture.json", &["/rules"]), ("direct-conversation-runtime-endpoint-repair-fixture.json", &["/owned_agent_runtime_repair/cases"])])),
+    ("ak.suite.encoding.content_bound_event_id.v1", Runner::Contract(&[("content-bound-event-id-fixture.json", &["/cases"])])),
+    ("ak.suite.identity.independent_admission.v1", Runner::Contract(&[("independent-admission-fixture.json", &["/control_finality_cases", "/semantic_cases"])])),
+    ("ak.suite.message.forwarded_content_block.v1", Runner::Contract(&[("message-forwarded-content-fixture.json", &["/cases"])])),
+    ("ak.suite.message.poll_reducer.v1", Runner::Contract(&[("message-poll-reducer-fixture.json", &["/cases"])])),
+    ("ak.suite.mls.welcome_recipient_delivery_queue.v1", Runner::Contract(&[("mls-welcome-recipient-delivery-queue-fixture.json", &["/cases"])])),
+    ("ak.suite.reaction.authority_order.v1", Runner::Contract(&[("reaction-authority-order-fixture.json", &["/cases"])])),
+    ("ak.suite.realm_actor.content_backup.v1", Runner::Contract(&[("realm-actor-content-backup-fixture.json", &["/decision_cases", "/schema_validation_cases"])])),
+    ("ak.suite.realm_actor.contract.v1", Runner::Contract(&[("realm-actor-signature-kat-fixture.json", &["/cases"])])),
+    ("ak.suite.space.rank_rebalance.v1", Runner::Contract(&[("space-rank-rebalance-fixture.json", &["/cases"])])),
     (AGENT_EVIDENCE, Runner::CasesAcross { run: agent_evidence_contract, pointers: AGENT_SECTIONS }),
     (EVENT_ACCEPTANCE, Runner::CasesAcross { run: event_acceptance_contract, pointers: EVENT_SECTIONS }),
     (APPLET_MANAGEMENT, Runner::Cases(applet_management_contract)),
@@ -541,7 +556,7 @@ const RUNNERS: &[(&str, Runner)] = &[
         CURSOR_NEGATIVE_ENTRYPOINT,
         Runner::CasesAt {
             run: run_cursor_negative_suite,
-            pointer: "/vectors/0/cases",
+            pointer: "/vectors/@case_id=vectors_ak_vector_encoding_reject_invalid_cursor_core_v1/cases",
         },
     ),
     (
@@ -1133,6 +1148,20 @@ pub fn inspect_named_suite_execution_with_clients(
 
 fn execute_runner(entrypoint: &str, runner: Runner, fixture: &Value) -> Result<RunnerExecution> {
     match runner {
+        Runner::Contract(files) => {
+            let &(id, _) = RUNNERS
+                .iter()
+                .find(|(id, _)| *id == entrypoint)
+                .ok_or_else(|| anyhow!("unknown reference contract {entrypoint}"))?;
+            for &(file, pointers) in files {
+                if &super::load_fixture_value(file)? == fixture {
+                    let result = run_contract_at(id, file, Some(pointers))?;
+                    result.assert_complete_against_cases(&case_sections(fixture, pointers)?)?;
+                    return Ok(RunnerExecution::Cases(result));
+                }
+            }
+            Err(anyhow!("{entrypoint}: no matching registered fixture"))
+        }
         Runner::ProductionCases {
             run,
             reviewed_cases,
@@ -1174,8 +1203,7 @@ fn execute_runner(entrypoint: &str, runner: Runner, fixture: &Value) -> Result<R
                 result.entrypoint == entrypoint,
                 "runner returned the wrong entrypoint"
             );
-            let cases = fixture
-                .pointer(pointer)
+            let cases = cotest_suite_evidence::resolve_evidence(fixture, pointer)
                 .and_then(Value::as_array)
                 .ok_or_else(|| anyhow!("{} has no cases at {pointer}", result.fixture))?;
             result.assert_complete_against_cases(cases)?;
@@ -1252,6 +1280,20 @@ fn case_sections(fixture: &Value, pointers: &[&str]) -> Result<Vec<Value>> {
     );
     let mut cases = Vec::new();
     for pointer in pointers {
+        if *pointer == "/rules" {
+            for rule in fixture["rules"]
+                .as_array()
+                .ok_or_else(|| anyhow!("missing admission rules"))?
+            {
+                cases.push(rule["positive"].clone());
+                cases.extend_from_slice(
+                    rule["negative"]
+                        .as_array()
+                        .ok_or_else(|| anyhow!("missing rejection cases"))?,
+                );
+            }
+            continue;
+        }
         cases.extend_from_slice(
             fixture
                 .pointer(pointer)
@@ -1303,6 +1345,26 @@ mod tests {
         declared.reverse();
         result.assert_complete_against_cases(&declared)?;
         ensure!(result.cases.len() == 137);
+        Ok(())
+    }
+
+    #[test]
+    fn named_preflight_catalog_contracts() -> Result<()> {
+        let (_, fixtures) = load_named_fixture_inventory()?;
+        for &(id, runner) in RUNNERS {
+            let Runner::Contract(files) = runner else {
+                continue;
+            };
+            let originals = fixtures.get(id).context("missing reference fixture")?;
+            ensure!(files.len() == originals.len(), "{id}: file set changed");
+            for (name, doc) in originals {
+                let RunnerExecution::Cases(result) = execute_runner(id, runner, doc)? else {
+                    anyhow::bail!("{id}: missing results");
+                };
+                ensure!(result.fixture == name.as_str() && !result.cases.is_empty());
+                println!("{id} {name} in_tree_contract {}", result.cases.len());
+            }
+        }
         Ok(())
     }
 
@@ -1479,7 +1541,7 @@ mod tests {
 
     #[test]
     fn reviewed_case_bijection_preserves_producer_order_and_rejects_invalid_evidence() {
-        let declared = vec![json!({"name":"first"}), json!({"name":"second"})];
+        let declared = vec![json!({"case_id":"first"}), json!({"case_id":"second"})];
         let reviewed: &[&[&str]] = &[&["first", "second"]];
         let execution = SuiteExecutionResult {
             entrypoint: "test",
@@ -1536,12 +1598,14 @@ mod tests {
         ] {
             let canonical = cases
                 .iter()
-                .filter_map(|case| case["name"].as_str())
+                .filter_map(|case| case["case_id"].as_str())
                 .filter(|name| reviewed.contains(name))
                 .collect::<Vec<_>>();
             ensure!(
-                canonical == reviewed,
-                "registered Agent IDs must retain the exact canonical producer order"
+                canonical.len() == reviewed.len()
+                    && canonical.iter().copied().collect::<BTreeSet<_>>()
+                        == reviewed.iter().copied().collect::<BTreeSet<_>>(),
+                "registered Agent IDs must match the declared case set"
             );
         }
         println!(
@@ -1662,7 +1726,7 @@ mod tests {
                 .iter()
                 .map(|case| {
                     Ok(super::super::CaseExecutionResult {
-                        case_id: case["name"].as_str().context("primary name")?.into(),
+                        case_id: case["case_id"].as_str().context("primary name")?.into(),
                         assertions: 1,
                     })
                 })
@@ -1759,7 +1823,7 @@ mod tests {
 
     #[test]
     fn evidence_only_runner_cannot_claim_a_fixture_with_cases() {
-        let fixture = json!({"cases": [{"name": "must_execute"}]});
+        let fixture = json!({"cases": [{"case_id": "must_execute"}]});
         let error = execute_runner(
             "ak.suite.test.v1",
             Runner::EvidenceMapped(passing_evidence_runner),

@@ -188,7 +188,7 @@ fn check_member_sets(case: &Value) -> Result<usize> {
             .keys()
             .map(String::as_str)
             .collect::<BTreeSet<_>>();
-        let is_sidecar = sample["name"] == "sidecar_scope_commit"
+        let is_sidecar = sample["variant_id"] == "sidecar_scope_commit"
             && sample["binding"]["effective_scope"]["kind"] == "realm";
         sidecar_samples += usize::from(is_sidecar);
         ensure!(
@@ -199,7 +199,7 @@ fn check_member_sets(case: &Value) -> Result<usize> {
                     shared.clone()
                 },
             "accepted sample {} carries the wrong member set",
-            sample["name"]
+            sample["variant_id"]
         );
     }
     ensure!(
@@ -210,7 +210,7 @@ fn check_member_sets(case: &Value) -> Result<usize> {
         .as_array()
         .context("rejection_samples[] missing")?
         .iter()
-        .filter_map(|sample| sample["name"].as_str())
+        .filter_map(|sample| sample["variant_id"].as_str())
         .collect::<BTreeSet<_>>();
     for name in SIDECAR_SCOPE_REJECTIONS {
         ensure!(
@@ -231,7 +231,7 @@ fn check_decoder_limits(case: &Value) -> Result<usize> {
             .as_array()
             .context("rejection_samples[] missing")?
             .iter()
-            .any(|sample| sample["name"] == "resource_limit_exceeded"),
+            .any(|sample| sample["variant_id"] == "resource_limit_exceeded"),
         "decoder resource rejection is missing"
     );
     Ok(4)
@@ -277,7 +277,7 @@ fn run_wire_encoding(case: &Value) -> Result<CaseExecutionResult> {
         ensure!(reason(sample) == Some("schema_violation"));
         assertions += 3;
     }
-    Ok(case_result(case["name"].as_str().unwrap(), assertions))
+    Ok(case_result(case["case_id"].as_str().unwrap(), assertions))
 }
 
 fn run_transition(case: &Value) -> Result<CaseExecutionResult> {
@@ -295,7 +295,7 @@ fn run_transition(case: &Value) -> Result<CaseExecutionResult> {
         }
         assertions += 2;
     }
-    Ok(case_result(case["name"].as_str().unwrap(), assertions))
+    Ok(case_result(case["case_id"].as_str().unwrap(), assertions))
 }
 
 fn run_public_state_and_payload(case: &Value) -> Result<CaseExecutionResult> {
@@ -327,7 +327,7 @@ fn run_public_state_and_payload(case: &Value) -> Result<CaseExecutionResult> {
         }
         assertions += 2;
     }
-    Ok(case_result(case["name"].as_str().unwrap(), assertions))
+    Ok(case_result(case["case_id"].as_str().unwrap(), assertions))
 }
 
 fn run_historical_replay(case: &Value) -> Result<CaseExecutionResult> {
@@ -352,7 +352,7 @@ fn run_historical_replay(case: &Value) -> Result<CaseExecutionResult> {
     )?;
     ensure!(case["expected"]["historical_replay_decision"] == "accept");
     ensure!(case["expected"]["current_send_decision"] == "reject");
-    Ok(case_result(case["name"].as_str().unwrap(), 6))
+    Ok(case_result(case["case_id"].as_str().unwrap(), 6))
 }
 
 fn run_proposal(case: &Value) -> Result<CaseExecutionResult> {
@@ -381,7 +381,7 @@ fn run_proposal(case: &Value) -> Result<CaseExecutionResult> {
         ensure!(sample["expected"]["cache_entry_written"] == false);
         assertions += 4;
     }
-    Ok(case_result(case["name"].as_str().unwrap(), assertions))
+    Ok(case_result(case["case_id"].as_str().unwrap(), assertions))
 }
 
 pub fn run_mls_governance_binding_suite() -> Result<MlsGovernanceBindingExecution> {
@@ -394,7 +394,7 @@ pub fn run_mls_governance_binding_suite() -> Result<MlsGovernanceBindingExecutio
 
     let executed = cases
         .iter()
-        .map(|case| match case["name"].as_str().unwrap_or_default() {
+        .map(|case| match case["case_id"].as_str().unwrap_or_default() {
             "governance_binding_wire_encoding_is_closed" => run_wire_encoding(case),
             "governance_binding_epoch_transition_is_fixed" => run_transition(case),
             "binding_matches_public_state_and_payload" => run_public_state_and_payload(case),

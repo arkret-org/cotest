@@ -581,7 +581,7 @@ pub fn run_blob_stream_aead_suite() -> Result<BlobStreamAeadExecution> {
         run_bounds(&cases[4], &consumer)?,
     ];
     for (case, result) in cases.iter().zip(&results) {
-        ensure!(case["name"].as_str() == Some(result.case_id.as_str()));
+        ensure!(case["case_id"].as_str() == Some(result.case_id.as_str()));
         ensure!(result.assertions > 0);
         ensure!(result.rejected_state_unchanged);
     }

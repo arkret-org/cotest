@@ -30,9 +30,9 @@ impl SuiteExecutionResult {
         let mut ordered = Vec::new();
         for case in declared {
             let id = case
-                .get("name")
+                .get("case_id")
                 .and_then(Value::as_str)
-                .ok_or_else(|| anyhow::anyhow!("{} has an unnamed case", self.fixture))?;
+                .ok_or_else(|| anyhow::anyhow!("{} has a row without case_id", self.fixture))?;
             if !ids.insert(id) {
                 bail!("{} declares duplicate case id {id}", self.fixture);
             }
@@ -96,13 +96,8 @@ impl SuiteExecutionResult {
         for (index, case) in declared.iter().enumerate() {
             let declared_id = case
                 .get("case_id")
-                .or_else(|| case.get("case"))
-                .or_else(|| case.get("name"))
-                .or_else(|| case.get("vector_id"))
-                .or_else(|| case.get("field"))
                 .and_then(Value::as_str)
-                .or_else(|| case.as_str())
-                .ok_or_else(|| anyhow::anyhow!("{} cases[{index}] has no id", self.fixture))?;
+                .ok_or_else(|| anyhow::anyhow!("{} cases[{index}] has no case_id", self.fixture))?;
             if !ids.insert(declared_id) {
                 bail!("{} declares duplicate case id {declared_id}", self.fixture);
             }
@@ -247,7 +242,7 @@ mod tests {
 
     #[test]
     fn duplicate_case_ids_cannot_claim_complete_execution() {
-        let fixture = json!({"cases": [{"name": "first"}, {"name": "first"}]});
+        let fixture = json!({"cases": [{"case_id": "first"}, {"case_id": "first"}]});
         let result = SuiteExecutionResult {
             entrypoint: "ak.suite.test.v1",
             fixture: "test.json",
@@ -264,7 +259,7 @@ mod tests {
 
     #[test]
     fn missing_or_assertion_free_case_result_is_rejected() {
-        let fixture = json!({"cases": [{"name": "first"}, {"name": "second"}]});
+        let fixture = json!({"cases": [{"case_id": "first"}, {"case_id": "second"}]});
         let missing = SuiteExecutionResult {
             entrypoint: "ak.suite.test.v1",
             fixture: "test.json",

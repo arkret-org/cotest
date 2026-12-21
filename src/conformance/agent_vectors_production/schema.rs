@@ -70,7 +70,7 @@ pub(super) fn run_schema_cases() -> Result<Vec<CaseExecutionResult>> {
     ensure!(
         cases
             .iter()
-            .map(|case| case["name"].as_str())
+            .map(|case| case["case_id"].as_str())
             .eq(REVIEWED_SCHEMA_CASES.iter().copied().map(Some)),
         "Agent schema cases differ from their reviewed consumer set"
     );
@@ -78,7 +78,7 @@ pub(super) fn run_schema_cases() -> Result<Vec<CaseExecutionResult>> {
         arkret_schema_conformance::schema_registry_from_spec_artifacts(spec_artifacts_root())?;
     let mut results = Vec::new();
     for case in cases {
-        let name = case["name"].as_str().unwrap();
+        let name = case["case_id"].as_str().unwrap();
         let reference = case["schema_ref"]
             .as_str()
             .ok_or_else(|| anyhow!("{name}: no schema_ref"))?;

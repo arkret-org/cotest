@@ -64,7 +64,7 @@ pub fn run_identity_recovery_kdf_fixture_suite() -> Result<()> {
     }
 
     for case in cases {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let input = case
             .get("input")
             .ok_or_else(|| anyhow!("{name} missing input"))?;

@@ -143,7 +143,7 @@ impl SdkPrecheckExecution {
             self.cases.len()
         );
         for (index, (case, result)) in declared.iter().zip(&self.cases).enumerate() {
-            let declared_id = case["name"]
+            let declared_id = case["case_id"]
                 .as_str()
                 .with_context(|| format!("{FIXTURE} cases[{index}] has no name"))?;
             ensure!(
@@ -399,7 +399,9 @@ pub fn run_sdk_precheck_suite_diagnostic() -> Result<SdkPrecheckExecution> {
         .as_array()
         .context("SDK precheck fixture has no cases[]")?
     {
-        let case_id = case["name"].as_str().context("precheck case has no name")?;
+        let case_id = case["case_id"]
+            .as_str()
+            .context("precheck case has no name")?;
         ensure!(
             case["decision"].as_str() == Some("reject"),
             "{case_id} decision drifted"

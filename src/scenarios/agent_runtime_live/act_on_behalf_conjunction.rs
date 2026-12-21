@@ -12,7 +12,7 @@ pub async fn run_agent_act_on_behalf_production() -> Result<crate::conformance::
         .context("canonical Agent cases")?;
     let declared = cases
         .iter()
-        .filter(|case| case["name"] == "agent_act_on_behalf")
+        .filter(|case| case["case_id"] == "agent_act_on_behalf")
         .collect::<Vec<_>>();
     let [case] = declared.as_slice() else {
         bail!("act-on-behalf is not uniquely declared");

@@ -427,7 +427,7 @@ mod tests {
         let case = fixture
             .cases
             .iter()
-            .find(|case| case["name"] == "inbox_merge_is_hlc_then_device_tie_break")
+            .find(|case| case["case_id"] == "inbox_merge_is_hlc_then_device_tie_break")
             .unwrap();
         let key = string(case, "account_data_key").unwrap();
         let values = array(case, "values").unwrap();

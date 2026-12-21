@@ -71,7 +71,9 @@ struct Runner {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SchemaValidationCase {
-    name: String,
+    #[serde(rename = "name")]
+    _display_name: Option<String>,
+    case_id: String,
     schema_ref: String,
     expect_valid: bool,
     instance: Value,
@@ -398,7 +400,7 @@ fn run_simple_case(case: &Value, require_conflict_details: bool) -> Result<CaseE
     }
     let (accepted_writes, conflicts) = outcome_counts(&outcomes);
     Ok(CaseExecutionResult {
-        case_id: required_str(case, "name")?.to_owned(),
+        case_id: required_str(case, "case_id")?.to_owned(),
         assertions,
         accepted_writes,
         conflicts,
@@ -441,7 +443,7 @@ fn run_delivery_matrix(case: &Value) -> Result<CaseExecutionResult> {
     ensure!(final_states.windows(2).all(|pair| pair[0] == pair[1]));
     ensure!(expected["all_delivery_orders_equal"] == Value::Bool(true));
     Ok(CaseExecutionResult {
-        case_id: required_str(case, "name")?.to_owned(),
+        case_id: required_str(case, "case_id")?.to_owned(),
         assertions: 6,
         accepted_writes,
         conflicts,
@@ -472,7 +474,7 @@ fn run_tombstone_gc(case: &Value) -> Result<CaseExecutionResult> {
     ));
     let (accepted_writes, conflicts) = outcome_counts(&outcomes);
     Ok(CaseExecutionResult {
-        case_id: required_str(case, "name")?.to_owned(),
+        case_id: required_str(case, "case_id")?.to_owned(),
         assertions: 7,
         accepted_writes,
         conflicts,
@@ -498,7 +500,7 @@ fn run_create_recreate(case: &Value) -> Result<CaseExecutionResult> {
         conflicts += counts.1;
     }
     Ok(CaseExecutionResult {
-        case_id: required_str(case, "name")?.to_owned(),
+        case_id: required_str(case, "case_id")?.to_owned(),
         assertions: 4,
         accepted_writes,
         conflicts,
@@ -545,7 +547,7 @@ fn run_value_tombstone(case: &Value) -> Result<CaseExecutionResult> {
     ensure!(register.content.as_deref() == expected["final_content"].as_str());
     ensure!(expected["revival_allowed"] == Value::Bool(false));
     Ok(CaseExecutionResult {
-        case_id: required_str(case, "name")?.to_owned(),
+        case_id: required_str(case, "case_id")?.to_owned(),
         assertions: 10,
         accepted_writes: 1,
         conflicts: 1,
@@ -570,7 +572,7 @@ fn run_missing_revision(case: &Value) -> Result<CaseExecutionResult> {
     ensure!(expected["all_rejected_before_handler"] == Value::Bool(true));
     ensure!(required_str(expected, "error")? == "schema_violation");
     Ok(CaseExecutionResult {
-        case_id: required_str(case, "name")?.to_owned(),
+        case_id: required_str(case, "case_id")?.to_owned(),
         assertions: requests.len() * 2 + 3,
         accepted_writes: 0,
         conflicts: 0,
@@ -578,7 +580,7 @@ fn run_missing_revision(case: &Value) -> Result<CaseExecutionResult> {
 }
 
 fn run_case(case: &Value) -> Result<CaseExecutionResult> {
-    match required_str(case, "name")? {
+    match required_str(case, "case_id")? {
         "old_retry_after_new_write" => run_simple_case(case, true),
         "conflict_details_enable_one_merge_retry" => run_simple_case(case, false),
         "concurrent_delete_update_converges_after_one_merge_retry"
@@ -596,16 +598,16 @@ fn run_schema_cases(cases: &[SchemaValidationCase]) -> Result<usize> {
     let mut names = BTreeSet::new();
     for case in cases {
         ensure!(
-            names.insert(case.name.as_str()),
+            names.insert(case.case_id.as_str()),
             "duplicate schema case {}",
-            case.name
+            case.case_id
         );
         ensure!(case.schema_ref == PAYLOAD_SCHEMA_REF, "schema ref drifted");
         let result = serde_json::from_value::<AccountDataSetPayload>(case.instance.clone());
         ensure!(
             result.is_ok() == case.expect_valid,
             "{} validity drifted",
-            case.name
+            case.case_id
         );
         if !case.expect_valid {
             ensure!(

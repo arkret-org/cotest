@@ -26,7 +26,7 @@ pub fn run_discovery_profile_fixture_suite() -> Result<()> {
         .ok_or_else(|| anyhow!("discovery cases missing"))?;
     let names = cases
         .iter()
-        .map(|case| required_str(case, "name"))
+        .map(|case| required_str(case, "case_id"))
         .collect::<Result<BTreeSet<_>>>()?;
     if cases.len() != 4
         || names
@@ -85,7 +85,7 @@ pub fn run_discovery_profile_fixture_suite() -> Result<()> {
 
     let unknown_case = cases
         .iter()
-        .find(|case| case["name"] == "unknown_required_profile_fails_closed")
+        .find(|case| case["case_id"] == "unknown_required_profile_fails_closed")
         .ok_or_else(|| anyhow!("unknown required profile case missing"))?;
     let unknown = required_str(&unknown_case["input"], "required_profile")?;
     if collect_profile_semantic_requirements(&[unknown]).is_ok()
@@ -97,7 +97,7 @@ pub fn run_discovery_profile_fixture_suite() -> Result<()> {
     }
     let optional_case = cases
         .iter()
-        .find(|case| case["name"] == "optional_unknown_feature_is_not_claimed")
+        .find(|case| case["case_id"] == "optional_unknown_feature_is_not_claimed")
         .ok_or_else(|| anyhow!("unknown optional feature case missing"))?;
     let optional = required_str(&optional_case["input"], "optional_feature")?;
     for profile in PROFILE_REQUIREMENTS.keys() {

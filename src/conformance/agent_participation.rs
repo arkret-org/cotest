@@ -475,7 +475,7 @@ fn case_by_name<'a>(fixture: &'a AgentParticipationFixture, name: &str) -> Resul
     fixture
         .cases
         .iter()
-        .find(|case| case.get("name").and_then(Value::as_str) == Some(name))
+        .find(|case| case.get("case_id").and_then(Value::as_str) == Some(name))
         .ok_or_else(|| anyhow!("agent participation fixture missing case {name}"))
 }
 

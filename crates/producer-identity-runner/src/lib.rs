@@ -11,9 +11,8 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail, ensure};
 use arkret_identifiers::{
     AppletId, BackupId, BackupSeriesId, BlobId, BlockId, ConsentId, DeviceId, DeviceMessageId, Did,
-    InviteLocatorId, KeypackageClaimId, MessageStreamId, MlsWelcomeDeliveryId, OperationId,
-    PolicyId, ReceiptId, RecoverySessionId, RequestId, RtcParticipantId, ScheduledSendId,
-    TransactionId,
+    InviteLocatorId, KeypackageClaimId, MessageStreamId, MlsWelcomeDeliveryId, PolicyId, ReceiptId,
+    RecoverySessionId, RequestId, RtcParticipantId, ScheduledSendId, TransactionId,
 };
 use arkret_schema::REGISTERED_ID_KINDS;
 use serde::Deserialize;
@@ -73,7 +72,9 @@ struct Parameters {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Case {
-    name: String,
+    case_id: String,
+    #[serde(rename = "name")]
+    _display_name: Option<String>,
     #[serde(default)]
     mint_authority: Option<String>,
     typed_id: String,
@@ -118,7 +119,9 @@ struct ObjectIdentityFilter {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ObjectIdentityCase {
-    name: String,
+    case_id: String,
+    #[serde(rename = "name")]
+    _display_name: Option<String>,
     #[serde(default)]
     same_mint_authority: Option<bool>,
     #[serde(default)]
@@ -267,7 +270,6 @@ fn parse_typed_id(kind: &str, value: &str) -> Result<()> {
         "keypackage_claim" => parse_id!(KeypackageClaimId, value),
         "message_stream" => parse_id!(MessageStreamId, value),
         "mls_welcome_delivery" => parse_id!(MlsWelcomeDeliveryId, value),
-        "operation" => parse_id!(OperationId, value),
         "policy" => parse_id!(PolicyId, value),
         "receipt" => parse_id!(ReceiptId, value),
         "recovery_session" => parse_id!(RecoverySessionId, value),
@@ -439,7 +441,7 @@ pub fn run_producer_identity_suite() -> Result<ProducerIdentityExecution> {
             )?;
         }
         results.push(CaseExecutionResult {
-            case_id: case.name.clone(),
+            case_id: case.case_id.clone(),
             assertions,
         });
     }
@@ -564,7 +566,7 @@ pub fn run_object_identity_collision_suite() -> Result<ProducerIdentityExecution
             )?;
         }
         results.push(CaseExecutionResult {
-            case_id: case.name.clone(),
+            case_id: case.case_id.clone(),
             assertions,
         });
     }
@@ -584,7 +586,7 @@ mod tests {
     fn executes_all_cases_for_every_registry_selected_id_kind() {
         let execution = run_producer_identity_suite().unwrap();
         assert_eq!(execution.cases.len(), 5);
-        assert_eq!(execution.id_kinds_executed, 21);
+        assert_eq!(execution.id_kinds_executed, 19);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 
@@ -615,7 +617,7 @@ mod tests {
     fn executes_all_object_identity_cases_for_every_producer_kind() {
         let execution = run_object_identity_collision_suite().unwrap();
         assert_eq!(execution.cases.len(), 6);
-        assert_eq!(execution.id_kinds_executed, 21);
+        assert_eq!(execution.id_kinds_executed, 19);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 }

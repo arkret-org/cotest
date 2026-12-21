@@ -214,7 +214,7 @@ pub async fn run_sdk_precheck_production() -> Result<SuiteExecutionResult> {
         .await?;
     let mut cases = Vec::new();
     for case in fixture["cases"].as_array().context("canonical cases")? {
-        let id = case["name"].as_str().context("canonical case name")?;
+        let id = case["case_id"].as_str().context("canonical case name")?;
         let raw = cotest_sdk_precheck_runner::mutation_for(id, &canonical)?;
         ensure!(
             arkret_event_draft::decode_event_for_submit(raw.clone()).is_err(),

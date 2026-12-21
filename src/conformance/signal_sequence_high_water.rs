@@ -62,7 +62,7 @@ fn validate_allocator_cases(allocator: &Value) -> Result<()> {
         .as_array()
         .ok_or_else(|| anyhow!("Signal allocator reservation_cases missing"))?;
     for case in cases {
-        match case["name"].as_str() {
+        match case["case_id"].as_str() {
             Some("restart_after_partial_block_burns_tail") => {
                 let blocks = case["reserved_blocks"]
                     .as_array()
@@ -140,7 +140,7 @@ fn validate_receiver_cases(cases: &Value) -> Result<()> {
             if expected[index].as_str() != Some(actual) {
                 bail!(
                     "Signal receiver case {} step {index}: expected {}, got {actual}",
-                    case["name"].as_str().unwrap_or("<unnamed>"),
+                    case["case_id"].as_str().unwrap_or("<unnamed>"),
                     expected[index].as_str().unwrap_or("<missing>")
                 );
             }
@@ -148,7 +148,7 @@ fn validate_receiver_cases(cases: &Value) -> Result<()> {
         if high_water.current().map(|value| value.get()) != case["final_high_water"].as_u64() {
             bail!(
                 "Signal receiver final high-water drifted in {}",
-                case["name"]
+                case["case_id"]
             );
         }
     }

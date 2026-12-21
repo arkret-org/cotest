@@ -90,14 +90,14 @@ fn run_sidecar_checkpoint_consumers(fixture: &Value) -> Result<()> {
     )?
     .iter()
     .filter(|case| {
-        case["name"]
+        case["case_id"]
             .as_str()
             .is_some_and(|name| name.starts_with("sidecar_"))
     })
     .collect::<Vec<_>>();
     let expected = cases
         .iter()
-        .map(|case| required_str(case, "name").map(str::to_owned))
+        .map(|case| required_str(case, "case_id").map(str::to_owned))
         .collect::<Result<BTreeSet<_>>>()?;
     ensure!(
         expected.len() == cases.len() && !expected.is_empty(),
@@ -152,7 +152,7 @@ fn run_sidecar_checkpoint_consumers(fixture: &Value) -> Result<()> {
         let assertions = required_u64(&value, "assertions")?;
         let case = cases
             .iter()
-            .find(|case| case["name"] == id)
+            .find(|case| case["case_id"] == id)
             .context("unexpected Sidecar checkpoint receipt")?;
         let steps = value_array(required_field(case, "steps")?, "steps")?;
         let delivery = steps
@@ -395,7 +395,7 @@ fn parse_stream_tails(fixture: &Value) -> Result<Vec<DeclaredTail>> {
         );
         let expected = required_str(case, "expected")?;
         tails.push(DeclaredTail {
-            name: required_str(case, "name")?.to_owned(),
+            name: required_str(case, "case_id")?.to_owned(),
             stream_ref,
             scope_ref,
             commits,
@@ -705,7 +705,7 @@ fn verify_checkpoint_never_outruns_projection(fixture: &Value) -> Result<()> {
         required_field(fixture, "checkpoint_ordering")?,
         "checkpoint_ordering",
     )? {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let steps = value_array(required_field(case, "steps")?, "steps")?;
         for (index, step) in steps.iter().enumerate() {
             ensure!(
@@ -923,7 +923,7 @@ fn verify_reconnect_resets_only_the_failed_surface(fixture: &Value) -> Result<()
     let mut resumes = 0_u32;
 
     for case in value_array(required_field(fixture, "reconnect")?, "reconnect")? {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let outcome = required_str(case, "server_outcome")?;
         let expected = required_str(case, "expected")?;
         ensure!(
@@ -1036,7 +1036,7 @@ fn verify_only_an_explicit_ack_cancels_a_delivery(fixture: &Value) -> Result<()>
         required_field(fixture, "delivery_cancellation")?,
         "delivery_cancellation",
     )? {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let message_id = required_str(case, "device_message_id")?.to_owned();
         ensure!(
             queue.insert(message_id.clone()),
@@ -1130,14 +1130,14 @@ fn verify_stored_cursors_are_opaque(fixture: &Value) -> Result<()> {
     };
 
     for case in value_array(required_field(fixture, "reconnect")?, "reconnect")? {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         check(required_str(case, "stored_cursor")?, name)?;
     }
     for case in value_array(
         required_field(fixture, "checkpoint_ordering")?,
         "checkpoint_ordering",
     )? {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         for step in value_array(required_field(case, "steps")?, "steps")? {
             if let Some(token) = step.get("cursor").and_then(Value::as_str) {
                 check(token, name)?;

@@ -25,7 +25,7 @@ pub fn run_scalability_limits_fixture_suite() -> Result<()> {
 }
 
 fn run_case(case: &Value) -> Result<()> {
-    let name = required_str(case, "name")?;
+    let name = required_str(case, "case_id")?;
     let generator = case
         .pointer("/input/generator")
         .or_else(|| case.pointer("/given_state/generator"))
@@ -299,7 +299,7 @@ fn validate_decoded_canonical_size_matrix(case: &Value, generator: &Value) -> Re
         ),
     ];
 
-    let name = required_str(case, "name")?;
+    let name = required_str(case, "case_id")?;
     let dimensions = generator
         .get("cases")
         .and_then(Value::as_array)
@@ -368,7 +368,7 @@ fn validate_decoded_canonical_size_matrix(case: &Value, generator: &Value) -> Re
 const REALM_SNAPSHOT_INLINE_CAPACITY_BYTES: u64 = 8 * 1024 * 1024;
 
 fn validate_snapshot_inline_capacity(case: &Value, generator: &Value) -> Result<()> {
-    let name = case["name"].as_str().unwrap_or("snapshot capacity case");
+    let name = case["case_id"].as_str().unwrap_or("snapshot capacity case");
     let bytes = generator["canonical_signed_body_bytes_after_candidate_commit"]
         .as_u64()
         .ok_or_else(|| anyhow!("{name} missing canonical signed body size"))?;
@@ -393,7 +393,7 @@ fn validate_snapshot_inline_capacity(case: &Value, generator: &Value) -> Result<
 /// Concurrent candidates that each fit the old cut serialize at one admission
 /// boundary: the loser re-checks the current cut and is refused.
 fn validate_concurrent_snapshot_capacity(case: &Value, generator: &Value) -> Result<()> {
-    let name = case["name"]
+    let name = case["case_id"]
         .as_str()
         .unwrap_or("concurrent snapshot capacity case");
     if generator["each_candidate_individually_fits_old_cut"] != true {
@@ -452,7 +452,7 @@ fn validate_limit_values(generator: &Value, field: &str, limit: u64) -> Result<(
 fn validate_relation_expansion_depth(case: &Value, generator: &Value) -> Result<()> {
     const RELATION_EXPANSION_DEPTH_LIMIT: u64 = 32;
 
-    let name = required_str(case, "name")?;
+    let name = required_str(case, "case_id")?;
     let depth = required_u64(generator, "depth")?;
     let query_depth = required_u64(generator, "query_depth")?;
     if query_depth > RELATION_EXPANSION_DEPTH_LIMIT {

@@ -26,7 +26,7 @@ pub fn run_security_negative_profile_suite() -> Result<()> {
     let mut covered = SecurityCoverage::default();
 
     for case in cases {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let category = required_str(case, "category")?;
         let expected = required_field(case, "expected")?;
         if expected.get("hard_fail").and_then(Value::as_bool) != Some(true) {

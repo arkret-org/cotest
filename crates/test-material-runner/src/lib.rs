@@ -69,7 +69,7 @@ impl TestMaterialRejectionExecution {
         for (index, (case, result)) in declared.iter().zip(&self.cases).enumerate() {
             let declared_id = case
                 .get("case_id")
-                .or_else(|| case.get("name"))
+                .or_else(|| case.get("case_id"))
                 .and_then(Value::as_str)
                 .with_context(|| format!("{} cases[{index}] has no id", self.fixture))?;
             ensure!(

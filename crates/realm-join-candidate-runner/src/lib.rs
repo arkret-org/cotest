@@ -93,7 +93,9 @@ struct TrustContract {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RejectedLocatorArray {
-    name: String,
+    case_id: String,
+    #[serde(rename = "name")]
+    _display_name: Option<String>,
     reason: String,
 }
 
@@ -109,14 +111,18 @@ struct FreshnessContract {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AuthorityAssertionCase {
-    name: String,
+    case_id: String,
+    #[serde(rename = "name")]
+    _display_name: Option<String>,
     expected: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AuthorityChainCase {
-    name: String,
+    case_id: String,
+    #[serde(rename = "name")]
+    _display_name: Option<String>,
     #[serde(default)]
     candidate_count: Option<usize>,
     #[serde(default)]
@@ -270,7 +276,7 @@ fn run_locator_array_case(case: &RejectedLocatorArray) -> Result<CaseExecutionRe
         "directory",
         Some("https://b.example/"),
     )?;
-    let candidates = match case.name.as_str() {
+    let candidates = match case.case_id.as_str() {
         "exact_duplicate" => {
             ensure!(case.reason == "duplicate_service_id");
             vec![a.clone(), a]
@@ -314,14 +320,14 @@ fn run_locator_array_case(case: &RejectedLocatorArray) -> Result<CaseExecutionRe
     ensure!(
         target(candidates).validate().is_err(),
         "{} unexpectedly passed RealmJoinTarget::validate",
-        case.name
+        case.case_id
     );
-    Ok(result(&case.name, 2))
+    Ok(result(&case.case_id, 2))
 }
 
 fn run_authority_assertion_case(case: &AuthorityAssertionCase) -> Result<CaseExecutionResult> {
-    match case.name.as_str() {
-        "directory_stale_false_only" => {
+    match case.case_id.as_str() {
+        "authority_assertion_cases_directory_stale_false_only" => {
             ensure!(case.expected == "reject_as_authority");
             let candidate: RealmJoinCandidate =
                 serde_json::from_value(load_fixture()?.accepted_candidate)?;
@@ -329,9 +335,9 @@ fn run_authority_assertion_case(case: &AuthorityAssertionCase) -> Result<CaseExe
             candidate.validate()?;
             let error = converge_verified_realm_authorities(&[]).unwrap_err();
             ensure!(error == RealmAuthorityConvergenceError::NoVerifiedAuthority);
-            Ok(result(&case.name, 4))
+            Ok(result(&case.case_id, 4))
         }
-        "invite_unexpired_only" => {
+        "authority_assertion_cases_invite_unexpired_only" => {
             ensure!(case.expected == "reject_as_authority");
             let mut candidate: RealmJoinCandidate =
                 serde_json::from_value(load_fixture()?.accepted_candidate)?;
@@ -341,9 +347,9 @@ fn run_authority_assertion_case(case: &AuthorityAssertionCase) -> Result<CaseExe
                 converge_verified_realm_authorities(&[]).unwrap_err()
                     == RealmAuthorityConvergenceError::NoVerifiedAuthority
             );
-            Ok(result(&case.name, 3))
+            Ok(result(&case.case_id, 3))
         }
-        "endpoint_reachable_only" => {
+        "authority_assertion_cases_endpoint_reachable_only" => {
             ensure!(case.expected == "reject_as_authority");
             let candidate: RealmJoinCandidate =
                 serde_json::from_value(load_fixture()?.accepted_candidate)?;
@@ -358,9 +364,9 @@ fn run_authority_assertion_case(case: &AuthorityAssertionCase) -> Result<CaseExe
                 converge_verified_realm_authorities(&[]).unwrap_err()
                     == RealmAuthorityConvergenceError::NoVerifiedAuthority
             );
-            Ok(result(&case.name, 4))
+            Ok(result(&case.case_id, 4))
         }
-        "current_assertion_missing" => {
+        "authority_assertion_cases_current_assertion_missing" => {
             ensure!(case.expected == "reject_join");
             let chain = signed_chain()?;
             let mut raw = serde_json::to_value(&chain.bundle)?;
@@ -372,18 +378,18 @@ fn run_authority_assertion_case(case: &AuthorityAssertionCase) -> Result<CaseExe
                 converge_verified_realm_authorities(&[]).unwrap_err()
                     == RealmAuthorityConvergenceError::NoVerifiedAuthority
             );
-            Ok(result(&case.name, 3))
+            Ok(result(&case.case_id, 3))
         }
-        "current_assertion_expired" => {
+        "authority_assertion_cases_current_assertion_expired" => {
             ensure!(case.expected == "reject_join");
             let mut chain = signed_chain()?;
             chain.bundle.current_assertion.expires_at = now() - SignedDuration::from_secs(1);
             resign_current_assertion(&mut chain.bundle, &signing_key(0xB2))?;
             let error = verify(&chain).unwrap_err();
             ensure!(matches!(error, RealmAuthorityChainError::NotFresh(_)));
-            Ok(result(&case.name, 2))
+            Ok(result(&case.case_id, 2))
         }
-        "current_assertion_nonce_mismatch" => {
+        "authority_assertion_cases_current_assertion_nonce_mismatch" => {
             ensure!(case.expected == "reject_join");
             let mut chain = signed_chain()?;
             chain.bundle.current_assertion.nonce =
@@ -392,16 +398,16 @@ fn run_authority_assertion_case(case: &AuthorityAssertionCase) -> Result<CaseExe
             resign_current_assertion(&mut chain.bundle, &signing_key(0xB2))?;
             let error = verify(&chain).unwrap_err();
             ensure!(matches!(error, RealmAuthorityChainError::NotFresh(_)));
-            Ok(result(&case.name, 2))
+            Ok(result(&case.case_id, 2))
         }
-        "verified_chain_and_valid_nonce_bound_current_assertion" => {
+        "authority_assertion_cases_verified_chain_and_valid_nonce_bound_current_assertion" => {
             ensure!(case.expected == "accept_current_authority");
             let chain = signed_chain()?;
             let verified = verify(&chain)?;
             let authorities = [verified];
             let current = converge_verified_realm_authorities(&authorities)?;
             ensure!(current.current_service_id() == &core_id(STATION_B)?);
-            Ok(result(&case.name, 3))
+            Ok(result(&case.case_id, 3))
         }
         other => anyhow::bail!("unmapped authority assertion case {other}"),
     }
@@ -411,8 +417,8 @@ fn run_authority_chain_case(
     case: &AuthorityChainCase,
     fixture: &FixtureRoot,
 ) -> Result<CaseExecutionResult> {
-    match case.name.as_str() {
-        "two_locators_converge_on_one_verified_chain" => {
+    match case.case_id.as_str() {
+        "authority_chain_cases_two_locators_converge_on_one_verified_chain" => {
             ensure!(case.candidate_count == Some(2));
             ensure!(case.verified_chain_count == Some(1));
             ensure!(case.expected == "forward_to_verified_current_governance_station");
@@ -421,9 +427,9 @@ fn run_authority_chain_case(
             let authorities = [verify(&chain)?, verify(&chain)?];
             let current = converge_verified_realm_authorities(&authorities)?;
             ensure!(current.current_service_id() == &core_id(STATION_B)?);
-            Ok(result(&case.name, 5))
+            Ok(result(&case.case_id, 5))
         }
-        "locators_return_mutually_exclusive_valid_chains" => {
+        "authority_chain_cases_locators_return_mutually_exclusive_valid_chains" => {
             ensure!(case.candidate_count == Some(2));
             ensure!(case.verified_chain_count == Some(2));
             ensure!(case.chains_are_mutually_exclusive == Some(true));
@@ -438,14 +444,17 @@ fn run_authority_chain_case(
                 &signing_key(0xA1),
                 &signing_key(0xB2),
             )?;
+            conflicting_chain.bundle.current_assertion.last_handoff_ref =
+                Some(transition.handoff.handoff_id.clone());
+            resign_current_assertion(&mut conflicting_chain.bundle, &signing_key(0xB2))?;
             let authorities = [verify(&first_chain)?, verify(&conflicting_chain)?];
             ensure!(
                 converge_verified_realm_authorities(&authorities).unwrap_err()
                     == RealmAuthorityConvergenceError::ConflictingVerifiedAuthorities
             );
-            Ok(result(&case.name, 6))
+            Ok(result(&case.case_id, 6))
         }
-        "candidate_self_asserts_current_authority" => {
+        "authority_chain_cases_candidate_self_asserts_current_authority" => {
             ensure!(case.candidate_signature_valid == Some(true));
             ensure!(case.verified_genesis_and_handoff_chain == Some(false));
             ensure!(case.expected == "reject_as_authority");
@@ -462,7 +471,7 @@ fn run_authority_chain_case(
                 converge_verified_realm_authorities(&[]).unwrap_err()
                     == RealmAuthorityConvergenceError::NoVerifiedAuthority
             );
-            Ok(result(&case.name, 4))
+            Ok(result(&case.case_id, 4))
         }
         other => anyhow::bail!("unmapped authority-chain case {other}"),
     }
@@ -867,19 +876,19 @@ mod tests {
                 fixture
                     .rejected_locator_arrays
                     .into_iter()
-                    .map(|case| case.name),
+                    .map(|case| case.case_id),
             )
             .chain(
                 fixture
                     .authority_assertion_cases
                     .into_iter()
-                    .map(|case| case.name),
+                    .map(|case| case.case_id),
             )
             .chain(
                 fixture
                     .authority_chain_cases
                     .into_iter()
-                    .map(|case| case.name),
+                    .map(|case| case.case_id),
             )
             .collect::<Vec<_>>();
         assert_eq!(

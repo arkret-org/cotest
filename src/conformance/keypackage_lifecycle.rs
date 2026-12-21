@@ -203,7 +203,7 @@ fn case_named<'a>(fixture: &'a KeypackageLifecycleFixture, name: &str) -> Result
     fixture
         .cases
         .iter()
-        .find(|case| case.get("name").and_then(Value::as_str) == Some(name))
+        .find(|case| case.get("case_id").and_then(Value::as_str) == Some(name))
         .ok_or_else(|| anyhow!("keypackage lifecycle fixture missing case {name}"))
 }
 
@@ -1404,7 +1404,7 @@ fn self_claim_authorization_idempotency_case(
         .schema_validation_cases
         .iter()
         .find(|case| {
-            case.get("name").and_then(Value::as_str)
+            case.get("case_id").and_then(Value::as_str)
                 == Some("local_and_remote_claim_share_closed_authorization_carrier")
         })
         .and_then(|case| case.get("instance"))

@@ -654,7 +654,7 @@ fn verify_replica_classification(
         required_field(fixture, "replica_classification_cases")?,
         "replica_classification_cases",
     )? {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let classification = required_str(case, "classification")?;
         let row = rows.get(classification).ok_or_else(|| {
             anyhow!("{name}: classification {classification} is not in the decision table")

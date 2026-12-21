@@ -359,7 +359,7 @@ fn verdict(accepted: bool) -> &'static str {
     if accepted { "accept" } else { "reject" }
 }
 async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
-    let name = case["name"].as_str().unwrap();
+    let name = case["case_id"].as_str().unwrap();
     if let Some(codec_case) = name.strip_prefix("recording_codec_") {
         return recording_codec::evaluate(
             &fixture["capture_transcripts"]["recording_codec_kat"],
@@ -782,15 +782,15 @@ pub fn run_call_current_suite() -> Result<SuiteExecutionResult> {
                 for case in declared {
                     let observed = run_case(&fixture, case)
                         .await
-                        .with_context(|| format!("compact Call case {}", case["name"]))?;
+                        .with_context(|| format!("compact Call case {}", case["case_id"]))?;
                     ensure!(
                         case["expected"] == observed,
                         "{}: observed {observed}, expected {}",
-                        case["name"],
+                        case["case_id"],
                         case["expected"]
                     );
                     cases.push(CaseExecutionResult {
-                        case_id: case["name"].as_str().unwrap().into(),
+                        case_id: case["case_id"].as_str().unwrap().into(),
                         assertions: 1,
                     });
                 }

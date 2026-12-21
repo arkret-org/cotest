@@ -131,7 +131,10 @@ struct WebSocketBindingFixture {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SchemaValidationCase {
+    #[serde(rename = "case_id")]
     name: String,
+    #[serde(rename = "name")]
+    _display_name: Option<String>,
     schema_ref: String,
     instance: Value,
     expect_valid: bool,
@@ -174,7 +177,7 @@ fn validate_metadata(fixture: &WebSocketBindingFixture) -> Result<FixtureLimits>
 }
 
 fn case_name(case: &Value) -> Result<&str> {
-    required_str(case, "name")
+    required_str(case, "case_id")
 }
 
 // ── §2 Discovery ────────────────────────────────────────────────────────────
@@ -189,7 +192,10 @@ fn case_name(case: &Value) -> Result<&str> {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DiscoveryCase {
+    #[serde(rename = "case_id")]
     name: String,
+    #[serde(rename = "name")]
+    _display_name: Option<String>,
     /// Only the first case carries the descriptor schema every case is checked
     /// against.
     #[serde(default)]
@@ -219,15 +225,23 @@ fn run_discovery_cases(fixture: &WebSocketBindingFixture, env: &SchemaEnv) -> Re
     if cases.len() != 3 {
         bail!("{FIXTURE} discovery_cases must cover the closed descriptor and two rejections");
     }
-    let schema_ref = cases[0]
+    let mut bases = cases
+        .iter()
+        .filter(|case| case.name == "discovery_cases_closed_descriptor");
+    let descriptor = bases
+        .next()
+        .ok_or_else(|| anyhow!("missing discovery descriptor"))?;
+    if bases.next().is_some() {
+        bail!("duplicate discovery descriptor");
+    }
+    let schema_ref = descriptor
         .schema_ref
         .as_deref()
-        .ok_or_else(|| anyhow!("{FIXTURE} first discovery case must carry schema_ref"))?;
+        .ok_or_else(|| anyhow!("{FIXTURE} closed discovery descriptor must carry schema_ref"))?;
     let validator = env.compile(schema_ref)?;
-    let base = cases[0]
-        .instance
-        .clone()
-        .ok_or_else(|| anyhow!("{FIXTURE} first discovery case must carry the base instance"))?;
+    let base = descriptor.instance.clone().ok_or_else(|| {
+        anyhow!("{FIXTURE} closed discovery descriptor must carry the base instance")
+    })?;
 
     for case in cases {
         let name = case.name.as_str();
@@ -312,9 +326,14 @@ fn run_bundle_closure_cases(fixture: &WebSocketBindingFixture, env: &SchemaEnv) 
     if cases.len() != 3 {
         bail!("{FIXTURE} bundle_closure_cases must cover the advertised closure and two fallbacks");
     }
-    let base_case = &cases[0];
-    if case_name(base_case)? != "advertised_bundle_closure_selects_websocket" {
-        bail!("{FIXTURE} bundle_closure_cases must start with the advertised closure case");
+    let mut bases = cases.iter().filter(|case| {
+        case["case_id"] == "bundle_closure_cases_advertised_bundle_closure_selects_websocket"
+    });
+    let base_case = bases
+        .next()
+        .ok_or_else(|| anyhow!("missing advertised bundle"))?;
+    if bases.next().is_some() {
+        bail!("duplicate advertised bundle");
     }
     let schema_ref = required_str(base_case, "schema_ref")?;
     let validator = env.compile(schema_ref)?;
@@ -597,6 +616,7 @@ fn run_dpop_kat<'a>(fixture: &'a WebSocketBindingFixture, env: &SchemaEnv) -> Re
 
 #[derive(Clone, Debug, Deserialize)]
 struct DpopNegativeCase {
+    #[serde(rename = "case_id")]
     name: String,
     expected: String,
     #[serde(default)]
@@ -727,6 +747,7 @@ fn resign_with_claims(
 
 #[derive(Clone, Debug, Deserialize)]
 struct FrameSchemaCase {
+    #[serde(rename = "case_id")]
     name: String,
     direction_schema_ref: String,
     wire_utf8: String,
@@ -869,6 +890,7 @@ fn frame_case<'a>(frames: &'a [FrameSchemaCase], name: &str) -> Result<&'a Frame
 
 #[derive(Clone, Debug, Deserialize)]
 struct WireNegativeCase {
+    #[serde(rename = "case_id")]
     name: String,
     rejection_stage: String,
     #[serde(default)]
@@ -1228,7 +1250,7 @@ fn run_multiplex_trace(
     let mut open_frames: Vec<WebSocketClientFrame> = Vec::new();
 
     for name in &trace.frame_case_sequence {
-        let case = frame_case(frames, name)?;
+        let case = frame_case(frames, &format!("frame_schema_cases_{name}"))?;
         match direction_of(&case.direction_schema_ref)? {
             Direction::Client => {
                 let frame = codec
@@ -1318,6 +1340,7 @@ fn retired_cursor(state: &WebSocketConnectionState, channel_id: &str) -> Result<
 
 #[derive(Clone, Debug, Deserialize)]
 struct ReauthCase {
+    #[serde(rename = "case_id")]
     name: String,
     server_frame: String,
     #[serde(default)]
@@ -1445,6 +1468,7 @@ fn run_reauth_trace(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> Result<
 
 #[derive(Clone, Debug, Deserialize)]
 struct DrainCase {
+    #[serde(rename = "case_id")]
     name: String,
     input: String,
     #[serde(default)]
@@ -1626,6 +1650,7 @@ fn expect_transport(
 
 #[derive(Clone, Debug, Deserialize)]
 struct FallbackCase {
+    #[serde(rename = "case_id")]
     name: String,
     #[serde(default)]
     failures: Vec<String>,
@@ -1659,7 +1684,7 @@ fn run_fallback_cases(fixture: &WebSocketBindingFixture) -> Result<()> {
             );
         }
         match case.name.as_str() {
-            "upgrade_or_proxy_failure" => {
+            "fallback_cases_upgrade_or_proxy_failure" => {
                 if case.websocket_retry_before_fallback != Some(false) {
                     bail!("an upgrade failure gets no WebSocket retry");
                 }
@@ -1685,7 +1710,7 @@ fn run_fallback_cases(fixture: &WebSocketBindingFixture) -> Result<()> {
                     bail!("fallback case {} must cover all three failures", case.name);
                 }
             }
-            "single_owner_transport_switch" => {
+            "fallback_cases_single_owner_transport_switch" => {
                 if case.duplicate_consumers != Some(false)
                     || case.signal_catchup_attempted != Some(false)
                 {

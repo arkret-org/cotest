@@ -250,7 +250,7 @@ fn run_positive_vector(vector: &Value) -> Result<()> {
 }
 
 fn run_negative_case(case: &Value, vectors: &[Value]) -> Result<()> {
-    let name = required_str(case, "name")?;
+    let name = required_str(case, "case_id")?;
     let base_name = required_str(case, "base_vector")?;
     let base = vectors
         .iter()

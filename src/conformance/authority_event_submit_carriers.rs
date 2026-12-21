@@ -105,7 +105,7 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
         .ok_or_else(|| anyhow!("canonical semantic fixture has no cases"))?;
     let names = cases
         .iter()
-        .filter_map(|case| case["name"].as_str())
+        .filter_map(|case| case["case_id"].as_str())
         .collect::<Vec<_>>();
     ensure!(
         names
@@ -122,7 +122,7 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
     );
     let direct = cases
         .iter()
-        .find(|case| case["name"] == "direct_conversation_founding")
+        .find(|case| case["case_id"] == "direct_conversation_founding")
         .context("missing Direct founding variants")?;
     let variants = direct["variants"]
         .as_array()

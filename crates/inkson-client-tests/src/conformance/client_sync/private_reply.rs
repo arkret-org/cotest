@@ -890,7 +890,7 @@ pub(super) async fn run(reader: &std::path::Path) -> Result<super::super::CaseEx
         .as_array()
         .context("canonical private reply reconnect cases")?
         .iter()
-        .find(|case| case["name"] == CASE)
+        .find(|case| case["case_id"] == CASE)
         .context("canonical private reply recovery case")?;
     ensure!(
         case["expected"] == "resume"

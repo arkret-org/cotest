@@ -414,7 +414,7 @@ pub async fn run_agent_human_approval_production()
         .as_array()
         .context("Agent canonical cases")?
         .iter()
-        .filter(|case| case["name"] == "agent_human_approval_required")
+        .filter(|case| case["case_id"] == "agent_human_approval_required")
         .collect::<Vec<_>>();
     let [case] = cases.as_slice() else {
         bail!("human approval case not unique")

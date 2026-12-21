@@ -7,7 +7,7 @@ use super::*;
 pub(super) async fn execute() -> Result<CaseExecutionResult> {
     let fixture = load_fixture_value(FIXTURE)?;
     let case = &fixture["cases"][4];
-    let name = case["name"].as_str().context("material bound case")?;
+    let name = case["case_id"].as_str().context("material bound case")?;
     ensure!(name == "member_length_bounds_the_carrier");
     let scene = crate::harness::heap_future(Scene::establish).await?;
     let publication = crate::harness::heap_future(|| scene.publication()).await?;

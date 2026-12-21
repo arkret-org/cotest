@@ -272,7 +272,7 @@ impl Probe {
             .as_array()
             .context("reconnect cases")?
             .iter()
-            .find(|case| case["name"] == REVISION_STALE_CASE)
+            .find(|case| case["case_id"] == REVISION_STALE_CASE)
             .context("revision_stale case")?;
         ensure!(
             case["producer_condition"]

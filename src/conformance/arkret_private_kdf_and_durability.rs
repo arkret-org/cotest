@@ -38,7 +38,7 @@ pub fn run_arkret_private_kdf_and_durability_suite() -> Result<()> {
 fn case<'a>(cases: &'a [Value], name: &str) -> Result<&'a Value> {
     cases
         .iter()
-        .find(|case| case["name"] == name)
+        .find(|case| case["case_id"] == name)
         .with_context(|| format!("private KDF fixture missing {name}"))
 }
 

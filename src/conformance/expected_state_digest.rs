@@ -50,14 +50,14 @@ pub fn run_expected_state_digest_known_answers() -> Result<usize> {
         .context("expected_state_digest fixture cases")?;
     let names = cases
         .iter()
-        .map(|case| required_str(case, "name"))
+        .map(|case| required_str(case, "case_id"))
         .collect::<Result<Vec<_>>>()?;
     ensure!(
         names == REGISTERED_CASES,
         "{FIXTURE}: case set drifted: {names:?}"
     );
     for case in cases {
-        run_case(case).with_context(|| format!("{FIXTURE}: {}", case["name"]))?;
+        run_case(case).with_context(|| format!("{FIXTURE}: {}", case["case_id"]))?;
     }
     Ok(cases.len())
 }

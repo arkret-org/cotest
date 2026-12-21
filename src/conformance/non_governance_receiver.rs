@@ -109,7 +109,7 @@ pub fn run_non_governance_receiver_trusts_governance_commit_vector() -> Result<(
         .as_array()
         .context("peer event submit fixture cases")?
         .iter()
-        .find(|case| case["name"] == CASE_NAME)
+        .find(|case| case["case_id"] == CASE_NAME)
         .cloned()
         .with_context(|| format!("{FIXTURE} publishes no {CASE_NAME} case"))?;
     ensure!(case["vector_id"] == VECTOR_ID_NON_GOVERNANCE_RECEIVER_TRUSTS_GOVERNANCE_COMMIT);

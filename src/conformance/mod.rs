@@ -563,6 +563,7 @@ pub(crate) struct RedactionFixture {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct RedactionCase {
+    #[serde(rename = "case_id")]
     pub(crate) name: String,
     pub(crate) preserve: Option<Vec<String>>,
 }
@@ -574,6 +575,7 @@ pub(crate) struct PrivacySecurityFixture {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct NamedCase {
+    #[serde(rename = "case_id")]
     pub(crate) name: String,
     pub(crate) vector_id: Option<String>,
     pub(crate) operation_id: Option<String>,

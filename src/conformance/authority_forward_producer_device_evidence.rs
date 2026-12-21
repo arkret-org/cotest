@@ -138,7 +138,7 @@ pub fn run_authority_forward_producer_device_evidence_vector() -> Result<()> {
         .as_array()
         .context("peer event submit fixture cases")?
         .iter()
-        .find(|case| case["name"] == CASE_NAME)
+        .find(|case| case["case_id"] == CASE_NAME)
         .cloned()
         .with_context(|| format!("{FIXTURE} publishes no {CASE_NAME} case"))?;
     ensure!(case["vector_id"] == VECTOR_ID_AUTHORITY_FORWARD_PRODUCER_DEVICE_EVIDENCE);

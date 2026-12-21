@@ -101,7 +101,7 @@ async fn run_account_blocklist_projection_suite_live() -> Result<super::SuiteExe
     let ordered = cases
         .iter()
         .map(|case| {
-            let name = required_str(case, "name")?;
+            let name = required_str(case, "case_id")?;
             executed
                 .remove(name)
                 .with_context(|| format!("blocklist full suite did not execute {name}"))
@@ -122,7 +122,7 @@ async fn run_account_blocklist_projection_suite_live() -> Result<super::SuiteExe
 
 fn fixture_case_result(case: &Value) -> Result<super::CaseExecutionResult> {
     Ok(super::CaseExecutionResult {
-        case_id: required_str(case, "name")?.to_owned(),
+        case_id: required_str(case, "case_id")?.to_owned(),
         assertions: value_array(required_field(case, "assertions")?, "case.assertions")?.len(),
     })
 }
@@ -139,7 +139,7 @@ fn validated_fixture() -> Result<Value> {
     );
     let names = cases
         .iter()
-        .map(|case| required_str(case, "name"))
+        .map(|case| required_str(case, "case_id"))
         .collect::<Result<BTreeSet<_>>>()?;
     ensure!(names.len() == 8, "duplicate blocklist fixture case");
     let implemented = [
@@ -2261,24 +2261,24 @@ fn assert_case(case: &Value, decision: &str, reason: Option<&str>) -> Result<()>
     ensure!(
         required_str(case, "decision")? == decision,
         "{}: decision drifted",
-        required_str(case, "name")?
+        required_str(case, "case_id")?
     );
     match reason {
         Some(expected) => ensure!(
             required_str(case, "reason")? == expected,
             "{}: reason drifted",
-            required_str(case, "name")?
+            required_str(case, "case_id")?
         ),
         None => ensure!(
             case.get("reason").is_none(),
             "{}: successful case unexpectedly declares a failure reason",
-            required_str(case, "name")?
+            required_str(case, "case_id")?
         ),
     }
     ensure!(
         !value_array(required_field(case, "assertions")?, "case.assertions")?.is_empty(),
         "{}: case has no observable assertions",
-        required_str(case, "name")?
+        required_str(case, "case_id")?
     );
     Ok(())
 }

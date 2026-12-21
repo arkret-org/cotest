@@ -45,7 +45,7 @@ pub fn run_inkson_client_profile_manifest_suite() -> Result<()> {
     let mut covered_strands = BTreeSet::new();
     let mut saw_explicit_unsupported = false;
     for case in cases {
-        let name = required_str(case, "name")?;
+        let name = required_str(case, "case_id")?;
         let strand = required_str(case, "strand")?;
         let profile = required_str(case, "profile")?;
         let expect = required_str(case, "expect")?;
@@ -329,7 +329,7 @@ fn require_expect(actual: &str, expected: &str, name: &str) -> Result<()> {
 }
 
 fn require_operation(case: &Value, operation: &str) -> Result<()> {
-    let name = required_str(case, "name")?;
+    let name = required_str(case, "case_id")?;
     let operations = string_set(case, "black_box_operations")?;
     if !operations.contains(operation) {
         bail!("{name} missing black_box_operations entry {operation}");
@@ -354,7 +354,7 @@ fn has_silent_fallback(case: &Value) -> Result<bool> {
         let fallback = item.as_str().ok_or_else(|| {
             anyhow!(
                 "{} observed.fallbacks[] entries must be strings",
-                case.get("name")
+                case.get("case_id")
                     .and_then(Value::as_str)
                     .unwrap_or("<unknown>")
             )

@@ -202,16 +202,16 @@ pub fn run_session_grant_issuer_ledger_reference_model_suite() -> Result<()> {
     let fixture = load_fixture_value(SESSION_FIXTURE)?;
     let cases = fixture["ledger_cases"].as_array().context("ledger cases")?;
     for required in [
-        "issue_response_loss_restart_exact_replay",
-        "same_identity_different_intent",
-        "replay_after_expiry",
-        "refresh_response_loss_restart_exact_replay",
-        "cross_issuer_same_id_isolated",
+        "ledger_cases_issue_response_loss_restart_exact_replay",
+        "ledger_cases_same_identity_different_intent",
+        "ledger_cases_replay_after_expiry",
+        "ledger_cases_refresh_response_loss_restart_exact_replay",
+        "ledger_cases_cross_issuer_same_id_isolated",
     ] {
         ensure!(
             cases
                 .iter()
-                .any(|case| case["name"].as_str() == Some(required)),
+                .any(|case| case["case_id"].as_str() == Some(required)),
             "missing ledger case {required}"
         );
     }
