@@ -2510,7 +2510,7 @@ async fn run(
                 json!({
                     "peer": contact.peer,
                     "contact_round_id": next.contact_round_id,
-                    "version": next.version,
+                    "revision": next.revision,
                     "predecessor_event_id": next.predecessor_event_ref,
                 }),
                 arkret_wire::event_kind_str::CONTACT_TOMBSTONE,

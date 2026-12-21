@@ -4,9 +4,7 @@ use anyhow::{Result, anyhow};
 use reqwest::StatusCode;
 use serde_json::json;
 
-use crate::harness::{
-    expect_api_error, expect_json, member_join_payload_value, message_create_text_payload,
-};
+use crate::harness::{expect_api_error, member_join_payload_value, message_create_text_payload};
 use crate::scenarios::identity_test_support::{
     actor_did_for_service_did, spawn_with_harness_account_authority,
 };
@@ -115,22 +113,28 @@ pub async fn private_visibility_non_member_send_and_deleted_space_edges() -> Res
         .ok_or_else(|| anyhow!("create_realm response missing default_strand_id: {created}"))?
         .to_owned();
 
-    let anonymous_search = expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/find/directory/realms/search"))
-            .json(&arkret_models_discovery::DirectorySearchRealmsRequestBody {
-                query: Some("Private Space".to_owned()),
-                cursor: None,
-                limit: None,
-            }),
-        StatusCode::OK,
-    )
-    .await?;
+    let search = arkret_models_discovery::DirectorySearchRealmsRequestBody {
+        query: "Private Space".to_owned(),
+        cursor: None,
+        limit: None,
+    };
+    let (status, bytes) = server
+        .signed_peer_post(
+            server,
+            arkret_wire::ServiceOperationId::FindDirectoryRealmReadSearchV1
+                .descriptor()
+                .http_path,
+            &arkret_canonical::canonical_json_bytes(&search)?,
+            server.service_id(),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let page: arkret_models_discovery::DirectoryRealmSearchResponseBody =
+        serde_json::from_slice(&bytes)?;
+    page.validate()?;
     assert!(
-        anonymous_search["realms"].as_array().unwrap().is_empty(),
-        "invite-only realm leaked into anonymous search: {}",
-        serde_json::to_string_pretty(&anonymous_search)?
+        page.realms.is_empty() && !page.has_more && page.next_cursor.is_none(),
+        "invite-only realm leaked into public Directory search"
     );
 
     let non_member_event = bob

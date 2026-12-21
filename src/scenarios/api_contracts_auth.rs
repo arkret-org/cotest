@@ -277,7 +277,7 @@ pub async fn contact_edges_are_rejected() -> Result<()> {
             .as_str(),
         missing_target_core_id
     );
-    assert_eq!(payload.version, 1);
+    assert_eq!(payload.revision, 1);
     assert!(payload.predecessor_event_ref.is_none());
 
     let (request, _) = bob.request_contact(&alice.actor).await?;
@@ -449,14 +449,14 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
         let next = row
             .next_prepare_input
             .ok_or_else(|| anyhow::anyhow!("an accepted row carries its next prepare input"))?;
-        assert_eq!(next.version, 2);
+        assert_eq!(next.revision, 2);
         let updated = contact_command(
             holder,
             "/_arkret/self/contacts/scope/update",
             json!({
                 "peer": row.peer,
                 "contact_round_id": next.contact_round_id,
-                "version": next.version,
+                "revision": next.revision,
                 "predecessor_event_id": next.predecessor_event_ref,
                 "granted_to_peer_scopes": [],
             }),
@@ -475,7 +475,7 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
         assert_eq!(
             row.next_prepare_input
                 .ok_or_else(|| anyhow::anyhow!("an accepted row keeps its next prepare input"))?
-                .version,
+                .revision,
             3
         );
     }
@@ -491,7 +491,7 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
         json!({
             "peer": row.peer,
             "contact_round_id": next.contact_round_id,
-            "version": next.version,
+            "revision": next.revision,
             "predecessor_event_id": next.predecessor_event_ref,
         }),
         arkret_wire::event_kind_str::CONTACT_TOMBSTONE,

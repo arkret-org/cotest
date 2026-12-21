@@ -130,7 +130,7 @@ async fn accept(
     let request = verify_contact(ContactAcceptRequestBody { signed_event }, agent)?;
     let outcome = runtime.sdk().contacts_respond(&request).await?;
     ensure!(
-        matches!(&outcome, ContactOperationResponseBody::Accepted{outcome:ContactAcceptedResponseBody::Response{head_event_id,version,..}} if head_event_id==&id && *version==payload.version),
+        matches!(&outcome, ContactOperationResponseBody::Accepted{outcome:ContactAcceptedResponseBody::Response{head_event_id,revision,..}} if head_event_id==&id && *revision==payload.revision),
         "Agent response was not accepted: {outcome:?}"
     );
     Ok(())
@@ -510,7 +510,7 @@ pub async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
         trust_domain_id: state.trust_domain,
         peer: peer.clone(),
         initial_contact_round_id: None,
-        version: 1,
+        revision: 1,
         predecessor_event_ref: None,
         granted_to_peer_scopes: vec![ContactScope::DirectMessage],
         message: None,

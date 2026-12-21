@@ -940,6 +940,8 @@ pub fn run_agent_participation_session_overlay_vector() -> Result<()> {
     let outcome = AgentParticipationResponseBody {
         agent_id: DidCoreId::new("ak:did_core:web:agents.acme.example:alice-summary")?,
         participation_entries: vec![entry.clone()],
+        next_cursor: None,
+        has_more: false,
     };
     if outcome.participation_entries.len() != 1 {
         bail!("agent participation outcome shape drifted");

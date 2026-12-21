@@ -16,7 +16,7 @@ use arkret::{
 use arkret_canonical::base64url::base64url_encode;
 use arkret_canonical::{DigestSuite, Timestamp};
 use arkret_event_draft::ProjectedEventOperation;
-use arkret_identifiers::{CallId, DeviceId, Did, DidCoreId, OperationId, RealmId};
+use arkret_identifiers::{CallId, DeviceId, Did, DidCoreId, LocalOperationId, RealmId};
 use arkret_models_collaboration::events_payloads::call::{
     CallCaptureFailureReasonCode, CallCreatePayload, CallInitialState, CallLifecycleState,
     CallStateTransition,
@@ -151,10 +151,8 @@ fn load_fixture() -> Result<FixtureRoot> {
 
 fn operation(kind: EventKind, payload: Value, sequence: u64) -> ProjectedEventOperation {
     arkret_event_draft::test_support::raw_projected_operation(
-        OperationId::new(format!(
-            "ak:operation:0196419b-0000-7000-8000-{sequence:012x}"
-        ))
-        .expect("fixture operation id"),
+        LocalOperationId::new(format!("0196419b-0000-7000-8000-{sequence:012x}"))
+            .expect("fixture operation id"),
         RealmId::new(REALM).expect("fixture realm id"),
         kind,
         payload,
@@ -523,7 +521,7 @@ fn replay_case() -> Result<(usize, usize)> {
         CommitStreamEffect::Committed { .. }
     ));
     let op = ProjectedEventOperation::from_accepted_event(
-        OperationId::new("ak:operation:0196419b-0000-7000-8000-000000000400").unwrap(),
+        LocalOperationId::new("0196419b-0000-7000-8000-000000000400").unwrap(),
         arkret_wire::OperationKind::Create,
         None,
         &item.event,

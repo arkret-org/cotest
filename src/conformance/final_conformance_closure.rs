@@ -23,7 +23,7 @@ use arkret_signatures::{
 };
 use arkret_wire::{
     AccountId, ActorId, Audience, AuthoredEvent, CommitStreamHead, Did, DidCoreId, DidUrl, EventId,
-    EventKind, OperationId, RealmId, ScopeRef, StreamCommitId, StreamRef,
+    EventKind, LocalOperationId, RealmId, ScopeRef, StreamCommitId, StreamRef,
 };
 use ed25519_dalek::SigningKey;
 use membership::{

@@ -22,12 +22,12 @@ class NativeContactAndWatchBindings(unittest.TestCase):
         requester = {"kind": "human", "account_id": source["account_id"]}
         recipient = {"kind": "human", "account_id": target["account_id"]}
         request = {"kind": "current_refresh", "requester": requester, "contact_address": {"recipient": recipient},
-                   "known_version": 2, "grant_event_refs": ["grant"]}
+                   "known_revision": 2, "grant_event_refs": ["grant"]}
         direction = {"head_operation": "head", "scope_instances": ["scope"], "scope_grants": ["grant"]}
         state = {"current_state": {"directions": [direction], "initial_identity": "first", "round_events": ["first"]}}
         material = {**direction, "historical_intervals": ["interval"], "initial_identity": "first",
                     "round_events": ["first"], "current_proof": {"holder": recipient, "peer": requester,
-                    "version": 2, "scope_instances": ["scope"]}}
+                    "revision": 2, "scope_instances": ["scope"]}}
         digest = "sha256:" + gate.canonical_digest(request)
         response = {"operation_kind": "current_refresh", "status": "accepted", "material": material,
                     "control_receipt": {"request_digest": digest}}

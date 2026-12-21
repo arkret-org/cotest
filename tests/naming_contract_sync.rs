@@ -314,7 +314,7 @@ fn existing_principal_types_reject_wrong_kind_and_bare_did_carriers() {
             serde_json::from_value::<HandleClaimVariant>(claim_value).is_ok(),
             expected
         );
-        let response = json!({"agent_id":value,"participation_entries":[]});
+        let response = json!({"agent_id":value,"participation_entries":[],"has_more":false});
         assert_eq!(
             registry.validate_value(&participation, &response).is_ok(),
             expected

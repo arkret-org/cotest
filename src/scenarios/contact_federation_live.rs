@@ -177,7 +177,7 @@ async fn tombstone_contact(
         .context("accepted Contact has no direction cursor")?;
     let path = "/_arkret/self/contacts/tombstone";
     let signed_event=holder.contact_mutation(serde_json::json!({
-        "peer":row.peer,"contact_round_id":next.contact_round_id,"version":next.version,"predecessor_event_id":next.predecessor_event_ref,
+        "peer":row.peer,"contact_round_id":next.contact_round_id,"revision":next.revision,"predecessor_event_id":next.predecessor_event_ref,
     }),arkret_wire::event_kind_str::CONTACT_TOMBSTONE).await?;
     let commit = holder.verify_publication(ContactTombstoneRequestBody { signed_event })?;
     let frozen = arkret_canonical::canonical_json_bytes(&commit)?;
@@ -210,14 +210,14 @@ async fn tombstone_contact(
         outcome:
             ContactAcceptedResponseBody::Tombstone {
                 head_event_id,
-                version,
+                revision,
             },
     } = &committed
     else {
         bail!("cross-Station tombstone was not accepted: {committed:?}")
     };
     ensure!(
-        head_event_id == &commit.signed_event.event_id && version == &next.version,
+        head_event_id == &commit.signed_event.event_id && revision == &next.revision,
         "tombstone result changed its signed head"
     );
     let state = holder.contact_prestate(row.peer.clone()).await?;
@@ -225,7 +225,7 @@ async fn tombstone_contact(
         state.closed_fact.is_some()
             && state
                 .own_direction_head
-                .is_some_and(|h| h.head_event_id == *head_event_id && h.version == *version),
+                .is_some_and(|h| h.head_event_id == *head_event_id && h.revision == *revision),
         "tombstone not reflected in authenticated prestate"
     );
     Ok(())
@@ -242,14 +242,14 @@ async fn scope_update_contact(
         .as_ref()
         .context("accepted Contact cursor missing")?;
     let signed_event=holder.contact_mutation(serde_json::json!({
-        "peer":row.peer,"contact_round_id":next.contact_round_id,"version":next.version,"predecessor_event_id":next.predecessor_event_ref,"granted_to_peer_scopes":scopes,
+        "peer":row.peer,"contact_round_id":next.contact_round_id,"revision":next.revision,"predecessor_event_id":next.predecessor_event_ref,"granted_to_peer_scopes":scopes,
     }),arkret_wire::event_kind_str::CONTACT_SCOPE_UPDATE).await?;
     let event_id = signed_event.event_id.clone();
     let frozen = holder.verify_publication(ContactScopeUpdateRequestBody { signed_event })?;
     let outcome = holder.sdk().contacts_scope_update(&frozen).await?;
     let replay = holder.sdk().contacts_scope_update(&frozen).await?;
     ensure!(
-        matches!(&outcome,ContactOperationResponseBody::Accepted{outcome:ContactAcceptedResponseBody::ScopeUpdate{head_event_id,version}} if head_event_id==&event_id && *version==next.version),
+        matches!(&outcome,ContactOperationResponseBody::Accepted{outcome:ContactAcceptedResponseBody::ScopeUpdate{head_event_id,revision}} if head_event_id==&event_id && *revision==next.revision),
         "scope update changed the signed direction head"
     );
     ensure!(
@@ -343,7 +343,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
     let removed = scope_update_contact(bob, &row, vec![]).await?;
     let ContactAcceptedResponseBody::ScopeUpdate {
         head_event_id: removed_head,
-        version: removed_version,
+        revision: removed_revision,
     } = &removed
     else {
         bail!("scope result kind");
@@ -366,7 +366,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
             .initial_identity
             .as_ref()
             .map(|i| i.round.contact_round_id.clone()),
-        known_version: *removed_version,
+        known_revision: *removed_revision,
         grant_event_refs: vec![old_grant.clone()],
         contact_address: PeerContactAddress::for_recipient(
             peer,
@@ -426,7 +426,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
     let added = scope_update_contact(bob, &row, vec![ContactScope::DirectMessage]).await?;
     let ContactAcceptedResponseBody::ScopeUpdate {
         head_event_id: added_head,
-        version: added_version,
+        revision: added_revision,
     } = added
     else {
         bail!("readd scope kind");
@@ -437,7 +437,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
         .direction_actor(bob_actor)
         .context("readded direction missing")?;
     ensure!(
-        added_proof.head_operation.version() == added_version
+        added_proof.head_operation.revision() == added_revision
             && added_proof.head_operation.event().event_id == added_head,
         "readded scope differs from accepted head"
     );
@@ -487,7 +487,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
             .bidirectional_scopes
             .contains(&ContactScope::DirectMessage)
             && peer_current.direction_actor(bob_actor).is_some_and(|d| {
-                d.head_operation.version() >= added_version
+                d.head_operation.revision() >= added_revision
                     && d.scope_instances.iter().any(|i| {
                         i.contact_scope == ContactScope::DirectMessage
                             && i.grant_event_ref == added_head
@@ -1194,7 +1194,7 @@ pub async fn current_recovery_and_long_history(cross_station: bool) -> Result<()
         arkret::contact_operations::ContactOperationResponseBody,
     )> = None;
     let mut initial_identity = None;
-    let mut previous_versions = std::collections::BTreeMap::new();
+    let mut previous_revisions = std::collections::BTreeMap::new();
     let mut authenticated_at = Instant::now();
     for round in 0..total {
         // Reauthenticate the long fixture through the existing mock issuer
@@ -1313,13 +1313,13 @@ pub async fn current_recovery_and_long_history(cross_station: bool) -> Result<()
         {
             let op = &direction["head_operation"];
             let holder = op["signed_event"]["actor_id"].to_string();
-            let version = op["signed_event"]["payload"]["version"]
+            let revision = op["signed_event"]["payload"]["revision"]
                 .as_u64()
-                .context("lifetime version absent")?;
-            if let Some(previous) = previous_versions.insert(holder, version) {
+                .context("lifetime revision absent")?;
+            if let Some(previous) = previous_revisions.insert(holder, revision) {
                 ensure!(
-                    version > previous,
-                    "operation version reset across recontact"
+                    revision > previous,
+                    "operation revision reset across recontact"
                 );
             }
         }

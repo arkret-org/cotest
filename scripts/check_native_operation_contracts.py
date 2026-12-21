@@ -1614,7 +1614,7 @@ def peer_contacts(evidence):
             evidence["source_actor"]["account_id"]["station_id"] != evidence["target_actor"]["account_id"]["station_id"] and
             request["requester"]["account_id"] == evidence["source_actor"]["account_id"] and
             request["contact_address"]["recipient"] == proof["holder"] and
-            proof["peer"] == request["requester"] and proof["version"] >= request["known_version"] and
+            proof["peer"] == request["requester"] and proof["revision"] >= request["known_revision"] and
             bool(request["grant_event_refs"]) and bool(material["historical_intervals"]),
             "peer Contact used a loopback, absent acceptance, wrong direction or empty authority intervals")
     control = evidence["control"]

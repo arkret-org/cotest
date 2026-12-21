@@ -716,7 +716,7 @@ impl private_reply::JoinObserver for PendingAgentDisclosure<'_> {
                 EventKind::SidecarContextAttach.as_str(),
                 canonical(json!({
                 "source_context_ref":{"kind":"strand","strand_id":self.source_strand},
-                "version":1}))?,
+                "revision":1}))?,
             )
             .await?;
         private.scope_ref = accepted.event.scope_ref.clone();
