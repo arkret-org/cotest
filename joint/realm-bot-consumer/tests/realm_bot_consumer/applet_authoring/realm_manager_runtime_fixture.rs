@@ -139,7 +139,7 @@ async fn freeze_manager_revoke_request(
         "principal_id":fixture.state.service_id(),"admin_actor_id":effect.event.actor_id.to_string(),
         "idempotency_key":"manager-race-frozen-revoke","request_digest":arkret_canonical::canonical_sha256(&request).unwrap(),
         "request":request,"revoke_plan":preview.revoke_plan,
-        "outcome":{"operation_id":format!("{}",uuid::Uuid::now_v7()),"revoke_plan_digest":request.revoke_plan_digest,"status":"in_progress","steps":steps,"revoked_refs":[],"rejections":[]},
+        "outcome":{"revoke_plan_digest":request.revoke_plan_digest,"status":"in_progress","steps":steps,"revoked_refs":[],"rejections":[]},
     });
     let _: arkret_models_applet::AppletRevokeResponseBody =
         serde_json::from_value(replacement["revoke_execution"]["outcome"].clone()).unwrap();

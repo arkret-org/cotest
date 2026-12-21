@@ -98,7 +98,7 @@ pub async fn flagon_directory_service_profile_is_discoverable() -> Result<()> {
     assert!(describe.get("ingest_modes").is_none());
     assert!(describe.get("x_flagon_limitations").is_none());
 
-    verify_public_queries(&http, directory.base_url()).await?;
+    verify_public_queries(&http, directory.base_url(), &describe).await?;
 
     for retired_command in ["announce", "withdraw"] {
         let response = http
@@ -248,7 +248,7 @@ pub(crate) async fn verify_consent_discovery_exclusions() -> Result<()> {
     .await?;
     assert_array_exact(&describe, "resource_kinds", &["realm"]);
     assert_current_v1_registry_contract()?;
-    verify_public_queries(&http, &directory.base_url).await?;
+    verify_public_queries(&http, &directory.base_url, &describe).await?;
     let before = directory_index_digest(&db.connect_url).await?;
     for path in [
         "/_arkret/find/directory/search-users",
@@ -279,37 +279,93 @@ pub(crate) async fn verify_consent_discovery_exclusions() -> Result<()> {
     Ok(())
 }
 
-/// Exercise the real public binding, not optional runtime documentation.
-/// The generated bundle and Describe declare support; the actual wire proves
-/// search succeeds and resolve reaches its blinded ordinary not-found path.
-async fn verify_public_queries(http: &Client, base_url: &str) -> Result<()> {
+fn signed_directory_query(
+    http: &Client,
+    base: &str,
+    destination: &arkret_wire::DidCoreId,
+    operation: ServiceOperationId,
+    body: &impl serde::Serialize,
+) -> Result<reqwest::RequestBuilder> {
+    use arkret_signatures::http_signature::{
+        ContentDigest, ContentDigestAlgorithm, HttpSignatureScenario, SignedRequestParts,
+        sign_http_message_for_scenario,
+    };
+    let target = url::Url::parse(&format!("{base}{}", operation.descriptor().http_path))?;
+    let bytes = arkret_canonical::canonical_json_bytes(body)?;
+    let digest = ContentDigest::compute(&bytes, ContentDigestAlgorithm::Sha256).wire_value;
+    let (_, seed) = crate::harness::test_service_signing_key("directory-reader");
+    let headers = vec![
+        ("content-type".into(), "application/json".into()),
+        ("content-digest".into(), digest.clone()),
+        (
+            "source-service-id".into(),
+            "ak:did_core:web:directory-reader.cotest.local".into(),
+        ),
+        ("destination-service-id".into(), destination.to_string()),
+    ];
+    let signed = sign_http_message_for_scenario(
+        &SignedRequestParts {
+            method: "POST".into(),
+            target_uri: target.to_string(),
+            authority: target[url::Position::BeforeHost..url::Position::AfterPort].to_owned(),
+            path: target.path().into(),
+            headers: headers.clone(),
+            body_digest: Some(digest),
+        },
+        HttpSignatureScenario::ServiceToServiceV1,
+        &["content-digest"],
+        "sig1",
+        "did:web:directory-reader.cotest.local#federation-fanout-key",
+        arkret_canonical::Timestamp::now().as_second(),
+        &ed25519_dalek::SigningKey::from_bytes(&seed),
+    )?;
+    let mut request = http.post(target).body(bytes);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    Ok(request
+        .header("signature-input", signed.signature_input_header)
+        .header("signature", signed.signature_header))
+}
+
+/// Verify successful search and the blinded not-found path for exact resolution.
+async fn verify_public_queries(http: &Client, base_url: &str, describe: &JsonValue) -> Result<()> {
     let base = base_url.trim_end_matches('/');
-    let search_path = ServiceOperationId::FindDirectoryRealmReadSearchV1
-        .descriptor()
-        .http_path;
-    let response = http
-        .post(format!("{base}{search_path}"))
-        .json(&DirectorySearchRealmsRequestBody {
-            query: "public".to_owned(),
+    let destination: arkret_wire::DidCoreId =
+        serde_json::from_value(describe["service_id"].clone())?;
+    let response = signed_directory_query(
+        http,
+        base,
+        &destination,
+        ServiceOperationId::FindDirectoryRealmReadSearchV1,
+        &DirectorySearchRealmsRequestBody {
+            query: "cotest".to_owned(),
             cursor: None,
             limit: None,
-        })
-        .send()
-        .await?
-        .error_for_status()?;
-    let _: DirectoryRealmSearchResponseBody = response.json().await?;
+        },
+    )?
+    .send()
+    .await?
+    .error_for_status()?;
+    let page: DirectoryRealmSearchResponseBody = response.json().await?;
+    page.validate()?;
+    anyhow::ensure!(
+        page.has_more == page.next_cursor.is_some(),
+        "invalid Directory continuation"
+    );
 
-    let resolve_path = ServiceOperationId::FindDirectoryRealmReadResolveV1
-        .descriptor()
-        .http_path;
     let probe = DirectoryResolveRealmRequestBody {
         realm_id: RealmId::new("ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1")?,
     };
-    let response = http
-        .post(format!("{base}{resolve_path}"))
-        .json(&probe)
-        .send()
-        .await?;
+    let response = signed_directory_query(
+        http,
+        base,
+        &destination,
+        ServiceOperationId::FindDirectoryRealmReadResolveV1,
+        &probe,
+    )?
+    .send()
+    .await?;
     anyhow::ensure!(
         response.status() == StatusCode::NOT_FOUND,
         "unknown Directory realm must be blinded with a 404"

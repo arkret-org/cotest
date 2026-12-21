@@ -1897,7 +1897,7 @@ pub(crate) async fn ensure_controller_sidecar(
         &account.station_id,
         id.as_str(),
         arkret_wire::EventKind::SidecarContextAttach.as_str(),
-        json!({"source_context_ref":{"kind":"strand","strand_id":strand},"version":1}),
+        json!({"source_context_ref":{"kind":"strand","strand_id":strand},"revision":1}),
     );
     let committed = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
         client,

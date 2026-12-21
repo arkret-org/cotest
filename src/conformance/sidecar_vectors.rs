@@ -296,7 +296,7 @@ pub fn run_sidecar_ensure_idempotent_vector() -> Result<()> {
     create.object.validate()?;
     ensure!(serde_json::to_value(&create)? == source);
     let attach: SidecarContextAttachPayload =
-        serde_json::from_value(json!({"source_context_ref":context(),"version":1}))?;
+        serde_json::from_value(json!({"source_context_ref":context(),"revision":1}))?;
     attach.validate()?;
     ensure!(serde_json::to_value(&attach.source_context_ref)? == context());
     Ok(())
@@ -418,12 +418,12 @@ pub fn run_sidecar_exchange_binding_containment_vector() -> Result<()> {
 
 pub fn run_sidecar_context_locator_recovery_vector() -> Result<()> {
     let first: SidecarContextAttachPayload = serde_json::from_value(json!({
-        "source_context_ref": context(), "version": 1
+        "source_context_ref": context(), "revision": 1
     }))?;
     first.validate()?;
     let second: SidecarContextAttachPayload = serde_json::from_value(json!({
         "source_context_ref": context(),
-        "version": 2, "predecessor_event_id": event_id(7)
+        "revision": 2, "predecessor_event_id": event_id(7)
     }))?;
     second.validate()?;
     ensure!(

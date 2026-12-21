@@ -343,7 +343,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
     let removed = scope_update_contact(bob, &row, vec![]).await?;
     let ContactAcceptedResponseBody::ScopeUpdate {
         head_event_id: removed_head,
-        revision: removed_version,
+        revision: removed_revision,
     } = &removed
     else {
         bail!("scope result kind");
@@ -366,7 +366,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
             .initial_identity
             .as_ref()
             .map(|i| i.round.contact_round_id.clone()),
-        known_revision: *removed_version,
+        known_revision: *removed_revision,
         grant_event_refs: vec![old_grant.clone()],
         contact_address: PeerContactAddress::for_recipient(
             peer,
@@ -426,7 +426,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
     let added = scope_update_contact(bob, &row, vec![ContactScope::DirectMessage]).await?;
     let ContactAcceptedResponseBody::ScopeUpdate {
         head_event_id: added_head,
-        revision: added_version,
+        revision: added_revision,
     } = added
     else {
         bail!("readd scope kind");
@@ -437,7 +437,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
         .direction_actor(bob_actor)
         .context("readded direction missing")?;
     ensure!(
-        added_proof.head_operation.revision() == added_version
+        added_proof.head_operation.revision() == added_revision
             && added_proof.head_operation.event().event_id == added_head,
         "readded scope differs from accepted head"
     );
@@ -487,7 +487,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
             .bidirectional_scopes
             .contains(&ContactScope::DirectMessage)
             && peer_current.direction_actor(bob_actor).is_some_and(|d| {
-                d.head_operation.revision() >= added_version
+                d.head_operation.revision() >= added_revision
                     && d.scope_instances.iter().any(|i| {
                         i.contact_scope == ContactScope::DirectMessage
                             && i.grant_event_ref == added_head
@@ -1194,7 +1194,7 @@ pub async fn current_recovery_and_long_history(cross_station: bool) -> Result<()
         arkret::contact_operations::ContactOperationResponseBody,
     )> = None;
     let mut initial_identity = None;
-    let mut previous_versions = std::collections::BTreeMap::new();
+    let mut previous_revisions = std::collections::BTreeMap::new();
     let mut authenticated_at = Instant::now();
     for round in 0..total {
         // Reauthenticate the long fixture through the existing mock issuer
@@ -1316,7 +1316,7 @@ pub async fn current_recovery_and_long_history(cross_station: bool) -> Result<()
             let revision = op["signed_event"]["payload"]["revision"]
                 .as_u64()
                 .context("lifetime revision absent")?;
-            if let Some(previous) = previous_versions.insert(holder, revision) {
+            if let Some(previous) = previous_revisions.insert(holder, revision) {
                 ensure!(
                     revision > previous,
                     "operation revision reset across recontact"
