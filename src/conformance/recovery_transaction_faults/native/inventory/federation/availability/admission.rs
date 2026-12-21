@@ -536,7 +536,11 @@ pub(super) async fn escrow(
     let input = cotest_test_support::mls_join_admission::PostJoinEscrow {
         event: a.member_event.clone(),
         receipt: a.receipt.clone(),
-        issuer: sdk.open_service_resolution(&r.issuer_station_id).await?,
+        issuer: claimant
+            .sdk()?
+            .open_service_resolution(&r.issuer_station_id)
+            .await
+            .context("claimant Station history")?,
         home: sdk
             .open_service_resolution(&author.account.station_id)
             .await?,
@@ -905,11 +909,16 @@ pub(super) async fn author_offline(
         .join_terminal_receipt(&realm, &r.admission_id, &a.join.commit_id)
         .await?
         .context("missing governor terminal receipt")?;
-    let history = executor
-        .client
-        .sdk()
-        .open_service_resolution(current_governor.service_id())
-        .await?;
+    let history: arkret_models_identity::AuthenticatedServiceResolution = serde_json::from_value(
+        crate::harness::expect_json(
+            current_governor.http().get(current_governor.url(&format!(
+                "/_arkret/open/services/{}/resolution",
+                current_governor.service_id()
+            ))),
+            reqwest::StatusCode::OK,
+        )
+        .await?,
+    )?;
     arkret::verify_mls_join_claim_terminal_receipt(&cert, &history)?;
     ensure!(
         cert.realm_id == realm

@@ -386,4 +386,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Native tests start separate issuers, stations and custody CLIs. Their
+    # temporary KeyStore directories must be private from creation.
+    if os.name == "posix":
+        os.umask(0o077)
     sys.exit(main())

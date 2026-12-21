@@ -3,6 +3,7 @@ import { eventIsInRealm } from "../../helpers/event-ingress";
 import { expect, test, type Page, type Response } from "../../helpers/arkret-test";
 import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
 // The mock_email delivery boundary supplies the verification code; registration stays in the UI.
+import { expectIdentityEntry } from "../../helpers/real-oidc-login";
 import { registrationEmailCode } from "../../helpers/coauth-register";
 import { openUserPage, uniqueUser } from "../../helpers/users";
 import { assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
@@ -110,6 +111,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         await expect(approve).toBeVisible({ timeout: 120_000 });
         await approve.click();
 
+        await expectIdentityEntry(page, ".choose-new-identity");
         await page.locator(".choose-new-identity").click();
         const words = page
           .locator(".onboarding-recovery-key-display")

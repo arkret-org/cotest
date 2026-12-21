@@ -497,14 +497,43 @@ fn verify_native_station_http_request(
             .with_context(|| format!("native signed header {name}"))
     };
     let input = http::parse_signature_input(field("signature-input")?)?;
-    let required = [
+    let mut required = vec![
         Component::Method,
         Component::TargetUri,
         Component::Authority,
-        Component::Header("content-digest".into()),
         Component::Header("source-service-id".into()),
         Component::Header("destination-service-id".into()),
     ];
+    let raw = arkret_canonical::base64url_decode(&exchange.request_json_base64url)?;
+    let digest = if exchange.method == "GET" {
+        ensure!(
+            raw.is_empty()
+                && !headers.contains_key("content-digest")
+                && !input.covers_all(&[Component::Header("content-digest".into())]),
+            "bodyless GET must omit the content digest"
+        );
+        None
+    } else {
+        ensure!(
+            !raw.is_empty(),
+            "native request is missing its signed entity"
+        );
+        required.push(Component::Header("content-digest".into()));
+        let digest = ContentDigest::parse(field("content-digest")?)?;
+        http::verify_content_digest(&digest, &raw)?;
+        Some(digest.wire_value)
+    };
+    if headers.contains_key("idempotency-key") {
+        required.push(Component::Header("idempotency-key".into()));
+    }
+    if headers.contains_key("source-trust-domain")
+        || headers.contains_key("destination-trust-domain")
+    {
+        for name in ["source-trust-domain", "destination-trust-domain"] {
+            field(name)?;
+            required.push(Component::Header(name.into()));
+        }
+    }
     ensure!(
         input.algorithm == "ed25519" && input.covers_all(&required) && input.covers_all(additional),
         "native request lost its exact signed identity or operation"
@@ -514,9 +543,6 @@ fn verify_native_station_http_request(
         || url.host_str().unwrap_or_default().to_owned(),
         |port| format!("{}:{port}", url.host_str().unwrap_or_default()),
     );
-    let raw = arkret_canonical::base64url_decode(&exchange.request_json_base64url)?;
-    let digest = ContentDigest::parse(field("content-digest")?)?;
-    http::verify_content_digest(&digest, &raw)?;
     let bytes = http::canonical_message(
         &SignedRequestParts {
             method: exchange.method.clone(),
@@ -527,7 +553,7 @@ fn verify_native_station_http_request(
                 .iter()
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect(),
-            body_digest: Some(digest.wire_value),
+            body_digest: digest,
         },
         &input,
     )?;

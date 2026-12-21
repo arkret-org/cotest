@@ -30,6 +30,8 @@ pub struct ProvisionedTestPrincipal {
     pub device_hpke_private_key: Option<zeroize::Zeroizing<Vec<u8>>>,
     /// Registration-time WebVH root (control) key seed.
     pub root_key_seed: [u8; 32],
+    /// Signed original committed by the founding authorization, when provisioned.
+    pub founding_policy: Option<arkret_models_crypto::RecoveryPolicy>,
     /// Actual registration original and client-held pre-rotation key. Absent
     /// on legacy metadata fixtures, which cannot prove native root rotation.
     pub native_root_rotation: Option<NativeRootRotationCustody>,
@@ -42,7 +44,6 @@ pub struct ProvisionedTestPrincipal {
 #[derive(Clone)]
 pub struct NativeRootRotationCustody {
     pub recovery_words: zeroize::Zeroizing<String>,
-    pub founding_policy: arkret_models_crypto::RecoveryPolicy,
     pub next_root_seed: zeroize::Zeroizing<[u8; 32]>,
     pub registration: arkret_models_identity::identity::DidOperationSubmitRequestBody,
 }

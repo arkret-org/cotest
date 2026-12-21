@@ -273,9 +273,12 @@ pub async fn account_core_recovery_two_devices_concurrent() -> Result<()> {
 async fn run_core_recovery_case(migration_first: bool) -> Result<()> {
     let mnemonic = generate_bip39_identity_recovery_mnemonic()?;
     let material = derive_identity_recovery_key_material_from_bip39(&mnemonic, "", 0)?;
-    let (live, policy) =
-        live_rotation_with_initial_policy("account-core-recovery-race", &[], Some(&material))
-            .await?;
+    let (live, policy) = live_rotation_with_initial_policy(
+        "account-core-recovery-race",
+        &[],
+        Some(InitialPolicy::Core(&material)),
+    )
+    .await?;
     let policy =
         policy.context("initial recovery policy committed by the generation certificate")?;
     let a = &live.events_a;
@@ -423,7 +426,7 @@ async fn run_core_recovery_case(migration_first: bool) -> Result<()> {
     .await?;
     let encrypted: AccountDataEncryptedValue = serde_json::from_value(read["content"].clone())?;
     ensure!(
-        read["revision"] == 2
+        read["revision"] == "2"
             && open_account_data_value(
                 &raw,
                 &ActorId::account(author.account.clone()),
@@ -505,7 +508,7 @@ async fn run_core_recovery_case(migration_first: bool) -> Result<()> {
     )
     .await?;
     let encrypted: AccountDataEncryptedValue = serde_json::from_value(read["content"].clone())?;
-    ensure!(read["revision"] == revision);
+    ensure!(read["revision"] == revision.to_string());
     ensure!(
         open_account_data_value(
             &expected_key,

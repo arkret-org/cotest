@@ -2664,6 +2664,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "bip39",
+ "blake2 0.11.0",
  "chacha20poly1305",
  "coauth-backend",
  "coauth-data",

@@ -436,7 +436,7 @@ pub(super) async fn grant_authority_boundaries(
         before
     );
 
-    let payload = json!({"applet_id":package.applet_id,"realm_id":fixture.realm,
+    let payload = json!({"applet_id":package.applet_id,
         "failed_transaction_ref":registration,"error_class":"external_network",
         "error_code":"external_unavailable","retriable":true,"visibility_scope":"realm_members"});
     let mut wrong_applet = payload.clone();

@@ -328,7 +328,7 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
             .extensions
             .get("reason_code")
             .and_then(Value::as_str)
-            == Some("webvh_witness_threshold_not_met"),
+            == Some("webvh_witness_proofs_unavailable"),
         "wrong witness refusal: {witness_refusal:?}"
     );
     assert_current(&a, &aliases, &entries).await?;

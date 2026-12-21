@@ -230,10 +230,13 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         .pair_sibling()
         .await
         .context("real Coauth accepted-device pairing")?;
+    // Revoking the generation anchor also suspends its delegated endpoints.
+    // Keep the anchor as the worker author and exercise denial on its paired Device.
+    let anchor = std::mem::replace(&mut fixture.client, sibling);
     let initial = fixture
         .issue_for_device(&fixture.client)
         .await
-        .context("accepted founding Device can issue a fresh Standard grant")?;
+        .context("accepted paired Device can issue a fresh Standard grant")?;
     ensure!(
         initial.account_id == account,
         "fresh issue changed the complete Account"
@@ -241,16 +244,12 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
     let refreshed = fixture
         .refresh_for_device(&fixture.client)
         .await
-        .context("accepted founding Device can refresh before revocation")?;
+        .context("accepted paired Device can refresh before revocation")?;
     ensure!(
         refreshed.account_id == account,
         "refresh changed the complete Account"
     );
-    let principal = fixture
-        .client
-        .principal
-        .clone()
-        .context("founding custody")?;
+    let principal = fixture.client.principal.clone().context("paired custody")?;
     let crate::harness::ClientSession::Canonical { signing_key, .. } = fixture.client.session()
     else {
         anyhow::bail!("refresh used a development bearer");
@@ -269,7 +268,6 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         dpop_jkt: refreshed.session_public_key.thumbprint_sha256()?,
         pending_refresh: None,
     };
-    super::session_budget_live::observation(&issuer_db, &state.grant_ref, &account, false).await?;
     let client = fixture.server.actor_client(
         principal.did.as_str(),
         principal.device_id.as_str(),
@@ -305,7 +303,18 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
     let frozen_submission = arkret_canonical::canonical_json_bytes(
         &crate::publication::initial_submission(attempted.clone(), "")?,
     )?;
-    let recovery_authority = recovery::prepare_recovery_authority(&fixture.client)
+    let budget_operation = crate::scenarios::session_budget_live::SessionBudgetOperation {
+        grant: arkret_wire::SessionGrantRef::new(
+            refreshed.issuer_id.clone(),
+            refreshed.session_grant_id.clone(),
+        ),
+        account_id: account.clone(),
+        audience_id: account.station_id.clone(),
+        event_id: attempted.event_id.clone(),
+        event_kind: attempted.kind.clone(),
+    };
+    super::session_budget_live::observation(&issuer_db, &budget_operation).await?;
+    let recovery_authority = recovery::prepare_recovery_authority(&anchor)
         .await
         .context("founding Device publishes the native recovery policy before revocation")?;
     let (pair_gate, prepared_pair) = fixture
@@ -316,13 +325,14 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         .client
         .principal
         .as_ref()
-        .context("accepted founding custody")?;
+        .context("accepted paired custody")?;
     let (author, old, source) =
-        super::security_rotation_live::RotationAuthor::prepare_for_client(&sibling).await?;
-    let seed = sibling
+        super::security_rotation_live::RotationAuthor::prepare_for_client(&anchor, &coauth_url)
+            .await?;
+    let seed = anchor
         .principal
         .as_ref()
-        .context("accepted sibling custody")?
+        .context("accepted anchor custody")?
         .device_signing_key
         .to_bytes();
     let (request, _) = author
@@ -335,7 +345,7 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
             &source,
         )
         .await?;
-    let mut transaction = super::security_rotation_live::create(&sibling, &request).await?;
+    let mut transaction = super::security_rotation_live::create(&anchor, &request).await?;
     ensure!(
         transaction.revoke_proposal.is_some(),
         "actual revoke proposal was not accepted: {transaction:?}"
@@ -349,7 +359,7 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         transaction = serde_json::from_value(
             crate::harness::expect_json(
-                sibling.get(&format!(
+                anchor.get(&format!(
                     "/_arkret/self/security-transactions/{}",
                     transaction.transaction_id
                 )),
@@ -419,17 +429,18 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         "pair",
     )?;
     let recovered = fixture
-        .issue_for_device(&sibling)
+        .issue_for_device(&anchor)
         .await
-        .context("remaining active accepted sibling issues through the owning Station")?;
+        .context("remaining active accepted anchor issues through the owning Station")?;
     ensure!(
         recovered.account_id == account,
-        "sibling continuation changed the complete Account"
+        "anchor continuation changed the complete Account"
     );
     ensure!(
         fixture.server.service_id() == &account.station_id,
         "owning Station identity changed"
     );
+    fixture.client = anchor;
     recovery::verify_recovery_generation_boundary(&fixture, &recovery_authority).await?;
     println!(
         "[2343-coauth-denials] issue={issue_denial} refresh={refresh_denial} pair={pair_denial}"

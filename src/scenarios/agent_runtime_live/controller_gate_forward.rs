@@ -417,7 +417,10 @@ async fn request_gate_directly(
         principal_id: principal_id.clone(),
         agent_authority_id: agent_authority_id.clone(),
     };
+    let ca = std::env::var_os("COTEST_RUN_SCOPED_CA_PEM").context("native issuer CA")?;
     let client = reqwest::Client::builder()
+        .tls_backend_rustls()
+        .tls_certs_only(reqwest::Certificate::from_pem_bundle(&std::fs::read(ca)?)?)
         .timeout(std::time::Duration::from_secs(10))
         .build()?;
     let response = client
@@ -541,6 +544,10 @@ async fn spawn_coauth_proxy(
     let state = CoauthProxyState {
         upstream_base: upstream_base.trim_end_matches('/').to_owned(),
         client: reqwest::Client::builder()
+            .tls_backend_rustls()
+            .tls_certs_only(reqwest::Certificate::from_pem_bundle(&std::fs::read(
+                std::env::var_os("COTEST_RUN_SCOPED_CA_PEM").context("native issuer CA")?,
+            )?)?)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(15))
             .build()?,
@@ -859,8 +866,8 @@ pub async fn run_controller_gate_substituted_controller_rejected_at_origin_and_g
         .principal_id = bob_principal;
     let peer_body = PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(
         PeerAuthorityForwardEventRequestBody {
-            claim_issuer_resolution: None,
             session_anchor_at: None,
+            claim_issuer_resolution: None,
             endpoint_auth_bundles: vec![seed_bundle],
             service_resolutions: vec![],
             branch: AuthorityForwardBranch::AuthorityForward,

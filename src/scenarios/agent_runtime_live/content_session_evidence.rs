@@ -808,7 +808,7 @@ fn resign_issue(
     Ok(())
 }
 
-async fn send_issue(
+pub(super) async fn send_issue(
     station: &ArkretServer,
     url: &str,
     request: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,

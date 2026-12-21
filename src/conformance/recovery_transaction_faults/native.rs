@@ -117,11 +117,28 @@ fn issuer_request(
     origin: &str,
     completed: &CompletedCandidate,
 ) -> Result<reqwest::RequestBuilder> {
+    issuer_request_with_binding(
+        http,
+        origin,
+        completed,
+        Some(completed.request.canonical_request_digest()?),
+    )
+}
+
+fn issuer_request_with_binding(
+    http: &reqwest::Client,
+    origin: &str,
+    completed: &CompletedCandidate,
+    digest: Option<arkret_wire::Hash>,
+) -> Result<reqwest::RequestBuilder> {
     let url = format!("{origin}/_arkret/gate/account/recovery-completion-grants/issue");
+    let mut holder = arkret_signatures::dpop::DpopProofRequest::new("POST", &url)
+        .access_token(&completed.handoff.account_handoff_grant);
+    if let Some(digest) = digest {
+        holder = holder.canonical_request_digest(digest);
+    }
     let proof = arkret_signatures::dpop::build_dpop_proof(
-        &arkret_signatures::dpop::DpopProofRequest::new("POST", &url)
-            .access_token(&completed.handoff.account_handoff_grant)
-            .canonical_request_digest(completed.request.canonical_request_digest()?),
+        &holder,
         &completed.handoff.device_key.signing_key(),
     )?
     .proof_jwt;
@@ -1048,6 +1065,23 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
             let native = station_footprint(&station_database).await?;
             require_single_unit(&before, &native)?;
             let issuer_before = issuer_footprint(&issuer_database).await?;
+            // A valid holder and an intact inner request do not authorize a
+            // body that the fresh outer HTTP proof did not select.
+            for binding in [None, Some(completed.request.receipt_digest.clone())] {
+                let response = issuer_request_with_binding(&http, &origin, &completed, binding)?
+                    .send()
+                    .await?;
+                let status = response.status();
+                let problem: arkret_wire::Problem = response.json().await?;
+                ensure!(
+                    status == reqwest::StatusCode::UNAUTHORIZED
+                        && problem.status == status.as_u16()
+                        && problem.code() == arkret_wire::ErrorCode::SIGNATURE_INVALID
+                        && issuer_footprint(&issuer_database).await? == issuer_before
+                        && station_footprint(&station_database).await? == native,
+                    "unbound completion DPoP reached admission or changed durable effects"
+                );
+            }
             let failure = Instrumentation::issuer_fail_insert(&issuer_database)?;
             let request = issuer_request(&http, &origin, &completed)?.build()?;
             let same_failed_proof = request

@@ -442,7 +442,12 @@ pub(super) async fn run() -> Result<()> {
         let tolerance_digest = digest.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
             let mut conn = postgres::Client::connect(&db, postgres::NoTls)?;
-            ensure!(conn.execute("UPDATE blob_presign_grants SET authorization_record=authorization_record || jsonb_build_object('issued_at', now()-interval '61 seconds','expires_at',now()-interval '1 second') WHERE token_digest=$1", &[&tolerance_digest])? == 1);
+            let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+            let times = json!({
+                "issued_at": now - jiff::SignedDuration::from_secs(61),
+                "expires_at": now - jiff::SignedDuration::from_secs(1),
+            });
+            ensure!(conn.execute("UPDATE blob_presign_grants SET authorization_record=authorization_record || $2::jsonb WHERE token_digest=$1", &[&tolerance_digest, &times])? == 1);
             Ok(())
         }).await??;
         allow_presigned_download(&http,&url,&content).await?;

@@ -112,29 +112,29 @@ pub async fn coauth_session_grant_response_loss_run() -> Result<()> {
         &arkret_signatures::JsonWebKey::from_ed25519_verifying_key(&holder.verifying_key()),
     )?;
     let expected_scopes = vec![
+        "ak.self.account.read.viewer.v1".to_owned(),
         format!(
             "urn:arkret:client:device:{}",
             issue_body["device_id"].as_str().unwrap()
         ),
-        "urn:arkret:station:session.bind".to_owned(),
     ];
     let database_url = coauth.pg.connect_url.clone();
     let issuer = station.service_id().to_string();
-    let presented = secret.as_str().to_owned();
-    let (metadata_bytes, canonical_outcome, stored, count) = tokio::task::spawn_blocking(
-        move || -> Result<(Vec<u8>, Vec<u8>, Value, i64)> {
+    let presented = arkret_canonical::sha256_bytes(secret.as_str().as_bytes()).to_vec();
+    let (metadata_bytes, sealed_outcome, outcome_digest, stored, count) = tokio::task::spawn_blocking(
+        move || -> Result<(Vec<u8>, Vec<u8>, Vec<u8>, Value, i64)> {
             let mut db = postgres::Client::connect(&database_url, postgres::NoTls)?;
             let row = db.query_one(
-                "SELECT g.canonical_metadata, o.canonical_outcome, to_jsonb(g)
+                "SELECT g.canonical_metadata, o.canonical_outcome, o.outcome_digest, to_jsonb(g)
                  FROM oauth_session_grants g JOIN oauth_session_grant_operations o ON o.id=g.issuance_operation_id
-                 WHERE g.issuer_id=$1 AND g.session_grant=$2 AND o.state='committed'",
+                 WHERE g.issuer_id=$1 AND g.credential_digest=$2 AND o.state='committed'",
                 &[&issuer, &presented],
             )?;
             let count = db.query_one(
                 "SELECT count(*) FROM oauth_session_grants WHERE issuer_id=$1 AND subject_id=$2",
                 &[&issuer, &actor_id],
             )?.get(0);
-            Ok((row.get(0), row.get(1), row.get(2), count))
+            Ok((row.get(0), row.get(1), row.get(2), row.get(3), count))
         },
     ).await??;
     let metadata: arkret_models_identity::SessionGrantMetadata =
@@ -147,7 +147,8 @@ pub async fn coauth_session_grant_response_loss_run() -> Result<()> {
     )?;
     ensure!(
         arkret_canonical::canonical_json_bytes(&metadata)? == metadata_bytes
-            && canonical_outcome == replay_one
+            && sealed_outcome != replay_one
+            && outcome_digest == arkret_canonical::sha256_bytes(&replay_one)
             && count == 1,
         "process restart changed the canonical issuer originals or minted another grant"
     );
@@ -175,7 +176,9 @@ pub async fn coauth_session_grant_response_loss_run() -> Result<()> {
                     metadata.expires_at
                 ))
             && outcome["local_account_id"] == stored["local_account_id"]
-            && stored["session_grant"] == json!(secret)
+            && stored["session_grant"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty() && s != secret.as_str())
             && stored["issuer_id"] == json!(expected_ref.issuer_id)
             && stored["lifecycle_state"] == "active"
             && stored["successor_grant_id"].is_null(),

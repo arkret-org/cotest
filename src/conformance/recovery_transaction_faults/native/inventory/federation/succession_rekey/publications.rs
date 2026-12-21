@@ -28,7 +28,7 @@ fn variant(name: &str) -> Result<Value> {
         .context("registered positive variant")?;
     ensure!(
         row["operation_id"] == "ak.peer.events.command.submit.v1"
-            && row["branch"] == "authority_forward"
+            && row["submission_kind"] == "authority_forward"
             && row["event_kind"] == "ak.mls.commit"
             && row["carried"] == "exact_post_state"
     );

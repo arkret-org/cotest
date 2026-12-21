@@ -163,13 +163,14 @@ async fn run_with_options(
         probe.before_station(servers.server_mut(0)).await?;
     }
     let station = servers.server(0);
-    let controller = Member::provision(
+    let (client, account) = super::human_device_producer_live::standard_client(
         station,
         &coauth,
         "sidecar-controller",
         "ak:device:01904100-0000-7000-8000-000000002871",
     )
     .await?;
+    let controller = Member::from_client(client, account)?;
     let outsider = Member::provision(
         station,
         &coauth,
@@ -210,6 +211,7 @@ async fn run_with_options(
         use arkret_wire::ServiceOperationId as Op;
         let mut requested = vec![
             Op::SELF_COMMITTED_EVENT_READ_SCAN_V1,
+            Op::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
             Op::SELF_REALM_STREAM_READ_LIST_V1,
             Op::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
             Op::SELF_REALM_STATE_SNAPSHOT_RESOURCE_GET_V1,
@@ -789,33 +791,36 @@ async fn verify_pending_agent_reads(
             direction,
             limit: 50,
         };
-        let page = http
-            .scan_commit_stream(&query)
-            .await
-            .context("pending Agent Sidecar scan")?;
-        page.validate_for_request(&query)?;
-        ensure!(page.committed_events.len() == 2 && !page.truncated);
-        let (private, public_handshake) = match direction {
-            StreamScanDirection::After(_) => (&page.committed_events[1], &page.committed_events[0]),
-            StreamScanDirection::Before(_) => {
-                (&page.committed_events[0], &page.committed_events[1])
-            }
-        };
-        ensure!(
-            private.commit().event_ref == attach.event_id && private.reducer_input().is_none(),
-            "pending Agent received private context bytes"
-        );
-        ensure!(
-            public_handshake
-                .reducer_input()
-                .is_some_and(|event| event == &handshake.event),
-            "pending Agent cannot verify its exact accepted MLS Add"
-        );
-        ensure!(
-            private.commit().previous_commit_ref.as_ref()
-                == Some(&public_handshake.commit().commit_id)
-        );
+        // Before consume the endpoint has no private history interval,
+        // even for a page containing its Add (models/sidecar.md §6.1).
+        crate::harness::expect_api_error(
+            agent
+                .runtime
+                .post("/_arkret/self/streams/scan")
+                .canonical_json(&query)?,
+            reqwest::StatusCode::NOT_FOUND,
+            arkret_wire::ErrorCode::NOT_FOUND,
+        )
+        .await?;
     }
+    let public_handshake = http
+        .committed_event_get(&handshake.event.event_id)
+        .await
+        .context("pending Agent Add read")?;
+    ensure!(
+        public_handshake.reducer_input() == Some(&handshake.event)
+            && public_handshake.commit() == &handshake.commit,
+        "pending Agent cannot verify its exact accepted MLS Add"
+    );
+    crate::harness::expect_api_error(
+        agent.runtime.get(&format!(
+            "/_arkret/self/committed-events/{}",
+            attach.event_id
+        )),
+        reqwest::StatusCode::NOT_FOUND,
+        arkret_wire::ErrorCode::NOT_FOUND,
+    )
+    .await?;
     crate::harness::expect_api_error(
         agent
             .runtime
@@ -842,19 +847,23 @@ async fn verify_pending_agent_reads(
     let owner = controller
         .client
         .sdk()
-        .realm_state_snapshot_head(&arkret_wire::StreamRef::Realm {
-            realm_id: (realm).clone(),
-        })
-        .await?;
-    ensure!(
-        http.realm_state_snapshot_by_ref(
-            &arkret_wire::StreamRef::Realm {
-                realm_id: realm.clone()
-            },
-            &owner.snapshot_id
-        )
+        .realm_state_snapshot_head(stream)
         .await
-        .is_err()
-    );
+        .context("controller Sidecar snapshot for isolation test")?;
+    let original = controller
+        .client
+        .sdk()
+        .realm_state_snapshot_by_ref(stream, &owner.snapshot_id)
+        .await?;
+    ensure!(original == owner, "owner snapshot changed on exact read");
+    crate::harness::expect_api_error(
+        agent.runtime.get(&format!(
+            "/_arkret/self/realm-state-snapshots/{}",
+            owner.snapshot_id
+        )),
+        reqwest::StatusCode::SERVICE_UNAVAILABLE,
+        arkret_wire::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
+    )
+    .await?;
     Ok(())
 }

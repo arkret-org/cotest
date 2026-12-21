@@ -859,6 +859,9 @@ async fn verify_accepted_identity_material(
         .add_root_certificate(reqwest::Certificate::from_pem(&ca_pem)?)
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
+        // The run-scoped Station may close the previous discovery connection
+        // between the log and witness reads. Never reuse a stale idle socket.
+        .pool_max_idle_per_host(0)
         .gzip(false)
         .build()?;
     async fn fetch_native_file(
@@ -867,12 +870,35 @@ async fn verify_accepted_identity_material(
         optional: bool,
         max_bytes: usize,
     ) -> Result<Option<Vec<u8>>> {
-        let mut response = http
-            .get(url)
-            .header("Accept-Encoding", "identity")
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await?;
+        // Retry only a dropped connection before receiving the GET response.
+        // The registration POST, response body and receipt checks are never retried.
+        fn disconnected(mut source: &(dyn std::error::Error + 'static)) -> bool {
+            loop {
+                if let Some(io) = source.downcast_ref::<std::io::Error>() {
+                    return matches!(
+                        io.kind(),
+                        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+                    );
+                }
+                let Some(inner) = source.source() else {
+                    return false;
+                };
+                source = inner;
+            }
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let get = || {
+            http.get(url)
+                .header("Accept-Encoding", "identity")
+                .timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .send()
+        };
+        let mut response = match get().await {
+            Err(error) if disconnected(&error) && std::time::Instant::now() < deadline => {
+                get().await?
+            }
+            result => result?,
+        };
         if optional && response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }

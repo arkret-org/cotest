@@ -1928,8 +1928,42 @@ export type AppletAuthorityMaterialResponseBody = {
             "instance_id": string;
           }>;
         }>;
-        "issued_at": string;
         "status": "active" | "revoked" | "relinquished";
+        "issuer_authority_refs": Array<{
+          "kind": "grant";
+          "grant_id": string;
+        } | {
+          "kind": "realm_root";
+          "realm_id": string;
+          "authority_event_id": string;
+          "authority_generation": string;
+        } | {
+          "kind": "owned_agent";
+          "realm_id": string;
+          "controller_account_id": {
+            "principal_id": string;
+            "station_id": string;
+          };
+          "controller_join_event_id": string;
+          "agent_join_event_id": string;
+        }>;
+        "authority_depth": number;
+        "authority_root_ref": {
+          "kind": "realm_root";
+          "realm_id": string;
+          "authority_event_id": string;
+          "authority_generation": string;
+        } | {
+          "kind": "owned_agent";
+          "realm_id": string;
+          "controller_account_id": {
+            "principal_id": string;
+            "station_id": string;
+          };
+          "controller_join_event_id": string;
+          "agent_join_event_id": string;
+        };
+        "issued_at": string;
         "updated_by"?: {
           "kind": "account";
           "account_id": {
@@ -1976,40 +2010,6 @@ export type AppletAuthorityMaterialResponseBody = {
           };
         };
         "revoked_at"?: string;
-        "issuer_authority_refs": Array<{
-          "kind": "grant";
-          "grant_id": string;
-        } | {
-          "kind": "realm_root";
-          "realm_id": string;
-          "authority_event_id": string;
-          "authority_generation": string;
-        } | {
-          "kind": "owned_agent";
-          "realm_id": string;
-          "controller_account_id": {
-            "principal_id": string;
-            "station_id": string;
-          };
-          "controller_join_event_id": string;
-          "agent_join_event_id": string;
-        }>;
-        "authority_depth": number;
-        "authority_root_ref": {
-          "kind": "realm_root";
-          "realm_id": string;
-          "authority_event_id": string;
-          "authority_generation": string;
-        } | {
-          "kind": "owned_agent";
-          "realm_id": string;
-          "controller_account_id": {
-            "principal_id": string;
-            "station_id": string;
-          };
-          "controller_join_event_id": string;
-          "agent_join_event_id": string;
-        };
       };
     } | {
       "selector": {
@@ -2300,14 +2300,6 @@ export type AppletAuthorityMaterialResponseBody = {
         "supersedes_id": null | string;
         "trust_domain": string;
         "cooldown_ms"?: number;
-        "issued_at": string;
-        "not_before"?: string;
-        "expires_at"?: string;
-        "signature_proof": {
-          "verification_method": string;
-          "signature_algorithm": "Ed25519";
-          "signature": string;
-        };
         "methods": Array<{
           "kind": "did_root";
         } | {
@@ -2316,9 +2308,6 @@ export type AppletAuthorityMaterialResponseBody = {
             "verification_method": string;
             "public_key_multibase": string;
             "signature_algorithm": "Ed25519";
-            "not_before": string;
-            "expires_at": string;
-            "revoked_at"?: string;
             "backup_hpke": {
               "key_agreement_ref": string;
               "key_agreement_algorithm": "X25519";
@@ -2329,6 +2318,9 @@ export type AppletAuthorityMaterialResponseBody = {
               "expires_at": string;
               "revoked_at"?: string;
             };
+            "not_before": string;
+            "expires_at": string;
+            "revoked_at"?: string;
           }>;
         } | {
           "kind": "device_quorum";
@@ -2342,6 +2334,14 @@ export type AppletAuthorityMaterialResponseBody = {
             "authorization_verification_method": string;
           }>;
         }>;
+        "issued_at": string;
+        "not_before"?: string;
+        "expires_at"?: string;
+        "signature_proof": {
+          "verification_method": string;
+          "signature_algorithm": "Ed25519";
+          "signature": string;
+        };
       };
     } | {
       "selector": {
@@ -2563,11 +2563,11 @@ export type AppletAuthorityMaterialResponseBody = {
           "principal_id": string;
           "station_id": string;
         };
+        "encryption_mode": "mls_required" | "plaintext_allowed";
         "state": "active" | "suspended" | "tombstoned";
         "state_changed_at"?: string;
         "created_at": string;
         "updated_at"?: string;
-        "encryption_mode": "mls_required" | "plaintext_allowed";
       };
     } | {
       "selector": {
@@ -2586,7 +2586,7 @@ export type AppletAuthorityMaterialResponseBody = {
         "stream_position": number;
       };
       "value": {
-        "version": number;
+        "revision": number;
         "predecessor_event_id"?: string;
       };
     } | {
@@ -3430,11 +3430,11 @@ export type ConsentView = {
     };
   };
   "permission_scopes": Array<"invite" | "voice_call" | "video_call" | "presence">;
-  "updated_at": string;
   "revision": {
     "commit_id": string;
     "stream_position": number;
   };
+  "updated_at": string;
 };
 
 /** `consent-operations.schema.json#/$defs/consent_current_read_request_body` — closed object schema. */
@@ -3710,7 +3710,7 @@ export type ContactPrestateResponseBody = {
     };
   };
   "own_direction_head"?: {
-    "version": number;
+    "revision": number;
     "head_event_id": string;
     "first_round_id"?: string;
     "current_round_id"?: string;
@@ -3727,7 +3727,7 @@ export type ContactPrestateResponseBody = {
     "granted_by_peer_scopes": Array<"invite" | "direct_message" | "voice_call" | "video_call" | "presence">;
   };
   "closed_fact"?: {
-    "closed_at_version": number;
+    "closed_at_revision": number;
     "closed_event_id": string;
     "first_round_id"?: string;
   };
@@ -3814,7 +3814,7 @@ export type ContactView = {
   "tombstone_event_id"?: string;
   "next_prepare_input"?: {
     "contact_round_id": string;
-    "version": number;
+    "revision": number;
     "predecessor_event_id": string;
   };
   "granted_to_peer_scopes": Array<"invite" | "direct_message" | "voice_call" | "video_call" | "presence">;
@@ -4274,7 +4274,6 @@ export type ContactRequestBody = {
       "revocation": {
         "schema": "ak.schema.handle_claim_revocation.v1";
         "claim_digest": string;
-        "revoked_at": string;
         "revoker": {
           "role": "issuer";
           "issuer_id": string;
@@ -4285,6 +4284,7 @@ export type ContactRequestBody = {
             "station_id": string;
           };
         };
+        "revoked_at": string;
         "proof": {
           "domain": "ak.handle_claim_revocation.v1";
           "proof_purpose": "revocation_authorization";
@@ -4602,7 +4602,7 @@ export type ContactOperationResponseBody = {
   "operation_kind": "response";
   "acceptance_receipt_digest": string;
   "head_event_id": string;
-  "version": number;
+  "revision": number;
 } | {
   "status": "accepted";
   "operation_kind": "reject";
@@ -4611,12 +4611,12 @@ export type ContactOperationResponseBody = {
   "status": "accepted";
   "operation_kind": "scope_update";
   "head_event_id": string;
-  "version": number;
+  "revision": number;
 } | {
   "status": "accepted";
   "operation_kind": "tombstone";
   "head_event_id": string;
-  "version": number;
+  "revision": number;
 } | {
   "status": "failed";
   "operation_kind": "request" | "response" | "reject" | "scope_update" | "tombstone";
@@ -4885,11 +4885,11 @@ export type SidecarEnsureResponseBody = {
         "principal_id": string;
         "station_id": string;
       };
+      "encryption_mode": "mls_required" | "plaintext_allowed";
       "state": "active" | "suspended" | "tombstoned";
       "state_changed_at"?: string;
       "created_at": string;
       "updated_at"?: string;
-      "encryption_mode": "mls_required" | "plaintext_allowed";
     };
     "mls_context"?: {
       "participant_authority_digest": string;
@@ -4969,6 +4969,25 @@ export type SidecarEnsureResponseBody = {
       "encryption_mode": "mls_required";
       "genesis_event_id": string;
     };
+    "current_permissions"?: Array<{
+      "agent_account_id": {
+        "principal_id": string;
+        "station_id": string;
+      };
+      "controller_join_event_id": string;
+      "agent_join_event_id": string;
+      "admission_generation": string;
+      "permission_commit_id": string;
+      "reply_allowed": boolean;
+      "call_initiate_allowed": boolean;
+      "allowed_call_media": {
+        "audio_enabled": boolean;
+        "video_enabled": boolean;
+        "screen_share_enabled": boolean;
+      };
+      "recording_allowed": boolean;
+      "transcription_allowed": boolean;
+    }>;
   };
 };
 
@@ -5017,6 +5036,8 @@ export type AgentParticipationResponseBody = {
       "expected_server_revision": string;
     };
   }>;
+  "next_cursor"?: string;
+  "has_more": boolean;
 };
 
 /** `service-operation-dtos.schema.json#/$defs/ActorPrivateEventSubmitResponseBody` — closed object schema. */
@@ -5047,8 +5068,8 @@ export type ActorPrivateEventSubmitResponseBody = {
       "event_id": string;
       "hlc": string;
     };
-    "updated_at": string;
     "winner_sequence": string;
+    "updated_at": string;
   };
 } | {
   "event_kind": "ak.agent.participation.set";
@@ -5066,11 +5087,11 @@ export type SidecarView = {
       "principal_id": string;
       "station_id": string;
     };
+    "encryption_mode": "mls_required" | "plaintext_allowed";
     "state": "active" | "suspended" | "tombstoned";
     "state_changed_at"?: string;
     "created_at": string;
     "updated_at"?: string;
-    "encryption_mode": "mls_required" | "plaintext_allowed";
   };
   "mls_context"?: {
     "participant_authority_digest": string;
@@ -5150,6 +5171,25 @@ export type SidecarView = {
     "encryption_mode": "mls_required";
     "genesis_event_id": string;
   };
+  "current_permissions"?: Array<{
+    "agent_account_id": {
+      "principal_id": string;
+      "station_id": string;
+    };
+    "controller_join_event_id": string;
+    "agent_join_event_id": string;
+    "admission_generation": string;
+    "permission_commit_id": string;
+    "reply_allowed": boolean;
+    "call_initiate_allowed": boolean;
+    "allowed_call_media": {
+      "audio_enabled": boolean;
+      "video_enabled": boolean;
+      "screen_share_enabled": boolean;
+    };
+    "recording_allowed": boolean;
+    "transcription_allowed": boolean;
+  }>;
 };
 
 /** `sidecar-exchange-projection.schema.json` — closed object schema. */
@@ -5282,11 +5322,11 @@ export type MembershipPayload = {
       };
     };
     "policy_digest": string;
-    "created_at": string;
     "challenge_kind"?: "captcha" | "pow" | "attested_human" | "idp_oidc";
     "challenge_id"?: string;
     "issuer_id"?: string;
     "claims"?: string[];
+    "created_at": string;
     "proofs": unknown[];
   }>;
   "reason"?: string;
@@ -5729,8 +5769,42 @@ export type CapabilityGrantObject = {
       "instance_id": string;
     }>;
   }>;
-  "issued_at": string;
   "status": "active" | "revoked" | "relinquished";
+  "issuer_authority_refs": Array<{
+    "kind": "grant";
+    "grant_id": string;
+  } | {
+    "kind": "realm_root";
+    "realm_id": string;
+    "authority_event_id": string;
+    "authority_generation": string;
+  } | {
+    "kind": "owned_agent";
+    "realm_id": string;
+    "controller_account_id": {
+      "principal_id": string;
+      "station_id": string;
+    };
+    "controller_join_event_id": string;
+    "agent_join_event_id": string;
+  }>;
+  "authority_depth": number;
+  "authority_root_ref": {
+    "kind": "realm_root";
+    "realm_id": string;
+    "authority_event_id": string;
+    "authority_generation": string;
+  } | {
+    "kind": "owned_agent";
+    "realm_id": string;
+    "controller_account_id": {
+      "principal_id": string;
+      "station_id": string;
+    };
+    "controller_join_event_id": string;
+    "agent_join_event_id": string;
+  };
+  "issued_at": string;
   "updated_by"?: {
     "kind": "account";
     "account_id": {
@@ -5777,40 +5851,6 @@ export type CapabilityGrantObject = {
     };
   };
   "revoked_at"?: string;
-  "issuer_authority_refs": Array<{
-    "kind": "grant";
-    "grant_id": string;
-  } | {
-    "kind": "realm_root";
-    "realm_id": string;
-    "authority_event_id": string;
-    "authority_generation": string;
-  } | {
-    "kind": "owned_agent";
-    "realm_id": string;
-    "controller_account_id": {
-      "principal_id": string;
-      "station_id": string;
-    };
-    "controller_join_event_id": string;
-    "agent_join_event_id": string;
-  }>;
-  "authority_depth": number;
-  "authority_root_ref": {
-    "kind": "realm_root";
-    "realm_id": string;
-    "authority_event_id": string;
-    "authority_generation": string;
-  } | {
-    "kind": "owned_agent";
-    "realm_id": string;
-    "controller_account_id": {
-      "principal_id": string;
-      "station_id": string;
-    };
-    "controller_join_event_id": string;
-    "agent_join_event_id": string;
-  };
 };
 
 /** `event-payload.schema.json#/$defs/capability_grant_payload` — closed object schema. */
@@ -6260,7 +6300,6 @@ export type InviteDeliveryRequestBody = {
       "revocation": {
         "schema": "ak.schema.handle_claim_revocation.v1";
         "claim_digest": string;
-        "revoked_at": string;
         "revoker": {
           "role": "issuer";
           "issuer_id": string;
@@ -6271,6 +6310,7 @@ export type InviteDeliveryRequestBody = {
             "station_id": string;
           };
         };
+        "revoked_at": string;
         "proof": {
           "domain": "ak.handle_claim_revocation.v1";
           "proof_purpose": "revocation_authorization";
@@ -6623,7 +6663,6 @@ export type SelfInviteDispatchRequestBody = {
       "revocation": {
         "schema": "ak.schema.handle_claim_revocation.v1";
         "claim_digest": string;
-        "revoked_at": string;
         "revoker": {
           "role": "issuer";
           "issuer_id": string;
@@ -6634,6 +6673,7 @@ export type SelfInviteDispatchRequestBody = {
             "station_id": string;
           };
         };
+        "revoked_at": string;
         "proof": {
           "domain": "ak.handle_claim_revocation.v1";
           "proof_purpose": "revocation_authorization";
@@ -7188,7 +7228,6 @@ export type SelfInviteDispatchRequestBody = {
       "revocation": {
         "schema": "ak.schema.handle_claim_revocation.v1";
         "claim_digest": string;
-        "revoked_at": string;
         "revoker": {
           "role": "issuer";
           "issuer_id": string;
@@ -7199,6 +7238,7 @@ export type SelfInviteDispatchRequestBody = {
             "station_id": string;
           };
         };
+        "revoked_at": string;
         "proof": {
           "domain": "ak.handle_claim_revocation.v1";
           "proof_purpose": "revocation_authorization";
@@ -7734,6 +7774,89 @@ export type EventAdmissionSubmission = {
         "verification_method": string;
         "signature": string;
       };
+    };
+  };
+  "post_join_claim_attestation"?: {
+    "issuer_station_id": string;
+    "source_station_id": string;
+    "claim_request_id": string;
+    "request_digest": string;
+    "claim_id": string;
+    "intended_scope": {
+      "kind": "realm";
+      "realm_id": string;
+    } | {
+      "kind": "call";
+      "parent_scope": {
+        "kind": "realm";
+        "realm_id": string;
+      };
+      "call_id": string;
+    };
+    "mls_group_id": string;
+    "target_membership_commit_id"?: string;
+    "requester_actor_id": {
+      "kind": "account";
+      "account_id": {
+        "principal_id": string;
+        "station_id": string;
+      };
+    } | {
+      "kind": "service";
+      "service_id": string;
+    } | {
+      "kind": "realm";
+      "realm_actor_id": {
+        "realm_id": string;
+        "principal_id": string;
+      };
+    } | {
+      "kind": "ghost";
+      "realm_ghost_id": {
+        "realm_id": string;
+        "ghost_id": string;
+      };
+    };
+    "actor_id": {
+      "kind": "account";
+      "account_id": {
+        "principal_id": string;
+        "station_id": string;
+      };
+    } | {
+      "kind": "service";
+      "service_id": string;
+    } | {
+      "kind": "realm";
+      "realm_actor_id": {
+        "realm_id": string;
+        "principal_id": string;
+      };
+    } | {
+      "kind": "ghost";
+      "realm_ghost_id": {
+        "realm_id": string;
+        "ghost_id": string;
+      };
+    };
+    "endpoint": {
+      "kind": "device";
+      "device_id": string;
+    } | {
+      "kind": "agent_runtime";
+      "verification_method": string;
+    };
+    "authorization_event_id": string;
+    "keypackage_ref": string;
+    "leaf_signature_key_base64url": string;
+    "claim_authority_ref"?: string;
+    "claimed_at": string;
+    "expires_at": string;
+    "leaf_allocation_digest"?: string;
+    "endpoint_bundle_id"?: string;
+    "signature": {
+      "verification_method": string;
+      "signature": string;
     };
   };
   "mls_join_timeout_compensation"?: {

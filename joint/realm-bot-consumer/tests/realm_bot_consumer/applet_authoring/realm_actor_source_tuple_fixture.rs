@@ -58,10 +58,6 @@ pub(super) async fn continuous_registration_sources(pool: PgPool) {
     let scope = first.effective_scope.clone();
     let fixture = &factory.fixture;
     let service = ActorId::service(package.service_id.clone());
-    let root = ActorId::account(fixture.pcr.history.account.clone());
-    let p1 =
-        boxed_step(|| realm_actor_mls_fixture::business_parent(fixture, package, &root, &scope))
-            .await;
     let signer = Ed25519PayloadSigner::new(
         applet_service_signing_key(&package.webhook_signature_policy.key_ref),
         applet_service_did(package),
@@ -83,13 +79,16 @@ pub(super) async fn continuous_registration_sources(pool: PgPool) {
             .unwrap();
         GrantId::from_event_id(&event.event_id)
     };
+    // Current grants are a set. Select the intended signed parent from
+    // each receipt, independently of database and GrantId ordering.
+    let p1 = grant_for(&first, "ak.mls.commit");
     let bridge = |registration: &EventId, grant: &GrantId| {
         realm_actor_mls_fixture::signed_event(
             package,
             service.clone(),
             scope.clone(),
             EventKind::AppletBridgeError,
-            json!({"applet_id":applet,"realm_id":fixture.realm,"failed_transaction_ref":registration,
+            json!({"applet_id":applet,"failed_transaction_ref":registration,
             "error_class":"external_network","error_code":"external_unavailable",
             "retriable":true,"visibility_scope":"realm_members"}),
             Some(grant),
@@ -137,10 +136,7 @@ pub(super) async fn continuous_registration_sources(pool: PgPool) {
     let request = authority_admission_create(&candidate, &actor_signer);
     let (status, value) = boxed_step(|| authority_admission_send(fixture, package, &request)).await;
     assert_eq!(status, StatusCode::OK, "genuine Bot source: {value}");
-    let p2 = boxed_step(|| {
-        realm_actor_mls_fixture::business_parent(fixture, package, &candidate.actor_id, &scope)
-    })
-    .await;
+    let p2 = grant_for(&second, "ak.mls.commit");
     let material_path = arkret_wire::ServiceOperationId::EdgeAppletAuthorityMaterialReadResolveV1
         .descriptor()
         .http_path
@@ -243,8 +239,46 @@ pub(super) async fn continuous_registration_sources(pool: PgPool) {
             .await;
     assert_eq!(
         status,
+        StatusCode::CONFLICT,
+        "two installation parents must remain distinct even across a safe reaffirmation: {value}"
+    );
+    assert_eq!(
+        value["type"],
+        "https://arkret.org/problems/failed_precondition"
+    );
+    assert!(
+        fixture
+            .state
+            .test_persistence()
+            .authority_commits()
+            .committed_event(&child_event.event_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // The original parent remains independently usable across reaffirmation.
+    child.issuer_authority_refs = vec![IssuerAuthorityRef::Grant {
+        grant_id: p1.clone(),
+    }];
+    let child_event = realm_actor_mls_fixture::signed_event(
+        package,
+        service.clone(),
+        scope.clone(),
+        EventKind::CapabilityGrant,
+        json!(CapabilityGrantPayload {
+            grant: child.clone()
+        }),
+        Some(&p1),
+        &signer,
+    );
+    let (status, value) =
+        boxed_step(|| realm_actor_mls_fixture::grant_boundary_send(fixture, package, &child_event))
+            .await;
+    assert_eq!(
+        status,
         StatusCode::OK,
-        "two contributing R1/R2 parents at one epoch/I: {value}"
+        "single original parent after safe reaffirmation: {value}"
     );
     boxed_step(|| {
         realm_actor_mls_fixture::grant_boundary_assert_accepted(fixture, &child_event, value)
@@ -424,10 +458,7 @@ pub(super) async fn continuous_registration_sources(pool: PgPool) {
         first_outcome.registration_epoch
     );
     assert_ne!(third_outcome.install_id, first_outcome.install_id);
-    let p3 = boxed_step(|| {
-        realm_actor_mls_fixture::business_parent(fixture, package, &candidate.actor_id, &scope)
-    })
-    .await;
+    let p3 = grant_for(&third, "ak.mls.commit");
     child.issuer_authority_refs = vec![
         IssuerAuthorityRef::Grant {
             grant_id: p2.clone(),

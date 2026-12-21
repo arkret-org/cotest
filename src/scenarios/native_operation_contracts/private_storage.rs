@@ -67,7 +67,7 @@ pub(super) async fn run() -> Result<()> {
         let deployment = crate::harness::deployment::actual_agent_deployment("native-private-storage").await?;
         let mut fixture=crate::scenarios::_helpers::canonical_api::CanonicalApiFixture::from_owned(deployment.station,deployment.controller,deployment.http,deployment.endpoints,deployment.oidc_client_id);
         let client=&fixture.client;
-        let private_route=super::actor_private::exercise(&fixture.server,client,&deployment.account).await?;
+        let private_route=super::actor_private::exercise(&mut fixture.server,client,&deployment.account).await?;
         let principal = client.principal.as_ref().context("accepted Device custody absent")?;
         let backup_id = arkret_identifiers::new_prefixed_uuid7("ak:backup:").parse()?;
         let passphrase = zeroize::Zeroizing::new(arkret_crypto::backup::format_backup_passphrase(&entropy()?));
@@ -98,7 +98,7 @@ pub(super) async fn run() -> Result<()> {
             Some(principal.device_id.clone()),
             BackupKind::SecretStorage,
             "kb_1",
-            "mls_group_secrets",
+            "key_backup",
             &kek,
             items(),
             &auth_binding,

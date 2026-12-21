@@ -144,6 +144,14 @@ async fn authority_admission_send(
 }
 
 pub(super) async fn run_authority_admission(pool: PgPool) {
+    // Parent revocation is terminal. The independent live-device revocation
+    // test must start with an installation whose join parent is still active.
+    boxed_step(|| authority_installation_case(pool, true)).await;
+    let database = boxed_step(coland_storage_postgres::test_database::TestDatabase::lease).await;
+    boxed_step(|| authority_installation_case(database.pool(), false)).await;
+}
+
+async fn authority_installation_case(pool: PgPool, revoke_parent: bool) {
     let (fixture, _governor) = boxed_step(|| network_fixture(pool.clone())).await;
     let factory = AppletAuthoringFactory {
         fixture,
@@ -157,6 +165,12 @@ pub(super) async fn run_authority_admission(pool: PgPool) {
         .package
         .requested_scopes
         .push("ak.applet.bridge_error".into());
+    // Exercise a genuinely partial installation. The authority path needs
+    // bridge_error, while recording is deliberately left unapproved.
+    native
+        .package
+        .requested_scopes
+        .push("ak.call.record".into());
     native.package.requested_scopes.sort();
     install_admission_resign_package(&mut native.package);
     factory
@@ -233,18 +247,21 @@ pub(super) async fn run_authority_admission(pool: PgPool) {
     assert_ne!(actors[0], actors[1]);
     assert_ne!(originals[0].event.event_id, originals[1].event.event_id);
     assert_ne!(originals[0].commit.commit_id, originals[1].commit.commit_id);
-    let bridge_grant = grant_for("ak.applet.bridge_error");
-    boxed_step(|| {
-        realm_actor_mls_fixture::grant_authority_boundaries(
-            &factory.fixture,
-            package,
-            &actors[0],
-            registration,
-            &bridge_grant,
-        )
-    })
-    .await;
+    if revoke_parent {
+        let bridge_grant = grant_for("ak.applet.bridge_error");
+        boxed_step(|| {
+            realm_actor_mls_fixture::grant_authority_boundaries(
+                &factory.fixture,
+                package,
+                &actors[0],
+                registration,
+                &bridge_grant,
+            )
+        })
+        .await;
 
+        return;
+    }
     let mut foreign_namespace = package.clone();
     foreign_namespace.base_url = "https://outside-registered-namespace.example/".into();
     let (outside, signer) = authority_admission_candidate(
@@ -646,7 +663,7 @@ async fn authority_material_survives_service_rotation(
     let now = arkret_canonical::Timestamp::now();
     let record = coland_storage::WebvhDocumentRecord {
         did: did.to_string(),
-        did_document: json!(source.normalized_did_document),
+        did_document: json!(source.normalized_did_document.to_w3c().unwrap()),
         key_log_head: Some(
             source
                 .method_history_evidence

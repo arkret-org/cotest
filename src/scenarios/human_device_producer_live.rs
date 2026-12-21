@@ -96,6 +96,11 @@ pub async fn standard_client(
         &principal.device_signing_key.verifying_key(),
     )?;
     let account = AccountId::new(principal.core_id.clone(), server.service_id().clone());
+    coauth.bind_fresh_policy_source(
+        account.clone(),
+        principal.pcr_realm_id.clone(),
+        server.service_did(),
+    )?;
     Ok((
         server
             .bind_native_host_session(
@@ -345,8 +350,8 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
         &wait_for_committed(&events_a, &data.event_id).await?,
     )?;
 
-    // 5. A ciphertext Message into a Realm scope with no accepted MLS group is refused by B's
-    //    shared send gate as `failed_precondition` and relayed by A unchanged.
+    // 5. A ciphertext Message into a Realm scope with no accepted MLS group is refused as
+    //    `failed_precondition` before any new commit can be accepted.
     let ciphertext = events_a
         .author_event(
             &realm_id,

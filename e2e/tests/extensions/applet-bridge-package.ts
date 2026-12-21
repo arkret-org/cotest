@@ -1,7 +1,7 @@
 import { encodeEd25519PubkeyMultibase } from "../../helpers/encoding";
 import { expect, type APIRequestContext } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
-import { canonicalTimestamp, projectDidToCoreId, typedId } from "../../helpers/coland-api";
+import { canonicalTimestamp, projectDidToCoreId, uuidV7 } from "../../helpers/coland-api";
 import { buildWebvhGenesisEntry, generateWebvhKey } from "../../helpers/webvh-api";
 import { type SignedPackage, buildRealmActorIdentity } from "./applet-bridge-material";
 
@@ -21,7 +21,7 @@ export async function signPackage(
   };
   const built = buildWebvhGenesisEntry({
     baseUrl: colandBaseUrl(),
-    localId: `applet-${typedId("operation").split(":").at(-1)}`,
+    localId: `applet-${uuidV7()}`,
     rootKey: generateWebvhKey(),
     nextRootKey: generateWebvhKey(),
     versionTime,
@@ -41,7 +41,7 @@ export async function signPackage(
       updated: versionTime,
     }),
   });
-  const botBuilt = await buildRealmActorIdentity(request,colandBaseUrl(),`applet-bot-${typedId("operation").split(":").at(-1)}`);
+  const botBuilt = await buildRealmActorIdentity(request,colandBaseUrl(),`applet-bot-${uuidV7()}`);
   const requestedWebhookAuth =
     data.webhook_signature_policy && typeof data.webhook_signature_policy === "object"
       ? (data.webhook_signature_policy as Record<string, unknown>)
@@ -49,7 +49,7 @@ export async function signPackage(
   const requestOptions = {
     // Only this durable, keyed fixture operation can safely retry a reset.
     headers: {
-      "Idempotency-Key": typedId("operation"),
+      "Idempotency-Key": uuidV7(),
       ...(options.dropResponseAfterPersistence
         ? { "x-cotest-drop-sign-package-response": "1" }
         : {}),

@@ -202,8 +202,8 @@ pub(super) async fn exercise(
         .context("native media nonce ledger")?
         .to_owned();
     let actor = json!(alice.actor);
-    let device = alice.device.to_string();
-    let original=tokio::task::spawn_blocking(move || ->Result<Value> {let mut db=postgres::Client::connect(&database,postgres::NoTls)?;let row=db.query_one("SELECT to_jsonb(n) FROM call_voluntary_join_nonces n WHERE subject_actor_id=$1 AND subject_device_id=$2 AND nonce=$3",&[&actor,&device,&nonce])?;Ok(row.get(0))}).await??;
+    let endpoint = json!(request.endpoint);
+    let original=tokio::task::spawn_blocking(move || ->Result<Value> {let mut db=postgres::Client::connect(&database,postgres::NoTls)?;let row=db.query_one("SELECT to_jsonb(n) FROM call_voluntary_join_nonces n WHERE subject_actor_id=$1 AND subject_endpoint=$2 AND nonce=$3",&[&actor,&endpoint,&nonce])?;Ok(row.get(0))}).await??;
     Ok(
         json!({"request":request,"response":response,"verified_at":arkret_canonical::format_timestamp_canonical(verified_at),"grant":grant,"descriptor":descriptor,"call":call,"focus":focus,"nonce_original":original,"refusals":refusals,"screen_refusal":screen_refusal,"expiry_refusal":expiry_refusal}),
     )

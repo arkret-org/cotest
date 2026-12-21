@@ -205,7 +205,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         let unused=if claim.keypackage_ref==first.keypackage_ref.to_string() {spare.keypackage_ref.to_string()} else {first.keypackage_ref.to_string()};
         let revoke=KeyPackagesRevokeRequestBody {keypackage_refs:vec![unused.clone()],device_id:bob.device.clone(),reason:None};
         let revoked=expect_json(bob.client.post("/_arkret/self/keys/keypackages/revoke").json(&revoke),reqwest::StatusCode::OK).await?;
-        ensure!(revoked["revoked"]==json!([unused]),"native revoke did not remove the unused accepted package");
+        ensure!(revoked["revoked_keypackage_ids"]==json!([unused]),"native revoke did not remove the unused accepted package");
         let membership=mls::accepted_full_view(&bob.client,&join.event_id).await?;
         phase.mark("mimi_control", line!());
         let mimi_control=crate::harness::heap_future(|| super::mimi_control::exercise(&deployment.station,&alice,&bob,&membership.commit,&committed)).await?;

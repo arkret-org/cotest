@@ -457,7 +457,7 @@ async fn prepare_word_policy(
 ) -> Result<RecoveryAuthority> {
     let custody = founding.principal.as_ref().context("founding custody")?;
     let registered = custody
-        .native_root_rotation
+        .founding_policy
         .as_ref()
         .context("registered recovery custody")?;
     let backup = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
@@ -468,7 +468,7 @@ async fn prepare_word_policy(
         "recovery words are not the registered root"
     );
     let seed = backup.recovery_proof_seed;
-    let mut policy = registered.founding_policy.clone();
+    let mut policy = registered.clone();
     let method = policy
         .methods
         .iter()
@@ -522,7 +522,7 @@ async fn prepare_word_policy(
             policy: EndpointRecoveryPolicyCore {
                 policy_revision: policy.policy_revision,
                 policy_digest: Hash::new(arkret_canonical::canonical_sha256(&policy)?)?,
-                custody_mode: EndpointCustodyMode::SelfCustodial,
+                custody_mode: EndpointCustodyMode::EnterpriseCustodial,
                 methods: policy.methods.clone(),
                 cooldown_ms: policy.cooldown_ms.unwrap_or_default(),
                 not_before: policy.not_before.unwrap_or(policy.issued_at),

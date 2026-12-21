@@ -1,7 +1,7 @@
 import { uint64Value } from "../../helpers/uint64-decimal";
 import { expect, type APIRequestContext } from "../../helpers/arkret-test";
 import { colandBaseUrl, colandServiceId } from "../../helpers/env";
-import { canonicalEventTimestamp, canonicalTimestamp, canonicalJson, cotestWire, sdkEventDerivedIds, queryRealmEventsApi, retypeEventDerivedId, typedId, serviceActorId } from "../../helpers/coland-api";
+import { canonicalEventTimestamp, canonicalTimestamp, canonicalJson, cotestWire, sdkEventDerivedIds, queryRealmEventsApi, retypeEventDerivedId, uuidV7, serviceActorId } from "../../helpers/coland-api";
 import type { AppletAuthorityMaterialRequestBody, AppletAuthorityMaterialResponseBody, CapabilityGrantObject } from "../../helpers/generated/spec-wire-objects";
 import { type SignedPackage, type AppletRegistration, type ManagedActorId, appletEventProof } from "./applet-bridge-material";
 import { appletProducerKeyRef, deliverAppletEvents, signedAppletTransactionHeaders } from "./applet-bridge-delivery";
@@ -44,7 +44,7 @@ export async function grantManagedActorActions(request: APIRequestContext, token
   expect(parentIds).toHaveLength(1);
   const materialRequest: AppletAuthorityMaterialRequestBody = {effective_scope:effectiveScope, grant_ids:parentIds};
   const materialResponse = await request.post(materialUrl, {
-    headers: signedAppletTransactionHeaders({body:materialRequest, targetUri:materialUrl, sourceServiceId:signed.applet_package.service_id, destinationServiceId:colandServiceId(), idempotencyKey:typedId("operation"), keyId:appletProducerKeyRef(signed), signingKey:signed.service_signing_private_key}),
+    headers: signedAppletTransactionHeaders({body:materialRequest, targetUri:materialUrl, sourceServiceId:signed.applet_package.service_id, destinationServiceId:colandServiceId(), idempotencyKey:uuidV7(), keyId:appletProducerKeyRef(signed), signingKey:signed.service_signing_private_key}),
     data: canonicalJson(materialRequest),
   });
   expect(materialResponse.status(), await materialResponse.text()).toBe(200);
@@ -85,7 +85,7 @@ export async function grantManagedActorActions(request: APIRequestContext, token
   const unsigned={actor_id:service,kind:"ak.capability.grant",created_at:canonicalEventTimestamp(),scope_ref:effectiveScope,applet_id:signed.applet_package.applet_id,authorization_ref:parentIds[0],payload:{grant}};
   const event={...unsigned,event_id:sdkEventDerivedIds(unsigned).event_id};
   const signedEvent={...event,producer_proof:appletEventProof(appletProducerKeyRef(signed),event,signed.service_signing_private_key)};
-  const outcome=await deliverAppletEvents(request,signed,[signedEvent],typedId("operation"));
+  const outcome=await deliverAppletEvents(request,signed,[signedEvent],uuidV7());
   expect(outcome.status,JSON.stringify(outcome.rejections??[])).toBe("accepted");
   return retypeEventDerivedId(String(event.event_id),"grant");
 }

@@ -257,7 +257,7 @@ async fn scenario() -> Result<Value> {
             && record["status"] == "installed"
             && source["install_id"] == install.install_id
             && source["grant_id"] == json!(install.capability_grant_refs[0])
-            && source["registration_event_id"] == json!(registration.event.event_id)
+            && source["registration_event_ref"] == json!(registration.event.event_id)
             && only(&installed_rows, "grants")?["status"] == "active",
         "real installation/Grant did not freeze its exact instance/source"
     );

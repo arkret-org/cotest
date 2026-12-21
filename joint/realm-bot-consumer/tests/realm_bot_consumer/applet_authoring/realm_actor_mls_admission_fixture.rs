@@ -424,10 +424,9 @@ pub(super) async fn keypackage_admission(
         admission_accepted_self_update(fixture, package, candidate, authority, child, group)
     })
     .await;
-    let restored_child = boxed_step(|| {
-        admission_read_material_and_snapshot_guards(fixture, package, candidate, authority, group)
-    })
-    .await;
+    let restored_child =
+        boxed_step(|| admission_terminal_read_renewal(fixture, package, candidate, authority))
+            .await;
     boxed_step(|| {
         super::realm_native_fixture::policy_blocks_fresh_native_join(
             fixture,
@@ -1382,9 +1381,12 @@ async fn admission_read_parent(
     }
     body.issued_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-    let parent = boxed_step(|| obligation_admin_grant(fixture, body.clone())).await;
+    let scope = ScopeRef::realm(fixture.realm.clone());
+    let parent = boxed_step(|| business_parent(fixture, package, actor, &scope)).await;
     let sources = [(parent, body)];
-    boxed_step(|| obligation_terminal_child(fixture, package, actor, &sources)).await
+    boxed_step(|| obligation_terminal_child(fixture, package, actor, &sources))
+        .await
+        .expect("single installed business parent")
 }
 
 async fn admission_claimed_target_fence(
@@ -1683,27 +1685,24 @@ async fn admission_snapshot_response(
     let stream = arkret_wire::StreamRef::Realm {
         realm_id: fixture.realm.clone(),
     };
-    let canonical = arkret_canonical::canonical::canonical_json_string(&stream).unwrap();
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("stream_ref", &canonical)
-        .finish();
-    let path = format!("{path}?{query}");
+    let body = reference.is_none().then(|| {
+        json!(arkret_wire::SnapshotHeadRequestBody {
+            stream_ref: stream,
+            include_authority_signatures: None,
+        })
+    });
     boxed_step(|| {
-        boundary_native_response(fixture, &fixture.state, authority, &path, operation, None)
+        boundary_native_response(fixture, &fixture.state, authority, &path, operation, body)
     })
     .await
 }
 
-async fn admission_read_material_and_snapshot_guards(
+async fn admission_terminal_read_renewal(
     fixture: &Fixture,
     package: &AppletPackage,
     candidate: &RealmActorCreatePayload,
     authority: &coland_storage::AppletManagedDeviceAuthority,
-    group: &mut arkret_mls::ArkretMlsGroup,
 ) -> GrantId {
-    use arkret_models_kernel::mls_roster_authority::{
-        MlsMemberRosterAuthorityReadRequestBody, MlsSelfRosterAuthorityReadResponseBody,
-    };
     let rows = fixture
         .state
         .test_persistence()
@@ -1737,11 +1736,30 @@ async fn admission_read_material_and_snapshot_guards(
         issuer_authority_refs: original.issuer_authority_refs,
         issued_at: original.issued_at,
     };
-    for parent in parents {
-        boxed_step(|| obligation_close_grant(fixture, &parent.grant_id)).await;
+    // Retire only the installed Service's existing terminal read paths.
+    // Keep the parent current so it can issue a new, time-limited child.
+    let readers = rows.iter().filter(|row| {
+        row.value.issuer_id == ActorId::service(package.service_id.clone())
+            && matches!(&row.value.subject, CapabilitySubject::Actor(a) if a == &candidate.actor_id)
+            && row.value.status
+                == arkret_models_kernel::governance::grant_constraint::CapabilityGrantStatus::Active
+            && row
+                .value
+                .actions
+                .iter()
+                .any(|action| action == "ak.event.read")
+    });
+    let mut closed = 0;
+    for row in readers {
+        boxed_step(|| obligation_close_grant(fixture, &row.grant_id)).await;
+        closed += 1;
     }
+    assert!(
+        closed > 0,
+        "fixture requires an existing terminal read path"
+    );
     let deadline = arkret_canonical::normalize_timestamp_canonical(
-        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(30),
+        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(10),
     );
     let _read_child = boxed_step(|| {
         admission_read_parent(
@@ -1753,6 +1771,54 @@ async fn admission_read_material_and_snapshot_guards(
         )
     })
     .await;
+    let mut head = boxed_step(|| admission_snapshot_response(fixture, authority, None)).await;
+    let snapshot: arkret_wire::RealmStateSnapshot = head.take_json().await.unwrap();
+    admission_verify_snapshot(fixture, &snapshot);
+    // A short terminal grant does not remove an independently authorized
+    // Service read. The actual installation deadlines are tested separately.
+    tokio::time::sleep(
+        std::time::Duration::try_from(deadline - arkret_canonical::Timestamp::now())
+            .unwrap_or_default(),
+    )
+    .await;
+    let mut independently_authorized =
+        boxed_step(|| admission_snapshot_response(fixture, authority, Some(&snapshot.snapshot_id)))
+            .await;
+    assert_eq!(
+        independently_authorized
+            .take_json::<arkret_wire::RealmStateSnapshot>()
+            .await
+            .unwrap(),
+        snapshot
+    );
+    let restored = boxed_step(|| {
+        admission_read_parent(fixture, package, &candidate.actor_id, &template, None)
+    })
+    .await;
+    let mut response =
+        boxed_step(|| admission_snapshot_response(fixture, authority, Some(&snapshot.snapshot_id)))
+            .await;
+    assert_eq!(
+        response.status_code,
+        Some(StatusCode::OK),
+        "a new terminal source preserves the same archived snapshot"
+    );
+    let same: arkret_wire::RealmStateSnapshot = response.take_json().await.unwrap();
+    assert_eq!(same, snapshot);
+    admission_verify_snapshot(fixture, &same);
+    restored
+}
+
+async fn admission_material_expiry(
+    fixture: &Fixture,
+    candidate: &RealmActorCreatePayload,
+    authority: &coland_storage::AppletManagedDeviceAuthority,
+    group: &mut arkret_mls::ArkretMlsGroup,
+    deadline: arkret_canonical::Timestamp,
+) {
+    use arkret_models_kernel::mls_roster_authority::{
+        MlsMemberRosterAuthorityReadRequestBody, MlsSelfRosterAuthorityReadResponseBody,
+    };
     let state = coland_storage_postgres::PgMlsGroupCurrentStore {
         pool: fixture.pool.clone(),
     }
@@ -1864,19 +1930,12 @@ async fn admission_read_material_and_snapshot_guards(
         boxed_step(|| admission_read_footprint(fixture)).await,
         before
     );
-    let deadline = arkret_canonical::normalize_timestamp_canonical(
-        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(30),
-    );
-    let _read_child = boxed_step(|| {
-        admission_read_parent(
-            fixture,
-            package,
-            &candidate.actor_id,
-            &template,
-            Some(deadline),
-        )
-    })
-    .await;
+}
+async fn admission_snapshot_expiry(
+    fixture: &Fixture,
+    authority: &coland_storage::AppletManagedDeviceAuthority,
+    deadline: arkret_canonical::Timestamp,
+) {
     let mut head = boxed_step(|| admission_snapshot_response(fixture, authority, None)).await;
     assert_eq!(head.status_code, Some(StatusCode::OK));
     let snapshot: arkret_wire::RealmStateSnapshot = head.take_json().await.unwrap();
@@ -1913,23 +1972,20 @@ async fn admission_read_material_and_snapshot_guards(
         boxed_step(|| admission_read_footprint(fixture)).await,
         before
     );
-    for (reference, expected_status, expected_type) in [
-        (
-            None,
-            StatusCode::NOT_FOUND,
-            "https://arkret.org/problems/not_found",
-        ),
-        (
-            Some(&snapshot.snapshot_id),
-            StatusCode::FORBIDDEN,
-            "https://arkret.org/problems/capability_denied",
-        ),
-    ] {
+    for reference in [None, Some(&snapshot.snapshot_id)] {
         let mut response =
             boxed_step(|| admission_snapshot_response(fixture, authority, reference)).await;
-        assert_eq!(response.status_code, Some(expected_status));
+        let status = response.status_code;
         let problem: Value = response.take_json().await.unwrap();
-        assert_eq!(problem["type"], expected_type);
+        assert_eq!(
+            status,
+            Some(StatusCode::FORBIDDEN),
+            "expired snapshot access: {problem}"
+        );
+        assert_eq!(
+            problem["type"],
+            "https://arkret.org/problems/capability_denied"
+        );
         for field in [
             "snapshot_id",
             "realm_id",
@@ -1952,20 +2008,4 @@ async fn admission_read_material_and_snapshot_guards(
         boxed_step(|| admission_read_footprint(fixture)).await,
         before
     );
-    let restored = boxed_step(|| {
-        admission_read_parent(fixture, package, &candidate.actor_id, &template, None)
-    })
-    .await;
-    let mut response =
-        boxed_step(|| admission_snapshot_response(fixture, authority, Some(&snapshot.snapshot_id)))
-            .await;
-    assert_eq!(
-        response.status_code,
-        Some(StatusCode::OK),
-        "a new legitimate read source restores eligibility for the same archived snapshot"
-    );
-    let same: arkret_wire::RealmStateSnapshot = response.take_json().await.unwrap();
-    assert_eq!(same, snapshot);
-    admission_verify_snapshot(fixture, &same);
-    restored
 }

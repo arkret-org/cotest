@@ -19,15 +19,18 @@ fn entropy() -> Result<[u8; 32]> {
     Ok(value)
 }
 
-pub(super) async fn seed(source: &Deployment) -> Result<Value> {
+pub(super) async fn seed(source: &mut Deployment) -> Result<Value> {
     let principal = source
         .controller
         .principal
         .as_ref()
         .context("actual founding Device")?;
-    let route =
-        super::super::actor_private::exercise(&source.station, &source.controller, &source.account)
-            .await?;
+    let route = super::super::actor_private::exercise(
+        &mut source.station,
+        &source.controller,
+        &source.account,
+    )
+    .await?;
     let secret = zeroize::Zeroizing::new(entropy()?);
     let passphrase =
         zeroize::Zeroizing::new(arkret_crypto::backup::format_backup_passphrase(&entropy()?));
@@ -40,7 +43,7 @@ pub(super) async fn seed(source: &Deployment) -> Result<Value> {
         Some(principal.device_id.clone()),
         BackupKind::SecretStorage,
         "kb_1",
-        "mls_group_secrets",
+        "key_backup",
         &kek,
         vec![SecretStorageSecret {
             item_kind: SecretStorageItemKind::MlsGroupSecretsBackupKey,
@@ -72,7 +75,7 @@ pub(super) async fn seed(source: &Deployment) -> Result<Value> {
                 "Idempotency-Key",
                 arkret_identifiers::new_prefixed_uuid7("ak:request:"),
             )
-            .json(&envelope),
+            .json(&envelope.upload_for_path(&envelope.backup_id)?),
         reqwest::StatusCode::OK,
     )
     .await?;
@@ -114,7 +117,7 @@ pub(super) async fn seed(source: &Deployment) -> Result<Value> {
     )
     .await?;
     ensure!(
-        data["revision"] == 1,
+        data["revision"] == "1",
         "native private cell did not commit its first CAS"
     );
     Ok(

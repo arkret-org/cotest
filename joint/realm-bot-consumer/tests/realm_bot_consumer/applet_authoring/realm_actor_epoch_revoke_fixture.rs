@@ -174,7 +174,7 @@ async fn epoch_b_package(
     .unwrap();
     let record = coland_storage::WebvhDocumentRecord {
         did: did.to_string(),
-        did_document: json!(source.normalized_did_document),
+        did_document: json!(source.normalized_did_document.to_w3c().unwrap()),
         key_log_head: Some(
             source
                 .method_history_evidence

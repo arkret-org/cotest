@@ -187,6 +187,8 @@ async fn refusal(
     url: &str,
     submission: &arkret_wire::EventAdmissionSubmission,
     expected: &str,
+    code: &str,
+    expected_reason: Option<&str>,
 ) -> Result<(String, bool)> {
     let before = acceptance_rows_with_agent_stores(url, true).await?;
     let response = controller
@@ -208,9 +210,9 @@ async fn refusal(
         "{expected} refusal changed accepted/Agent state"
     );
     let reason = value.get("reason_code").and_then(serde_json::Value::as_str);
-    let matched = reason == Some(expected) || problem.code() == expected;
+    let matched = reason == expected_reason && problem.code() == code;
     println!(
-        "[agent-pairing] expected_reason={expected} code={} actual_reason={reason:?} full_business_footprint_unchanged=1",
+        "[agent-pairing] case={expected} code={} actual_reason={reason:?} full_business_footprint_unchanged=1",
         problem.code()
     );
     Ok((expected.to_owned(), matched))
@@ -242,6 +244,14 @@ pub async fn run_agent_pairing_expiry_production()
     )
     .await?;
     let (submission, expires) = replacement(station, &controller, &account, &agent).await?;
+    let claim = submission
+        .agent_runtime_key_claim
+        .as_deref()
+        .context("fresh replacement proof")?;
+    arkret_signatures::agent::verify_agent_runtime_key_claim(
+        claim,
+        arkret_canonical::Timestamp::now(),
+    )?;
     let mut observations = Vec::new();
     let mut invalid = submission.clone();
     let proof = invalid
@@ -257,7 +267,9 @@ pub async fn run_agent_pairing_expiry_production()
             &controller,
             &database.connect_url,
             &invalid,
-            "proof_invalid",
+            "tampered_event_signature",
+            arkret_wire::ErrorCode::SIGNATURE_INVALID,
+            None,
         )
         .await?,
     );
@@ -299,7 +311,9 @@ pub async fn run_agent_pairing_expiry_production()
             &controller,
             &database.connect_url,
             &mismatch,
-            "verification_method_principal_mismatch",
+            "foreign_agent_method",
+            arkret_wire::ErrorCode::SCHEMA_VIOLATION,
+            None,
         )
         .await?,
     );
@@ -308,12 +322,22 @@ pub async fn run_agent_pairing_expiry_production()
         + Duration::from_millis(50);
     ensure!(wait <= Duration::from_secs(9));
     tokio::time::sleep(wait).await;
+    ensure!(
+        arkret_signatures::agent::verify_agent_runtime_key_claim(
+            claim,
+            arkret_canonical::Timestamp::now()
+        )
+        .is_err(),
+        "expired runtime proof remained usable"
+    );
     observations.push(
         refusal(
             &controller,
             &database.connect_url,
             &submission,
-            "param_invalid",
+            "expired_runtime_proof",
+            arkret_wire::ErrorCode::SIGNATURE_INVALID,
+            None,
         )
         .await?,
     );
@@ -347,6 +371,8 @@ pub async fn run_agent_pairing_expiry_production()
             &database.connect_url,
             &deactivated_material.submission,
             "agent_deactivated",
+            arkret_wire::ErrorCode::FAILED_PRECONDITION,
+            Some("agent_deactivated"),
         )
         .await?,
     );

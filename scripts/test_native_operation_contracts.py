@@ -668,11 +668,11 @@ def push_gateway_component_fixture():
         "registration_id":request["registration_id"],"push_target_id":request["push_target_id"]}}]
     notify = {"push_target_id":request["push_target_id"],"wakeup_kind":"message","devices":[{"registration_id":request["registration_id"]}]}
     notified = {"push_target_id":request["push_target_id"],"outcomes":[{"registration_id":request["registration_id"],"gateway_status":"accepted"}]}
-    provider_body = {"app_id":"org.arkret.native-push","push_target_id":request["push_target_id"],"wakeup_kind":"message"}
+    provider_body = {"push_key_hash":"pkh_" + hashlib.blake2s(request["push_key"].encode()).hexdigest()[:12], "app_id":"org.arkret.native-push","push_target_id":request["push_target_id"],"wakeup_kind":"message"}
     encoded = lambda value:base64.b64encode(json.dumps(value,sort_keys=True,separators=(",", ":")).encode()).decode()
-    provider = {"deployment":"explicit_operator_connect_proxy","declared_provider_url":"https://1.1.1.1/deliver/{push_key}",
+    provider = {"deployment":"explicit_operator_connect_proxy","declared_provider_url":"https://1.1.1.1/deliver/wakeup",
                 "connect_observations":[{"accepted":True,"request":"CONNECT 1.1.1.1:443 HTTP/1.1\r\nHost: 1.1.1.1:443\r\n\r\n"}],
-                "provider_received":[{"method":"POST","uri":"https://1.1.1.1/deliver/"+request["push_key"],
+                "provider_received":[{"method":"POST","uri":"/deliver/wakeup",
                                       "raw_body_base64":encoded(provider_body),"body":provider_body}]}
     gateway["provider"] = copy.deepcopy(provider)
     revoked = {field:request[field] for field in ("registration_id","push_target_id")} | {"state":"revoked"}

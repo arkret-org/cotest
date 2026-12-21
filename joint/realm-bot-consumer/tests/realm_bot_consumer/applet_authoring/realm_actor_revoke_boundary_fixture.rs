@@ -80,6 +80,13 @@ pub(super) async fn run_active_revoke(
         .unwrap();
     assert_eq!(installation["status"], "partially_installed");
     assert!(
+        !installation["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action == "ak.call.record")
+    );
+    assert!(
         installation["capabilities"].as_array().unwrap().len() < package.requested_scopes.len()
     );
     let creation = fixture

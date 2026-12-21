@@ -133,10 +133,18 @@ async fn exercise() -> Result<Value> {
             &source.webvh_registration_bearer,
         )
         .await?;
+    source
+        .coauth
+        .wait_for_owning_station(std::time::Duration::from_secs(60))
+        .await?;
     let after =
         crate::scenarios::_helpers::native_issuer_binding::capture(&source.coauth, &source.station)
             .await?;
     source.coauth.restart_same_config().await?;
+    source
+        .coauth
+        .wait_for_owning_station(std::time::Duration::from_secs(60))
+        .await?;
     let restarted =
         crate::scenarios::_helpers::native_issuer_binding::capture(&source.coauth, &source.station)
             .await?;
@@ -172,7 +180,7 @@ async fn exercise() -> Result<Value> {
     let target_resolution: arkret_models_identity::AuthenticatedServiceResolution =
         serde_json::from_value(target_binding["resolution"].clone())?;
     let mut live_gateway = active_gateway::register(&mut source).await?;
-    let mut seed = private_seed::seed(&source).await?;
+    let mut seed = private_seed::seed(&mut source).await?;
     seed["before"] = originals::station(&source).await?;
     ensure!(
         seed["before"]["canonical_pcr"]["events"]

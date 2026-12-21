@@ -274,7 +274,7 @@ impl ManagedService {
                 realm,
                 &[serde_json::from_value(serde_json::json!({
                     "constraint_kind":"quota","constraint_subkind":"rate","effect":"allow",
-                    "max_operation_count":3,"period":"P1D","constraint_scope":"per_realm"
+                    "max_operation_count":3,"period_ms":86_400_000,"constraint_scope":"per_realm"
                 }))?],
             )
             .await?;

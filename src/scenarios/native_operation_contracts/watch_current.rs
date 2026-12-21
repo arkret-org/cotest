@@ -9,7 +9,7 @@ use arkret_models_collaboration::strand_watch_operations::StrandWatchValue;
 use arkret_wire::StrandWatchLevel;
 
 use super::*;
-use crate::harness::ArkretServer;
+use crate::harness::{ArkretServer, expect_json};
 use crate::scenarios::mls_lifecycle_live::{self as mls, Member};
 use crate::scenarios::strand_watch_live::WatchTarget;
 
@@ -35,11 +35,20 @@ pub(super) async fn exercise(
         watcher_actor_id: watcher.actor.clone(),
     }
     .request();
-    let before = watcher
-        .client
-        .sdk()
-        .exact_current_state(&request, 0)
+    request.validate().map_err(anyhow::Error::msg)?;
+    // Capture the actual HTTP exchange for the independent operation verifier.
+    let read = || async {
+        let path = arkret_wire::ServiceOperationId::SelfCurrentStateReadExactV1
+            .descriptor()
+            .http_path;
+        let body = expect_json(
+            watcher.client.post(path).json(&request),
+            reqwest::StatusCode::OK,
+        )
         .await?;
+        Ok::<ExactCurrentStateReadResponseBody, anyhow::Error>(serde_json::from_value(body)?)
+    };
+    let before = read().await?;
     before
         .validate_for_request(&request, 0)
         .map_err(anyhow::Error::msg)?;
@@ -59,12 +68,8 @@ pub(super) async fn exercise(
         &event,
     )
     .await?;
-    let watch = mls::accepted_full_view(&owner.client, &event.event_id).await?;
-    let current = watcher
-        .client
-        .sdk()
-        .exact_current_state(&request, 0)
-        .await?;
+    let watch = mls::accepted_full_view(&watcher.client, &event.event_id).await?;
+    let current = read().await?;
     current
         .validate_for_request(&request, 0)
         .map_err(anyhow::Error::msg)?;
@@ -93,12 +98,8 @@ pub(super) async fn exercise(
         &event,
     )
     .await?;
-    let clear = mls::accepted_full_view(&owner.client, &event.event_id).await?;
-    let cleared = watcher
-        .client
-        .sdk()
-        .exact_current_state(&request, 0)
-        .await?;
+    let clear = mls::accepted_full_view(&watcher.client, &event.event_id).await?;
+    let cleared = read().await?;
     cleared
         .validate_for_request(&request, 0)
         .map_err(anyhow::Error::msg)?;

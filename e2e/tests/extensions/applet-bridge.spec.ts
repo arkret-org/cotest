@@ -6,7 +6,7 @@ import { randomBytes, sign, type KeyObject } from "node:crypto";
 import { activateRealmMlsApi, addRealmMlsMemberApi } from "../../helpers/coland-api/mls";
 import { expect, test, type APIRequestContext } from "../../helpers/arkret-test";
 import { colandBaseUrl, colandServiceDid, colandServiceId } from "../../helpers/env";
-import { accountActorId, authHeaders, canonicalEventTimestamp, canonicalTimestamp, canonicalJson, sdkEventDerivedIds, createRealmApi, joinRealmMemberByInviteApi, sendMessageApi, discoverRealmAuthorityRootRef, queryRealmEventsApi, rawSubmitSignedEventApi, realmAuthorityRootRef, retypeEventDerivedId, resolveDefaultStrandId, signedEventEnvelope, submitSignedEventApi, typedId, serviceActorId, wireErrCode } from "../../helpers/coland-api";
+import { accountActorId, authHeaders, canonicalEventTimestamp, canonicalTimestamp, canonicalJson, sdkEventDerivedIds, createRealmApi, joinRealmMemberByInviteApi, sendMessageApi, discoverRealmAuthorityRootRef, queryRealmEventsApi, rawSubmitSignedEventApi, realmAuthorityRootRef, retypeEventDerivedId, resolveDefaultStrandId, signedEventEnvelope, submitSignedEventApi, typedId, uuidV7, serviceActorId, wireErrCode } from "../../helpers/coland-api";
 import { assertJointStackNotRequired, ensureRegistered, issueUserSession, openDpopUserPage, uniqueUser } from "../../helpers/users";
 import { generateWebvhKey } from "../../helpers/webvh-api";
 import type { ActorId, CapabilityGrantObject } from "../../helpers/generated/spec-wire-objects";
@@ -27,7 +27,7 @@ test.describe.configure({ mode: "default" });
 test.describe("applet bridge", () => {
   test("AC browser installation, revoke and Bot audit retain exact originals and isolate Realms", async ({ browser, request }, testInfo) => {
     test.setTimeout(480_000);
-    const stamp = typedId("operation").split(":").at(-1)!;
+    const stamp = uuidV7();
     const flow = await openDpopUserPage(browser, request, `ac-browser-${stamp}`);
     expect(flow, "authenticated native browser is required").toBeDefined();
     const { page: client, user } = flow!;
@@ -389,7 +389,7 @@ test.describe("applet bridge", () => {
   });
   test("configuration preserves its exact intent across a browser reload when the Applet is unavailable", async ({ browser, request }) => {
     test.setTimeout(300_000);
-    const stamp = typedId("operation").split(":").at(-1)!;
+    const stamp = uuidV7();
     const flow = await openDpopUserPage(browser, request, `applet-config-${stamp}`);
     expect(flow, "the joint stack must provide an authenticated browser").toBeDefined();
     const { page: client, user } = flow!;
@@ -452,7 +452,7 @@ test.describe("applet bridge", () => {
 
   test("Service installation creates zero Bots and permits two independent Bot provisions", async ({request}) => {
     test.setTimeout(300_000);
-    const stamp = typedId("operation").split(":").at(-1)!;
+    const stamp = uuidV7();
     const user = uniqueUser(`applet-multiple-bots-${stamp}`);
     await ensureRegistered(request, user);
     const token = await issueUserSession(request, user);

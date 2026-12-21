@@ -9,6 +9,8 @@ pub(super) enum BoundaryCase {
     QueryExpiry,
     EncryptedReadExpiry,
     ExactCurrentFloor,
+    MaterialExpiry,
+    SnapshotExpiry,
 }
 
 pub(super) async fn prepare_boundary_current_source(
@@ -387,10 +389,11 @@ async fn boundary_wait_until(deadline: arkret_canonical::Timestamp) {
     assert!(arkret_canonical::Timestamp::now() >= deadline);
 }
 
-async fn boundary_business_source_still_live(
+async fn boundary_business_source_expired(
     fixture: &Fixture,
     authority: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
+    deadline: arkret_canonical::Timestamp,
 ) {
     let rows = fixture
         .state
@@ -403,13 +406,25 @@ async fn boundary_business_source_still_live(
         .into_iter()
         .map(|row| (row.grant_id, row.value))
         .collect::<BTreeMap<_, _>>();
-    let current=arkret_policy::grant_authority::current_subject_grants(&authority.actor_id,"ak.event.read",
-        &arkret_wire::WireResourceSelector::realm(fixture.realm.clone()),&grants,arkret_canonical::Timestamp::now(),
+    let current = |at| {
+        arkret_policy::grant_authority::current_subject_grants(&authority.actor_id,"ak.event.read",
+        &arkret_wire::WireResourceSelector::realm(fixture.realm.clone()),&grants,at,
         |reference|matches!(reference,IssuerAuthorityRef::RealmRoot{realm_id,authority_event_ref,authority_generation}
-            if realm_id==&fixture.realm && Some(authority_event_ref)==fixture.authority_event_ref.as_ref() && *authority_generation==0)).unwrap();
+            if realm_id==&fixture.realm && Some(authority_event_ref)==fixture.authority_event_ref.as_ref() && *authority_generation==0)).unwrap()
+    };
+    // The terminal child is issued by the installed Service, so its
+    // accepted parent must remain current for the entire read.
     assert!(
-        current.iter().any(|grant| &grant.id == child),
-        "separate authentic business/read grant must remain current after every original installation grant expires"
+        current(deadline - jiff::SignedDuration::from_millis(1))
+            .iter()
+            .any(|grant| &grant.id == child),
+        "the terminal grant was not usable just before the installation cutoff"
+    );
+    assert!(
+        !current(arkret_canonical::Timestamp::now())
+            .iter()
+            .any(|grant| &grant.id == child),
+        "a terminal grant outlived its signed installation source"
     );
 }
 
@@ -584,7 +599,7 @@ async fn boundary_claim_expiry(
         "actual prepared original must not disclose after independent installation E2EE authorization expiry"
     );
     drop(prepared);
-    boxed_step(|| boundary_business_source_still_live(fixture, authority, child)).await;
+    boxed_step(|| boundary_business_source_expired(fixture, authority, child, deadline)).await;
     assert_eq!(
         boxed_step(|| obligation_mls_footprint(fixture)).await,
         before
@@ -1292,7 +1307,7 @@ async fn boundary_encrypted_read_expiry(
         "actual prepared ciphertext must not be disclosed after original installation consent expires"
     );
     drop(prepared);
-    boxed_step(|| boundary_business_source_still_live(fixture, authority, child)).await;
+    boxed_step(|| boundary_business_source_expired(fixture, authority, child, deadline)).await;
     let mut refused = boxed_step(|| {
         boundary_native_response(
             fixture,
@@ -1313,93 +1328,17 @@ async fn boundary_encrypted_read_expiry(
     );
 }
 
-// #81 uses ordinary installation and a separate, actually authored finite
-// EventRead parent. Other original installation grants remain current; this
-// expiry is a business read-source boundary, not the independent E2EE gate.
-async fn boundary_finite_read_parent(
-    fixture: &Fixture,
-    package: &AppletPackage,
-    authority: &coland_storage::AppletManagedDeviceAuthority,
-) -> arkret_canonical::Timestamp {
-    let service = ActorId::service(package.service_id.clone());
-    let rows = fixture
-        .state
-        .test_persistence()
-        .capability_grant_current_states()
-        .snapshot_for_realm(&fixture.realm)
-        .await
-        .unwrap();
-    for row in rows {
-        if matches!(&row.value.subject,CapabilitySubject::Actor(actor) if actor==&service)
-            && row
-                .value
-                .actions
-                .iter()
-                .any(|action| action == "ak.event.read")
-            && row.value.status
-                == arkret_models_kernel::governance::grant_constraint::CapabilityGrantStatus::Active
-        {
-            boxed_step(|| obligation_close_grant(fixture, &row.grant_id)).await;
-        }
-    }
-    let deadline = arkret_canonical::normalize_timestamp_canonical(
-        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(15),
-    );
-    let mut temporal =
-        GrantConstraint::new(GrantConstraintKind::Temporal, GrantConstraintEffect::Allow);
-    temporal.expires_at = Some(deadline);
-    let mut control = GrantConstraint::new(
-        GrantConstraintKind::AuthorityControl,
-        GrantConstraintEffect::Allow,
-    );
-    control.authority_regrant_allowed = Some(false);
-    control.max_authority_depth = Some(1);
-    control.allowed_managed_actor_roles = vec![ManagedActorRole::Bot];
-    let parent = CapabilityGrantCreateBody {
-        schema: arkret_wire::SchemaId::CAPABILITY_V1.into(),
-        realm_id: Some(fixture.realm.clone()),
-        issuer_id: ActorId::account(fixture.pcr.history.account.clone()),
-        subject: CapabilitySubject::Actor(service.clone()),
-        actions: vec!["ak.event.read".into()],
-        resources: vec![arkret_wire::WireResourceSelector::realm(
-            fixture.realm.clone(),
-        )],
-        constraints: vec![
-            GrantConstraint::applet_authority(
-                package.applet_id.clone(),
-                service,
-                package.registration_epoch.clone(),
-            ),
-            control,
-            temporal,
-        ]
-        .into(),
-        issuer_authority_refs: vec![IssuerAuthorityRef::RealmRoot {
-            realm_id: fixture.realm.clone(),
-            authority_event_ref: fixture.authority_event_ref.clone().unwrap(),
-            authority_generation: 0,
-        }],
-        issued_at: arkret_canonical::normalize_timestamp_canonical(
-            arkret_canonical::Timestamp::now(),
-        ),
-    };
-    let id = boxed_step(|| obligation_admin_grant(fixture, parent.clone())).await;
-    let parent_sources = [(id, parent)];
-    boxed_step(|| {
-        obligation_terminal_child(fixture, package, &authority.actor_id, &parent_sources)
-    })
-    .await;
-    deadline
-}
-
+// A terminal grant cannot narrow an independently current Service read path.
+// Expire the signed installation itself and check both prepared and fresh reads.
 async fn boundary_exact_floor_expiry(
     fixture: &Fixture,
     package: &AppletPackage,
     authority: &coland_storage::AppletManagedDeviceAuthority,
+    child: &GrantId,
     source: &(arkret_wire::StrandId, EventId),
 ) {
     let request = boxed_step(|| boundary_exact_current(fixture, authority, source)).await;
-    let deadline = boxed_step(|| boundary_finite_read_parent(fixture, package, authority)).await;
+    let deadline = boxed_step(|| boundary_install_deadline(fixture, package, child)).await;
     assert!(authority.expires_at > deadline + jiff::SignedDuration::from_secs(10));
     let mut positive = boxed_step(|| {
         boundary_native_response(
@@ -1434,6 +1373,7 @@ async fn boundary_exact_floor_expiry(
         "prepared below-floor minimal current row must still require live read authority"
     );
     drop(prepared);
+    boxed_step(|| boundary_business_source_expired(fixture, authority, child, deadline)).await;
     let mut refused = boxed_step(|| {
         boundary_native_response(
             fixture,
@@ -1508,8 +1448,24 @@ pub(super) async fn realm_actor_mls_boundary(
             })
             .await
         }
+        BoundaryCase::MaterialExpiry => {
+            let deadline = boxed_step(|| boundary_install_deadline(fixture, package, child)).await;
+            boxed_step(|| {
+                admission_material_expiry(fixture, candidate, authority, &mut group, deadline)
+            })
+            .await;
+            boxed_step(|| boundary_business_source_expired(fixture, authority, child, deadline))
+                .await;
+        }
+        BoundaryCase::SnapshotExpiry => {
+            let deadline = boxed_step(|| boundary_install_deadline(fixture, package, child)).await;
+            boxed_step(|| admission_snapshot_expiry(fixture, authority, deadline)).await;
+            boxed_step(|| boundary_business_source_expired(fixture, authority, child, deadline))
+                .await;
+        }
         BoundaryCase::ExactCurrentFloor => {
-            boxed_step(|| boundary_exact_floor_expiry(fixture, package, authority, &source)).await
+            boxed_step(|| boundary_exact_floor_expiry(fixture, package, authority, child, &source))
+                .await
         }
     }
 }

@@ -4,6 +4,9 @@ use anyhow::{Context, Result, ensure};
 use arkret::ArkretMlsGroup;
 use arkret::mls::SignalSenderAuthority;
 use arkret_models_collaboration::SignalStreamFrame;
+use arkret_models_collaboration::signal_operations::{
+    SignalBatchItemOutcome, SignalBatchSubmitRequestBody, SignalBatchSubmitResponseBody,
+};
 use arkret_models_collaboration::signal_plaintext::TypingPlaintext;
 use arkret_wire::{
     EventId, RealmId, ScopeRef, SignalAeadBinding, SignalClass, SignalEnvelope, SignalKeyRef,
@@ -223,6 +226,47 @@ async fn counts(url: &str, realm: &RealmId) -> Result<[i64; 3]> {
     }).await?
 }
 
+pub(crate) async fn expect_signal_rejection(
+    client: &crate::harness::TestActorClient,
+    signal: &SignalEnvelope,
+    code: &str,
+) -> Result<()> {
+    let batch = SignalBatchSubmitRequestBody {
+        signals: vec![signal.clone()],
+    };
+    let response: SignalBatchSubmitResponseBody = serde_json::from_value(
+        crate::harness::expect_json(
+            client.post("/_arkret/self/signals").json(&batch),
+            reqwest::StatusCode::OK,
+        )
+        .await?,
+    )?;
+    let [
+        SignalBatchItemOutcome::Rejected {
+            accepted: false,
+            scope_ref,
+            envelope_digest,
+            error_code,
+            ..
+        },
+    ] = response.results.as_slice()
+    else {
+        anyhow::bail!(
+            "expected one rejected Signal outcome: {:?}",
+            response.results
+        );
+    };
+    ensure!(
+        scope_ref == &signal.scope_ref && envelope_digest == &signal.envelope_digest()?,
+        "Signal rejection did not identify the exact submitted envelope"
+    );
+    ensure!(
+        error_code == code,
+        "expected Signal rejection {code}, got {error_code}"
+    );
+    Ok(())
+}
+
 async fn deny(
     sender: &Member,
     signal: &SignalEnvelope,
@@ -233,20 +277,12 @@ async fn deny(
     for url in urls {
         before.push(counts(url, realm).await?);
     }
-    let response = sender
-        .client
-        .post("/_arkret/self/signals")
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(arkret_canonical::canonical_json_bytes(signal)?)
-        .send()
-        .await?;
-    let status = response.status();
-    let problem: arkret_wire::Problem = response.json().await?;
-    ensure!(
-        status.is_client_error() && problem.problem_type.ends_with("signal_class_denied"),
-        "Signal governance denial uses the registered opaque class problem: {status} {}",
-        problem.problem_type
-    );
+    expect_signal_rejection(
+        &sender.client,
+        signal,
+        arkret_wire::ErrorCode::SIGNAL_CLASS_DENIED,
+    )
+    .await?;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     for (index, url) in urls.iter().enumerate() {
         let after = counts(url, realm).await?;

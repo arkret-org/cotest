@@ -448,6 +448,7 @@ pub(crate) async fn bootstrap_registered_actor_with_policy(
         device_id: DeviceId::new(device_id)?,
         device_signing_key: device_key,
         root_key_seed: test_principal_root_key_seed(actor)?,
+        founding_policy: Some(bootstrap.policy),
         native_root_rotation: None,
         pcr_realm_id: bootstrap.pcr_realm_id,
         founding_authorize_event_id: bootstrap.authorize_event_id,
@@ -699,6 +700,7 @@ pub async fn principal_control_head_with_pending_events(
 }
 
 struct TestDeviceAuthorizationBootstrap {
+    policy: arkret_models_crypto::RecoveryPolicy,
     authorize_event_id: arkret_identifiers::EventId,
     pcr_realm_id: RealmId,
 }
@@ -735,11 +737,11 @@ async fn bootstrap_test_device_authorization(
             .verifying_key()
             .to_bytes(),
     );
-    let hpke = arkret_crypto::identity_root::derive_identity_recovery_key_material(
+    let recovery = arkret_crypto::identity_root::derive_identity_recovery_key_material(
         &device_signing_key.to_bytes(),
         0,
-    )?
-    .backup_hpke_public_key;
+    )?;
+    let hpke = recovery.backup_hpke_public_key;
     let mut cert = arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
         arkret::AccountId::new(principal_actor_id.clone(), server.service_id().clone()),
         device_id.clone(),
@@ -750,7 +752,19 @@ async fn bootstrap_test_device_authorization(
         created_at,
         hpke,
     )?;
-    if let Some(policy) = initial_recovery_policy {
+    // Preserve the exact signed original whose digest is committed at genesis.
+    let policy = match initial_recovery_policy {
+        Some(policy) => policy.clone(),
+        None => cotest_test_support::wire::founding_policy(
+            &principal,
+            &cert,
+            server.trust_domain().as_str(),
+            &recovery,
+            &device_signing_key.to_bytes(),
+        )?,
+    };
+    {
+        let policy = &policy;
         ensure!(policy.account_id == cert.account_id && policy.policy_revision == 1);
         cert.initial_recovery_policy = arkret_wire::EndpointRecoveryPolicyCore {
             policy_revision: policy.policy_revision,
@@ -1018,6 +1032,7 @@ async fn bootstrap_test_device_authorization(
     );
 
     Ok(TestDeviceAuthorizationBootstrap {
+        policy,
         authorize_event_id,
         pcr_realm_id: request.pcr_realm_id,
     })

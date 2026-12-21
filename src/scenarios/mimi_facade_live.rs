@@ -21,6 +21,10 @@ const GROUP: &str = "mimi-facade-live";
 const DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002881";
 
 /// A real remote Agent submits using its current authority and a separate H transport signature.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the retained producer observation and the original runtime endpoint dictionary explicit"
+)]
 pub(crate) async fn accepted_remote_agent(
     governor: &ArkretServer,
     home: &ArkretServer,
@@ -28,6 +32,7 @@ pub(crate) async fn accepted_remote_agent(
     realm: &arkret_wire::RealmId,
     strand: &arkret_wire::StrandId,
     accepted_source: &arkret_wire::StreamCommit,
+    endpoint: &arkret_wire::EndpointAuthBundleEntry,
     original: &arkret_wire::Event,
 ) -> Result<()> {
     let directory = expect_json(
@@ -65,13 +70,10 @@ pub(crate) async fn accepted_remote_agent(
             .get(0))
     })
     .await??;
-    let method = &original
-        .producer_proof
-        .as_ref()
-        .context("Agent original proof")?
-        .verification_method;
-    let request = json!({"sender_actor_id":original.actual_signer(),"sender_endpoint":{"kind":"agent_runtime","verification_method":method},
-        "producer_agent_evidence":evidence,"event_submission":{"event":original}});
+    let evidence: arkret_models_identity::AgentProducerEvidence = serde_json::from_value(evidence)?;
+    ensure!(evidence.endpoint_bundle_id == endpoint.endpoint_bundle_id);
+    let request = json!({"producer_agent_evidence": evidence,
+        "endpoint_auth_bundles":[endpoint], "event_submission":{"event":original}});
     let path = format!("/_arkret/peer/mimi/strands/{strand}/messages");
     let (status, accepted) = signed_post_from(
         governor,
@@ -308,7 +310,7 @@ pub(crate) async fn signed_post_from(
             method: "POST".into(),
             target_uri: target.clone(),
             authority,
-            path: String::new(),
+            path: url::Url::parse(&target)?.path().to_owned(),
             headers: headers.clone(),
             body_digest: Some(digest),
         },
@@ -410,7 +412,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     let original=member.client.author_event(&realm,EventKind::MessageCreate.as_str(),json!({
         "strand_id":strand,"track_name":"discussion","content":arkret::ContentBlock::text("from actual facade")
     })).await?;
-    let body = json!({"sender_actor_id":member.actor,"sender_endpoint":{"kind":"device","device_id":member.device},"event_submission":{"event":original}});
+    let body = json!({"event_submission":{"event":original}});
     let migration = migration_matrix(&member, &db.connect_url, &realm, &strand, provider).await?;
     let mut accepted_ref = None;
     let mut migrating_ref = None;
@@ -619,8 +621,11 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
             let mutation = mutation.to_owned();
             // Retain the owning Realm required by the database constraint while
             // substituting a different effective scope and derived MLS group.
-            let replacement_scope = serde_json::to_value(arkret_wire::ScopeRef::Realm {
-                realm_id: arkret_wire::RealmId::from_event_id(&genesis.event_id),
+            let replacement_scope = serde_json::to_value(arkret_wire::ScopeRef::Call {
+                parent_scope: Box::new(arkret_wire::ScopeRef::realm(arkret_wire::RealmId::new(
+                    realm.clone(),
+                )?)),
+                call_id: arkret_wire::CallId::from_event_id(&genesis.event_id),
             })?;
             Some(
                 tokio::task::spawn_blocking(move || -> Result<(Value, Vec<u8>)> {
@@ -667,7 +672,8 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
             submit_and_expect_commit(&member.client, &member.account, DEVICE, &wrong).await?;
         }
         let rejected_event=member.client.author_event(&realm,EventKind::MessageRedact.as_str(),json!({"message_id":arkret_wire::MessageId::from_event_id(&serde_json::from_value(result["event_id"].clone())?)})).await?;
-        let rejected = json!({"sender_actor_id":member.actor,"sender_endpoint":{"kind":"device","device_id":member.device},"event_submission":{"event":rejected_event},"mls_group_id":claimed_group});
+        let rejected =
+            json!({"event_submission":{"event":rejected_event},"mls_group_id":claimed_group});
         let before = counts(&db.connect_url, &realm).await?;
         let (status, result) = signed_post(
             server,

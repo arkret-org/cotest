@@ -329,11 +329,34 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
             serde_json::to_value(&approval)?,
         )
         .await?;
+    let page: arkret_wire::AgentActionRequestPage = serde_json::from_value(
+        expect_json(
+            controller.get("/_arkret/self/agent-action-requests"),
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    let attestation = page
+        .requests
+        .into_iter()
+        .find(|item| {
+            item.attestation.request_event_id == private.event_id
+                && item.attestation.request_id == selected_request.request_id
+                && item.terminal_decision.is_none()
+        })
+        .context("missing H attestation for the private request")?
+        .attestation;
+    attestation.matches_approval(&approved)?;
+    let with_request = |event| {
+        let mut submission = arkret_wire::EventAdmissionSubmission::new(event);
+        submission.request_attestation = Some(Box::new(attestation.clone()));
+        submission
+    };
     let approved_outcome: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
-            controller.post("/_arkret/self/events").canonical_json(
-                &arkret_wire::EventAdmissionSubmission::new(approved.clone()),
-            )?,
+            controller
+                .post("/_arkret/self/events")
+                .canonical_json(&with_request(approved.clone()))?,
             StatusCode::OK,
         )
         .await?,
@@ -348,9 +371,9 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
     let after_confirmation = acceptance_rows_with_agent_stores(database, true).await?;
     let retried_confirmation: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
-            controller.post("/_arkret/self/events").canonical_json(
-                &arkret_wire::EventAdmissionSubmission::new(approved.clone()),
-            )?,
+            controller
+                .post("/_arkret/self/events")
+                .canonical_json(&with_request(approved.clone()))?,
             StatusCode::OK,
         )
         .await?,
@@ -381,13 +404,40 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         .await?;
     let refused = controller
         .post("/_arkret/self/events")
-        .canonical_json(&arkret_wire::EventAdmissionSubmission::new(rebound_event))?
+        .canonical_json(&with_request(rebound_event))?
         .send()
         .await?;
     let status = refused.status();
     let problem: arkret_wire::Problem = refused.json().await?;
     ensure!(
         status == StatusCode::CONFLICT
+            && problem.code() == arkret_wire::ErrorCode::DUPLICATE_CONFLICT
+            && serde_json::to_value(&problem)?["reason_code"] == "agent_request_already_approved",
+        "competing approval returned {status} {problem:?}"
+    );
+    ensure!(after_confirmation == acceptance_rows_with_agent_stores(database, true).await?);
+    // A separate, unsolicited approval has no request decision to replay.
+    // The controller nonce remains consumed across both approval forms.
+    let mut reused = approval.clone();
+    reused.request_id = None;
+    reused.approval_id = unique_uuid7();
+    let reused_event = controller
+        .author_event(
+            realm.as_str(),
+            "ak.agent.action_approve",
+            serde_json::to_value(reused)?,
+        )
+        .await?;
+    let refused = controller
+        .post("/_arkret/self/events")
+        .canonical_json(&arkret_wire::EventAdmissionSubmission::new(reused_event))?
+        .send()
+        .await?;
+    let status = refused.status();
+    let problem: arkret_wire::Problem = refused.json().await?;
+    ensure!(
+        status == StatusCode::CONFLICT
+            && problem.code() == arkret_wire::ErrorCode::FAILED_PRECONDITION
             && serde_json::to_value(&problem)?["reason_code"] == "approval_nonce_reused",
         "nonce rebinding returned {status} {problem:?}"
     );
@@ -407,15 +457,15 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         .await?;
     let refused = controller
         .post("/_arkret/self/events")
-        .canonical_json(&arkret_wire::EventAdmissionSubmission::new(foreign_event))?
+        .canonical_json(&with_request(foreign_event))?
         .send()
         .await?;
     let status = refused.status();
     let problem: arkret_wire::Problem = refused.json().await?;
     ensure!(
-        status == StatusCode::CONFLICT
-            && problem.code() == arkret_wire::ErrorCode::FAILED_PRECONDITION,
-        "unknown private request confirmation returned {status} {problem:?}"
+        status == StatusCode::UNPROCESSABLE_ENTITY
+            && problem.code() == arkret_wire::ErrorCode::SCHEMA_VIOLATION,
+        "mismatched private request confirmation returned {status} {problem:?}"
     );
     ensure!(after_confirmation == acceptance_rows_with_agent_stores(database, true).await?);
     let submitted = arkret_wire::EventAdmissionSubmission::new(target.clone());
@@ -725,7 +775,6 @@ async fn confirm_target(
             "target":{"kind":"strand","realm_id":realm,"object_ref":strand},
             "request_canonical_digest":arkret_canonical::canonical_sha256(target)?,
             "expires_at":arkret_canonical::format_timestamp_canonical(at+jiff::SignedDuration::from_mins(5)),
-            "created_at":arkret_canonical::format_timestamp_canonical(at),
         }))?;
     let original = request.clone();
     let private = sign(
@@ -768,11 +817,32 @@ async fn confirm_target(
             serde_json::to_value(approval)?,
         )
         .await?;
+    let page: arkret_wire::AgentActionRequestPage = serde_json::from_value(
+        expect_json(
+            deployment
+                .controller
+                .get("/_arkret/self/agent-action-requests"),
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    let proof = page
+        .requests
+        .into_iter()
+        .find(|item| {
+            item.attestation.request_event_id == private.event_id
+                && item.terminal_decision.is_none()
+        })
+        .context("H did not list the current negative-case request")?
+        .attestation;
+    proof.matches_approval(&event)?;
+    let mut submission = arkret_wire::EventAdmissionSubmission::new(event);
+    submission.request_attestation = Some(Box::new(proof));
     expect_json(
         deployment
             .controller
             .post("/_arkret/self/events")
-            .canonical_json(&arkret_wire::EventAdmissionSubmission::new(event))?,
+            .canonical_json(&submission)?,
         StatusCode::OK,
     )
     .await?;

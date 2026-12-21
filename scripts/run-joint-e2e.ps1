@@ -4408,22 +4408,22 @@ try {
         # services still bind plain loopback listeners behind the TLS proxy, so
         # enable the debug-only, loopback-only transport seam alongside test
         # endpoints. Under the 0530-C topology the public origin itself is
-        # HTTPS, so coauth additionally receives SSL_CERT_FILE: its outbound
-        # client merges the run-scoped CA into the verified root set.
-        $coauthCaPrefix = ""
+        # HTTPS. Ambient TLS variables are intentionally ignored by
+        # --no-env-overrides, so pass only this run's explicit trust roots.
+        $coauthTlsArgs = ""
         if ($coauthPublicHost -and $jointTlsAssets) {
-            $coauthCaPrefix = "`$env:SSL_CERT_FILE=$(Quote-PsLiteral $jointTlsAssets.CaPemPath); "
+            $coauthTlsArgs = " --tls-ca-file $(Quote-PsLiteral $jointTlsAssets.CaPemPath)"
         }
-        $CoauthCommand = "$coauthCaPrefix& {0} --config {1} --no-env-overrides --enable-test-endpoints --allow-insecure-loopback-http server --first-provisioning --no-migrate --no-sync" -f (Quote-PsLiteral $coauthBinary), (Quote-PsLiteral $coauthConfigPath)
+        $CoauthCommand = "& {0} --config {1} --no-env-overrides$coauthTlsArgs --enable-test-endpoints --allow-insecure-loopback-http server --first-provisioning --no-migrate --no-sync" -f (Quote-PsLiteral $coauthBinary), (Quote-PsLiteral $coauthConfigPath)
         $CoauthHealthUrl = "$($CoauthBaseUrl.TrimEnd('/'))/health"
         if ($coauthServer2ConfigPath) {
-            $CoauthServer2Command = "$coauthCaPrefix& {0} --config {1} --no-env-overrides --enable-test-endpoints --allow-insecure-loopback-http server --first-provisioning --no-migrate --no-sync" -f (Quote-PsLiteral $coauthBinary), (Quote-PsLiteral $coauthServer2ConfigPath)
+            $CoauthServer2Command = "& {0} --config {1} --no-env-overrides$coauthTlsArgs --enable-test-endpoints --allow-insecure-loopback-http server --first-provisioning --no-migrate --no-sync" -f (Quote-PsLiteral $coauthBinary), (Quote-PsLiteral $coauthServer2ConfigPath)
         }
         foreach ($server in $additionalServers) {
-            $server.CoauthCommand = "$coauthCaPrefix& {0} --config {1} --no-env-overrides --enable-test-endpoints --allow-insecure-loopback-http server --first-provisioning --no-migrate --no-sync" -f (Quote-PsLiteral $coauthBinary), (Quote-PsLiteral $server.CoauthConfigPath)
+            $server.CoauthCommand = "& {0} --config {1} --no-env-overrides$coauthTlsArgs --enable-test-endpoints --allow-insecure-loopback-http server --first-provisioning --no-migrate --no-sync" -f (Quote-PsLiteral $coauthBinary), (Quote-PsLiteral $server.CoauthConfigPath)
         }
         if ($DualCoauth) {
-            $CoauthSecondaryCommand = "$coauthCaPrefix& {0} --config {1} --no-env-overrides --enable-test-endpoints --allow-insecure-loopback-http server --first-provisioning --no-migrate --no-sync" -f (Quote-PsLiteral $coauthBinary), (Quote-PsLiteral $coauthSecondaryConfigPath)
+            $CoauthSecondaryCommand = "& {0} --config {1} --no-env-overrides$coauthTlsArgs --enable-test-endpoints --allow-insecure-loopback-http server --first-provisioning --no-migrate --no-sync" -f (Quote-PsLiteral $coauthBinary), (Quote-PsLiteral $coauthSecondaryConfigPath)
         }
     }
 
@@ -4594,6 +4594,9 @@ try {
             [string]$FederationPeers = ""
         )
         $null = New-Item -ItemType Directory -Force -Path $StateRoot
+        if (-not $IsWindows) {
+            [IO.File]::SetUnixFileMode($StateRoot, [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute)
+        }
         $rustLog = if ($env:RUST_LOG -and -not [string]::IsNullOrWhiteSpace($env:RUST_LOG)) { $env:RUST_LOG } else { "info" }
         $values = [ordered]@{
             RUST_LOG = $rustLog

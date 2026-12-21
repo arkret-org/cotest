@@ -877,18 +877,16 @@ pub(super) fn validate_issue_problem(problem: &arkret_wire::Problem) -> Result<(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn expect_issue_refusal(
+async fn send_refused_issue(
     station: &crate::harness::ArkretServer,
-    database_url: &str,
     url: &str,
     body: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
     key: &ed25519_dalek::SigningKey,
     retained_http_proof: Option<&str>,
     code: &str,
     reason: Option<&str>,
-) -> Result<()> {
+) -> Result<arkret_wire::Problem> {
     use arkret_signatures::dpop::{DpopProofRequest, build_dpop_proof};
-    let before = issuer_state(database_url).await?;
     let fresh = build_dpop_proof(&DpopProofRequest::new("POST", url), key)?;
     let response = station
         .http()
@@ -920,6 +918,75 @@ pub(super) async fn expect_issue_refusal(
             "Agent issue omitted its formal reason {reason}: {problem:?}"
         );
     }
+    Ok(problem)
+}
+
+/// A temporary Station lookup failure occurs after durable reservation but
+/// before proof consumption. Exact retries must keep the same budget start,
+/// grant identity and intent without creating any usable session.
+pub(super) async fn expect_unavailable_content_issue(
+    station: &crate::harness::ArkretServer,
+    database_url: &str,
+    url: &str,
+    body: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
+    key: &ed25519_dalek::SigningKey,
+) -> Result<()> {
+    let before = issuer_state(database_url).await?;
+    let code = arkret_wire::ErrorCode::SERVICE_UNAVAILABLE;
+    let problem = send_refused_issue(station, url, body, key, None, code, None).await?;
+    ensure!(problem.status == 503);
+    let mut after = issuer_state(database_url).await?;
+    let identity =
+        arkret_canonical::sha256_digest(arkret_canonical::canonical_json_bytes(&json!({
+            "proof_kind": "agent_key_proof",
+            "principal_id": body.principal_id,
+            "authorization_ref": body.agent_key_authorization_ref,
+            "verification_method": body.proof.verification_method,
+            "challenge": body.proof.challenge,
+        }))?);
+    let operations = after["oauth_session_grant_operations"]
+        .as_array_mut()
+        .context("issuer operations")?;
+    let index = operations
+        .iter()
+        .position(|row| row["request_identity"] == identity)
+        .context("issuer did not reserve the exact Agent intent")?;
+    let row = operations.remove(index);
+    ensure!(
+        row["state"] == "reserved"
+            && row["operation_kind"] == "issue"
+            && row["proof_kind"] == "agent_key_proof"
+            && row["reserved_grant_id"].is_string()
+            && row["grant_not_before"].is_string()
+            && row["grant_expires_at"].is_string()
+            && row["canonical_outcome"].is_null()
+            && row["result_grant_id"].is_null()
+            && row["proof_authorization_checkpoint"].is_null()
+            && row["proof_authorization_ref"].is_null()
+            && row["affected_grant_ids"] == json!([]),
+        "unavailable authority must only leave a pending, unissued reservation"
+    );
+    ensure!(
+        before == after,
+        "unavailable authority changed issuer state beyond the exact reservation"
+    );
+    expect_issue_refusal(station, database_url, url, body, key, None, code, None).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn expect_issue_refusal(
+    station: &crate::harness::ArkretServer,
+    database_url: &str,
+    url: &str,
+    body: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
+    key: &ed25519_dalek::SigningKey,
+    retained_http_proof: Option<&str>,
+    code: &str,
+    reason: Option<&str>,
+) -> Result<()> {
+    let before = issuer_state(database_url).await?;
+    let problem =
+        send_refused_issue(station, url, body, key, retained_http_proof, code, reason).await?;
     let after = issuer_state(database_url).await?;
     if after != before {
         let changed_tables = before
@@ -929,19 +996,8 @@ pub(super) async fn expect_issue_refusal(
             .filter(|table| before[*table] != after[*table])
             .cloned()
             .collect::<Vec<_>>();
-        if let Some(directory) = std::env::var_os("COTEST_SERVICE_LOG_DIR") {
-            let directory = std::path::PathBuf::from(directory);
-            std::fs::create_dir_all(&directory)?;
-            let path = directory.join(format!("issuer-noop-{}.json", super::unique_uuid7()));
-            let mut file = std::fs::File::create(path)?;
-            use std::io::Write as _;
-            file.write_all(&serde_json::to_vec(
-                &json!({"before":before,"after":after}),
-            )?)?;
-            file.sync_all()?;
-        }
         anyhow::bail!(
-            "refused Agent request changed issuer session, grant, operation or proof state; tables={changed_tables:?}; private diagnostic retained"
+            "refused Agent request changed issuer session, grant, operation or proof state; tables={changed_tables:?}"
         );
     }
     println!(

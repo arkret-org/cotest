@@ -333,15 +333,15 @@ impl ArkretServer {
                 founded.device_hpke_private_key()?,
             )),
             root_key_seed: root_material.root_seed,
+            founding_policy: Some(cotest_test_support::wire::registered_policy(
+                founding_authorization,
+                &Did::new(founded.did.clone())?,
+                &facts.trust_domain,
+                &root_material,
+                &event_seed,
+            )?),
             native_root_rotation: Some(crate::harness::principal::NativeRootRotationCustody {
                 recovery_words: zeroize::Zeroizing::new(founded.recovery_key.clone()),
-                founding_policy: cotest_test_support::wire::registered_policy(
-                    founding_authorization,
-                    &Did::new(founded.did.clone())?,
-                    &facts.trust_domain,
-                    &root_material,
-                    &event_seed,
-                )?,
                 next_root_seed: zeroize::Zeroizing::new(root_material.next_root_seed),
                 registration: (**registration_did_operation).clone(),
             }),

@@ -586,18 +586,11 @@ pub(super) async fn controller_message(
     let scope = state.event.scope_ref.clone();
     let content = arkret::ContentBlock::text("Endpoint-specific actual Sidecar content");
     let plaintext = arkret_canonical::canonical_json_bytes(&content)?;
-    // A private message uses the controller's Device and enrolled Sidecar
-    // leaf. It carries no authority-root reference from the housing PCR.
+    // Both ordinary Realms and private Sidecars use the enrolled leaf's
+    // exact accepted scope. A source project is not the message target.
     let mut event = crate::harness::event_envelope_with_signing_identity(
         &controller.client.actor,
-        controller
-            .client
-            .sdk()
-            .sidecar_get(scope.require_realm_id().context("private message")?)
-            .await?
-            .sidecar
-            .source_realm_id
-            .as_str(),
+        scope.require_realm_id().context("message Realm")?.as_str(),
         "ak.message.create",
         json!({"strand_id":strand,"track_name":"discussion","content":content}),
         controller.key.to_bytes(),

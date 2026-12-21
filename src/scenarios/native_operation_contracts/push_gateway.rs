@@ -299,9 +299,9 @@ pub(super) async fn run() -> Result<()> {
         let notify_exchange = record_forwarded(&gateway,&mut cursor)?;
         ensure!(notified.push_target_id==registered.push_target_id && notified.outcomes==vec![arkret_push::PushGatewaySubmissionOutcome::accepted(registered.registration_id.clone())],"native notify did not accept the actual installed Device");
         let after_notify = footprint(&source.station,&gateway).await?;
-        let provider_after_notify = gateway.observations()?["provider"].clone();
+        let provider_after_notify = gateway.wait_for_provider_delivery().await?;
         let received = provider_after_notify["provider_received"].as_array().context("actual provider boundary")?;
-        ensure!(received.len()==1 && received[0]["uri"].as_str().context("provider route")?.ends_with(&push_key) && received[0]["body"]["push_target_id"]==json!(registered.push_target_id) && received[0]["body"]["wakeup_kind"]=="message" && received[0]["body"].get("actor_id").is_none() && received[0]["body"].get("account_id").is_none() && received[0]["body"].get("realm_id").is_none(),"provider did not receive the exact opaque installed route and blind wakeup");
+        ensure!(received.len()==1 && received[0]["uri"]=="/deliver/wakeup" && received[0]["body"]["push_key_hash"]==provider_key_hash(&push_key) && !received[0].to_string().contains(&push_key) && received[0]["body"]["push_target_id"]==json!(registered.push_target_id) && received[0]["body"]["wakeup_kind"]=="message" && received[0]["body"].get("actor_id").is_none() && received[0]["body"].get("account_id").is_none() && received[0]["body"].get("realm_id").is_none(),"provider did not receive the exact opaque installed route and blind wakeup");
         wait_for_fresh_transport_signature().await;
         let duplicate = source_client.push_notify(&notify,&notify_key,source.station.service_id(),&gateway.identity.service_id).await?;
         let duplicate_exchange = record_forwarded(&gateway,&mut cursor)?;
@@ -346,4 +346,10 @@ pub(super) async fn run() -> Result<()> {
         println!("native operation contract passed: {operation}");
     }
     Ok(())
+}
+
+pub(super) fn provider_key_hash(push_key: &str) -> String {
+    use blake2::{Blake2s256, Digest as _};
+    let digest = Blake2s256::digest(push_key.trim().as_bytes());
+    format!("pkh_{}", hex::encode(&digest[..6]))
 }

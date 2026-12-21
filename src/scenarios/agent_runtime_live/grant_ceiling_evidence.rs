@@ -48,7 +48,8 @@ pub async fn run_agent_key_grant_ceiling_boundary() -> Result<()> {
     let realm = RealmId::new(created["realm_id"].as_str().context("grant Realm")?)?;
     let outside_realm = RealmId::new(outside["realm_id"].as_str().context("outside Realm")?)?;
     let mut scope = requested_scope(&runtime_operations())?;
-    scope.actions.push("ak.event.read".to_owned());
+    // Approval requires a registered evidence carrier, including on the negative probes.
+    scope.actions.push("ak.message.create".to_owned());
     scope.resources.push(serde_json::from_value(
         json!({"kind":"realm", "realm_id":realm}),
     )?);
@@ -95,11 +96,11 @@ pub async fn run_agent_key_grant_ceiling_boundary() -> Result<()> {
             .await?;
     }
     for (action, grant_realm, preserve_constraint, wildcard, accepted) in [
-        ("ak.message.create", &realm, true, false, false),
-        ("ak.event.read", &outside_realm, true, false, false),
-        ("ak.event.read", &realm, false, false, false),
-        ("ak.event.read", &realm, true, true, false),
-        ("ak.event.read", &realm, true, false, true),
+        ("ak.message.revise", &realm, true, false, false),
+        ("ak.message.create", &outside_realm, true, false, false),
+        ("ak.message.create", &realm, false, false, false),
+        ("ak.message.create", &realm, true, true, false),
+        ("ak.message.create", &realm, true, false, true),
     ] {
         let payload = arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload {
             grant: arkret_models_kernel::events_payloads::capability::CapabilityGrantCreateBody {

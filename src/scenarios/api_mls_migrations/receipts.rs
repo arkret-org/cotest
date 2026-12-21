@@ -6,15 +6,13 @@ use arkret::{
     ArkretMlsGroup, EventId, RealmId, ScopeRef, SignalClass, SignalEnvelope, SignalStreamFrame,
     StreamCommitId,
 };
-use arkret_models_collaboration::signal_operations::{
-    SignalBatchItemOutcome, SignalBatchSubmitRequestBody, SignalBatchSubmitResponseBody,
-};
 use arkret_models_collaboration::signal_plaintext::{ReadReceipt, SignalPlaintext};
 use jiff::SignedDuration;
 use serde_json::json;
 
 use super::{MlsApiContext, scan};
 use crate::scenarios::mls_lifecycle_live::Member;
+use crate::scenarios::signal_live::expect_signal_rejection as refused;
 
 pub(crate) struct ScopePolicyRestartProbe {
     realm: RealmId,
@@ -282,47 +280,6 @@ pub(super) async fn deliver(
         arkret_canonical::canonical_json_bytes(&before)?
             == arkret_canonical::canonical_json_bytes(&after)?,
         "ephemeral receipt created a durable marker"
-    );
-    Ok(())
-}
-
-async fn refused(
-    client: &crate::harness::TestActorClient,
-    signal: &SignalEnvelope,
-    code: &str,
-) -> Result<()> {
-    let batch = SignalBatchSubmitRequestBody {
-        signals: vec![signal.clone()],
-    };
-    let response: SignalBatchSubmitResponseBody = serde_json::from_value(
-        crate::harness::expect_json(
-            client.post("/_arkret/self/signals").json(&batch),
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
-    let [
-        SignalBatchItemOutcome::Rejected {
-            accepted: false,
-            scope_ref,
-            envelope_digest,
-            error_code,
-            ..
-        },
-    ] = response.results.as_slice()
-    else {
-        anyhow::bail!(
-            "expected one rejected Signal outcome: {:?}",
-            response.results
-        );
-    };
-    ensure!(
-        scope_ref == &signal.scope_ref && envelope_digest == &signal.envelope_digest()?,
-        "Signal rejection did not identify the exact submitted envelope"
-    );
-    ensure!(
-        error_code == code,
-        "expected Signal rejection {code}, got {error_code}"
     );
     Ok(())
 }

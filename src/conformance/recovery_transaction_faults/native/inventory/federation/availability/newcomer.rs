@@ -460,8 +460,8 @@ async fn run_case(
             .join_terminal_receipt(&realm, &reservation.admission_id, &admitted.join.commit_id)
             .await?
             .context("G must issue an AdmittedAdd terminal receipt after the winning Add")?;
-        let history = peer
-            .client
+        let history = governor
+            .controller
             .sdk()
             .open_service_resolution(governor.station.service_id())
             .await?;

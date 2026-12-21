@@ -176,13 +176,46 @@ function recordBlobRanges(page: Page, reference: string): string[] {
   return ranges;
 }
 
-async function verifyDemandAndRemount(page: Page, filename: string, plain: Buffer, ciphertextSize: number, receivedRanges: string[]) {
+// Keep failure evidence free of message bodies, attachment names and credentials.
+function trackAttachmentRead(page: Page) {
+  const outcomes: Record<string, number> = {};
+  const note = (key: string) => { outcomes[key] = (outcomes[key] ?? 0) + 1; };
+  page.on("pageerror", () => note("script_error"));
+  page.on("response", response => {
+    const collection = new URL(response.url()).pathname.match(/^\/_arkret\/self\/(committed-events|blobs|subscriptions|events)(?:\/|$)/)?.[1];
+    if (collection) note(collection + "/" + response.status());
+  });
+  return async () => {
+    const state = await page.evaluate(() => {
+      const feed = document.querySelector(".message-list");
+      return {
+        feed: feed && [feed.scrollTop, feed.scrollHeight, feed.clientHeight],
+        rows: document.querySelectorAll(".msg-body").length,
+        classes: [...new Set(Array.from(document.querySelectorAll(".msg-body *, [class*=attachment], .chat-status, .message-send-status"))
+          .flatMap(element => Array.from(element.classList))
+          .filter(value => /^(attachment|verified|message|msg|encrypted|decryption|content)-[a-z-]+$/.test(value)))].sort(),
+      };
+    }).catch(() => null);
+    await test.info().attach("attachment-read-state", {body: JSON.stringify({outcomes, state}), contentType: "application/json"});
+  };
+}
+
+async function verifyDemandAndRemount(page: Page, filename: string, plain: Buffer, ciphertextSize: number, receivedRanges: string[], retry?: ReturnType<Page["locator"]>) {
   const largeLink = page.getByRole("button", {name: filename, exact: true});
-  await expect(largeLink).toBeVisible({timeout: 120_000});
+  await expect(retry ?? largeLink).toBeVisible({timeout: 120_000});
   expect(receivedRanges, "mounting a file must not start a body read").toEqual([]);
-  const largeDownloadPromise = page.waitForEvent("download");
-  await largeLink.click();
-  const largeDownloadPath = await (await largeDownloadPromise).path();
+  const [download] = await Promise.all([
+    page.waitForEvent("download", {timeout: 120_000}),
+    (retry ?? largeLink).click(),
+    expect(page.locator(".verified-attachment-download").and(largeLink),
+      "retry must complete verification before saving").toBeVisible({timeout: 110_000})
+  ]).catch(async error => {
+    const state = await page.locator(".attachment-failure, .attachment-progress, .verified-attachment-download, .attachment-retry").evaluateAll(elements =>
+      elements.map(element => ({classes: element.className, visible: element.getClientRects().length > 0}))).catch(() => []);
+    await test.info().attach("attachment-verification-state", {body: JSON.stringify({state, receivedRanges}), contentType: "application/json"});
+    throw error;
+  });
+  const largeDownloadPath = await download.path();
   if (!largeDownloadPath) throw new Error("The verified attachment download has no local artifact");
   const downloaded = readFileSync(largeDownloadPath);
   expect(sha(downloaded)).toBe(sha(plain));
@@ -235,10 +268,45 @@ test("encrypted attachment demand on reopening a committed file @fully-implement
     const encryptedSize = bytes.length + Math.ceil(bytes.length / 262_144) * 16;
     expect(Number(stored.size_bytes)).toBe(encryptedSize);
     const ranges = recordBlobRanges(reader.page, stored.blob_ref);
+    const submission = reader.page.waitForRequest(req => {
+      if (req.method() !== "POST" || new URL(req.url()).pathname !== "/_arkret/self/events") return false;
+      const body = req.postDataJSON();
+      const event = body.event ?? body.submission?.event;
+      return event?.kind === "ak.message.create" && eventIsInRealm(event, realm)
+        && event.payload.blob_refs?.includes(stored.blob_ref);
+    }, {timeout: 90_000});
     await reader.sendTimelineMessage(realm, marker);
+    const body = (await submission).postDataJSON();
+    const original = (body.event ?? body.submission.event).event_id;
+    expect(typeof original).toBe("string");
     // Reopen the committed source with an empty receiver cache.
     await reader.gotoTimelineRealm(realm);
-    await verifyDemandAndRemount(reader.page, filename, bytes, encryptedSize, ranges);
+    // Withhold only this committed source. Its rendered descriptor cannot
+    // authorize a blob read. Restore access and retry in the same document.
+    const demand = reader.page.getByRole("button", {name: filename, exact: true});
+    await expect(demand).toBeVisible({timeout: 120_000});
+    const target = (url: URL) => decodeURIComponent(url.pathname) === `/_arkret/self/committed-events/${original}`;
+    let withheld = 0;
+    await reader.page.route(target, async route => {
+      if (route.request().method() !== "GET") return route.fallback();
+      withheld++;
+      await route.fulfill({status: 404, contentType: "application/problem+json", json: {
+        type: "https://arkret.org/problems/not_found", title: "Not found", status: 404,
+        detail: "Original unavailable",
+      }});
+    });
+    const evidence = trackAttachmentRead(reader.page);
+    await demand.click();
+    await expect(reader.page.locator(".attachment-original-unavailable")).toHaveText(
+      "Could not verify the original message for this attachment.", {timeout: 60_000});
+    expect(withheld).toBeGreaterThan(0);
+    expect(ranges).toEqual([]);
+    await reader.page.unroute(target);
+    await verifyDemandAndRemount(reader.page, filename, bytes, encryptedSize, ranges,
+      reader.page.locator("button.attachment-retry")).catch(async error => {
+        await evidence();
+        throw error;
+      });
     await testInfo.attach("attachment-readback-ranges", {body: JSON.stringify({size: bytes.length, encryptedSize, ranges, sha256: sha(bytes)}), contentType: "application/json"});
   } finally {
     await reader.page.context().close();
@@ -396,13 +464,18 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
       const event = body.event ?? body.submission?.event;
       if (event?.kind === "ak.message.create" && eventIsInRealm(event, realm)) create = event;
     });
+    const receiverState = trackAttachmentRead(bob.page);
     await alice.sendTimelineMessage(realm, marker);
     await expect.poll(() => create?.payload?.blob_refs ?? [], {timeout: 60_000}).toContain(before.blobRef);
     expect(create!.payload.content).toBeUndefined();
     expect(JSON.stringify(create)).not.toContain("private-image.png");
     expect(JSON.stringify(create)).not.toContain(marker);
     const originalMessageId = create!.event_id as string;
-    await expect(bob.page.getByRole("img", {name: "private-image.png", exact: true})).toBeVisible({timeout: 120_000});
+    await scrollTimeline(bob.page, "latest");
+    await expect(bob.page.getByRole("img", {name: "private-image.png", exact: true})).toBeVisible({timeout: 120_000}).catch(async error => {
+      await receiverState();
+      throw error;
+    });
     const verifyImage = async () => {
       const image = bob!.page.getByRole("img", {name: "private-image.png", exact: true});
       const bytes = await image.evaluate(async (img: HTMLImageElement) => Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())));
@@ -730,8 +803,13 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     await bob.page.reload({waitUntil: "domcontentloaded"});
     await bob.gotoTimelineRealm(realm);
     await scrollTimeline(bob.page, "oldest");
-    await expect(bob.page.locator(".attachment-error").first()).toBeVisible({timeout: 120_000});
+    await expect(bob.page.locator(".attachment-verification-failed").first()).toHaveText(
+      "Could not load and verify this attachment.", {timeout: 120_000});
     expect(tampered).toBeGreaterThan(0);
+    await scrollTimeline(bob.page, "latest");
+    await bob.page.getByRole("button", {name: "Read full text", exact: true}).click();
+    await expect(bob.page.locator(".verified-long-text-viewport")).toContainText(
+      `${marker} long text`, {timeout: 120_000});
     await expect(bob.page.getByRole("img", {name: "private-image.png", exact: true})).toHaveCount(0);
     await testInfo.attach("encrypted-attachment-two-device-evidence.json", {body: JSON.stringify({realm, senderDevice: aliceSession.user.deviceId, receiverDevice: bobSession.user.deviceId,
       blobs: preparedBlobs.map(o => ({blob_ref: o.blobRef, encryption: {encryption_profile: "ak.blob.stream_aead.v1"}, size_bytes: o.ciphertext.length})),

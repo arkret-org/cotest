@@ -60,6 +60,12 @@ pub async fn run_agent_provision_production() -> Result<SuiteExecutionResult> {
         operations.iter().any(|operation| {
             operation["operation_id"] == ServiceOperationId::SELF_AGENT_COMMAND_PROVISION_V1
                 && operation["http"] == "POST /_arkret/self/agents"
+                && operation["durable_effect"]["kind"] == "event_log"
+                && operation["durable_effect"]["event_kinds"]
+                    == serde_json::json!([
+                        arkret_wire::EventKind::AgentProvision,
+                        arkret_wire::EventKind::RealmCreate
+                    ])
         }),
         "provision operation differs from its formal registry"
     );
@@ -71,7 +77,12 @@ pub async fn run_agent_provision_production() -> Result<SuiteExecutionResult> {
             .as_array()
             .context("capability action registry")?
             .iter()
-            .any(|action| action["action"] == ServiceOperationId::SELF_AGENT_COMMAND_PROVISION_V1),
+            .any(|action| {
+                action["action"] == arkret_wire::CapabilityActionId::AgentProvisionIdentity.as_str()
+                    && action["event_mapping_kind"] == "aggregate_admin"
+                    && action["target_event_kinds"]
+                        == serde_json::json!([arkret_wire::EventKind::AgentProvision])
+            }),
         "provision has no matching registered capability action"
     );
 
@@ -144,10 +155,21 @@ pub async fn run_agent_provision_production() -> Result<SuiteExecutionResult> {
         "browser evidence secret scan failed"
     );
     let junit = fs::read_to_string(joint.join("junit.xml"))?;
-    for cut in ["inception", "provision", "did-binding"] {
+    for prerequisite in [
+        "Agent creation checks recovery before generating or publishing its DID",
+        "Agent creation continues in one command with an active recovery policy",
+    ] {
         ensure!(
             junit.contains(&format!(
-                "Agent resumes its original durable ceremony after a lost {cut} response @agent-provision-durable-recovery"
+                r#"name="{prerequisite} @agent-provision-recovery-prerequisite""#
+            )),
+            "browser evidence omitted a provision prerequisite"
+        );
+    }
+    for cut in ["before-send", "after-acceptance", "repeated-loss"] {
+        ensure!(
+            junit.contains(&format!(
+                r#"name="Agent resumes the same durable originals after {cut} @agent-provision-durable-recovery""#
             )),
             "browser evidence omitted the {cut} recovery cut"
         );

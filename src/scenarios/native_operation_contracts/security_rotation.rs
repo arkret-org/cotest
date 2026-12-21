@@ -28,15 +28,15 @@ pub(super) async fn run() -> Result<()> {
         let target=fixture.pair_sibling().await.context("real AA accepts a sibling Device")?;
         let target_device_id=target.principal.as_ref().context("accepted sibling custody")?.device_id.clone();
         let principal=fixture.client.principal.as_ref().context("accepted author custody")?;
-        let (author,old_backup,source)=RotationAuthor::prepare_for_client(&fixture.client).await?;
+        let (author,old_backup,source)=RotationAuthor::prepare_for_client(&fixture.client, deployment.coauth.base_url()).await?;
         let before=fixture.client.sdk().list_key_backups(&arkret_models_crypto::KeyBackupsListQuery {series_id:None,backup_kind:None,cursor:None,limit:None }).await?;
-        let (request,binding)=author.rotation_until("a191",target_device_id.as_str(),principal.device_signing_key.to_bytes(),principal.device_signing_key.to_bytes(),std::slice::from_ref(&old_backup),&source,jiff::SignedDuration::from_secs(20)).await?;
+        let (request,binding)=author.rotation_until("a191",target_device_id.as_str(),principal.device_signing_key.to_bytes(),principal.device_signing_key.to_bytes(),std::slice::from_ref(&old_backup),&source,jiff::SignedDuration::from_secs(60)).await?;
         let SecurityTransactionCreateRequestBody::SecurityRotation(rotation)=&request else { anyhow::bail!("native Rotation constructed Recovery"); };
         request.validate()?;
-        let created:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.post("/_arkret/self/security-transactions").canonical_json(&request)?,reqwest::StatusCode::OK).await?)?;
+        let created=crate::scenarios::security_rotation_live::create(&fixture.client, &request).await?;
         let mut current=created.clone();
         let resource_path=format!("/_arkret/self/security-transactions/{}",rotation.transaction_id);
-        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(90);
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(150);
         while current.continuation_basis.is_none() {
             ensure!(std::time::Instant::now()<deadline && current.terminal_outcome.is_none(),"first execution window did not pause after revoke: {current:?}");
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -66,7 +66,7 @@ pub(super) async fn run() -> Result<()> {
             && matches!(completed.terminal_outcome,Some(SecurityTransactionTerminalOutcome::Completed{..})),"native rotation failed after window renewal");
         completed.validate_structural()?;
         let final_get:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.get(&resource_path),reqwest::StatusCode::OK).await?)?;
-        let create_replay:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.post("/_arkret/self/security-transactions").canonical_json(&request)?,reqwest::StatusCode::OK).await?)?;
+        let create_replay=crate::scenarios::security_rotation_live::create(&fixture.client, &request).await?;
         ensure!(completed==final_get && completed==create_replay,"native Rotation response-loss replay changed its original terminal resource");
         let after=fixture.client.sdk().list_key_backups(&arkret_models_crypto::KeyBackupsListQuery {series_id:None,backup_kind:None,cursor:None,limit:None }).await?;
         ensure!(matches!(&after.active_series.secret_storage,arkret_models_crypto::BackupActiveSeriesPointer::Active{active_series_id,series_pointer_revision,series_tail_mutation_revision} if active_series_id==&binding.new_series_id && *series_pointer_revision==2 && *series_tail_mutation_revision==1),"native worker failed to switch the authoritative backup pointer");

@@ -178,7 +178,9 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
     let named_commit = accept(&alice, &alice_account, ALICE_DEVICE, &named_patch).await?;
     let named_value = value(&alice, &realm_id, &strand, Some(&named_commit)).await?;
     ensure!(
-        named_value["metadata"]["summary"] == "named target accepted",
+        named_value["metadata"]["summary"] == "named target accepted"
+            && named_value["updated_at"]
+                == serde_json::to_value(named_patch.created_at.max(named_commit.committed_at))?,
         "new strand_id payload did not update the exact current target"
     );
     for target in [
@@ -245,9 +247,12 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
         "failed stage CAS consumed a Commit"
     );
     let same_value = value(&alice, &realm_id, &strand, Some(&same)).await?;
+    let mut expected_same = first_value.clone();
+    expected_same["updated_at"] =
+        serde_json::to_value(same_event.created_at.max(same.committed_at))?;
     ensure!(
-        same_value == first_value,
-        "same-stage transition changed timestamps or audit attribution"
+        same_value == expected_same,
+        "same-stage transition must advance the audit timestamp and preserve stage_changed_at"
     );
     let archived_event = lifecycle(&alice, &realm, &strand, EventKind::StrandArchive).await?;
     let archived = accept(&alice, &alice_account, ALICE_DEVICE, &archived_event).await?;

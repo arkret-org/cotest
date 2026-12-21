@@ -65,7 +65,7 @@ async fn configure(
         member
             .client
             .post(&format!(
-                "/_arkret/self/applets/{}/configuration",
+                "/_arkret/self/applets/{}/configurations",
                 service.package.applet_id
             ))
             .header("idempotency-key", body.intent.request_id.as_str())
@@ -288,7 +288,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
     let response = administrator
         .client
         .post(&format!(
-            "/_arkret/self/applets/{}/configuration",
+            "/_arkret/self/applets/{}/configurations",
             installed.applet_id
         ))
         .header("idempotency-key", changed.intent.request_id.as_str())

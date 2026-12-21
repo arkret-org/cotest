@@ -230,7 +230,7 @@ export function installRegistrationFromResponse(
 }
 
 export function typedAppletId(): string {
-  return typedId("operation").replace("ak:operation:", "ak:applet:");
+  return typedId("applet");
 }
 
 export function canonicalHash(value: unknown): string {

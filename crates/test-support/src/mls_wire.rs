@@ -354,6 +354,23 @@ struct AddMemberInput {
 /// `mls-add-member`: one inline Add Commit over the claimed KeyPackage,
 /// covering the scope's current key-access revision. The returned group
 /// state holds the Commit as pending until `mls-install-commit`.
+pub fn mls_next_leaf(input: Value) -> Result<Value> {
+    let group = decode_group(
+        input["group_state"]
+            .as_str()
+            .context("missing MLS group state")?,
+    )?;
+    let occupied: std::collections::BTreeSet<_> = group
+        .active_author_leaves()
+        .into_iter()
+        .map(|l| l.leaf_index)
+        .collect();
+    let next = (0..=u32::try_from(occupied.len())?)
+        .find(|i| !occupied.contains(i))
+        .context("full group")?;
+    Ok(json!(next))
+}
+
 pub fn mls_add_member(input: Value) -> Result<Value> {
     let input: AddMemberInput = serde_json::from_value(input).context("parse MLS Add input")?;
     let mut group = decode_group(&input.group_state)?;

@@ -23,9 +23,9 @@ TESTS = {
 }
 CASES = (
     "Agent creation checks recovery before generating or publishing its DID @agent-provision-recovery-prerequisite",
-    "Agent creation continues through the four stages with an active recovery policy @agent-provision-recovery-prerequisite",
-    *(f"Agent resumes its original durable ceremony after a lost {cut} response @agent-provision-durable-recovery"
-      for cut in ("inception", "provision", "did-binding")),
+    "Agent creation continues in one command with an active recovery policy @agent-provision-recovery-prerequisite",
+    *(f"Agent resumes the same durable originals after {cut} @agent-provision-durable-recovery"
+      for cut in ("before-send", "after-acceptance", "repeated-loss")),
 )
 SETUP = "served Inkson bundle was built from the checked-out source"
 SOURCES = {

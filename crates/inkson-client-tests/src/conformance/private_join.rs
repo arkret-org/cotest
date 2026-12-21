@@ -344,12 +344,7 @@ async fn admit_member(
     let candidate = {
         let device = Device::open(committer)?;
         Box::pin(host.catch_up_selected_realm_until_complete(realm)).await?;
-        ensure!(
-            Box::pin(client::admit_joined_members(host, realm))
-                .await
-                .is_err(),
-            "Add was admitted before private escrow"
-        );
+        Box::pin(client::stage_join_claim(host, realm)).await?;
         ensure!(
             !client::group_members(host, realm)?.contains(&target.actor),
             "the candidate became active before private escrow"

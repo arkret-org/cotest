@@ -89,10 +89,12 @@ pub fn run_applet_install_authoring_suite() -> Result<()> {
         registration_epoch.clone(),
     );
     let canonical = serde_json::to_value(&constraint)?;
+    if canonical.get("evaluation_class").is_some() {
+        bail!("Applet authority must derive the evaluation class locally");
+    }
     for (field, expected) in [
         ("constraint_kind", "authority_control"),
         ("constraint_subkind", "applet_authority"),
-        ("evaluation_class", "grant_local"),
         ("applet_id", applet_id.as_str()),
         ("registration_epoch", registration_epoch.as_str()),
     ] {
@@ -363,7 +365,7 @@ fn applet_grant_binding_matches(
     };
     constraint.get("constraint_kind").and_then(Value::as_str) == Some("authority_control")
         && constraint.get("constraint_subkind").and_then(Value::as_str) == Some("applet_authority")
-        && constraint.get("evaluation_class").and_then(Value::as_str) == Some("grant_local")
+        && constraint.get("evaluation_class").is_none()
         && constraint.get("applet_id").and_then(Value::as_str) == Some(applet_id)
         && constraint.get("executed_by") == Some(&executor)
         && constraint.get("registration_epoch").and_then(Value::as_str) == Some(registration_epoch)

@@ -1,7 +1,7 @@
 //! Actual controller transitions and the terminal runtime-session barrier.
 
 use arkret_models_collaboration::agent_operations::{
-    AgentLifecycleState, AgentReadinessBlocker, AgentReadinessState, AgentView,
+    AgentControllerView, AgentLifecycleState, AgentReadinessBlocker, AgentReadinessState,
 };
 
 use super::*;
@@ -60,7 +60,10 @@ fn request(
     Ok((event, bytes))
 }
 
-async fn view(controller: &TestActorClient, agent: &AgentRuntimeSession) -> Result<AgentView> {
+async fn view(
+    controller: &TestActorClient,
+    agent: &AgentRuntimeSession,
+) -> Result<AgentControllerView> {
     Ok(serde_json::from_value(
         expect_json(
             controller.get(&format!(
@@ -244,7 +247,7 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
             && initial.agent.readiness.state == AgentReadinessState::Ready
             && initial.agent.readiness.blockers.is_empty()
     );
-    let key_before = initial.key_state.context("accepted current key")?;
+    let key_before = initial.key_state;
     let pause_request = accepted(
         station,
         &controller,
@@ -274,13 +277,8 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
     let paused = view(&controller, &agent).await?;
     ensure!(
         paused.agent.readiness.state == AgentReadinessState::Ready
-            && serde_json::to_value(
-                &paused
-                    .key_state
-                    .as_ref()
-                    .context("paused durable key state")?
-                    .active_authorizations,
-            )? == serde_json::to_value(&key_before.active_authorizations)?,
+            && serde_json::to_value(&paused.key_state.active_authorizations,)?
+                == serde_json::to_value(&key_before.active_authorizations)?,
         "pause erased the independent durable key or readiness axis"
     );
     accepted(

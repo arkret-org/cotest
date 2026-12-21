@@ -20,7 +20,7 @@ test("@fully-implemented account owner uploads, cold-loads and clears the canoni
   const viewerBaseUrl = colandBaseUrl();
   const profileWrite = () => page.page.waitForResponse(response =>
     response.url() === profileUrl && response.request().method() === "POST"
-      && /^ak\.profile\.(?:create|update)$/.test(response.request().postDataJSON()?.event?.kind), { timeout: 90_000 });
+      && /^ak\.actor_profile\.(?:create|update)$/.test(response.request().postDataJSON()?.event?.kind), { timeout: 90_000 });
   const coldViewer = async () => {
     const viewer = page.page.waitForResponse(response =>
       response.url() === `${viewerBaseUrl}/_arkret/self/account/viewer` && response.request().method() === "GET" && response.status() === 200,
@@ -40,7 +40,7 @@ test("@fully-implemented account owner uploads, cold-loads and clears the canoni
     await page.page.locator(".settings-profile-fields").getByRole("button", { name: "Save profile", exact: true }).click();
     const savedText = await savedTextProfile;
     expect(savedText.status()).toBe(200);
-    expect(savedText.request().postData() ?? "").toMatch(/ak\.profile\.(?:create|update)/);
+    expect(savedText.request().postData() ?? "").toMatch(/ak\.actor_profile\.(?:create|update)/);
     await expect(page.page.locator(".settings-profile-fields .write-status")).toContainText(/saved|已保存/i);
 
     const avatarPath = testInfo.outputPath("avatar.png");
