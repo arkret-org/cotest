@@ -175,6 +175,10 @@ pub(super) async fn run(
             issuer.server.kill_and_wait()?;
             home.start_external_process().await?;
             issuer.restart_same_config().await?;
+            // A live database is insufficient for grant introspection after a cold restart.
+            issuer
+                .wait_for_owning_station(std::time::Duration::from_secs(60))
+                .await?;
             // Check the durable result before a retry can modify it.
             ensure!(
                 stored_result(

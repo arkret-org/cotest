@@ -290,7 +290,7 @@ async fn verify_public_queries(http: &Client, base_url: &str) -> Result<()> {
     let response = http
         .post(format!("{base}{search_path}"))
         .json(&DirectorySearchRealmsRequestBody {
-            query: None,
+            query: "public".to_owned(),
             cursor: None,
             limit: None,
         })

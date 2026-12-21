@@ -205,13 +205,14 @@ async fn accepted_grant_replay_after_real_authority_reset_preserves_original_exp
         "read a different Grant"
     );
     let root = db_value(database,
-        "SELECT jsonb_build_object('controller_actor_id',controller_actor_id,'controller_epoch',controller_epoch,'authority_generation',authority_generation::text,'authority_event_ref',authority_event_ref) FROM realm_authority_root_current_states WHERE realm_id=$1", &realm).await?;
+        "SELECT jsonb_build_object('controller_actor_id',controller_actor_id,'controller_epoch',controller_epoch,'authority_generation',authority_generation::text,'authority_event_id',authority_event_ref) FROM realm_authority_root_current_states WHERE realm_id=$1", &realm).await?;
+    let root: arkret_wire::RealmAuthorityRootValue = serde_json::from_value(root)?;
     let reset = alice
         .author_event(
             &realm,
             "ak.realm.authority.reset",
             json!({
-                "realm_id":realm,"expected_state_digest":arkret_canonical::canonical_sha256(&root)?
+                "expected_state_digest":arkret_canonical::canonical_sha256(&root)?
             }),
         )
         .await?;

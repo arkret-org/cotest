@@ -111,7 +111,7 @@ pub async fn run_agent_content_cross_authority_production()
         &operations,
         scene.selectors(),
     )?;
-    coauth_session_evidence::expect_issue_refusal(
+    coauth_session_evidence::expect_unavailable_content_issue(
         &scene.deployment.station,
         &scene.deployment.coauth.pg.connect_url,
         &format!(
@@ -120,9 +120,6 @@ pub async fn run_agent_content_cross_authority_production()
         ),
         &request,
         &scene.agent.runtime_key,
-        None,
-        arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
-        None,
     )
     .await?;
     ensure!(acceptance_rows_with_agent_stores(&original_url, true).await? == before);
@@ -133,7 +130,7 @@ pub async fn run_agent_content_cross_authority_production()
     )
     .await?;
     println!(
-        "[agent-cross-authority] real_coauth=1 prior_same_agent_read_full=1 two_distinct_native_stations=1 complete_private_handoff=1 accepted_governance_change=1 both_authorities_verified_successor=1 original_exact_facts_retained=1 unregistered_source_issue_503=1 complete_issuer_and_both_business_snapshots_unchanged=1 original_runtime_service_session_valid=1"
+        "[agent-cross-authority] real_coauth=1 prior_same_agent_read_full=1 two_distinct_native_stations=1 complete_private_handoff=1 accepted_governance_change=1 both_authorities_verified_successor=1 original_exact_facts_retained=1 unregistered_source_issue_503=1 reservation_only=1 exact_retry_issuer_unchanged=1 both_business_snapshots_unchanged=1 original_runtime_service_session_valid=1"
     );
     Ok(crate::conformance::SuiteExecutionResult {
         entrypoint: "ak.suite.agent.vectors.v1",

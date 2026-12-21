@@ -15,7 +15,9 @@ use arkret_wire::{
 };
 use reqwest::StatusCode;
 
-use crate::harness::{TestActorClient, TestServerGroup, expect_api_error, expect_json};
+use crate::harness::{
+    CanonicalJsonBody, TestActorClient, TestServerGroup, expect_api_error, expect_json,
+};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::live_gate::skip_or_fail;
 use crate::scenarios::human_device_producer_live::{
@@ -187,7 +189,7 @@ async fn refused(
 ) -> Result<()> {
     let body = crate::publication::initial_submission(event.clone(), "")?;
     expect_api_error(
-        client.post("/_arkret/self/events").json(&body),
+        client.post("/_arkret/self/events").canonical_json(&body)?,
         status,
         code,
     )
@@ -382,7 +384,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     let body = crate::publication::initial_submission(clear_event.clone(), "")?;
     let replay: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
-            alice.post("/_arkret/self/events").json(&body),
+            alice.post("/_arkret/self/events").canonical_json(&body)?,
             StatusCode::OK,
         )
         .await?,
@@ -587,7 +589,6 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         "not_found",
     )
     .await?;
-    use crate::harness::CanonicalJsonBody;
     let race = [StrandWatchLevel::All, StrandWatchLevel::Participating];
     let mut candidates = Vec::new();
     for level in race {
@@ -743,7 +744,14 @@ async fn run_native_handoff(owner_transfer: bool, handoff: bool) -> Result<()> {
     if cross_station {
         let endpoints: Vec<_> = group
             .iter()
-            .map(|node| node.station.base_url().to_string())
+            .map(|node| {
+                format!(
+                    "{}|{}|{}",
+                    node.station.base_url(),
+                    node.station.service_id(),
+                    node.station.trust_domain()
+                )
+            })
             .collect();
         for (index, node) in group.iter_mut().enumerate() {
             let peers = endpoints

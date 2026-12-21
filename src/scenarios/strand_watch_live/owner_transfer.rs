@@ -22,7 +22,7 @@ use coland_storage::authority_ports::*;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::harness::{ArkretServer, CanonicalJsonBody as _, whitebox};
+use crate::harness::{ArkretServer, whitebox};
 use crate::scenarios::peer_semantic_union_live::realm_business_footprint;
 
 fn now() -> arkret_canonical::Timestamp {

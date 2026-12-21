@@ -284,7 +284,7 @@ pub async fn run_agent_requested_scope_privacy_production()
             arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosureProof {
                 verification_method: method.clone(),
                 created_at: issued_at,
-                signature: String::new(),
+                signature: arkret_canonical::base64url_encode([0u8; 64]),
             },
         ],
     };

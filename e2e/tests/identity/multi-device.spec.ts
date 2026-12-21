@@ -11,6 +11,7 @@ import {
   type CoauthPasswordAccount,
 } from "../../helpers/coauth-register";
 import {
+  expectIdentityEntry,
   hardLogoutViaAccountPage,
   serverLoginViaCoauth,
   submitCoauthPasswordCredentials,
@@ -158,6 +159,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       const acceptedDeviceId = await configuredDeviceId(secondDevice.page);
       expect(acceptedDeviceId).toMatch(/^ak:device:/);
       expect(acceptedDeviceId).not.toBe(account.genesisDeviceId);
+      await checkSigningAuthority(secondDevice, "paired");
     } finally {
       await Promise.allSettled(sessions.map((session) => session.close()));
     }
@@ -403,11 +405,26 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
             if (await unlockDialog.isVisible()) throw error;
           }
         });
-        // Public Profile writes are PCR control facts under 1020, separate
-        // from the replacement device's encrypted history inventory.
+        // The replacement must retain every PCR original, including control
+        // facts. This account has no encrypted groups to clean up.
         await openSettingsSection(replacement, "encryption");
-        await expect(replacement.page.locator(".settings-personal-history"))
-          .toContainText(/opened and saved 0\/0 personal originals\./);
+        const history = replacement.page.locator(".settings-personal-history");
+        const refresh = history.getByRole("button", {name: "Check progress again", exact: true});
+        // Preparation runs on the home Station. The panel displays a single
+        // observation and refreshes only when the user requests a new cut.
+        await expect.poll(async () => {
+          await expect(refresh).toBeEnabled({timeout: 30_000});
+          const text = await history.innerText();
+          if (/verified and retained \d+\/\d+ personal PCR originals/.test(text)) return true;
+          await refresh.click();
+          return false;
+        }, {timeout: 120_000, intervals: [500, 1_000, 2_000]}).toBe(true);
+        const complete = /verified and retained ([1-9]\d*)\/\1 personal PCR originals\. Security cleanup requires checking each of the 0 groups in the inventory\./;
+        if (!complete.test(await history.innerText())) {
+          await enterSecretText(replacement.page, history.locator('input[type="password"]'), activeRecoveryKey!);
+          await history.getByRole("button", {name: "Restore history with recovery words", exact: true}).click();
+        }
+        await expect(history).toContainText(complete, {timeout: 120_000});
         await openSettingsSection(replacement, "account");
         const displayName = replacement.page.getByRole("textbox", { name: "Display name", exact: true });
         const currentAvatar = replacement.page.locator(".settings-avatar-preview img");
@@ -426,6 +443,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         await writeProfileName(replacement, "After recovery sign-in");
         await replacement.page.reload({ waitUntil: "domcontentloaded" });
         await expect(displayName).toHaveValue("After recovery sign-in", { timeout: 120_000 });
+        await checkSigningAuthority(replacement, "recovered");
         await checkSupersededDevice();
       }
     } finally {
@@ -441,7 +459,26 @@ type ProtocolResponse = {
   status: number;
 };
 
-async function openSettingsSection(user: JointUserPage, section: "account" | "encryption") {
+async function checkSigningAuthority(user: JointUserPage, path: "paired" | "recovered") {
+  await openSettingsSection(user, "devices");
+  const status = user.page.locator(".settings-devices-panel .device-signing-status");
+  const generation = path === "paired" ? 1 : 2;
+  await expect(status).toContainText(`Generation ${generation} · Self-custody.`, { timeout: 60_000 });
+  await expect(status).toContainText("This device can approve other endpoints.");
+  if (path === "paired") {
+    await expect(status).toContainText(/Approved by .+\. Expires .+\./);
+    await expect(status).not.toContainText("This device is the anchor");
+  } else {
+    await expect(status).toContainText("This device is the anchor. Its authorization has no 90-day limit.");
+  }
+  const warning = user.page.locator(".device-authority-warning");
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText("A service may hide a revocation on first contact.");
+  await expect(warning).toContainText("Revoking access cannot recover information already shared.");
+  await expect(warning).toContainText("Recover the account if no eligible device is online.");
+}
+
+async function openSettingsSection(user: JointUserPage, section: "account" | "encryption" | "devices") {
   await user.page.goto(`/settings/${section}`, { waitUntil: "domcontentloaded" });
   await expect(user.page).toHaveURL(url => url.pathname === `/settings/${section}`);
   await expect(user.page.locator(".settings-page")).toBeVisible({ timeout: 120_000 });
@@ -526,9 +563,7 @@ async function loginFreshBrowserToDeviceSetup(
     await approve.click();
   }
 
-  await expect(page.locator(".device-setup-required")).toBeVisible({
-    timeout: 120_000,
-  });
+  await expectIdentityEntry(page, ".device-setup-required");
   await expect(page.locator(".shell.app")).toHaveCount(0);
 }
 

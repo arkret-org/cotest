@@ -133,7 +133,7 @@ impl PushConsumer {
             "enabled": true,
             "conditions": [],
             "evaluation_locus": "client",
-            "actions": []
+            "actions": ["notify"]
         }))?;
         ensure!(client.evaluation_locus == "client");
         self.state
@@ -147,7 +147,7 @@ impl PushConsumer {
             "enabled": true,
             "conditions": [],
             "evaluation_locus": "server",
-            "actions": []
+            "actions": ["notify"]
         }));
         ensure!(
             server.is_err(),

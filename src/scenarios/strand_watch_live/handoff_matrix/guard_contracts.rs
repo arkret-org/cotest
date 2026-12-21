@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use arkret_wire::{ActorId, ErrorCode, Event, GrantId, StreamCommitId};
 use serde_json::{Value, json};
 
-use crate::harness::TestActorClient;
+use crate::harness::{CanonicalJsonBody, TestActorClient};
 use crate::scenarios::human_device_producer_live::submit_and_expect_commit;
 use crate::scenarios::peer_semantic_union_live::realm_business_footprint;
 
@@ -135,10 +135,10 @@ impl GrantContinuity {
         let before = realm_business_footprint(database, realm).await?;
         let response = owner
             .post("/_arkret/self/events")
-            .json(&crate::publication::initial_submission(
+            .canonical_json(&crate::publication::initial_submission(
                 self.old_revoke.clone(),
                 "",
-            )?)
+            )?)?
             .send()
             .await?;
         let status = response.status();

@@ -58,6 +58,9 @@ function Start-ManagedDockerColand {
 
     $null = New-Item -ItemType Directory -Force -Path $ObjectsRoot
     $null = New-Item -ItemType Directory -Force -Path $StateRoot
+    if (-not $IsWindows) {
+        [IO.File]::SetUnixFileMode($StateRoot, [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute)
+    }
     $null = New-Item -ItemType Directory -Force -Path $LogDirectory
 
     $safeName = ($Name.ToLowerInvariant() -replace '[^a-z0-9_.-]', '-')

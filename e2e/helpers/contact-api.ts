@@ -89,7 +89,7 @@ async function contactBasis(request: APIRequestContext, token: string, peer: Con
   if ((state.state === "never_written") !== !head) throw new Error("ambiguous Contact direction head");
   const first = head?.first_round_id ?? state.active_relationship?.first_round_id ?? state.closed_fact?.first_round_id;
   const payload = {
-    peer, trust_domain_id: trust_domain, version: (head?.version ?? 0) + 1,
+    peer, trust_domain_id: trust_domain, revision: (head?.revision ?? 0) + 1,
     ...(head ? { predecessor_event_id: head.head_event_id } : {}),
     ...(first ? { initial_contact_round_id: first } : {}),
   };
@@ -314,7 +314,7 @@ export async function respondContactArkret(
      (accepted.operation_kind==="response")!==accepting) throw new Error("wrong Contact response branch");
   if(accepted.operation_kind==="response"){
     expect(accepted.head_event_id).toBe(signed_event.event_id);
-    expect(accepted.version).toBe(payload.version);
+    expect(accepted.revision).toBe(payload.revision);
   }
   expect(accepted.acceptance_receipt_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
   return {response_event_id:signed_event.event_id,acceptance_receipt_digest:accepted.acceptance_receipt_digest,state:accepting?"accepted":"rejected"};
@@ -393,7 +393,7 @@ export async function tombstoneContactArkret(
   const accepted=await expectJsonOk<ContactOperationResponseBody>(response,"tombstone Contact");
   if(accepted.status!=="accepted" || accepted.operation_kind!=="tombstone")throw new Error("Contact tombstone not accepted");
   expect(accepted.head_event_id).toBe(signed_event.event_id);
-  expect(accepted.version).toBe(payload.version);
+  expect(accepted.revision).toBe(payload.revision);
   return {tombstone_event_ref:accepted.head_event_id,state:"tombstoned"};
 }
 

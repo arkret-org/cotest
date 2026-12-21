@@ -34,8 +34,8 @@ fn guard_paths(node: &Value, pointer: &str, output: &mut Vec<String>) {
     }
 }
 
-/// Exercise the exact 43 converted slots against actual native accepted
-/// Commit bodies. The functional dependency is the proof, not a second copy
+/// Exercise all registered scalar guard slots in the four write schemas against actual native
+/// accepted Commit bodies. The functional dependency is the proof, not a second copy
 /// of each domain's business predicate: verified ID -> full body -> position.
 pub(super) fn assert_registered_guard_equivalence(commits: &[StreamCommit]) -> Result<()> {
     ensure!(commits.len() >= 3, "oracle needs the native A/B/A chain");
@@ -83,33 +83,32 @@ pub(super) fn assert_registered_guard_equivalence(commits: &[StreamCommit]) -> R
         .prepare()
         .map_err(|error| anyhow::anyhow!("schema registry: {error}"))?;
     let mut slots = Vec::new();
-    for file in [
-        "event-payload.schema.json",
-        "realm-actor.schema.json",
-        "identity-resolution.schema.json",
-        "applet-install-operations.schema.json",
+    for (file, expected) in [
+        ("event-payload.schema.json", 27),
+        ("realm-actor.schema.json", 20),
+        ("identity-resolution.schema.json", 1),
+        ("applet-install-operations.schema.json", 1),
     ] {
-        let document = &documents[file];
         let mut pointers = Vec::new();
-        guard_paths(document, "", &mut pointers);
-        for pointer in pointers {
-            // These three are independently registered contracts: a head
-            // predecessor that was always scalar, and two later Call results.
-            if file == "event-payload.schema.json" && [
-                "/$defs/realm_governance_station_change_payload/properties/expected_realm_stream_commit_id",
-                "/$defs/call_state_payload/properties/recording_transition/properties/expected_commit_id",
-                "/$defs/call_state_payload/properties/transcript_transition/properties/expected_commit_id",
-            ].contains(&pointer.as_str()) { continue; }
-            slots.push((file, pointer));
-        }
+        guard_paths(&documents[file], "", &mut pointers);
+        ensure!(
+            pointers.len() == expected,
+            "{file} write inventory drifted: {} slots",
+            pointers.len()
+        );
+        slots.extend(pointers.into_iter().map(|pointer| (file, pointer)));
     }
-    slots.push((
-        "event-payload.schema.json",
-        "/$defs/consent_expected_current/oneOf/1/properties/commit_id".to_owned(),
-    ));
+    // Consent is counted once via its registered top-level expected_commit_id.
     ensure!(
-        slots.len() == 43,
-        "converted write inventory drifted: {} slots",
+        slots
+            .iter()
+            .any(|(file, path)| *file == "event-payload.schema.json"
+                && path == "/$defs/consent_replace_payload/properties/expected_commit_id"),
+        "missing Consent replacement guard"
+    );
+    ensure!(
+        slots.len() == 49,
+        "scalar write inventory drifted: {} slots",
         slots.len()
     );
     for (file, pointer) in slots {

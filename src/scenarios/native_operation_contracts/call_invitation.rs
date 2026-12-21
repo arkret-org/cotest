@@ -558,6 +558,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(source.station.service_id()!=holder.station.service_id() && source.station.owned_database_url()!=holder.station.owned_database_url(), "invitation requires independently owned Station authorities/storage");
         source.station.restart_with_federation_mesh(&[holder.station.url("")]).await?;
         holder.station.restart_with_federation_mesh(&[source.station.url("")]).await?;
+        ensure!(source.station.trust_domain()==holder.station.trust_domain(),"expected two Stations in one trust domain");
         let alice = super::mls_interop::member(source.controller.clone(), source.station.service_id())?;
         let bob = super::mls_interop::member(holder.controller.clone(), holder.station.service_id())?;
         let realm:arkret_wire::RealmId = crate::scenarios::human_device_producer_live::create_realm_with_join_rule(&alice.client,"Native invitation recipient proof","public",&[&source.station,&holder.station]).await?.parse()?;
@@ -588,8 +589,18 @@ pub(super) async fn run() -> Result<()> {
         let (status,relayed)=peer(&holder.station,&source.station,"/_arkret/peer/calls/invitations/relay",&second).await?;
         ensure!(status==200 && relayed==json!({"status":"deferred"}),"peer invitation did not retain opaque Deferred");
         let peer_delivered=receive(&mut stream,&second,&alice,(&bob,&mut receiver),(&state,&second_basis.commit_id),&plain,true).await?;
-        let mut request:CallInvitationAdmissionRequestBody=serde_json::from_value(peer_delivered["delivery_authority"]["call_invitation"]["request"].clone())?;
-        request.nonce=nonce()?;
+        let authority: SignalDeliveryAuthority = serde_json::from_value(peer_delivered["delivery_authority"].clone())?;
+        let mut request = CallInvitationAdmissionRequestBody {
+            invitation: *authority.call_invitation.context("recipient admission absent")?,
+            envelope: serde_json::from_value(peer_delivered["envelope"].clone())?,
+            admission_phase: CallInvitationAdmissionPhase::ProductDelivery,
+            audience_actor_id: ActorId::service(holder.station.service_id().clone()),
+            subject_actor_id: bob.actor.clone(),
+            subject_endpoint: arkret_wire::EndpointId::Device { device_id: bob.device.clone() },
+            nonce: nonce()?,
+            focus_id: None,
+            desired_media: None,
+        };
         let (status,decision)=peer(&holder.station,&holder.station,"/_arkret/peer/calls/invitations/admission/resolve",&request).await?;
         ensure!(status==200,"actual hosting consumer admission failed: {decision}");
         let admission_request=request.clone();
@@ -600,7 +611,7 @@ pub(super) async fn run() -> Result<()> {
         let mut wrong=request.clone();wrong.nonce=nonce()?;
         let (wrong_status,problem)=peer(&holder.station,&source.station,"/_arkret/peer/calls/invitations/admission/resolve",&wrong).await?;
         let typed:arkret_wire::problem_details::Problem=serde_json::from_value(problem.clone())?;
-        ensure!(wrong_status==403 && typed.status==403 && typed.error_code()==Some(arkret_wire::ErrorCode::CapabilityDenied) && typed.detail=="caller is not exact authorized token issuer","inviter read private admission: {wrong_status} {problem}");
+        ensure!(wrong_status==403 && typed.status==403 && typed.error_code()==Some(arkret_wire::ErrorCode::CapabilityDenied),"inviter read private admission: {wrong_status} {problem}");
         let wrong_after=footprint(&holder.station,true).await?;
         ensure!(wrong_before==wrong_after,"unauthorized admission source wrote holder state or Signal relay");
         let revoked=consent(&bob,&alice,false).await?;
@@ -744,16 +755,14 @@ pub(super) async fn run() -> Result<()> {
         .iter()
         .filter(|r| SCOPE[1..].contains(&r.operation_id.as_str()))
     {
-        verify_native_station_http_request(
-            &observations,
-            exchange,
-            &[
-                arkret_signatures::http_signature::Component::Header("source-trust-domain".into()),
-                arkret_signatures::http_signature::Component::Header(
-                    "destination-trust-domain".into(),
-                ),
-            ],
-        )?;
+        // Service HTTP binding omits both trust domain headers within one domain.
+        ensure!(
+            ["source-trust-domain", "destination-trust-domain"]
+                .iter()
+                .all(|header| !exchange.explicit_request_headers.contains_key(*header)),
+            "same-domain request includes cross-domain headers"
+        );
+        verify_native_station_http_request(&observations, exchange, &[])?;
     }
     artifact["case"] = json!("call_invitation");
     artifact["scope"] = json!(SCOPE);

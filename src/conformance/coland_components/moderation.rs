@@ -1,7 +1,7 @@
 use anyhow::Result;
 use arkret_event_draft::ProjectedEventOperation as Operation;
 use arkret_event_draft::test_support::raw_projected_operation;
-use arkret_wire::{OperationId, RealmId};
+use arkret_wire::{LocalOperationId, RealmId};
 use coland_domain::hlc::ServerHlc;
 use coland_domain::reducer::{ProjectionEffect, ProjectionState};
 use serde_json::{Value, json};
@@ -57,7 +57,7 @@ pub fn run_moderation_dismiss_and_concurrent_fold_vector() -> Result<()> {
 
 fn operation(index: u32, realm: &RealmId, payload: Value) -> Result<Operation> {
     Ok(raw_projected_operation(
-        OperationId::new(format!("ak:operation:01904100-0000-7000-8000-{index:012x}"))?,
+        LocalOperationId::new(format!("01904100-0000-7000-8000-{index:012x}"))?,
         realm.clone(),
         arkret_wire::event_kind_str::MODERATION_DECISION,
         payload,

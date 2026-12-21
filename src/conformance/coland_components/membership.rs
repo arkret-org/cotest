@@ -12,7 +12,7 @@ fn apply_member_transition(
     payload: &MembershipPayload,
 ) -> Result<ProjectionEffect> {
     let mut op = raw_projected_operation(
-        OperationId::new(format!("ak:operation:{}", uuid::Uuid::now_v7()))?,
+        LocalOperationId::new(format!("{}", uuid::Uuid::now_v7()))?,
         realm.clone(),
         EventKind::MemberState,
         serde_json::to_value(payload)?,
@@ -72,7 +72,7 @@ pub(super) fn run_key_access_revision_decides_no_authz_case(case: &Value) -> Res
             "membership_change_without_key_access_effect" => {
                 let changed = string_set(sample, "changed_results")?;
                 let profile_op = raw_projected_operation(
-                    OperationId::new(format!("ak:operation:{}", uuid::Uuid::now_v7()))?,
+                    LocalOperationId::new(format!("{}", uuid::Uuid::now_v7()))?,
                     realm.clone(),
                     EventKind::ActorProfileUpdate,
                     json!({"realm_id": realm, "title": "Reordered"}),

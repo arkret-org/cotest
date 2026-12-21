@@ -31,7 +31,7 @@ fn resign(
         method: request.method().to_string(),
         target_uri: request.url().to_string(),
         authority: request.url()[url::Position::BeforeHost..url::Position::AfterPort].to_owned(),
-        path: String::new(),
+        path: request.url().path().to_owned(),
         headers: request
             .headers()
             .iter()

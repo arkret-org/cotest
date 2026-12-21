@@ -1,4 +1,4 @@
-//! Terminal `POST /_arkret/self/keys/backups/{id}/delete`.
+//! Terminal `POST /_arkret/self/keys/backups/{id}/erase`.
 //!
 //! §7.8.1 made this a high-risk authority: the service issues a durable
 //! single-use challenge, and the client signs the canonical delete-intent

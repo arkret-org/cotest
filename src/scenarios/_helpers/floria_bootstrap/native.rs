@@ -78,7 +78,7 @@ impl ProviderSink {
             let raw = req.payload_with_max_size(512 * 1024).await?.to_vec();
             let body: Value = serde_json::from_slice(&raw)?;
             ensure!(body["app_id"] == APP_ID, "provider app route");
-            ensure!(req.uri().path().starts_with("/deliver/"), "provider device route");
+            ensure!(req.uri().path().eq("/deliver/wakeup"), "provider device route");
             self.captures.lock().unwrap().push(json!({"method":req.method().as_str(),"uri":req.uri().to_string(),"headers":headers(req.headers()),"raw_body_base64":bytes(&raw),"body":body}));
             Ok::<_,anyhow::Error>(())
         }.await;
@@ -165,7 +165,7 @@ impl NativePushProvider {
             _directory: directory,
             ca_path,
             proxy_url,
-            provider_url: format!("https://{PROVIDER_HOST}/deliver/{{push_key}}"),
+            provider_url: format!("https://{PROVIDER_HOST}/deliver/wakeup"),
             bearer,
             captures,
             tunnels,
@@ -407,7 +407,6 @@ impl NativeFloria {
             &identity.service_id,
             at,
         )?;
-        let boundary = identity.resolution.method_history_evidence.boundary();
         let station_key = station.federation_signing_key()?;
         let encoded =
             url::form_urlencoded::byte_serialize(station.service_id().as_str().as_bytes())
@@ -473,7 +472,7 @@ impl NativeFloria {
             published.ed25519_bytes()? == station_key.verifying_key().to_bytes(),
             "onboarded Station HTTP key differs from its accepted current document"
         );
-        let config_value = json!({"http":{"bind_addresses":["127.0.0.1"],"port":private.port(),"public_base_url":public.as_str(),"notify_dedup_ttl_seconds":300,"notify_dedup":{"backend":"memory"},"notify_auth":{"production_mode":true,"gateway_service_did":identity.history.did,"gateway_service_method_history_head":boundary.to_method_history_head,"gateway_service_version_id":boundary.to_version_id,"gateway_service_resolution":identity.resolution,"replay_window_seconds":300,"nonce_store":{"backend":"memory"},"service_principals":{(station.service_id().as_str()):{"service_kind":"station","signature_verification_method":method,"signature_public_key_hex":hex::encode(station_key.verifying_key().to_bytes())}}},"registration_handoff":{"postgres_url":database.connect_url,"encryption_key_hex":hex::encode(master),"receipt_signing_key_seed_hex":hex::encode(seed),"receipt_verification_method":identity.verification_method},"notify_rate_limits":{"window_seconds":60}},"proxy":provider.proxy_url,"apps":{(APP_ID):{"type":"custom","url":provider.provider_url,"auth":"bearer","bearer_token":provider.bearer}}});
+        let config_value = json!({"http":{"bind_addresses":["127.0.0.1"],"port":private.port(),"public_base_url":public.as_str(),"trust_domain":crate::scenarios::_helpers::coauth_bootstrap::JOINT_TRUST_DOMAIN,"notify_auth":{"production_mode":true,"gateway_service_did":identity.history.did,"gateway_service_resolution":identity.resolution,"replay_window_seconds":300,"nonce_store":{"backend":"memory"},"service_principals":{(station.service_id().as_str()):{"service_kind":"station","signature_verification_method":method,"signature_public_key_hex":hex::encode(station_key.verifying_key().to_bytes())}}},"registration_handoff":{"postgres_url":database.connect_url,"encryption_key_hex":hex::encode(master),"receipt_signing_key_seed_hex":hex::encode(seed),"receipt_verification_method":identity.verification_method},"notify_rate_limits":{"window_seconds":60}},"proxy":provider.proxy_url,"apps":{(APP_ID):{"type":"custom","url":provider.provider_url,"auth":"bearer","bearer_token":provider.bearer}}});
         let mut config = tempfile::Builder::new()
             .prefix("cotest-native-floria-")
             .suffix(".yaml")
@@ -590,6 +589,27 @@ impl NativeFloria {
                 )
             })?;
         Ok(instance)
+    }
+
+    /// An accepted push is durable queue admission. Observe the asynchronous
+    /// provider independently before checking its payload and replay count.
+    pub async fn wait_for_provider_delivery(&self) -> Result<Value> {
+        // Floria rounds the first dispatch up to its next 60-second
+        // privacy bucket. Allow a full bucket plus provider I/O.
+        tokio::time::timeout(Duration::from_secs(90), async {
+            loop {
+                let observed = self.provider.observations()?;
+                if observed["provider_received"]
+                    .as_array()
+                    .is_some_and(|requests| !requests.is_empty())
+                {
+                    return Ok(observed);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .context("Floria accepted a wakeup without observed provider delivery")?
     }
 
     pub fn observations(&self) -> Result<Value> {

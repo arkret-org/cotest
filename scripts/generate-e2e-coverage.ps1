@@ -53,6 +53,11 @@ function Get-SpecRows {
             tags = $tags
         }) | Out-Null
     }
+    # The manifest must not depend on OS collation of punctuation in file names.
+    $rows.Sort([Comparison[object]]{
+        param($left, $right)
+        [StringComparer]::Ordinal.Compare($left.stem, $right.stem)
+    })
     return $rows.ToArray()
 }
 
@@ -133,7 +138,7 @@ function Add-Catalog {
     $lines.Add('')
     $lines.Add('| spec | implemented | promised | ratio | fixme | skip | status | scenario? | tags |')
     $lines.Add('|---|---:|---:|---:|---:|---:|---|---|---|')
-    foreach ($row in ($Rows | Sort-Object stem)) {
+    foreach ($row in $Rows) {
         $status = if ($row.fixme -eq 0) { 'live-only' } elseif ($row.live -eq 0) { 'fixme-only' } else { 'mixed' }
         $hasScenario = if ($scenarioSet.ContainsKey($row.stem)) { 'yes' } else { 'no' }
         $lines.Add("| $($row.stem) | $($row.live) | $($row.promised) | $(Get-Ratio $row.live $row.promised) | $($row.fixme) | $($row.skip) | $status | $hasScenario | $($row.tags -join ', ') |")
@@ -141,8 +146,9 @@ function Add-Catalog {
     $lines.Add('')
     $lines.Add('## Orphans')
     $lines.Add('')
-    $specsWithoutScenario = @($Rows.stem | Where-Object { -not $scenarioSet.ContainsKey($_) } | Sort-Object)
-    $scenariosWithoutSpec = @($ScenarioStems | Where-Object { -not $specSet.ContainsKey($_) } | Sort-Object)
+    $specsWithoutScenario = @($Rows.stem | Where-Object { -not $scenarioSet.ContainsKey($_) })
+    [string[]]$scenariosWithoutSpec = @($ScenarioStems | Where-Object { -not $specSet.ContainsKey($_) })
+    [Array]::Sort($scenariosWithoutSpec, [StringComparer]::Ordinal)
     if ($specsWithoutScenario.Count -eq 0) {
         $lines.Add('- specs without scenario doc: none')
     } else {
@@ -195,7 +201,7 @@ function Add-Dashboard {
         $lines.Add('')
         $lines.Add('| spec | mapping | implemented | promised | blocking |')
         $lines.Add('|---|---|---:|---:|---:|')
-        foreach ($row in ($journeyRows[$journey.id] | Sort-Object stem)) {
+        foreach ($row in $journeyRows[$journey.id]) {
             $lines.Add("| $($row.stem) | domain-fallback | $($row.live) | $($row.promised) | $($row.fixme) |")
         }
     }

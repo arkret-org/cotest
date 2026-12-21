@@ -42,6 +42,15 @@ async fn bridge_ghost_external_tuple_is_unique_and_exact_creation_replays() {
 }
 
 #[tokio::test]
+async fn realm_device_rejects_mixed_installations_and_charges_shared_parent_once() {
+    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
+    Box::pin(applet_authoring::realm_native_installed_quota(
+        database.pool(),
+    ))
+    .await;
+}
+
+#[tokio::test]
 async fn realm_device_claims_remote_ordinary_device_and_commits_mls_add() {
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::WARN)

@@ -79,10 +79,10 @@ fn canonical_fields_round_trip_through_their_registered_schemas() {
         "grant-constraint.schema.json",
         "",
         json!({"constraint_kind":"claim_based","constraint_subkind":"approval",
-            "effect":"require_review","approval_required":true,"approval_mode":"before_commit",
+            "effect":"require_review","approval_required":true,
             "approval_principal_ids":["ak:did_core:web:bob.example"],
-            "approval_threshold":"unanimous","timeout":"PT60S"}),
-        &["approval_principal_ids"],
+            "approval_threshold":"unanimous","timeout_ms":60000}),
+        &["approval_principal_ids", "timeout_ms"],
     );
     canonical_fields::<FieldDefinition>(
         &mut registry,
@@ -110,7 +110,7 @@ fn canonical_fields_round_trip_through_their_registered_schemas() {
         &mut registry,
         "realm-invite-link.schema.json",
         "/$defs/limits",
-        json!({"max_lifetime_seconds":60,"max_use_count_per_link":2}),
+        json!({"max_lifetime_ms":60000,"max_use_count_per_link":2}),
         &["max_use_count_per_link"],
     );
     canonical_fields::<RealmInviteLinkView>(
@@ -254,16 +254,19 @@ fn agent_key_selector_matches_every_event_evidence_and_projection_carrier() {
         ("runtime-key:one".to_owned(), true),
         ("a".repeat(256), true),
         (
-            format!("{prefix}{}", "🦀".repeat(256 - prefix.chars().count())),
+            format!("{prefix}{}", "a".repeat(256 - prefix.chars().count())),
             true,
         ),
         (String::new(), false),
         ("a".repeat(257), false),
         ("ak:key:example".to_owned(), false),
         (
-            format!("{prefix}{}", "🦀".repeat(257 - prefix.chars().count())),
+            format!("{prefix}{}", "a".repeat(257 - prefix.chars().count())),
             false,
         ),
+        (format!("{prefix}🦀"), false),
+        (format!("did:web:{}#key", "🦀".repeat(244)), true),
+        (format!("did:web:{}#key", "🦀".repeat(245)), false),
         ("local\n".to_owned(), false),
         (format!("{prefix}key\n"), false),
     ];
@@ -337,6 +340,7 @@ fn scoped_nodes(node: &Value, pointer: &str, out: &mut Vec<(String, String, usiz
                 "realm_action_name",
                 "membership_admission_handle",
                 "agent_confirmation_handle",
+                "agent_draft_handle",
                 "media_focus_handle",
                 "applet_install_handle",
                 "agent_rejection_handle",
@@ -434,8 +438,8 @@ fn every_scoped_identifier_carrier_preserves_literals_and_code_point_bounds() {
         8,
         "scoped-profile test unexpectedly lost its declaration surface"
     );
-    assert_eq!(carrier_count, 30, "scoped carrier inventory drifted");
-    assert_eq!(uuid_carrier_count, 3, "UUID owner inventory drifted");
+    assert_eq!(carrier_count, 28, "scoped carrier inventory drifted");
+    assert_eq!(uuid_carrier_count, 4, "UUID owner inventory drifted");
 }
 
 #[test]

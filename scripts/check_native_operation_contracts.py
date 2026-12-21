@@ -120,12 +120,20 @@ def declarations(document=None):
     return {**document, "operations": enriched}
 
 
-def decoded_json(value):
+def decoded_bytes(value):
     require(isinstance(value, str) and "=" not in value, "invalid native base64url original")
     raw = base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
     require(base64.urlsafe_b64encode(raw).decode().rstrip("=") == value,
             "noncanonical native base64url original")
-    return json.loads(raw)
+    return raw
+
+
+def decoded_json(value):
+    return json.loads(decoded_bytes(value))
+
+
+def sealed_credential(value):
+    return isinstance(value, str) and re.fullmatch(r"sg1:[A-Za-z0-9+/]+={0,2}", value) is not None
 
 
 def verify_executed_artifact(result, path):
@@ -174,7 +182,7 @@ def account_identity_creation(evidence):
             "registration returned a noncanonical opaque credential")
     secret_bytes = base64.b64decode(secret + "=", altchars=b"-_", validate=True)
     require(len(secret_bytes) == 32 and base64.urlsafe_b64encode(secret_bytes).decode().rstrip("=") == secret and
-            stored["session_grant"] == secret and
+            sealed_credential(stored["session_grant"]) and
             stored["credential_digest"] == "\\x" + hashlib.sha256(secret.encode("ascii")).hexdigest(),
             "issuer session original or exact opaque digest changed")
     encoded_metadata = stored["canonical_metadata"]
@@ -232,6 +240,7 @@ def account_device_sessions(evidence):
     require(originals["total_grants"] == 3 and originals["issued"]["grant"]["lifecycle_state"] == "superseded" and
             originals["refreshed"]["grant"]["lifecycle_state"] == "active", "native grant lineage or replay count changed")
     requests = {}
+    outcomes = {}
     metadata_by_phase = {}
     for phase, operation in (("issued", "ak.gate.account.session_grant.command.issue.v1"),
                              ("refreshed", "ak.gate.account.session_grant.command.refresh.v1")):
@@ -242,13 +251,17 @@ def account_device_sessions(evidence):
         request = decoded_json(responses[0]["request_json_base64url"])
         require(all(row["request_body"] == request for row in responses), "session request observation changed its canonical original")
         requests[phase] = request
-        body = decoded_json(original["canonical_outcome_base64url"])
+        body = responses[0]["response_body"]
+        outcomes[phase] = body
+        sealed = decoded_bytes(original["canonical_outcome_base64url"])
         secret = body["session_grant"]
         grant = original["grant"]
         ledger = original["operation"]
-        require(body == original["canonical_outcome"] and all(row["response_body"] == body for row in responses) and
+        require(sealed.startswith(b"sg1:") and secret.encode("ascii") not in sealed and
+                ledger["canonical_outcome"] == "\\x" + sealed.hex() and
+                decoded_bytes(original["outcome_digest"]).hex() == canonical_digest(body) and all(row["response_body"] == body for row in responses) and
                 ledger["state"] == "committed" and ledger["operation_kind"] == ("issue" if phase == "issued" else "refresh") and
-                grant["session_grant"] == secret,
+                sealed_credential(grant["session_grant"]),
                 "native response lost its immutable issuer original")
         verified = evidence[phase + "_verification"]
         metadata = verified["metadata"]
@@ -265,7 +278,8 @@ def account_device_sessions(evidence):
                 grant["issuer_id"] == ledger["issuer_id"] == metadata["issuer_id"] == body["issuer_id"] == issuer and
                 "ak:session_grant:" + grant["grant_id"] == metadata["id"] == body["session_grant_id"] and
                 ledger["result_grant_id"] == ledger["reserved_grant_id"] == grant["grant_id"] and
-                ledger["reserved_session_grant"] == secret and grant["issuance_operation_id"] == ledger["id"],
+                sealed_credential(ledger["reserved_session_grant"]) and
+                ledger["reserved_credential_digest"] == grant["credential_digest"] and grant["issuance_operation_id"] == ledger["id"],
                 "opaque credential is not bound to the exact issuer operation and independent record")
         public_jwk = json.loads(metadata["session_public_key"])
         require(public_jwk["kty"] == "OKP" and public_jwk["crv"] == "Ed25519" and
@@ -295,12 +309,12 @@ def account_device_sessions(evidence):
                 0 < (instant(proof["expires_at"]) - instant(proof["issued_at"])).total_seconds() <= 300,
                 "native session expiry or accepted-device proof window changed")
         intent = canonical({"request": request, "holder_jkt": verified["holder_jkt"]})
-        require(ledger["canonical_intent"] == "\\x" + intent.hex() and
+        require(ledger["canonical_intent"].startswith("\\x" + b"sg1:".hex()) and
                 ledger["canonical_intent_digest"] == "\\x" + hashlib.sha256(intent).hexdigest() and
                 ledger["outcome_digest"] == "\\x" + canonical_digest(body),
                 "issuer operation changed its exact request/holder binding or canonical outcome")
-    issued = originals["issued"]["canonical_outcome"]
-    refreshed = originals["refreshed"]["canonical_outcome"]
+    issued = outcomes["issued"]
+    refreshed = outcomes["refreshed"]
     old = metadata_by_phase["issued"]
     new = metadata_by_phase["refreshed"]
     refresh = requests["refreshed"]
@@ -382,9 +396,9 @@ def account_policy_recovery(evidence):
             completion["terminal_receipt_digest"] == "sha256:" + canonical_digest(receipt) and
             request["canonical_request_digest"] == "sha256:" + canonical_digest({key: value for key, value in request.items() if key != "canonical_request_digest"}),
             "completion request has another R, redundant witness or incorrect whole-body digest")
-    require(decoded_json(originals["issuance_request_bytes"]) == originals["issuance_request"] == request and
-            decoded_json(originals["issuance_outcome_bytes"]) == originals["issuance_outcome"] == evidence["issued"],
-            "Recovery issuance changed the exact issuer request or outcome bytes")
+    require(originals["issuance"]["canonical_request_digest"] == request["canonical_request_digest"] and
+            originals["issuance_outcome_digest"] == canonical_digest(evidence["issued"]),
+            "Recovery issuer request or outcome digest differs from the replayed originals")
     sessions = originals["sessions"]
     require(len(sessions) == 1 and sessions[0]["state"] == "completed" and sessions[0]["proof_payload"] is not None and
             sessions[0]["session_grant_issuer_id"] == receipt["session_grant_ref"]["issuer_id"] and
@@ -419,7 +433,7 @@ def account_policy_recovery(evidence):
     metadata = evidence["metadata"]
     secret = issued["session_grant"]
     require(decoded_json(originals["metadata_bytes"]) == originals["metadata"] == metadata and
-            originals["grant"]["session_grant"] == secret and
+            sealed_credential(originals["grant"]["session_grant"]) and
             originals["grant"]["issuer_id"] == metadata["issuer_id"] == issued["issuer_id"] == issuer and
             "ak:session_grant:" + originals["grant"]["grant_id"] == metadata["id"] == issued["session_grant_id"] and
             originals["grant"]["credential_digest"] == "\\x" + hashlib.sha256(secret.encode("ascii")).hexdigest(),
@@ -1292,7 +1306,8 @@ def native_active_erasure_gateway(evidence, observations, package, account):
             "active Gateway had no actual provider delivery before erasure")
     push_gateway_actual(proof,"initial_notify_exchange","ak.edge.push.command.notify.v1",notify,accepted)
     provider=evidence["provider_before"][0]
-    require(provider["method"]=="POST" and provider["uri"].endswith("/deliver/"+active["push_key"]) and
+    require(provider["method"]=="POST" and provider["uri"] == "/deliver/wakeup" and
+            provider["body"]["push_key_hash"] == "pkh_" + hashlib.blake2s(active["push_key"].encode()).hexdigest()[:12] and active["push_key"] not in json.dumps(provider) and
             json.loads(base64.b64decode(provider["raw_body_base64"],validate=True))==provider["body"] and
             provider["body"]["push_target_id"]==active["push_target_id"],"active Gateway provider original differs")
     blocked=evidence["blocked_revoke"]
@@ -1396,8 +1411,8 @@ def account_logout(evidence, session):
             bool(rows[1]["grant"]["revoked_at"]) and all(row["browser_session"]["finished_at"] for row in rows),
             "logout acknowledgement preceded real issuer and browser-session termination")
     for phase, row in zip(("issued", "refreshed"), rows):
-        require(decoded_json(row["canonical_outcome_base64url"]) == row["canonical_outcome"] ==
-                session["authority_originals"][phase]["canonical_outcome"],
+        require(row["canonical_outcome_base64url"] == session["authority_originals"][phase]["canonical_outcome_base64url"] and
+                row["credential_digest"] == session[phase + "_verification"]["credential_digest"],
                 "logout rewrote an immutable issued original")
     metadata = session["refreshed_verification"]["metadata"]
     journal = evidence["journal"]
@@ -1493,7 +1508,7 @@ def media_token(evidence):
             token["payload"]["expires_at"] == response["expires_at"] == response["participant_binding"]["expires_at"],
             "media acknowledgement lacks its actual signed native ticket and participant binding")
     require(evidence["nonce_original"]["subject_actor_id"] == request["actor_id"] == response["actor_id"] and
-            evidence["nonce_original"]["subject_device_id"] == request["device_id"] == response["device_id"] and
+            evidence["nonce_original"]["subject_endpoint"] == request["endpoint"] == response["endpoint"] and
             evidence["nonce_original"]["nonce"] == request["join_context"]["nonce"] and
             evidence["focus"]["event"]["payload"]["call_id"] == request["call_id"],
             "media ticket lacks actual current Call authority or native consumption of holder intent")
@@ -1614,7 +1629,7 @@ def peer_contacts(evidence):
             evidence["source_actor"]["account_id"]["station_id"] != evidence["target_actor"]["account_id"]["station_id"] and
             request["requester"]["account_id"] == evidence["source_actor"]["account_id"] and
             request["contact_address"]["recipient"] == proof["holder"] and
-            proof["peer"] == request["requester"] and proof["version"] >= request["known_version"] and
+            proof["peer"] == request["requester"] and proof["revision"] >= request["known_revision"] and
             bool(request["grant_event_refs"]) and bool(material["historical_intervals"]),
             "peer Contact used a loopback, absent acceptance, wrong direction or empty authority intervals")
     control = evidence["control"]
@@ -2197,10 +2212,11 @@ def push_gateway(evidence):
     provider = evidence["provider_after_notify"]
     received = provider["provider_received"]
     require(provider["deployment"] == "explicit_operator_connect_proxy" and
-            provider["declared_provider_url"] == "https://1.1.1.1/deliver/{push_key}" and len(received) == 1 and
+            provider["declared_provider_url"] == "https://1.1.1.1/deliver/wakeup" and len(received) == 1 and
             received == evidence["provider_after_duplicate"]["provider_received"] == gateway["provider"]["provider_received"] and
             any(row.get("accepted") is True and row["request"].startswith("CONNECT 1.1.1.1:443 HTTP/1.1\r\n") for row in provider["connect_observations"]) and
-            received[0]["method"] == "POST" and received[0]["uri"].endswith("/deliver/" + request["push_key"]) and
+            received[0]["method"] == "POST" and received[0]["uri"] == "/deliver/wakeup" and
+            received[0]["body"]["push_key_hash"] == "pkh_" + hashlib.blake2s(request["push_key"].encode()).hexdigest()[:12] and request["push_key"] not in json.dumps(received[0]) and
             json.loads(base64.b64decode(received[0]["raw_body_base64"], validate=True)) == received[0]["body"] and
             received[0]["body"]["push_target_id"] == request["push_target_id"] and received[0]["body"]["wakeup_kind"] == "message" and
             not ({"actor_id","account_id","device_id","registration_id","realm_id","strand_id","event_id","message_id"} & received[0]["body"].keys()),

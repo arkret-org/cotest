@@ -65,12 +65,19 @@ fn sign(
     proof: UnsignedPayloadProof,
     bytes: &[u8],
 ) -> Result<arkret_wire::PayloadProof> {
-    let jws = arkret_signatures::Ed25519DetachedJwsSigner::new(
-        member.key.clone(),
-        member.method.to_string(),
-    )
-    .sign_detached_jws(bytes);
-    Ok(proof.finalize(jws)?)
+    use ed25519_dalek::Signer as _;
+    Ok(arkret_wire::PayloadProof {
+        verification_method: proof.verification_method,
+        created_at: proof.created_at,
+        domain: proof.domain,
+        audience: proof.audience,
+        proof_purpose: None,
+        payload_digest: None,
+        jws: None,
+        signature: Some(arkret_canonical::base64url_encode(
+            member.key.sign(bytes).to_bytes(),
+        )),
+    })
 }
 async fn snapshot(database: &str, realm: &arkret_wire::RealmId) -> Result<Value> {
     let database = database.to_owned();
@@ -286,7 +293,12 @@ pub(super) async fn exercise(
         Hash::new(arkret_canonical::canonical_sha256(&unsigned_body)?)?,
         server.trust_domain().as_str(),
     );
-    let bytes = arkret_wire::service_operation_proof_binding_bytes(
+    let mut bytes = format!(
+        "{}\n",
+        arkret_wire::ProofContextId::MIMI_UPDATE_CONSENT_REQUEST_PROOF_V1
+    )
+    .into_bytes();
+    bytes.extend(arkret_wire::service_operation_proof_binding_bytes(
         arkret_wire::ProofContextId::MIMI_UPDATE_CONSENT_REQUEST_PROOF_V1,
         arkret_wire::ServiceOperationId::PEER_MIMI_CONSENT_COMMAND_UPDATE_V1,
         Some(json!(alice.actor)),
@@ -296,7 +308,7 @@ pub(super) async fn exercise(
         ],
         &proof.payload_digest,
         &proof,
-    )?;
+    )?);
     let mut value = unsigned_body;
     value["signature"] = serde_json::to_value(sign(alice, proof, &bytes)?)?;
     let update: MimiUpdateConsentRequestBody = serde_json::from_value(value)?;

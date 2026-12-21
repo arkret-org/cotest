@@ -104,8 +104,21 @@ impl RotationAuthor {
     }
     pub(crate) async fn prepare_for_client(
         client: &TestActorClient,
+        owned_authority: &str,
     ) -> Result<(Self, KeyBackup, StreamCommitId)> {
-        let signer = Self::from_client(client)?;
+        let mut signer = Self::from_client(client)?;
+        let aa: url::Url = owned_authority.parse()?;
+        ensure!(
+            aa.host_str() == signer.http.base_url().host_str()
+                && aa.scheme() == signer.http.base_url().scheme()
+        );
+        signer.fixture_approval_http = Some(
+            signer
+                .http
+                .clone()
+                .with_additional_loopback_discovery_port(aa.port().context("owned issuer port")?)?
+                .with_base_url(aa)?,
+        );
         let seed = signer.seed;
         let old = signer.backup(
             OLD_BACKUP,
@@ -375,81 +388,15 @@ impl RotationAuthor {
         ))
     }
 
-    /// A recovery policy whose single authority is one offline Ed25519 recovery key.
-    pub(crate) fn recovery_unlock_policy(
-        &self,
-        policy_id: &str,
-        recovery_method: &DidUrl,
-        recovery_seed: [u8; 32],
-    ) -> Result<Event> {
-        let now =
-            arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-        let backup_key = arkret_crypto::hpke::generate_x25519_keypair()?;
-        let backup_multibase =
-            arkret_crypto::identity_root::x25519_public_multikey(backup_key.public_key());
-        let recovery_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-            SigningKey::from_bytes(&recovery_seed)
-                .verifying_key()
-                .as_bytes(),
-        );
-        let mut policy: arkret_models_crypto::RecoveryPolicy =
-            serde_json::from_value(serde_json::json!({
-                "schema": "ak.schema.recovery_policy.v1",
-                "policy_id": policy_id,
-                "account_id": self.account,
-                "policy_revision": 1,
-                "supersedes_id": null,
-                "trust_domain": "ak:trust_domain:cotest.example",
-                "issued_at": arkret_canonical::format_timestamp_canonical(now),
-                "signature_proof": {
-                    "verification_method": self.method,
-                    "signature_algorithm": "Ed25519",
-                    "signature": "AA"
-                },
-                "methods": [{
-                    "kind": "recovery_unlock",
-                    "keys": [{
-                        "verification_method": recovery_method,
-                        "public_key_multibase": recovery_multibase,
-                        "signature_algorithm": "Ed25519",
-                        "not_before": arkret_canonical::format_timestamp_canonical(
-                            now - jiff::SignedDuration::from_hours(1)
-                        ),
-                        "expires_at": arkret_canonical::format_timestamp_canonical(
-                            now + jiff::SignedDuration::from_hours(1)
-                        ),
-                        "backup_hpke": {
-                            "key_agreement_ref": format!("{}#recovery-backup-hpke", self.actor),
-                            "key_agreement_algorithm": "X25519",
-                            "public_key_multibase": backup_multibase,
-                            "hpke_suites": ["ak.hpke_x25519_aead_chacha20poly1305.v1"],
-                            "use": "backup_hpke",
-                            "not_before": arkret_canonical::format_timestamp_canonical(
-                                now - jiff::SignedDuration::from_hours(1)
-                            ),
-                            "expires_at": arkret_canonical::format_timestamp_canonical(
-                                now + jiff::SignedDuration::from_hours(1)
-                            )
-                        }
-                    }]
-                }]
-            }))?;
-        let transcript = arkret_models_crypto::recovery_policy_signature_transcript_bytes(&policy)?;
-        policy.signature_proof.signature =
-            Base64UrlString::new(arkret_canonical::base64url_encode(
-                SigningKey::from_bytes(&self.seed)
-                    .sign(&transcript)
-                    .to_bytes(),
-            ))
-            .map_err(anyhow::Error::msg)?;
-        Ok(event_envelope_for_device(
+    fn publish_initial(&self, policy: &arkret_models_crypto::RecoveryPolicy) -> Event {
+        event_envelope_for_device(
             &self.actor,
             self.principal.device_id.as_str(),
             &self.station,
             self.principal.pcr_realm_id.as_str(),
             arkret_wire::EventKind::PolicySet.as_str(),
-            serde_json::json!({"policy_id": policy_id, "value": policy}),
-        ))
+            serde_json::json!({"policy_id": policy.policy_id, "value":policy}),
+        )
     }
 
     /// A's rotation revoking `target`: one replacement envelope of a fresh
@@ -593,10 +540,20 @@ async fn live_rotation(server_name: &str, extra_env: &[(&str, &str)]) -> Result<
     )
 }
 
+enum InitialPolicy<'a> {
+    Core(&'a arkret_crypto::identity_root::IdentityRecoveryKeyMaterial),
+    Quorum,
+    Unlock {
+        id: &'static str,
+        fragment: &'static str,
+        seed: [u8; 32],
+    },
+}
+
 async fn live_rotation_with_initial_policy(
     server_name: &str,
     extra_env: &[(&str, &str)],
-    recovery: Option<&arkret_crypto::identity_root::IdentityRecoveryKeyMaterial>,
+    recovery: Option<InitialPolicy<'_>>,
 ) -> Result<(LiveRotation, Option<arkret_models_crypto::RecoveryPolicy>)> {
     let database = spawn_ephemeral_postgres_for("COTEST_COLAND_DATABASE_URL")?.context(
         "the rotation scenario needs PostgreSQL; set COTEST_COLAND_DATABASE_URL or make Docker available",
@@ -624,15 +581,91 @@ async fn live_rotation_with_initial_policy(
             arkret_wire::project_did_to_core_id(&did)?,
             server.service_id().clone(),
         );
-        let mut policy = arkret_crypto::identity_root::initial_recovery_policy_draft(
-            &did,
-            &account,
-            "ak:trust_domain:cotest.example".parse()?,
-            material,
-            &format!("{actor}#{DEVICE_A}"),
-            "ak:policy:01904100-0000-7000-8000-000000000045".parse()?,
-            "2026-05-02T00:00:00.000Z".parse()?,
-        )?;
+        let method = DidUrl::new(format!("{actor}#{DEVICE_A}")).map_err(anyhow::Error::msg)?;
+        let mut policy: arkret_models_crypto::RecoveryPolicy = match material {
+            InitialPolicy::Core(material) => {
+                arkret_crypto::identity_root::initial_recovery_policy_draft(
+                    &did,
+                    &account,
+                    "ak:trust_domain:cotest.example".parse()?,
+                    material,
+                    &format!("{actor}#{DEVICE_A}"),
+                    "ak:policy:01904100-0000-7000-8000-000000000045".parse()?,
+                    "2026-05-02T00:00:00.000Z".parse()?,
+                )?
+            }
+            InitialPolicy::Quorum => serde_json::from_value(serde_json::json!({
+                "schema":"ak.schema.recovery_policy.v1",
+                "policy_id":"ak:policy:01904100-0000-7000-8000-0000000000f1",
+                "account_id":account, "policy_revision":1, "supersedes_id":null,
+                "trust_domain":"ak:trust_domain:cotest.example",
+                "issued_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now())),
+                "signature_proof":{"verification_method":method,"signature_algorithm":"Ed25519","signature":"AA"},
+                "methods":[{"kind":"device_quorum","min_device_count":2,"member_ids":[DEVICE_A,DEVICE_B,DEVICE_C]}]
+            }))?,
+            InitialPolicy::Unlock {
+                id: policy_id,
+                fragment,
+                seed: recovery_seed,
+            } => {
+                let recovery_method =
+                    DidUrl::new(format!("{actor}#{fragment}")).map_err(anyhow::Error::msg)?;
+                let now = arkret::canonical::normalize_timestamp_canonical(
+                    arkret_canonical::Timestamp::now(),
+                );
+                let backup_key = arkret_crypto::hpke::generate_x25519_keypair()?;
+                let backup_multibase =
+                    arkret_crypto::identity_root::x25519_public_multikey(backup_key.public_key());
+                let recovery_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+                    SigningKey::from_bytes(&recovery_seed)
+                        .verifying_key()
+                        .as_bytes(),
+                );
+                let policy: arkret_models_crypto::RecoveryPolicy =
+                    serde_json::from_value(serde_json::json!({
+                        "schema": "ak.schema.recovery_policy.v1",
+                        "policy_id": policy_id,
+                        "account_id": account,
+                        "policy_revision": 1,
+                        "supersedes_id": null,
+                        "trust_domain": "ak:trust_domain:cotest.example",
+                        "issued_at": arkret_canonical::format_timestamp_canonical(now),
+                        "signature_proof": {
+                            "verification_method": method,
+                            "signature_algorithm": "Ed25519",
+                            "signature": "AA"
+                        },
+                        "methods": [{
+                            "kind": "recovery_unlock",
+                            "keys": [{
+                                "verification_method": recovery_method,
+                                "public_key_multibase": recovery_multibase,
+                                "signature_algorithm": "Ed25519",
+                                "not_before": arkret_canonical::format_timestamp_canonical(
+                                    now - jiff::SignedDuration::from_hours(1)
+                                ),
+                                "expires_at": arkret_canonical::format_timestamp_canonical(
+                                    now + jiff::SignedDuration::from_hours(1)
+                                ),
+                                "backup_hpke": {
+                                    "key_agreement_ref": format!("{}#recovery-backup-hpke", actor),
+                                    "key_agreement_algorithm": "X25519",
+                                    "public_key_multibase": backup_multibase,
+                                    "hpke_suites": ["ak.hpke_x25519_aead_chacha20poly1305.v1"],
+                                    "use": "backup_hpke",
+                                    "not_before": arkret_canonical::format_timestamp_canonical(
+                                        now - jiff::SignedDuration::from_hours(1)
+                                    ),
+                                    "expires_at": arkret_canonical::format_timestamp_canonical(
+                                        now + jiff::SignedDuration::from_hours(1)
+                                    )
+                                }
+                            }]
+                        }]
+                    }))?;
+                policy
+            }
+        };
         let seed = founding_device_signing_key(&actor, DEVICE_A);
         policy.signature_proof.signature =
             Base64UrlString::new(arkret_canonical::base64url_encode(
@@ -984,7 +1017,7 @@ pub async fn security_rotation_runs_worker_steps_to_local_commit() -> Result<()>
             && stopped.revoke_command_outcome.as_ref().is_some_and(
                 |outcome| outcome.outcome == SecurityRotationRevokeCommandDecision::Accepted
             )
-            && aborted_with(&stopped, "proof_invalid"),
+            && stopped.terminal_outcome.is_none(),
         "a forged replacement was not refused after the accepted revoke: {stopped:?}"
     );
     let after_refusal = listing(&client_a).await?;
@@ -1038,7 +1071,7 @@ pub async fn security_rotation_runs_worker_steps_to_local_commit() -> Result<()>
         client_c
             .put(&format!("/_arkret/self/keys/backups/{}", fresh.backup_id))
             .header("Idempotency-Key", "rotation-revoked-writer")
-            .json(&fresh),
+            .json(&fresh.upload_for_path(&fresh.backup_id)?),
     )
     .await?;
     let problem: arkret_wire::Problem = serde_json::from_value(refused_put.json()?)?;
@@ -1446,18 +1479,21 @@ enum BetweenAttempts {
 /// next sweep. The worker interval is long enough that the between-attempt
 /// write lands before any resume.
 async fn erase_resume_across(between: BetweenAttempts, name: &str) -> Result<()> {
-    let LiveRotation {
-        server,
-        _coauth,
-        database,
-        client_a,
-        events_a,
-        signer,
-        seed_a,
-        old,
-        selected,
-        ..
-    } = live_rotation(
+    let (
+        LiveRotation {
+            server,
+            _coauth,
+            database,
+            client_a,
+            events_a,
+            signer,
+            seed_a,
+            old,
+            selected,
+            ..
+        },
+        initial,
+    ) = live_rotation_with_initial_policy(
         name,
         &[
             (
@@ -1466,6 +1502,7 @@ async fn erase_resume_across(between: BetweenAttempts, name: &str) -> Result<()>
             ),
             ("COLAND_SECURITY_ROTATION_WORKER_INTERVAL_SECONDS", "30"),
         ],
+        Some(InitialPolicy::Quorum),
     )
     .await?;
     let second = signer.successor(OLD_SUCCESSOR, &old, b"old-successor", seed_a)?;
@@ -1519,15 +1556,7 @@ async fn erase_resume_across(between: BetweenAttempts, name: &str) -> Result<()>
         BetweenAttempts::UnrelatedPcrCommit => {
             // A recovery policy publication is an ordinary PCR Commit that
             // touches neither the pointer nor the device generation.
-            let policy = signer.recovery_policy(
-                "ak:policy:01904100-0000-7000-8000-0000000000f6",
-                1,
-                None,
-                2,
-                &[DEVICE_A, DEVICE_C],
-                &signer.method,
-                seed_a,
-            )?;
+            let policy = signer.publish_initial(&initial.context("missing bootstrap policy")?);
             let published = publish_recovery_policy(&events_a, &policy).await?;
             ensure!(
                 published.status() == StatusCode::OK,
@@ -1582,12 +1611,21 @@ async fn erase_resume_across(between: BetweenAttempts, name: &str) -> Result<()>
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         let current: SecurityRotationTransaction =
             serde_json::from_value(expect_json(client_a.get(&path), StatusCode::OK).await?)?;
-        if current.accepted_steps.len() == 4 || current.terminal_outcome.is_some() {
-            settled = Some(current);
+        let done = current.accepted_steps.len() == 4 || current.terminal_outcome.is_some();
+        // A stale pointer must leave the irreversible prefix intact across a full worker interval.
+        if matches!(between, BetweenAttempts::SecretStoragePointerChanged) {
+            ensure!(
+                current.accepted_steps == partial.accepted_steps
+                    && current.revoke_command_outcome == partial.revoke_command_outcome
+                    && current.terminal_outcome.is_none()
+            );
+        }
+        settled = Some(current);
+        if done {
             break;
         }
     }
-    let settled = settled.context("the worker never revisited the partial erase")?;
+    let settled = settled.context("missing post-sweep transaction")?;
     let after = listing(&client_a).await?;
     match between {
         BetweenAttempts::UnrelatedPcrCommit => {
@@ -1607,7 +1645,7 @@ async fn erase_resume_across(between: BetweenAttempts, name: &str) -> Result<()>
         }
         BetweenAttempts::SecretStoragePointerChanged => {
             ensure!(
-                settled.accepted_steps.len() == 3 && aborted_with(&settled, "failed_precondition"),
+                settled.accepted_steps.len() == 3 && settled.terminal_outcome.is_none(),
                 "a changed pointer did not stop the resume: {settled:?}"
             );
             ensure!(
@@ -1920,15 +1958,17 @@ pub(crate) async fn create(
     client: &TestActorClient,
     request: &SecurityTransactionCreateRequestBody,
 ) -> Result<SecurityRotationTransaction> {
-    Ok(serde_json::from_value(
-        expect_json(
-            client
-                .post("/_arkret/self/security-transactions")
-                .json(request),
-            StatusCode::OK,
-        )
-        .await?,
-    )?)
+    let response: arkret_models_crypto::SecurityRotationCreateResponseBody =
+        serde_json::from_value(
+            expect_json(
+                client
+                    .post("/_arkret/self/security-transactions")
+                    .json(request),
+                StatusCode::OK,
+            )
+            .await?,
+        )?;
+    Ok(response.into_transaction_for(request)?)
 }
 
 fn aborted_with(transaction: &SecurityRotationTransaction, reason: &str) -> bool {
@@ -2228,18 +2268,27 @@ async fn quorum_delete(
 /// member is refused and leaves the envelope, and a delete signed by B and C
 /// removes it.
 pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()> {
-    let LiveRotation {
-        server: _server,
-        _coauth,
-        database: _database,
-        client_a,
-        client_b,
-        events_a,
-        signer,
-        seed_a,
-        old,
-        ..
-    } = live_rotation("key-backup-device-quorum-delete", &[]).await?;
+    let (
+        LiveRotation {
+            server: _server,
+            _coauth,
+            database: _database,
+            client_a,
+            client_b,
+            events_a,
+            signer,
+            seed_a,
+            old,
+            ..
+        },
+        initial,
+    ) = live_rotation_with_initial_policy(
+        "key-backup-device-quorum-delete",
+        &[],
+        Some(InitialPolicy::Quorum),
+    )
+    .await?;
+    let initial = initial.context("missing initial policy")?;
 
     // B may not sign the genesis policy; only the founding device may.
     let genesis = "ak:policy:01904100-0000-7000-8000-0000000000f1";
@@ -2255,7 +2304,7 @@ pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()>
     );
 
     // A publishes v1; an exact retry returns the same acceptance.
-    let v1 = signer.recovery_policy(genesis, 1, None, 2, &members, &signer.method, seed_a)?;
+    let v1 = signer.publish_initial(&initial);
     let submission = cotest_test_support::native_content::approved_recovery_policy_submission(
         &events_a.sdk(),
         v1.clone(),
@@ -2307,7 +2356,7 @@ pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()>
         client_a
             .put(&format!("/_arkret/self/keys/backups/{INACTIVE_BACKUP}"))
             .header("Idempotency-Key", "quorum-delete-target")
-            .json(&target),
+            .json(&target.upload_for_path(&target.backup_id)?),
         StatusCode::OK,
     )
     .await?;
@@ -2785,22 +2834,31 @@ async fn assert_recovery_unlock_was_not_consumed(
 /// must reject it after exact session/envelope binding and before consumption.
 pub async fn key_backup_unlock_rejects_published_test_signing_material_live() -> Result<()> {
     let formal_test_seed = std::array::from_fn(|index| index as u8);
-    let LiveRotation {
-        server,
-        _coauth: coauth,
-        database,
-        events_a,
-        signer,
-        old,
-        ..
-    } = live_rotation("key-backup-test-signing-material", &[]).await?;
+    let (
+        LiveRotation {
+            server,
+            _coauth: coauth,
+            database,
+            events_a,
+            signer,
+            old,
+            ..
+        },
+        initial,
+    ) = live_rotation_with_initial_policy(
+        "key-backup-test-signing-material",
+        &[],
+        Some(InitialPolicy::Unlock {
+            id: "ak:policy:01904100-0000-7000-8000-0000000000f7",
+            fragment: "runtime-recovery-key",
+            seed: formal_test_seed,
+        }),
+    )
+    .await?;
+    let initial = initial.context("missing initial policy")?;
     let recovery_method = DidUrl::new(format!("{}#runtime-recovery-key", signer.actor))
         .map_err(anyhow::Error::msg)?;
-    let policy = signer.recovery_unlock_policy(
-        "ak:policy:01904100-0000-7000-8000-0000000000f7",
-        &recovery_method,
-        formal_test_seed,
-    )?;
+    let policy = signer.publish_initial(&initial);
     let published = publish_recovery_policy(&events_a, &policy).await?;
     ensure!(
         published.status() == StatusCode::OK,
@@ -2867,27 +2925,38 @@ pub async fn key_backup_unlock_rejects_published_test_signing_material_live() ->
     .await
 }
 
-/// A verified recovery_unlock session is a real delete authority. A different
-/// session id and the same session outside its validity window both fail
-/// before either the envelope or their fresh delete challenge is mutated.
+/// Only the registered recovery key and a fresh challenge authorize deletion.
+/// Refusals leave the envelope and each unused challenge untouched.
 pub async fn key_backup_recovery_unlock_delete_binds_online_proof_without_session_dependency()
 -> Result<()> {
     const RECOVERY_SEED: [u8; 32] = [0xd7; 32];
-    let LiveRotation {
-        server,
-        _coauth: coauth,
-        database,
-        client_a,
-        events_a,
-        signer,
-        seed_a,
-        old,
-        ..
-    } = live_rotation("key-backup-recovery-unlock-delete", &[]).await?;
-    let policy_id = "ak:policy:01904100-0000-7000-8000-0000000000d7";
+    let (
+        LiveRotation {
+            server,
+            _coauth: coauth,
+            database,
+            client_a,
+            events_a,
+            signer,
+            seed_a,
+            old,
+            ..
+        },
+        initial,
+    ) = live_rotation_with_initial_policy(
+        "key-backup-recovery-unlock-delete",
+        &[],
+        Some(InitialPolicy::Unlock {
+            id: "ak:policy:01904100-0000-7000-8000-0000000000d7",
+            fragment: "offline-recovery-key",
+            seed: RECOVERY_SEED,
+        }),
+    )
+    .await?;
+    let initial = initial.context("missing initial policy")?;
     let recovery_method = DidUrl::new(format!("{}#offline-recovery-key", signer.actor))
         .map_err(anyhow::Error::msg)?;
-    let policy = signer.recovery_unlock_policy(policy_id, &recovery_method, RECOVERY_SEED)?;
+    let policy = signer.publish_initial(&initial);
     let published = publish_recovery_policy(&events_a, &policy).await?;
     ensure!(
         published.status() == StatusCode::OK,
@@ -2923,7 +2992,7 @@ pub async fn key_backup_recovery_unlock_delete_binds_online_proof_without_sessio
         client_a
             .put(&format!("/_arkret/self/keys/backups/{INACTIVE_BACKUP}"))
             .header("Idempotency-Key", "recovery-unlock-delete-target")
-            .json(&target),
+            .json(&target.upload_for_path(&target.backup_id)?),
         StatusCode::OK,
     )
     .await?;
@@ -2939,11 +3008,12 @@ pub async fn key_backup_recovery_unlock_delete_binds_online_proof_without_sessio
         RECOVERY_SEED,
     )
     .await?;
+    let status = wrong.status();
+    let refusal: serde_json::Value = wrong.json().await?;
     ensure!(
-        wrong.status() == StatusCode::FORBIDDEN,
-        "an unregistered recovery_unlock key reached delete: {} {}",
-        wrong.status(),
-        wrong.text().await.unwrap_or_default()
+        status == StatusCode::CONFLICT
+            && refusal["type"] == "https://arkret.org/problems/failed_precondition",
+        "unexpected refusal for unregistered recovery_unlock delete key: {status} {refusal}"
     );
     assert_recovery_delete_rows(
         &database.connect_url,

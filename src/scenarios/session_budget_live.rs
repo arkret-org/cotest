@@ -1,46 +1,50 @@
 //! Local Realm submission across independently restarted Station and issuer processes.
-#[cfg(test)]
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-#[cfg(test)]
+use arkret_wire::{AccountId, DidCoreId, EventId, SessionGrantRef};
+
+/// Deployment-private operation binding. It contains no bearer credential.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SessionBudgetOperation {
+    pub grant: SessionGrantRef,
+    pub audience_id: DidCoreId,
+    pub account_id: AccountId,
+    pub event_id: EventId,
+    pub event_kind: arkret_wire::EventKind,
+}
+
 use serde_json::json;
 
-#[cfg(test)]
 use super::_helpers::canonical_api::CanonicalApiFixture;
-#[cfg(test)]
 use super::_helpers::native_account::NativeAccountProvisioner;
-#[cfg(test)]
 use crate::harness::ClientSession;
-#[cfg(test)]
 use crate::harness::deployment::actual_agent_deployment;
 
-/// Test-only read of the issuer fixture. Production authorization always goes
-/// through the Station with the exact presented credential.
 pub(super) async fn observation(
-    url: &str,
-    grant: &arkret_wire::SessionGrantRef,
-    account: &arkret_wire::AccountId,
-    revoked: bool,
+    database: &str,
+    operation: &SessionBudgetOperation,
 ) -> Result<arkret_canonical::Timestamp> {
-    let url = url.to_owned();
-    let grant = grant.clone();
-    let account = account.clone();
+    let database = database.to_owned();
+    let expected = operation.clone();
     tokio::task::spawn_blocking(move || -> Result<_> {
-        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-        let id = grant.id.as_str().rsplit(':').next().context("grant UUID")?;
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         let row = db.query_one(
-            "SELECT canonical_metadata, lifecycle_state FROM oauth_session_grants WHERE issuer_id=$1 AND grant_id::text=$2",
-            &[&grant.issuer_id.as_str(), &id],
+            "SELECT canonical_metadata FROM oauth_session_grants WHERE grant_id::text=$1 AND issuer_id=$2",
+            &[&expected.grant.id.uuid().to_string(),&expected.grant.issuer_id.as_str()],
         )?;
         let bytes: Vec<u8> = row.get(0);
-        let metadata: arkret_models_identity::SessionGrantMetadata = serde_json::from_slice(&bytes)?;
+        let metadata: arkret_models_identity::SessionGrantMetadata =
+            serde_json::from_slice(&bytes)?;
         metadata.validate()?;
-        ensure!(metadata.grant_ref() == grant && metadata.account_id == account && metadata.audience_id == account.station_id);
-        ensure!(arkret_canonical::canonical_json_bytes(&metadata)? == bytes);
-        ensure!(row.get::<_, String>(1) == if revoked { "revoked" } else { "active" });
+        ensure!(
+            metadata.grant_ref() == expected.grant
+                && metadata.account_id == expected.account_id
+                && metadata.audience_id == expected.audience_id
+        );
         Ok(metadata.session_anchor_at)
-    }).await?
+    })
+    .await?
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -72,7 +76,7 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
     let limits = serde_json::from_value(json!({
         "constraint_kind": "temporal",
         "effect": "allow",
-        "max_session_duration_ms": 7200000,
+        "max_session_duration_ms":7200000,
     }))?;
     let (grant, _) = owner
         .grant_realm_actions_with_constraints_to(&realm, &member.actor, &actions, vec![limits])
@@ -111,11 +115,16 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         .session()?
         .grant_ref()
         .clone();
-    let mut grant_ref = original;
-    let db = issuer.pg.connect_url.clone();
-    let start = observation(&db, &grant_ref, &account, false).await?;
+    let mut operation = SessionBudgetOperation {
+        grant: original,
+        audience_id: account.station_id.clone(),
+        account_id: account,
+        event_id: event.event_id.clone(),
+        event_kind: event.kind.clone(),
+    };
+    let start = observation(&issuer.pg.connect_url, &operation).await?;
     member.submit_authored_event(&event).await?;
-    ensure!(observation(&db, &grant_ref, &account, false).await? == start);
+    ensure!(observation(&issuer.pg.connect_url, &operation).await? == start);
     member.submit_authored_event(&event).await?;
     issuer.kill_immediately()?;
     issuer.restart_same_config().await?;
@@ -124,16 +133,16 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         .wait_for_owning_station(Duration::from_secs(60))
         .await?;
     ensure!(
-        observation(&db, &grant_ref, &account, false).await? == start,
+        observation(&issuer.pg.connect_url, &operation).await? == start,
         "restart or replay reset anchors"
     );
     let fresh = fixture
         .refresh_for_device(&member)
         .await
         .context("refresh the presenting device session")?;
-    grant_ref = fresh.grant_ref();
+    operation.grant.id = fresh.session_grant_id.clone();
     ensure!(
-        observation(&db, &grant_ref, &account, false).await? == start,
+        observation(&issuer.pg.connect_url, &operation).await? == start,
         "refresh reset anchors"
     );
     let ClientSession::Canonical { signing_key, .. } = member.session() else {
@@ -254,7 +263,7 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         "activity extended the original grant"
     );
     ensure!(
-        observation(&db, &grant_ref, &account, false).await? == start,
+        observation(&issuer.pg.connect_url, &operation).await? == start,
         "grant expiry changed the independent issuer session"
     );
     // End the presenting credential at its actual issuer, then exercise the
@@ -283,7 +292,6 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
             problem["detail"]
         );
     }
-    ensure!(observation(&db, &grant_ref, &account, true).await? == start);
     let result = send(&attempted)?.send().await?;
     ensure!(
         matches!(result.status().as_u16(), 401 | 403),

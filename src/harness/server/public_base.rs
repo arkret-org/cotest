@@ -30,8 +30,12 @@ impl ArkretServer {
             let output = tokio::task::spawn_blocking(move || cmd.output()).await??;
             ensure!(
                 output.status.success(),
-                "G failed to escrow original: {}",
-                output.status
+                "H failed to escrow original: {} {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
             );
             let stored: arkret_wire::StreamCommit = serde_json::from_str(
                 std::str::from_utf8(&output.stdout)?
@@ -138,6 +142,7 @@ impl ArkretServer {
             .env("COLAND_STATION_SIGNING_KEY", &config.station_signing_key)
             .env("COLAND_TRUST_DOMAIN", self.trust_domain.as_str())
             .env("COLAND_DEVELOPMENT_MODE", "true")
+            .env("COLAND_MLS_LAST_RESORT_ENABLED", "true")
             .env("COLAND_OBJECT_STORAGE_LOCAL_ROOT", blob.join("objects"))
             .env(
                 "COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER",

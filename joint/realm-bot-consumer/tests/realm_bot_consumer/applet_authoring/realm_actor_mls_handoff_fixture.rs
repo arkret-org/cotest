@@ -30,7 +30,11 @@ async fn admission_authorize_recipient(
         .state
         .test_persistence()
         .device_revocations()
-        .applet_managed_device_authority(&candidate.actor_id, &device, arkret_canonical::Timestamp::now())
+        .applet_managed_device_authority(
+            &candidate.actor_id,
+            &device,
+            arkret_canonical::Timestamp::now(),
+        )
         .await
         .unwrap()
         .unwrap()
@@ -71,8 +75,9 @@ async fn admission_add_boundary_recipient(
         &reference,
         false,
     );
-    request.expires_at =
-        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now() + lifetime);
+    request.expires_at = arkret_canonical::normalize_timestamp_canonical(
+        arkret_canonical::Timestamp::now() + lifetime,
+    );
     let input = keypackage_claim_authorization_signing_bytes(
         &request.unsigned_request(),
         &request.service_binding,
@@ -307,10 +312,11 @@ async fn admission_native_mls_writer_expiry(
         #[diesel(sql_type=diesel::sql_types::Timestamptz)]
         consumed_at: arkret_canonical::Timestamp,
     }
-    // Reach device expiry before the pool’s 5 s lock_timeout. The observer
-    // below still requires authentication and a blocked writer before expiry.
+    // Leave room for the signed Add, claim and roster reads on a busy host.
+    // Only the test trigger extends its advisory wait. PostgreSQL restores
+    // the normal lock timeout on return from the trigger.
     let deadline = arkret_canonical::normalize_timestamp_canonical(
-        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(4),
+        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(20),
     );
     let authority =
         boxed_step(|| admission_authorize_recipient(fixture, candidate, 97, deadline)).await;
@@ -395,7 +401,7 @@ async fn admission_native_mls_writer_expiry(
     let key = 8_477_600_i64;
     // This is the real MLS state upsert after authentication/producer and
     // initial admission, not a Realm lock that could stop authentication.
-    holder.batch_execute(&format!("CREATE FUNCTION test_native_mls_finalization_wait() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.value->>'current_mls_commit_event_id'=TG_ARGV[0] THEN PERFORM pg_advisory_xact_lock(TG_ARGV[1]::bigint); END IF; RETURN NEW; END $$; CREATE TRIGGER test_native_mls_finalization_wait AFTER INSERT OR UPDATE ON mls_group_current_states FOR EACH ROW EXECUTE FUNCTION test_native_mls_finalization_wait('{}','{}');",event.event_id.as_str().replace('\'',"''"),key)).await.unwrap();
+    holder.batch_execute(&format!("CREATE FUNCTION test_native_mls_finalization_wait() RETURNS trigger LANGUAGE plpgsql SET lock_timeout = '25s' AS $$ BEGIN IF NEW.value->>'current_mls_commit_event_id'=TG_ARGV[0] THEN PERFORM pg_advisory_xact_lock(TG_ARGV[1]::bigint); END IF; RETURN NEW; END $$; CREATE TRIGGER test_native_mls_finalization_wait AFTER INSERT OR UPDATE ON mls_group_current_states FOR EACH ROW EXECUTE FUNCTION test_native_mls_finalization_wait('{}','{}');",event.event_id.as_str().replace('\'',"''"),key)).await.unwrap();
     let prior=diesel::sql_query("SELECT nonce,consumed_at FROM federation_signature_nonces WHERE source_service_id=$1 AND key_id=$2")
         .bind::<diesel::sql_types::Text,_>(authority.actor_id.to_string()).bind::<diesel::sql_types::Text,_>(managed_transport_key(&authority.public_key))
         .load::<Nonce>(&mut holder).await.unwrap();
@@ -420,14 +426,15 @@ async fn admission_native_mls_writer_expiry(
     );
     let gate = async {
         let mut observer = fixture.pool.get().await.unwrap();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
         let observed = loop {
             let row=diesel::sql_query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity a WHERE a.datname=current_database() AND $1=ANY(pg_blocking_pids(a.pid)) AND a.query ILIKE '%INSERT INTO mls_group_current_states%' AND a.wait_event_type='Lock' AND a.wait_event='advisory') AS waiting")
                 .bind::<diesel::sql_types::Integer,_>(pid).get_result::<Waiting>(&mut observer).await.unwrap();
             if row.waiting {
                 break true;
             }
-            if std::time::Instant::now() >= until || arkret_canonical::Timestamp::now() >= deadline {
+            if std::time::Instant::now() >= until || arkret_canonical::Timestamp::now() >= deadline
+            {
                 break false;
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -446,7 +453,8 @@ async fn admission_native_mls_writer_expiry(
         drop(observer);
         if observed {
             tokio::time::sleep(
-                std::time::Duration::try_from(deadline - arkret_canonical::Timestamp::now()).unwrap_or_default()
+                std::time::Duration::try_from(deadline - arkret_canonical::Timestamp::now())
+                    .unwrap_or_default()
                     + std::time::Duration::from_millis(80),
             )
             .await;

@@ -14,25 +14,10 @@ use crate::scenarios::strand_watch_live::WatchTarget;
 
 pub async fn run_registered_agent_watch_live() -> Result<()> {
     let name = "registered-agent-watch-live";
-    let Some(db) = database(name)? else {
-        return Ok(());
-    };
-    let issuer = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let mut env = station_env(&db.connect_url, &issuer);
-    env.push((
-        "RUST_LOG".to_owned(),
-        "coland_storage_postgres=debug,coland_http=debug".to_owned(),
-    ));
-    let Some(group) = TestServerGroup::try_multi_external_with_node_envs(name, &[env]).await?
-    else {
-        return skip_or_fail(name, "prebuilt Coland unavailable");
-    };
-    let station = group.server(0);
-    let (controller, account) =
-        standard_client(station, &issuer, "watch-controller", CONTROLLER_DEVICE).await?;
+    let deployment = crate::harness::deployment::actual_agent_deployment(name).await?;
+    let station = &deployment.station;
+    let controller = &deployment.controller;
+    let account = &deployment.account;
     let mut operations = runtime_operations().to_vec();
     operations.extend([
         "ak.self.events.command.submit.v1",
@@ -61,9 +46,12 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
     )?);
     let agent = AgentRuntimeSession::establish_observed(
         station,
-        AgentSessionIssuer::Fixture(&issuer),
-        &controller,
-        &account,
+        AgentSessionIssuer::Coauth {
+            base: deployment.coauth.base_url(),
+            database_url: &deployment.coauth.pg.connect_url,
+        },
+        controller,
+        account,
         "watch-agent",
         scope,
         None,
@@ -138,8 +126,8 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
         accepted["status"] == "committed",
         "Agent membership not accepted: {accepted}"
     );
-    grant_realm_actions(
-        &controller,
+    let grant = grant_realm_actions(
+        controller,
         station,
         realm.as_str(),
         &agent.agent_account,
@@ -179,20 +167,71 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
     }
     .request();
     let payload = StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::All, None);
-    let event = agent
-        .runtime
-        .author_event(
-            realm.as_str(),
-            EventKind::StrandWatchSet.as_str(),
+    let watch = |payload: StrandWatchSetPayload| {
+        agent.author_scoped_event(
+            EventKind::StrandWatchSet,
+            ScopeRef::Realm {
+                realm_id: realm.clone(),
+            },
             serde_json::to_value(payload)?,
+            vec![arkret_wire::SemanticRef::new(
+                arkret_identifiers::GrantId::from_event_id(&grant.event_ref).to_string(),
+                arkret_wire::SEMANTIC_REF_ROLE_AUTHORIZED_BY,
+            )],
         )
-        .await?;
+    };
+    let event = watch(payload)?;
     let accepted = agent.runtime.submit_authored_event(&event).await?;
     ensure!(
         accepted["status"] == "committed",
         "Agent own Watch was not accepted: {accepted}"
     );
-    let current = agent.runtime.sdk().exact_current_state(&request, 0).await?;
+    // A runtime scope and permission to set Watch do not grant disclosure
+    // of the underlying Strand. The controller must authorize that read.
+    ensure!(
+        matches!(
+            agent.runtime.sdk().exact_current_state(&request, 0).await,
+            Err(arkret_http_client::Error::Api { status: 404, .. })
+        ),
+        "Watch exposed the Strand before the Realm granted Object read"
+    );
+    grant_realm_actions(
+        controller,
+        station,
+        realm.as_str(),
+        &agent.agent_account,
+        &["ak.object.read"],
+    )
+    .await?;
+    // The original grant predates membership. Only a freshly issued
+    // content scope can carry the controller's new read authority.
+    let (outcome, issued) = coauth_session_evidence::issue_runtime_session_outcome(
+        station,
+        deployment.coauth.base_url(),
+        &deployment.coauth.pg.connect_url,
+        &agent.agent_account.principal_id,
+        &agent.key_authorization,
+        &agent.verification_method,
+        &agent.runtime_key,
+        &operations,
+        arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
+            realm_ids: vec![realm.clone()],
+            strand_ids: Vec::new(),
+            track_names: Vec::new(),
+        },
+    )
+    .await?;
+    let reader = station
+        .client_with_issued_agent_session(
+            agent.agent_did.as_str(),
+            RUNTIME_FRAGMENT,
+            agent.runtime_key.clone(),
+            deployment.coauth.base_url(),
+            issued,
+            outcome,
+        )
+        .await?;
+    let current = reader.sdk().exact_current_state(&request, 0).await?;
     current
         .validate_for_request(&request, 0)
         .map_err(anyhow::Error::msg)?;
@@ -206,20 +245,13 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
             level_public: None,
         },
     ));
-    let event = agent
-        .runtime
-        .author_event(
-            realm.as_str(),
-            EventKind::StrandWatchSet.as_str(),
-            serde_json::to_value(clear)?,
-        )
-        .await?;
+    let event = watch(clear)?;
     let accepted = agent.runtime.submit_authored_event(&event).await?;
     ensure!(
         accepted["status"] == "committed",
         "Agent own Watch clear was not accepted: {accepted}"
     );
-    let current = agent.runtime.sdk().exact_current_state(&request, 0).await?;
+    let current = reader.sdk().exact_current_state(&request, 0).await?;
     current
         .validate_for_request(&request, 0)
         .map_err(anyhow::Error::msg)?;

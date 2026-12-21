@@ -245,7 +245,7 @@ impl TestActorClient {
             trust_domain_id: state.trust_domain,
             peer: state.peer,
             initial_contact_round_id: head.as_ref().and_then(|h| h.first_round_id.clone()),
-            version: head.as_ref().map_or(1, |h| h.version + 1),
+            revision: head.as_ref().map_or(1, |h| h.revision + 1),
             predecessor_event_ref: head.map(|h| h.head_event_id),
             granted_to_peer_scopes: vec![ContactScope::DirectMessage],
             message: None,
@@ -333,7 +333,7 @@ impl TestActorClient {
             trust_domain_id: state.trust_domain,
             peer: state.peer,
             initial_contact_round_id: head.as_ref().and_then(|h| h.first_round_id.clone()),
-            version: head.as_ref().map_or(1, |h| h.version + 1),
+            revision: head.as_ref().map_or(1, |h| h.revision + 1),
             predecessor_event_ref: head.map(|h| h.head_event_id),
             contact_round_id: round.compute_id()?,
             request_event_ref: incoming.request_event_id,
@@ -366,7 +366,7 @@ impl TestActorClient {
             .contacts_respond(&self.verify_publication(ContactAcceptRequestBody { signed_event })?)
             .await?;
         anyhow::ensure!(
-            matches!(&response,ContactOperationResponseBody::Accepted {outcome:ContactAcceptedResponseBody::Response{acceptance_receipt_digest,head_event_id,version}} if head_event_id==&event_id && *version==payload.version && acceptance_receipt_digest!=&payload.request_acceptance_receipt_digest),
+            matches!(&response,ContactOperationResponseBody::Accepted {outcome:ContactAcceptedResponseBody::Response{acceptance_receipt_digest,head_event_id,revision}} if head_event_id==&event_id && *revision==payload.revision && acceptance_receipt_digest!=&payload.request_acceptance_receipt_digest),
             "Contact response changed its signed direction: {response:?}"
         );
         Ok(())
@@ -380,7 +380,7 @@ impl TestActorClient {
         let trust_domain_id = state.trust_domain;
         let peer = state.peer;
         let head = state.own_direction_head;
-        let version = head.as_ref().map_or(1, |h| h.version + 1);
+        let revision = head.as_ref().map_or(1, |h| h.revision + 1);
         if kind == CONTACT_REJECTED {
             let incoming = state
                 .inbound_pending_request
@@ -395,7 +395,7 @@ impl TestActorClient {
                 arkret::ContactRejectedPayload {
                     trust_domain_id,
                     peer,
-                    version,
+                    revision,
                     initial_contact_round_id: head.as_ref().and_then(|h| h.first_round_id.clone()),
                     predecessor_event_ref: head.map(|h| h.head_event_id),
                     request_event_ref: incoming.request_event_id,
@@ -414,7 +414,7 @@ impl TestActorClient {
         let contact_round_id = active.current_round_id;
         anyhow::ensure!(
             intent["contact_round_id"] == serde_json::to_value(&contact_round_id)?
-                && intent["version"] == version
+                && intent["revision"] == revision
                 && intent["predecessor_event_id"] == serde_json::to_value(&predecessor_event_ref)?,
             "Contact cursor changed"
         );
@@ -425,7 +425,7 @@ impl TestActorClient {
                     schema: ContactScopeUpdateSchema::V1,
                     trust_domain_id,
                     peer,
-                    version,
+                    revision,
                     initial_contact_round_id,
                     contact_round_id,
                     predecessor_event_ref,
@@ -439,7 +439,7 @@ impl TestActorClient {
                 arkret::ContactTombstonedPayload {
                     trust_domain_id,
                     peer,
-                    version,
+                    revision,
                     initial_contact_round_id,
                     contact_round_id,
                     predecessor_event_ref,

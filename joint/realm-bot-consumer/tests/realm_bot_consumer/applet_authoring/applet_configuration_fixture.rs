@@ -949,7 +949,13 @@ async fn activate_fixture_handoff(
                 clock["governance_generation"].as_u64(),
                 Some(material.governance_generation)
             );
-            Some(serde_json::from_value(clock["floor_at"].clone()).unwrap())
+            Some(
+                clock["floor_at"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<arkret_canonical::Timestamp>()
+                    .unwrap(),
+            )
         }
         _ => panic!("multiple frozen MLS admission clocks for one Realm"),
     };

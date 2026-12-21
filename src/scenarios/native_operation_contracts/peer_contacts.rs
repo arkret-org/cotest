@@ -229,7 +229,7 @@ pub(super) async fn exercise(
                 .contact_round_id
                 .clone(),
         ),
-        known_version: direction.head_operation.version(),
+        known_revision: direction.head_operation.revision(),
         grant_event_refs: refs,
         contact_address: PeerContactAddress::for_recipient(
             ContactPeer::Human {
@@ -276,12 +276,12 @@ pub(super) async fn exercise(
         "native Contact retry changed its stored source or frozen control original"
     );
     let mut changed = request.clone();
-    let PeerContactSubmitRequestBody::CurrentRefresh { known_version, .. } = &mut changed else {
+    let PeerContactSubmitRequestBody::CurrentRefresh { known_revision, .. } = &mut changed else {
         anyhow::bail!("native Contact test did not build CurrentRefresh");
     };
-    *known_version = known_version
+    *known_revision = known_revision
         .checked_add(1)
-        .context("Contact version overflow")?;
+        .context("Contact revision overflow")?;
     let refusal = send(
         target,
         source,

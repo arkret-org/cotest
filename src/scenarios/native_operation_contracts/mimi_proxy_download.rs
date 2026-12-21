@@ -404,10 +404,13 @@ fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Resul
             "directory capability projection changed"
         );
         let key = native_station_key(observations, &proof.verification_method, proof.created_at)?;
-        let jws = proof.effective_detached_jws()?;
-        arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-            &jws,
+        ensure!(proof.jws.is_none(), "unexpected directory JWS");
+        arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
             &source.proof_binding_bytes()?,
+            proof
+                .signature
+                .as_deref()
+                .context("directory signature missing")?,
             &key,
         )?;
     }

@@ -857,7 +857,7 @@ impl ProvisionEvidence {
                 && !outcome.auth_base_url.is_empty()
         );
         self.forward_assertions += 1;
-        let view: arkret_models_collaboration::agent_operations::AgentView =
+        let view: arkret_models_collaboration::agent_operations::AgentControllerView =
             serde_json::from_value(
                 expect_json(
                     controller.get(&format!("/_arkret/self/agents/{}", outcome.agent_id)),
@@ -903,12 +903,7 @@ impl ProvisionEvidence {
                     .payload
                     .get("controller_authorization_ref")
                     .is_none()
-                && view
-                    .key_state
-                    .as_ref()
-                    .context("controller-private key state")?
-                    .principal_control_realm_id
-                    == outcome.principal_control_realm_id,
+                && view.key_state.principal_control_realm_id == outcome.principal_control_realm_id,
             "controller scope or Agent PCR differs from the provision"
         );
         let before = self.snapshot().await?;

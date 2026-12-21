@@ -276,6 +276,18 @@ pub async fn pair(fixture: &CanonicalApiFixture) -> Result<TestActorClient> {
             && grant.device_id.as_ref() == Some(&device_id),
         "sibling Standard grant changed the Account, Device or audience"
     );
+    let state = garth::SessionGrantState {
+        account_id: grant.account_id.clone(),
+        device_id: grant.device_id.clone(),
+        grant_ref: grant.grant_ref(),
+        session_grant: grant.session_grant.clone(),
+        expires_at: grant.expires_at,
+        audience_id: grant.audience_id.clone(),
+        granted_scope: grant.granted_scope.clone(),
+        session_public_key: grant.session_public_key.as_str().to_owned(),
+        dpop_jkt: grant.session_public_key.thumbprint_sha256()?,
+        pending_refresh: None,
+    };
     let session = ClientSession::Canonical {
         grant: grant.session_grant.into_string(),
         signing_key: std::sync::Arc::new(holder_key.signing_key()),
@@ -326,7 +338,10 @@ pub async fn pair(fixture: &CanonicalApiFixture) -> Result<TestActorClient> {
         client.dev_bearer().is_none(),
         "sibling client fell back to a development bearer"
     );
-    Ok(client)
+    fixture
+        .server
+        .bind_issued_device_session(client, state, &fixture.endpoints.coauth_base_url)
+        .await
 }
 
 pub(super) async fn issue_for_device(

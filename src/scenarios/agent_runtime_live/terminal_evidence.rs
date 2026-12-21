@@ -150,6 +150,10 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
         grant,
         material.agent.runtime_key.clone(),
     )?;
+    let runtime = material
+        .station
+        .bind_native_host_session(runtime, material.issuer)
+        .await?;
     ensure!(
         runtime
             .get("/_arkret/self/device-messages")
@@ -290,8 +294,12 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
             && arkret_canonical::Timestamp::now() < direct_presence.expires_at,
         "terminal Signal controls expired before the authorization gate was exercised"
     );
-    refusal(&runtime, "/_arkret/self/signals", &presence).await?;
-    refusal(&runtime, "/_arkret/self/signals", &direct_presence).await?;
+    for signal in [presence, direct_presence] {
+        let batch = arkret_models_collaboration::signal_operations::SignalBatchSubmitRequestBody {
+            signals: vec![signal],
+        };
+        refusal(&runtime, "/_arkret/self/signals", &batch).await?;
+    }
     ensure!(
         arkret_canonical::Timestamp::now() < pending.claim.proof_of_possession.expires_at,
         "the test waited for claim TTL expiry instead of exercising deactivation"

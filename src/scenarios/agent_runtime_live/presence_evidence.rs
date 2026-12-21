@@ -293,7 +293,11 @@ pub(super) async fn run_native() -> Result<()> {
         .runtime
         .post("/_arkret/self/signals")
         .header("Content-Type", "application/json")
-        .body(arkret_canonical::canonical_json_bytes(&terminal)?)
+        .body(arkret_canonical::canonical_json_bytes(
+            &arkret_models_collaboration::signal_operations::SignalBatchSubmitRequestBody {
+                signals: vec![terminal],
+            },
+        )?)
         .send()
         .await?;
     let status = refused.status();
@@ -525,15 +529,12 @@ pub(super) async fn unmapped_ordinary(
         PresenceState::Online,
         1,
     )?;
-    let response = runtime
-        .post("/_arkret/self/signals")
-        .header("Content-Type", "application/json")
-        .body(arkret_canonical::canonical_json_bytes(&signal)?)
-        .send()
-        .await?;
-    ensure!(response.status() == StatusCode::FORBIDDEN);
-    let problem: arkret_wire::Problem = response.json().await?;
-    ensure!(problem.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED);
+    crate::scenarios::signal_live::expect_signal_rejection(
+        runtime,
+        &signal,
+        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+    )
+    .await?;
     ensure!(
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
             material.database_url,

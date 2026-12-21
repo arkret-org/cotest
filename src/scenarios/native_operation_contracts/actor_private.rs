@@ -1,8 +1,8 @@
-//! An admitted holder may persist a disabled-route tombstone without inventing a gateway.
+//! Revoke an installed route and replay its exact private outcome.
 use arkret_wire::{ActorPrivateEventSubmitRequestBody, ActorPrivateEventSubmitResponseBody};
 
 use super::*;
-use crate::harness::{ArkretServer, TestActorClient, expect_json};
+use crate::harness::{ArkretServer, TestActorClient, expect_json, expect_response};
 
 async fn durable(database: &str, event: &arkret_wire::Event) -> Result<Value> {
     let database = database.to_owned();
@@ -15,7 +15,7 @@ async fn durable(database: &str, event: &arkret_wire::Event) -> Result<Value> {
 }
 
 pub(super) async fn exercise(
-    station: &ArkretServer,
+    station: &mut ArkretServer,
     client: &TestActorClient,
     account: &arkret_wire::AccountId,
 ) -> Result<Value> {
@@ -23,27 +23,44 @@ pub(super) async fn exercise(
         .principal
         .as_ref()
         .context("actual admitted device custody")?;
-    let route = arkret_identifiers::new_prefixed_uuid7("native-disabled-route:");
-    let intent: arkret_push::models_push::PushUnregisterDeviceIntent =
-        serde_json::from_value(json!({"registration_id":route}))?;
-    let payload = arkret_models_identity::device_push_route::DevicePushRoutePayload::Revoked(
-        arkret_models_identity::device_push_route::DevicePushRouteRevokedPayload {
-            account_id: account.clone(),
-            device_id: principal.device_id.clone(),
-            push_route: route,
-            registration_intent_digest: intent.registration_intent_digest()?,
-            expected_server_revision: 0,
-            revoked: Default::default(),
-            updated_at: None,
-        },
-    );
-    let event = client
-        .author_event(
-            principal.pcr_realm_id.as_str(),
-            arkret_wire::EventKind::DevicePushRoute.as_str(),
-            json!(payload),
+    use crate::scenarios::_helpers::floria_bootstrap::{NativeFloria, NativePushProvider};
+    let gateway = NativeFloria::spawn_required(station, NativePushProvider::spawn().await?).await?;
+    station
+        .restart_with_native_push_gateway(
+            &gateway.identity.resolution,
+            &gateway.identity.verification_method,
         )
         .await?;
+    let intent = arkret_push::PushRegisterDeviceIntent {
+        request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))?,
+        device_id: principal.device_id.clone(),
+        push_gateway_url: format!("{}/_arkret/edge/push/notify", gateway.server.base_url),
+        push_key: arkret_push::PushKey::new(format!(
+            "native-private-{}",
+            uuid::Uuid::new_v4().simple()
+        ))
+        .map_err(anyhow::Error::msg)?,
+        platform: None,
+        app_id: Some("org.arkret.native-push".into()),
+        display_name: None,
+        visible_notification_opt_in: Some(false),
+    };
+    let registration = client
+        .signed_push_registration(intent, &gateway.identity.service_id, 0)
+        .await?;
+    let registered = client.sdk().push_register_device(&registration).await?;
+    let route = registration
+        .event
+        .payload
+        .get("push_route")
+        .and_then(Value::as_str)
+        .context("signed active route")?;
+    let intent = arkret_push::PushUnregisterDeviceIntent {
+        registration_id: registered.registration_id.clone(),
+    };
+    let revoke = client.signed_push_revocation(intent, route, 1).await?;
+    let event = revoke.event.clone();
+    ensure!(event.actor_id == arkret_wire::ActorId::account(account.clone()));
     let request = ActorPrivateEventSubmitRequestBody {
         event: event.clone(),
     };
@@ -53,18 +70,29 @@ pub(super) async fn exercise(
             .post("/_arkret/self/actor-private-events")
             .json(&request)
     };
+    // The generic private endpoint may replay a retained outcome. Only the
+    // signed unregistration operation can create the original tombstone.
+    expect_response(send(), reqwest::StatusCode::CONFLICT).await?;
+    let revoked = expect_response(
+        client
+            .post("/_arkret/edge/push/device-registrations/unregister")
+            .json(&revoke),
+        reqwest::StatusCode::NO_CONTENT,
+    )
+    .await?;
+    ensure!(revoked.body.is_empty());
     let response: ActorPrivateEventSubmitResponseBody =
         serde_json::from_value(expect_json(send(), reqwest::StatusCode::OK).await?)?;
     response.validate_for_request(&request)?;
     ensure!(
         matches!(
             &response,
-            ActorPrivateEventSubmitResponseBody::DevicePushRoute { revision: 1, .. }
+            ActorPrivateEventSubmitResponseBody::DevicePushRoute { revision: 2, .. }
         ),
         "first native tombstone did not advance its actual CAS high-water"
     );
     let database = station
-        .owned_database_url()
+        .configured_database_url()
         .context("native private storage")?;
     let original = durable(database, &event).await?;
     let replay: ActorPrivateEventSubmitResponseBody =
@@ -77,9 +105,9 @@ pub(super) async fn exercise(
     ensure!(
         original["event_original"]["envelope"] == json!(event)
             && original["event_original"]["outcome"] == json!(response)
-            && original["route"]["route_value"] == json!(payload)
+            && original["route"]["route_value"] == json!(event.payload)
             && original["route"]["revoked"] == true
-            && original["route"]["revision"] == 1
+            && original["route"]["revision"] == 2
             && original["shared_events"] == 0
             && original["stream_commits"] == 0,
         "private tombstone is absent, changed, or leaked into shared history"
@@ -90,7 +118,7 @@ pub(super) async fn exercise(
     )
     .await?;
     Ok(
-        json!({"request":request,"response":response,"replay":replay,"original":original,"after":after,"device_authorization":authorization}),
+        json!({"registration":registration,"registered":registered,"unregistration":revoke,"request":request,"response":response,"replay":replay,"original":original,"after":after,"device_authorization":authorization}),
     )
 }
 

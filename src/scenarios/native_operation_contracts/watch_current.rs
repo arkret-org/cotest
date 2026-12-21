@@ -59,7 +59,7 @@ pub(super) async fn exercise(
         &event,
     )
     .await?;
-    let watch = mls::accepted_full_view(&owner.client, &event.event_id).await?;
+    let watch = mls::accepted_full_view(&watcher.client, &event.event_id).await?;
     let current = watcher
         .client
         .sdk()
@@ -93,7 +93,7 @@ pub(super) async fn exercise(
         &event,
     )
     .await?;
-    let clear = mls::accepted_full_view(&owner.client, &event.event_id).await?;
+    let clear = mls::accepted_full_view(&watcher.client, &event.event_id).await?;
     let cleared = watcher
         .client
         .sdk()

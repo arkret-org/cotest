@@ -40,11 +40,19 @@ function New-CoauthJointConfig {
     [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $keystorePath))
     [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $masterKeyFile))
     [void](New-Item -ItemType Directory -Force -Path $storageRoot)
+    if (-not $IsWindows) {
+        foreach ($privateRoot in @((Split-Path -Parent $keystorePath), (Split-Path -Parent $masterKeyFile))) {
+            [IO.File]::SetUnixFileMode($privateRoot, [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute)
+        }
+    }
     if (-not (Test-Path -LiteralPath $masterKeyFile)) {
         $masterKeyBytes = [byte[]]::new(32)
         [System.Security.Cryptography.RandomNumberGenerator]::Fill($masterKeyBytes)
         # No trailing newline: coauth trims, but keep the file byte-exact.
         [System.IO.File]::WriteAllText($masterKeyFile, [Convert]::ToBase64String($masterKeyBytes))
+    }
+    if (-not $IsWindows) {
+        [IO.File]::SetUnixFileMode($masterKeyFile, [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite)
     }
 
     $python = Get-PythonExecutable

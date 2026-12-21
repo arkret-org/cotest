@@ -402,7 +402,7 @@ pub(super) async fn native_boundary_response(
         method: if body.is_some() { "POST" } else { "GET" }.into(),
         target_uri: uri.clone(),
         authority: url[url::Position::BeforeHost..url::Position::AfterPort].into(),
-        path: path.into(),
+        path: url.path().into(),
         headers,
         body_digest: digest,
     };
@@ -531,10 +531,12 @@ pub(super) async fn native_prepared_queue_handoff_boundaries(
         vec![welcome.welcome_id.clone()]
     );
     assert!(page.acknowledgement_token.is_some());
-    assert!(page.next_cursor.is_some());
+    assert!(!page.has_more);
+    assert!(page.next_cursor.is_none());
+    page.validate().unwrap();
     let before = boxed_step(|| native_queue_handoff_footprint(fixture)).await;
     let mut observer = fixture.pool.get().await.unwrap();
-    let query = "SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND state='idle in transaction' AND query LIKE 'INSERT INTO sync_cursor_handles%'";
+    let query = "SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND state='idle in transaction' AND query LIKE 'INSERT INTO device_message_ack_tokens%'";
     let old = diesel::sql_query(query)
         .load::<Backend>(&mut observer)
         .await
@@ -614,7 +616,8 @@ pub(super) async fn native_prepared_queue_handoff_boundaries(
         "private response allocations stay uncommitted"
     );
     tokio::time::sleep(
-        std::time::Duration::try_from(deadline - arkret_canonical::Timestamp::now()).unwrap() + std::time::Duration::from_millis(80),
+        std::time::Duration::try_from(deadline - arkret_canonical::Timestamp::now()).unwrap()
+            + std::time::Duration::from_millis(80),
     )
     .await;
     let mut body = prepared.take_body();

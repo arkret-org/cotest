@@ -13,7 +13,7 @@
 //!   verification-event side path.
 //! - [`key_backups`] — `/_arkret/self/keys/backups/*` PUT / list / unlock plus `/_arkret/describe`
 //!   operation advertisement.
-//! - [`backup_delete`] — terminal `DELETE /_arkret/self/keys/backups/{id}`.
+//! - [`backup_delete`] — terminal `POST /_arkret/self/keys/backups/{id}/erase`.
 //! - [`blob`] — `/_arkret/self/blob/{upload,get}` (sha mismatch + happy-path range).
 //! - [`push`] — `/_arkret/edge/push/{register-device,unregister-device}` fail-closed registration
 //!   against a non-onboarded Gateway plus idempotent unregistration.

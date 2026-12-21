@@ -231,12 +231,14 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
             )],
         "real active route did not accept the Device"
     );
-    let received = gateway.observations()?["provider"]["provider_received"].clone();
+    let received = gateway.wait_for_provider_delivery().await?["provider_received"].clone();
     ensure!(
         received.as_array().is_some_and(|rows| rows.len() == 1)
             && received[0]["uri"]
                 .as_str()
-                .is_some_and(|uri| uri.ends_with(&push_key)),
+                .is_some_and(|uri| uri == "/deliver/wakeup")
+            && received[0]["body"]["push_key_hash"] == push::provider_key_hash(&push_key)
+            && !received[0].to_string().contains(&push_key),
         "active route did not actually reach the owned provider"
     );
     let before = cut(source, &gateway, registered.registration_id.as_str()).await?;

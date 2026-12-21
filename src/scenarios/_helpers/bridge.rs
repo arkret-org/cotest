@@ -98,6 +98,7 @@ type PolicyApprovalSources = Arc<Mutex<HashMap<arkret_wire::AccountId, PolicyApp
 
 #[derive(Clone)]
 struct PolicyApprovalSource {
+    genesis: arkret_models_kernel::account_status::AccountStatusRecord,
     realm_id: arkret_wire::RealmId,
     verification_method: arkret_wire::DidUrl,
 }
@@ -210,6 +211,10 @@ impl MockCoauthIntrospectionServer {
                     .post(coauth_introspect),
             )
             .push(
+                Router::with_path("_arkret/peer/account-status/resolve")
+                    .post(mock_fresh_account_status),
+            )
+            .push(
                 Router::with_path("_arkret/gate/account/session-grants/revoke").post(coauth_revoke),
             )
             .push(
@@ -256,16 +261,45 @@ impl MockCoauthIntrospectionServer {
             arkret_models_identity::service_identity::ACCOUNT_AUTHORITY_ASSERTION_METHOD_FRAGMENT;
         let verification_method = arkret_wire::DidUrl::new(format!("{station_did}#{fragment}"))
             .map_err(anyhow::Error::msg)?;
-        self.policy_sources
-            .lock()
-            .expect("policy source lock")
-            .insert(
-                account,
-                PolicyApprovalSource {
-                    realm_id,
-                    verification_method,
-                },
+        let mut sources = self.policy_sources.lock().expect("policy source lock");
+        if let Some(existing) = sources.get(&account) {
+            anyhow::ensure!(
+                existing.realm_id == realm_id
+                    && existing.verification_method == verification_method,
+                "fresh authority binding changed"
             );
+            return Ok(());
+        }
+        let genesis = arkret_signatures::account_status::sign_account_status_record(
+            arkret_models_kernel::account_status::UnsignedAccountStatusRecord {
+                schema: arkret_wire::SchemaId::ACCOUNT_STATUS_RECORD_V1.to_owned(),
+                account_authority_id: account.station_id.clone(),
+                account_id: account.clone(),
+                principal_control_realm_id: realm_id.clone(),
+                binding_revision: 1,
+                status_sequence: 1,
+                previous_account_status_record_id: None,
+                status: arkret_models_kernel::objects::account_status::AccountStatus::Active,
+                reason_code: None,
+                reason: None,
+                issued_at: arkret_canonical::normalize_timestamp_canonical(
+                    arkret_canonical::Timestamp::now(),
+                ),
+                expires_at: None,
+            },
+            verification_method.clone(),
+            &ed25519_dalek::SigningKey::from_bytes(
+                &crate::scenarios::identity_test_support::HARNESS_ACCOUNT_AUTHORITY_KEY_SEED,
+            ),
+        )?;
+        sources.insert(
+            account,
+            PolicyApprovalSource {
+                realm_id,
+                verification_method,
+                genesis,
+            },
+        );
         Ok(())
     }
 
@@ -630,6 +664,47 @@ fn pairing_channel_authorized(req: &Request, state: &CoauthIntrospectionState) -
         .get(salvo::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value == format!("Bearer {}", state.internal_secret))
+}
+
+// Serve the same signed genesis on every first-page read. Never synthesize
+// a current answer for an unregistered principal or another authority.
+#[handler]
+async fn mock_fresh_account_status(req: &mut Request, depot: &mut Depot, res: &mut Response) {
+    use arkret_models_kernel::account_lifecycle::{
+        AccountStatusResolveRequestBody, AccountStatusResolveResponseBody,
+    };
+    let state = depot
+        .get_typed::<CoauthIntrospectionState>()
+        .expect("mock AA state");
+    let Ok(query) = req.parse_json::<AccountStatusResolveRequestBody>().await else {
+        res.status_code(salvo::http::StatusCode::BAD_REQUEST);
+        return;
+    };
+    let source = state
+        .policy_sources
+        .lock()
+        .expect("policy source lock")
+        .get(&query.account_id)
+        .cloned();
+    let Some(source) = source.filter(|source| {
+        query.validate().is_ok()
+            && matches!(query.from_status_sequence, 1 | 2)
+            && query.account_authority_id == source.genesis.account_authority_id
+    }) else {
+        res.status_code(salvo::http::StatusCode::FORBIDDEN);
+        return;
+    };
+    res.render(Json(AccountStatusResolveResponseBody {
+        account_authority_id: query.account_authority_id,
+        account_id: query.account_id,
+        records: if query.from_status_sequence == 1 {
+            vec![source.genesis]
+        } else {
+            Vec::new()
+        },
+        has_more: false,
+        next_status_sequence: None,
+    }));
 }
 
 #[handler]

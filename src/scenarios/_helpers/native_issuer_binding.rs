@@ -42,7 +42,8 @@ pub(crate) async fn capture(coauth: &SpawnedCoauth, station: &ArkretServer) -> R
         .as_str()
         .context("native enrollment name")?
         .to_owned();
-    let endpoint = station.base_url().to_string();
+    let endpoint =
+        arkret_wire::CanonicalServiceUrl::canonicalize(station.base_url().as_str())?.to_string();
     let database = coauth.pg.connect_url.clone();
     let originals = tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut database = postgres::Client::connect(&database, postgres::NoTls)?;
@@ -91,7 +92,8 @@ pub(crate) fn verify(captured: &Value) -> Result<ServiceMethodState> {
             && pin["method_history_head"] == json!(projection.method_history_head)
             && pin["version_id"] == json!(projection.version_id)
             && pin["source"] == "automatic_verified",
-        "actual issuer enrollment disagrees with the complete native Station proof"
+        "actual issuer enrollment disagrees with Station identity, endpoint, WebVH head or trust source for {}",
+        projection.service_id
     );
     let verified_at = pin["last_verified_at"]
         .as_str()

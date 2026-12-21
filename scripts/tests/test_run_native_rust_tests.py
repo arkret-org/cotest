@@ -17,6 +17,19 @@ SPEC.loader.exec_module(runner)
 
 
 class CargoRunnerConfigurationTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "requires Unix file permissions")
+    def test_cli_protects_child_keystore_even_with_permissive_parent(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch) / "custody"
+            code = (
+                "from pathlib import Path; import sys; "
+                "p = Path(sys.argv[1]); p.mkdir(); (p / 'key').touch()"
+            )
+            subprocess.run([sys.executable, runner.__file__, "--", sys.executable, "-c", code,
+                            str(root)], check=True, umask=0o022)
+            self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((root / "key").stat().st_mode & 0o777, 0o600)
+
     def test_rejects_extensionless_cargo_config_before_runner_injection(self):
         with tempfile.TemporaryDirectory() as scratch:
             home = Path(scratch)

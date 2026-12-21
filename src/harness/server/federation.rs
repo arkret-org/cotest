@@ -114,11 +114,9 @@ impl ArkretServer {
             (Some(host), None) => host.to_owned(),
             (None, _) => return Err(anyhow!("the Station base URL has no host")),
         };
-        let content_digest =
-            ContentDigest::compute(body, ContentDigestAlgorithm::Sha256).wire_value;
+        let content_digest = (!body.is_empty())
+            .then(|| ContentDigest::compute(body, ContentDigestAlgorithm::Sha256).wire_value);
         let mut headers = vec![
-            ("content-type".to_owned(), "application/json".to_owned()),
-            ("content-digest".to_owned(), content_digest.clone()),
             (
                 "source-service-id".to_owned(),
                 source.service_id().to_string(),
@@ -129,10 +127,14 @@ impl ArkretServer {
             Component::Method,
             Component::TargetUri,
             Component::Authority,
-            Component::Header("content-digest".to_owned()),
             Component::Header("source-service-id".to_owned()),
             Component::Header("destination-service-id".to_owned()),
         ];
+        if let Some(digest) = &content_digest {
+            headers.push(("content-type".to_owned(), "application/json".to_owned()));
+            headers.push(("content-digest".to_owned(), digest.clone()));
+            covered.insert(3, Component::Header("content-digest".to_owned()));
+        }
         if source.trust_domain() != self.trust_domain() {
             for (name, domain) in [
                 ("source-trust-domain", source.trust_domain()),
@@ -167,9 +169,9 @@ impl ArkretServer {
                 method: method.to_owned(),
                 target_uri: target.clone(),
                 authority,
-                path: String::new(),
+                path: url::Url::parse(&target)?.path().to_owned(),
                 headers: headers.clone(),
-                body_digest: Some(content_digest),
+                body_digest: content_digest,
             },
             &parsed,
         )
@@ -177,8 +179,10 @@ impl ArkretServer {
         let signature = sign_message(&base, &source.federation_signing_key()?);
         let mut request = self
             .http_client
-            .request(reqwest::Method::from_bytes(method.as_bytes())?, &target)
-            .body(body.to_vec());
+            .request(reqwest::Method::from_bytes(method.as_bytes())?, &target);
+        if !body.is_empty() {
+            request = request.body(body.to_vec());
+        }
         for (name, value) in headers {
             request = request.header(name, value);
         }

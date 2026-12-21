@@ -2,7 +2,7 @@
 use arkret_models_crypto::*;
 use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
 use arkret_models_kernel::governance::grant_constraint::{
-    GrantConstraintEffect, GrantConstraintKind, GrantConstraintSubkind, ManagedActorRole,
+    GrantConstraintKind, GrantConstraintSubkind,
 };
 use arkret_wire::{DeviceId, DidUrl, GrantId, ServiceOperationId};
 use coland_storage::MlsGroupCurrentStore as _;
@@ -187,6 +187,17 @@ pub(super) async fn business_parent(
     boxed_step(|| business_authority(fixture, package, actor, true, scope)).await
 }
 
+pub(super) const BUSINESS_ACTIONS: [&str; 8] = [
+    "ak.applet.join",
+    "ak.event.read",
+    "ak.message.create",
+    "ak.message.redact",
+    "ak.mls.commit",
+    "ak.mls.genesis",
+    "ak.object.read_content",
+    "ak.strand.create",
+];
+
 async fn business_authority(
     fixture: &Fixture,
     package: &AppletPackage,
@@ -197,69 +208,6 @@ async fn business_authority(
     eprintln!("native MLS: Service business parent");
     let service_actor = ActorId::service(package.service_id.clone());
     let scope = scope.clone();
-    let mut control = GrantConstraint::new(
-        GrantConstraintKind::AuthorityControl,
-        GrantConstraintEffect::Allow,
-    );
-    control.authority_regrant_allowed = Some(false);
-    control.max_authority_depth = Some(1);
-    control.allowed_managed_actor_roles = vec![ManagedActorRole::Bot];
-    let parent = CapabilityGrantCreateBody {
-        schema: arkret_wire::SchemaId::CAPABILITY_V1.into(),
-        realm_id: Some(fixture.realm.clone()),
-        issuer_id: ActorId::account(fixture.pcr.history.account.clone()),
-        subject: CapabilitySubject::Actor(service_actor.clone()),
-        actions: vec![
-            "ak.applet.join".into(),
-            "ak.event.read".into(),
-            "ak.message.create".into(),
-            "ak.mls.commit".into(),
-            "ak.mls.genesis".into(),
-            "ak.object.read_content".into(),
-            "ak.strand.create".into(),
-            "ak.message.redact".into(),
-        ],
-        resources: vec![arkret_wire::WireResourceSelector::realm(
-            scope.require_realm_id().unwrap().clone(),
-        )],
-        constraints: vec![
-            GrantConstraint::applet_authority(
-                package.applet_id.clone(),
-                service_actor.clone(),
-                package.registration_epoch.clone(),
-            ),
-            control,
-        ]
-        .into(),
-        issuer_authority_refs: vec![IssuerAuthorityRef::RealmRoot {
-            realm_id: fixture.realm.clone(),
-            authority_event_ref: fixture.authority_event_ref.clone().unwrap(),
-            authority_generation: 0,
-        }],
-        issued_at: arkret_canonical::Timestamp::now(),
-    };
-    let event = fixture.admin_event(
-        EventKind::CapabilityGrant,
-        ScopeRef::Realm {
-            realm_id: scope.require_realm_id().expect("Realm fixture").clone(),
-        },
-        json!(CapabilityGrantPayload {
-            grant: parent.clone()
-        }),
-    );
-    let parent_id = GrantId::from_event_id(&event.event_id);
-    let parent_request = event.event_id.to_string();
-    let (status, value) = fixture
-        .admin_post_network(
-            "/_arkret/self/events",
-            ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
-            &json!(SelfAuthoritySubmitRequestBody::Event(
-                arkret_wire::EventAdmissionSubmission::new(event)
-            )),
-            &parent_request,
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "real business parent: {value}");
     let (status, grants) =
         boxed_step(|| read_service_grants(fixture, package, &service_actor, None)).await;
     assert_eq!(
@@ -269,7 +217,37 @@ async fn business_authority(
     );
     let grants: arkret_models_kernel::governance::authorization::EffectiveGrantSnapshot =
         serde_json::from_value(grants).unwrap();
-    assert!(grants.grants.iter().any(|row| row.grant.id == parent_id));
+    // Bind to the administrator's signed installation grant, not a later
+    // generic grant with the same Applet and epoch.
+    let parent = grants
+        .grants
+        .into_iter()
+        .map(|row| row.grant)
+        .find(|grant| {
+            grant.realm_id.as_ref() == scope.require_realm_id().ok()
+                && grant
+                    .actions
+                    .iter()
+                    .map(String::as_str)
+                    .eq(BUSINESS_ACTIONS)
+                && grant.constraints.iter().any(|c| {
+                    c.applet_id.as_ref() == Some(&package.applet_id)
+                        && c.registration_epoch.as_ref() == Some(&package.registration_epoch)
+                })
+        })
+        .expect("installed Service business parent");
+    let parent_id = parent.id.clone();
+    let parent = CapabilityGrantCreateBody {
+        schema: parent.schema,
+        realm_id: parent.realm_id,
+        issuer_id: parent.issuer_id,
+        subject: parent.subject,
+        actions: parent.actions,
+        resources: parent.resources,
+        constraints: parent.constraints,
+        issuer_authority_refs: parent.issuer_authority_refs,
+        issued_at: parent.issued_at,
+    };
     let (status, _) = boxed_step(|| read_service_grants(fixture, package, actor, None)).await;
     assert_ne!(
         status,
@@ -539,7 +517,7 @@ pub(super) async fn retained_root_context(
         .expect("content requires its original durable root context")
 }
 
-async fn foreign_member(governor: &Fixture, member: &Fixture) {
+pub(super) async fn foreign_member(governor: &Fixture, member: &Fixture) {
     for (source, target) in [(governor, member), (member, governor)] {
         let id = target.state.service_core_id();
         source
@@ -701,27 +679,16 @@ fn sign_native_claim(request: &mut KeyPackagesClaimRequestBody, method: &DidUrl)
     request.validate_shape().unwrap();
 }
 
-pub(super) async fn run(
-    fixture: &Fixture,
-    package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
-    device: &DeviceId,
-) {
-    let authority = fixture
-        .state
-        .test_persistence()
-        .device_revocations()
-        .applet_managed_device_authority(
-            &candidate.actor_id,
-            device,
-            arkret_canonical::Timestamp::now(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    boxed_step(|| realm_device_multi_parent_shared_ancestor_quota(fixture, package, &authority))
-        .await;
-    let child = boxed_step(|| business_grant(fixture, package, &candidate.actor_id)).await;
+// Both member Stations need the signed Applet registration and grant
+// originals. A SinceJoin snapshot does not carry pre-join authority.
+pub(super) struct Recipients {
+    recipient: Fixture,
+    other_recipient: Fixture,
+    _servers: [super::realm_native_fixture::NetworkStation; 2],
+    _databases: [coland_storage_postgres::test_database::TestDatabase; 2],
+}
+
+pub(super) async fn join_recipients(fixture: &Fixture) -> Recipients {
     eprintln!("native MLS: foreign member");
     let database = boxed_step(coland_storage_postgres::test_database::TestDatabase::lease).await;
     let (recipient, _server) =
@@ -741,6 +708,69 @@ pub(super) async fn run(
     })
     .await;
     boxed_step(|| foreign_member(fixture, &other_recipient)).await;
+    Recipients {
+        recipient,
+        other_recipient,
+        _servers: [_server, _other_server],
+        _databases: [database, other_database],
+    }
+}
+
+pub(super) async fn run(
+    fixture: &Fixture,
+    package: &AppletPackage,
+    candidate: &RealmActorCreatePayload,
+    device: &DeviceId,
+    recipients: Recipients,
+) {
+    let Recipients {
+        recipient,
+        other_recipient,
+        _servers,
+        _databases,
+    } = recipients;
+    let authority = fixture
+        .state
+        .test_persistence()
+        .device_revocations()
+        .applet_managed_device_authority(
+            &candidate.actor_id,
+            device,
+            arkret_canonical::Timestamp::now(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    // The two account Stations joined before the managed Device. Drive the
+    // actual outbox until each can verify the Device's membership locally.
+    let dispatcher =
+        coland_http::routing::federation::outbox::FederationDispatcher::new(fixture.state.clone());
+    for peer in [&recipient, &other_recipient] {
+        let persistence = peer.state.test_persistence();
+        let commits = persistence.authority_commits();
+        let receiver =
+            coland_http::routing::federation::outbox::FederationDispatcher::new(peer.state.clone());
+        for _ in 0..24 {
+            if commits
+                .accepted_current_member_joined(&fixture.realm, &candidate.actor_id)
+                .await
+                .unwrap()
+            {
+                break;
+            }
+            boxed_step(|| dispatcher.run_one_pass()).await.unwrap();
+            boxed_step(|| receiver.run_one_pass()).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+        assert!(
+            commits
+                .accepted_current_member_joined(&fixture.realm, &candidate.actor_id)
+                .await
+                .unwrap(),
+            "recipient must hold the managed member's accepted join before allocation"
+        );
+    }
+    let child = boxed_step(|| business_grant(fixture, package, &candidate.actor_id)).await;
     let mut group =
         boxed_step(|| genesis(fixture, package, candidate, device, &authority, &child)).await;
     boxed_step(|| {

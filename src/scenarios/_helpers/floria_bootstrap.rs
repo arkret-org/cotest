@@ -50,12 +50,9 @@ pub fn render_floria_config(
 ) -> Result<NamedTempFile> {
     // The custom pushkin only needs a URL. Health-only callers use a
     // placeholder sink that is never reached; CT-7 passes its mock receiver.
-    //
-    // `notify_dedup_ttl_seconds: 0` disables the dedup backend entirely so
-    // the redis branch isn't reached.
     let custom_pushkin_url = custom_pushkin_url.unwrap_or("http://127.0.0.1:1/cotest-floria-sink");
     let body = format!(
-        "http:\n  bind_addresses:\n    - 127.0.0.1\n  port: {bind_port}\n  notify_dedup_ttl_seconds: 0\n  notify_dedup:\n    backend: memory\n    key_prefix: cotest-floria\n  notify_auth: {{}}\n  notify_rate_limits:\n    window_seconds: 60\n\napps:\n  cotest.placeholder:\n    type: custom\n    url: {custom_pushkin_url}\n"
+        "http:\n  bind_addresses:\n    - 127.0.0.1\n  port: {bind_port}\n  notify_auth: {{}}\n  notify_rate_limits:\n    window_seconds: 60\n\napps:\n  cotest.placeholder:\n    type: custom\n    url: {custom_pushkin_url}\n"
     );
 
     let mut tmp = tempfile::Builder::new()

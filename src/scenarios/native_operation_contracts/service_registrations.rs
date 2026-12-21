@@ -30,7 +30,14 @@ pub(super) async fn run() -> Result<()> {
         let key=ServiceRegistrationKey::new(ServiceKind::Station,CanonicalServiceUrl::new(deployment.station.base_url().as_str())?)?;
         let database=deployment.station.owned_database_url().context("owned registry database absent")?;
         let before=original(database,&key).await?;
-        let read=||deployment.station.http().get(deployment.station.url("/_arkret/root/identity/service-registrations/resolve")).bearer_auth(&deployment.webvh_registration_bearer).query(&[("service_kind",key.service_kind().as_str()),("public_base_url",key.public_base_url().as_str())]);
+        let selector = arkret_wire::ServiceRegistrationResolveRequestBody {
+            service_kind: *key.service_kind(),
+            public_base_url: key.public_base_url().as_str().to_owned(),
+        };
+        let read = || deployment.station.http()
+            .post(deployment.station.url("/_arkret/root/identity/service-registrations/resolve"))
+            .bearer_auth(&deployment.webvh_registration_bearer)
+            .json(&selector);
         let found=expect_json(read(),reqwest::StatusCode::OK).await?;
         let accepted:ServiceRegistrationResponseBody=serde_json::from_value(found.clone())?;
         accepted.validate_for(&key)?;

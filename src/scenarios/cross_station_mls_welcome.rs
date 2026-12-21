@@ -595,12 +595,12 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
     .await?;
     let source_database = source
         .station
-        .owned_database_url()
+        .configured_database_url()
         .context("claim source PostgreSQL")?
         .to_owned();
     let destination_database = target
         .station
-        .owned_database_url()
+        .configured_database_url()
         .context("claim destination PostgreSQL")?
         .to_owned();
     let alice = Member::from_client(source.controller.clone(), source.account.clone())?;
@@ -829,7 +829,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
     let x = &governor.station;
     let y = &home.station;
     let member_database = y
-        .owned_database_url()
+        .configured_database_url()
         .context("member Station database")?
         .to_owned();
     let member_on_home = async |handle: &str, device: &str| -> Result<Member> {
@@ -1332,7 +1332,7 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
     let claim_id = claim.claims[0].claim_id.clone();
     let event_id = commit_event.event_id.to_string();
     let db = x
-        .owned_database_url()
+        .configured_database_url()
         .context("governor database")?
         .to_owned();
     let proof =
@@ -1504,8 +1504,10 @@ async fn roster_authority_http_round_trip(
     )
     .await?;
     ensure!(
-        status == StatusCode::BAD_REQUEST && body.to_string().contains("cursor_invalid"),
-        "malformed cursor was not rejected as cursor_invalid: {status} {body}"
+        status == StatusCode::BAD_REQUEST
+            && body["type"] == "https://arkret.org/problems/param_invalid"
+            && body["reason_code"] == "invalid_cursor",
+        "malformed roster cursor reached the wrong rejection: {status} {body}"
     );
     Ok(())
 }

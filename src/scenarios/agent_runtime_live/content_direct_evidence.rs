@@ -13,7 +13,7 @@ pub const REVIEWED_DIRECT_CONTENT_CASES: [&str; 6] = [
     "realm_membership_cannot_replace_direct_participant",
 ];
 
-fn selectors(realm: &RealmId) -> RequestedAgentSessionGrantScope {
+pub(super) fn selectors(realm: &RealmId) -> RequestedAgentSessionGrantScope {
     RequestedAgentSessionGrantScope {
         realm_ids: vec![realm.clone()],
         strand_ids: vec![],
@@ -235,10 +235,11 @@ pub async fn run_agent_content_direct_production()
         ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
         "ak.event.read",
+        "ak.object.read",
         "ak.message.create",
     ])?;
     let actions = operations.iter().map(String::as_str).collect::<Vec<_>>();
-    let agent = AgentRuntimeSession::establish_observed(
+    let mut agent = AgentRuntimeSession::establish_observed(
         station,
         AgentSessionIssuer::Coauth {
             base: deployment.coauth.base_url(),
@@ -374,8 +375,8 @@ pub async fn run_agent_content_direct_production()
         .await
     {
         Err(arkret_http_client::Error::Api { status, error, .. }) => ensure!(
-            status == StatusCode::FORBIDDEN.as_u16()
-                && error.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED,
+            status == StatusCode::NOT_FOUND.as_u16()
+                && error.code() == arkret_wire::ErrorCode::NOT_FOUND,
             "controller lost current stream at the wrong boundary: {status} {error:?}"
         ),
         Err(error) => return Err(error.into()),
@@ -462,6 +463,8 @@ pub async fn run_agent_content_direct_production()
         &agent.verification_method,
         agent.runtime_key.to_bytes(),
     )?;
+    // Fetch the MLS state original under the same Direct-scoped grant as the write.
+    agent.runtime = write_runtime.clone();
     let (message, _) = crate::harness::content::seal_agent_message(
         &agent,
         &mut joined.agent,

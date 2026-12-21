@@ -87,7 +87,10 @@ pub(super) async fn run(
         StatusCode::OK,
     )
     .await?;
-    ensure!(positive["device_id"] == DEVICE_C && positive["actor_id"] == json!(request.actor_id));
+    ensure!(
+        positive["endpoint"] == json!(request.endpoint)
+            && positive["actor_id"] == json!(request.actor_id)
+    );
     if let CallMediaJoinContext::Voluntary(context) = &mut request.join_context {
         context.nonce = nonce()?;
     }

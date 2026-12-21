@@ -88,7 +88,7 @@ pub(super) async fn put_backup(
             .put(server.url(&format!("/_arkret/self/keys/backups/{BACKUP_ID}")))
             .bearer_auth(token)
             .header("Idempotency-Key", "protocol-payloads-key-backup-put")
-            .json(&envelope),
+            .json(&envelope.upload_for_path(&envelope.backup_id)?),
         StatusCode::OK,
     )
     .await?;
@@ -118,7 +118,7 @@ pub(super) async fn reject_backup_before_authorization(
                 "Idempotency-Key",
                 "protocol-payloads-key-backup-before-authorization",
             )
-            .json(&envelope),
+            .json(&envelope.upload_for_path(&envelope.backup_id)?),
         StatusCode::FORBIDDEN,
         "device_unauthorized",
     )
@@ -296,7 +296,11 @@ pub(super) async fn list_backups(
         summary
             .retention
             .as_ref()
-            .is_some_and(|retention| retention.get("legal_hold") == Some(&false.into())),
+            .is_some_and(
+                |retention| retention.get("legal_hold_active") == Some(&false.into())
+                    && retention.get("deletion_eligible_at")
+                        == Some(&serde_json::json!("2020-01-01T00:00:00.000Z"))
+            ),
         "retention is listed verbatim: {row}"
     );
     anyhow::ensure!(listing.next_cursor.is_none() && !listing.has_more);

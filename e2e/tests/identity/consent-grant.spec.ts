@@ -451,10 +451,7 @@ test.describe("MIMI complete Consent", () => {
       invisibleBody,
     );
 
-    const unknownConsentId = typedId("operation").replace(
-      "ak:operation:",
-      "ak:consent:",
-    );
+    const unknownConsentId = typedId("consent");
     const unknownUnsigned = structuredClone(invisibleUnsigned);
     unknownUnsigned.consent_id = unknownConsentId;
     const unknownBody = {

@@ -49,6 +49,7 @@ impl ArkretServer {
             .env("COLAND_STATION_SIGNING_KEY", &config.station_signing_key)
             .env("COLAND_METRICS_BIND", &config.metrics_bind)
             .env("COLAND_DEVELOPMENT_MODE", "true")
+            .env("COLAND_MLS_LAST_RESORT_ENABLED", "true")
             .env("COLAND_FIRST_PROVISIONING", "true")
             .env("COLAND_SEED_DEMO_DATA", "true")
             .env("COLAND_TRUST_DOMAIN", self.trust_domain.as_str())

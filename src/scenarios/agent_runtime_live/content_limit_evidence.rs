@@ -65,7 +65,7 @@ pub(super) async fn refused_message(
 async fn quota_exhaustion(scene: &GrantFixture) -> Result<()> {
     let quota = serde_json::from_value(
         json!({"constraint_kind":"quota","constraint_subkind":"rate",
-        "effect":"allow","max_operation_count":1,"period":"P1D","constraint_scope":"per_realm"}),
+        "effect":"allow","max_operation_count":1,"period_ms":86_400_000,"constraint_scope":"per_realm"}),
     )?;
     let grant = scene
         .grant_with_constraints(&scene.a, &["ak.message.create"], vec![quota])

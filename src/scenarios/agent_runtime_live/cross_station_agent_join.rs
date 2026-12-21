@@ -403,7 +403,7 @@ async fn check_governed_join_and_messages(
     ensure!(
         members
             .iter()
-            .any(|row| row["member_actor_id"] == controller_actor
+            .any(|row| row["member_id"] == controller_actor
                 && row["membership"] == "join"
                 && row["current_commit_id"] == controller_membership.commit_id.as_str()),
         "G: the exact controller joined generation is not current"
@@ -411,7 +411,7 @@ async fn check_governed_join_and_messages(
     ensure!(
         !members
             .iter()
-            .any(|row| row["member_actor_id"] == agent_actor && row["membership"] == "join"),
+            .any(|row| row["member_id"] == agent_actor && row["membership"] == "join"),
         "G: Agent was already joined before this request"
     );
     let accepted = submit_and_expect_commit(
@@ -719,6 +719,7 @@ async fn check_cross_station_messages(
         realm,
         strand,
         &commit,
+        &agent.endpoint_bundle,
         &message("H sends this original-signed clear Agent message through MIMI")?,
     )
     .await?;

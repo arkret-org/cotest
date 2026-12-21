@@ -1105,11 +1105,10 @@ pub(crate) async fn ensure_controller_recovery_policy(
     device_method: &DidUrl,
     trust_domain: &arkret_wire::TrustDomainId,
 ) -> Result<cotest_test_support::native_content::RecoveryRecipientRefs> {
-    let policy = &principal
-        .native_root_rotation
+    let policy = principal
+        .founding_policy
         .as_ref()
-        .context("missing registration custody")?
-        .founding_policy;
+        .context("missing signed founding policy")?;
     let http = controller.sdk();
     crate::harness::heap_future(|| {
         cotest_test_support::native_content::ensure_controller_recovery_policy(
@@ -2039,6 +2038,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             .await?,
     )?;
     let genesis_binding = arkret::MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
+    let foreign_package = controller_identity.key_package_record()?;
     let mut controller_group =
         controller_identity.create_group_with_governance_binding(&scope, &genesis_binding)?;
     controller_group.install_local_creator_binding(
@@ -2248,7 +2248,13 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         ("leaf_key", own_outcome.clone()),
     ] {
         match name {
-            "actor" => changed.claims[0].actor_id = ActorId::account(controller_account.clone()),
+            "actor" => {
+                let record = &mut changed.claims[0];
+                record.actor_id = ActorId::account(controller_account.clone());
+                record.principal_id = controller_account.principal_id.clone();
+                record.agent_id = Some(record.principal_id.clone());
+                record.agent_verification_method = Some(controller_method.clone());
+            }
             "station" => {
                 changed.claims[0].actor_id = ActorId::account(AccountId::new(
                     agent.agent_account.principal_id.clone(),
@@ -2262,17 +2268,46 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
                 changed.claims[0].agent_key_authorize_event_id = Some(genesis.event_id.clone())
             }
             "leaf_key" => {
-                let other_identity = ArkretMlsIdentity::new_agent(
-                    ActorId::account(agent.agent_account.clone()),
-                    agent.verification_method.clone(),
-                    agent.key_authorization.clone(),
-                    ArkretMlsSigner::from_ed25519_signing_key(SigningKey::from_bytes(&[91; 32])),
-                )?;
-                let other = other_identity.key_package_record()?;
+                // Substitute a genuine package with a different authorized leaf key.
+                let other = foreign_package.clone();
                 changed.claims[0].keypackage = other.keypackage;
                 changed.claims[0].keypackage_ref = other.keypackage_ref.to_string();
             }
             _ => unreachable!(),
+        }
+        // A foreign account cannot be attested by this Station. For all
+        // other cases sign both layers so Welcome must check its own binding.
+        if name != "station" {
+            let record = &mut changed.claims[0];
+            let proof = &mut record.claim_attestation;
+            proof.actor_id = record.actor_id.clone();
+            proof.endpoint = arkret_wire::EndpointId::AgentRuntime {
+                verification_method: record
+                    .agent_verification_method
+                    .clone()
+                    .context("agent method")?,
+            };
+            proof.authorization_event_ref = record
+                .agent_key_authorize_event_id
+                .clone()
+                .context("agent authorization")?;
+            proof.keypackage_ref = arkret_wire::NonEmptyString::new(record.keypackage_ref.clone())
+                .map_err(anyhow::Error::msg)?;
+            if name == "leaf_key" {
+                proof.leaf_signature_key_base64url =
+                    arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+                        controller_principal
+                            .device_signing_key
+                            .verifying_key()
+                            .as_bytes(),
+                    ))
+                    .map_err(anyhow::Error::msg)?;
+            }
+            proof.signature.signature =
+                arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+                    station_key.sign(&proof.signing_bytes()?).to_bytes(),
+                ))
+                .map_err(anyhow::Error::msg)?;
         }
         changed.claim_receipt.claims_digest =
             arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&changed.claims)?)?;
@@ -2283,7 +2318,15 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             arkret_canonical::base64url_encode(station_key.sign(&signing_bytes).to_bytes()),
         )
         .map_err(anyhow::Error::msg)?;
-        arkret::verify_keypackage_claim_outcome(&changed, &station_resolution)?;
+        let verified = arkret::verify_keypackage_claim_outcome(&changed, &station_resolution);
+        if name == "station" {
+            ensure!(
+                verified.is_err(),
+                "foreign account attested by the wrong Station"
+            );
+        } else {
+            verified?;
+        }
         ensure!(
             garth::mls::verify_welcome_claim(
                 &welcome,
@@ -2587,6 +2630,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         json!({"strand_id":strand_id,"track_name":"discussion","content":arkret::ContentBlock::text("Agent reply")}),
         &agent.verification_method,
         agent.runtime_key.to_bytes(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let (reply, _) = crate::harness::content::seal_agent_message(
         &agent,
@@ -2915,6 +2959,7 @@ fn actor_private_event(
     payload: serde_json::Value,
     method: &DidUrl,
     seed: [u8; 32],
+    at: arkret_canonical::Timestamp,
 ) -> Result<Event> {
     sign(
         arkret_wire::AuthoredEvent::finalize_with_digest_suite(
@@ -2925,7 +2970,7 @@ fn actor_private_event(
                 },
                 ActorId::account(actor.clone()),
                 payload,
-                arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
+                arkret::canonical::normalize_timestamp_canonical(at),
             )?,
             arkret::canonical::DigestSuite::Sha256,
         )?,
@@ -3018,11 +3063,11 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
             "proposed_action": "ak.message.create",
             "target": target,
             "request_canonical_digest": format!("sha256:{}", "6".repeat(64)),
-            "expires_at": stamp(now + jiff::SignedDuration::from_hours(1)),
-            "created_at": stamp(now)
+            "expires_at": stamp(now + jiff::SignedDuration::from_hours(1))
         }),
         &agent.verification_method,
         runtime_seed,
+        now,
     )?;
     let accepted = submit_actor_private(&agent.runtime, &request).await?;
     ensure!(
@@ -3065,6 +3110,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
         }),
         &device_method,
         principal.device_signing_key.to_bytes(),
+        now,
     )?;
     let rejected = submit_actor_private(&controller, &reject).await?;
     ensure!(
@@ -3092,11 +3138,11 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
             "proposed_action": "ak.message.create",
             "target": target,
             "request_canonical_digest": format!("sha256:{}", "6".repeat(64)),
-            "expires_at": stamp(now - jiff::SignedDuration::from_mins(1)),
-            "created_at": stamp(now - jiff::SignedDuration::from_mins(2))
+            "expires_at": stamp(now - jiff::SignedDuration::from_mins(1))
         }),
         &agent.verification_method,
         runtime_seed,
+        now - jiff::SignedDuration::from_mins(2),
     )?;
     expect_code(
         submit_actor_private(&agent.runtime, &expired).await?,

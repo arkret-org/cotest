@@ -50,6 +50,36 @@ export async function submitCoauthPasswordCredentials(
   await page.locator(".login-container").getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
+// An OIDC callback can end on the login panel, an onboarding step, or the
+// shell. Record only fixed diagnostic categories, never a URL or DOM values.
+export async function expectIdentityEntry(
+  page: Page,
+  selector: ".choose-new-identity" | ".device-setup-required",
+): Promise<void> {
+  try {
+    await expect(page.locator(selector)).toBeVisible({ timeout: 120_000 });
+  } catch (cause) {
+    const states = await page.evaluate(() => {
+      const panels = [".auth-panel", ".login-container", ".onboarding-panel",
+        ".device-setup-required", ".auth-error", ".auth-status", ".shell.app",
+        ".choose-new-identity", ".station-connection-review", ".registration-panel"];
+      const status = document.querySelector(".auth-panel .auth-status")?.textContent?.toLowerCase() ?? "";
+      const markers = ["superseded", "another", "replaced", "callback", "station", "oidc", "issuer",
+        "dpop", "pending", "scaffold", "redirect", "registration", "account", "device",
+        "state", "session", "stale", "handoff", "proof", "challenge", "code exchange",
+        "invalid", "failed", "changed", "missing", "unavailable", "verification", "storage",
+        "sign in again", "authentication", "could not", "expired", "request", "mismatch",
+        "resum", "restart", "already", "persist", "policy", "recovery", "unauthorized"];
+      return {
+        callback: new URL(location.href).searchParams.has("code"),
+        panels: panels.filter((s) => document.querySelector(s)),
+        status: markers.filter((marker) => status.includes(marker)),
+      };
+    });
+    throw new Error(`identity entry did not reach ${selector} ${JSON.stringify(states)}`, { cause });
+  }
+}
+
 // Drive inkson's server-login button through coauth and back to the signed-in
 // app. Robust to both paths: a fresh coauth session shows credentials +
 // consent; a returning coauth browser session may bounce straight back.

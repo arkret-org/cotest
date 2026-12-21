@@ -1492,7 +1492,7 @@ pub fn registered_policy(
     Ok(policy)
 }
 
-fn founding_policy(
+pub fn founding_policy(
     principal: &Did,
     certificate: &arkret_wire::AccountGenerationCert,
     trust_domain: &str,

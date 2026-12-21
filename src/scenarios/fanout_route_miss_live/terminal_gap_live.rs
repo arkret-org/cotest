@@ -208,7 +208,7 @@ async fn closure_checks(
             .iter()
             .find(|row| {
                 row["realm_id"] == fixture.realm
-                    && row["member_actor_id"] == ActorId::account(bob_account.clone()).to_string()
+                    && row["member_id"] == ActorId::account(bob_account.clone()).to_string()
             })
             .context("terminating member current")?;
         ensure!(member["membership"] == if ban { "ban" } else { "leave" });

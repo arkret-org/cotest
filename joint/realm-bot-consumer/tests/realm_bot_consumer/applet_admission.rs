@@ -352,3 +352,21 @@ async fn postgres_applet_parent_sources_keep_exact_installation_instances() {
         assert!(expected_sources.is_empty());
     }).await;
 }
+
+#[tokio::test]
+async fn native_material_handoff_rechecks_signed_installation_expiry() {
+    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
+    Box::pin(applet_authoring::realm_native_material_expiry(
+        database.pool(),
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn native_snapshot_handoff_rechecks_signed_installation_expiry() {
+    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
+    Box::pin(applet_authoring::realm_native_snapshot_expiry(
+        database.pool(),
+    ))
+    .await;
+}

@@ -102,7 +102,7 @@ pub async fn run_removed_origin_binding_replay_live() -> Result<()> {
         &wait_held(&fixture.bob, &event.event_id, HELD_WINDOW).await?,
     )?;
     println!(
-        "FEDERATION_FIXTURE /cases/1: three_native_stations=1 accepted_governance_change=1 complete_private_import=1 signed_handoff_activation=1 verified_successor_origin=1 same_active_key=1 same_unexpired_body_signature_and_idempotency_key=1 matching_stored_receipt_retained=1 capability_denied=1 full_snapshot_unchanged=1 original_accepted_fact_preserved=1"
+        "FEDERATION_FIXTURE /cases/1: three_native_stations=1 accepted_governance_change=1 complete_private_import=1 signed_handoff_activation=1 verified_successor_origin=1 same_active_key=1 same_canonical_body_fresh_signed_nonce_without_http_key=1 matching_stored_receipt_retained=1 capability_denied=1 full_snapshot_unchanged=1 original_accepted_fact_preserved=1"
     );
     Ok(())
 }
@@ -240,7 +240,17 @@ async fn activate_successor_from_material(
                     && clock["governance_generation"].as_u64() == Some(0),
                 "outgoing MLS clock belongs to a different Realm or tenure"
             );
-            Some(serde_json::from_value(clock["floor_at"].clone())?)
+            // The private archive retains PostgreSQL timestamptz spelling.
+            // Only the signed handoff uses the canonical millisecond profile.
+            let floor = clock["floor_at"]
+                .as_str()
+                .context("missing MLS floor")?
+                .parse::<jiff::Timestamp>()?;
+            ensure!(
+                floor.as_nanosecond() % 1_000_000 == 0,
+                "non-millisecond MLS floor"
+            );
+            Some(arkret_canonical::Timestamp::from_jiff(floor))
         }
         _ => anyhow::bail!("multiple frozen MLS clocks for one Realm"),
     };

@@ -19,7 +19,7 @@ async fn obligation_terminal_child(
     package: &AppletPackage,
     actor: &ActorId,
     parents: &[(GrantId, CapabilityGrantCreateBody)],
-) -> GrantId {
+) -> Option<GrantId> {
     let mut child = parents[0].1.clone();
     child.issuer_id = ActorId::service(package.service_id.clone());
     child.subject = CapabilitySubject::Actor(actor.clone());
@@ -71,7 +71,8 @@ async fn obligation_terminal_child(
         Some(&parents[0].0),
         &signer,
     );
-    let id = GrantId::from_event_id(&event.event_id);
+    let event_id = event.event_id.clone();
+    let id = GrantId::from_event_id(&event_id);
     let (status, value) = boxed_step(|| async {
         fixture
             .service_post(
@@ -90,14 +91,32 @@ async fn obligation_terminal_child(
             .await
     })
     .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "real multi-parent terminal child: {value}"
-    );
+    if parents.len() > 1 {
+        assert_eq!(
+            status,
+            StatusCode::CONFLICT,
+            "cross-installation child: {value}"
+        );
+        assert_eq!(
+            value["type"],
+            "https://arkret.org/problems/failed_precondition"
+        );
+        assert!(
+            fixture
+                .state
+                .test_persistence()
+                .authority_commits()
+                .committed_event(&event_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        return None;
+    }
+    assert_eq!(status, StatusCode::OK, "installed terminal child: {value}");
     let outcome: AppletTransactionResponseBody = serde_json::from_value(value).unwrap();
     assert_eq!(outcome.status(), AppletTransactionStatus::Accepted);
-    id
+    Some(id)
 }
 
 async fn obligation_close_grant(fixture: &Fixture, grant: &GrantId) {
@@ -114,12 +133,25 @@ async fn obligation_close_grant(fixture: &Fixture, grant: &GrantId) {
     boxed_step(|| submit_human_event(fixture, event)).await;
 }
 
-async fn realm_device_multi_parent_shared_ancestor_quota(
+pub(super) async fn run_installed_quota(
     fixture: &Fixture,
     package: &AppletPackage,
-    authority: &coland_storage::AppletManagedDeviceAuthority,
+    candidate: &RealmActorCreatePayload,
+    device: &DeviceId,
+    record: &Value,
 ) {
-    eprintln!("RealmDevice multi-parent: actual action-local sources and shared quota");
+    let authority = &fixture
+        .state
+        .test_persistence()
+        .device_revocations()
+        .applet_managed_device_authority(
+            &candidate.actor_id,
+            device,
+            arkret_canonical::Timestamp::now(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     let scope = ScopeRef::Realm {
         realm_id: fixture.realm.clone(),
     };
@@ -196,14 +228,51 @@ async fn realm_device_multi_parent_shared_ancestor_quota(
     assert_ne!(parents[0].0, parents[2].0);
     let before_issuance =
         boxed_step(|| super::realm_native_fixture::native_business_footprint(fixture)).await;
-    let child = boxed_step(|| {
-        obligation_terminal_child(fixture, package, &authority.actor_id, &parents[..2])
-    })
-    .await;
-    let sibling = boxed_step(|| {
-        obligation_terminal_child(fixture, package, &authority.actor_id, &parents[2..])
-    })
-    .await;
+    // Applet §4b gives each public parent its own installation identity.
+    assert!(
+        boxed_step(|| obligation_terminal_child(
+            fixture,
+            package,
+            &authority.actor_id,
+            &parents[..2]
+        ))
+        .await
+        .is_none()
+    );
+    assert_eq!(
+        boxed_step(|| super::realm_native_fixture::native_business_footprint(fixture)).await,
+        before_issuance,
+        "a mixed child cannot spend quota or admit an Event"
+    );
+    let (installed_id, mut installed) = record["capability_grant_events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| serde_json::from_value::<Event>(value.clone()).unwrap())
+        .map(|event| {
+            let grant: CapabilityGrantPayload =
+                serde_json::from_value(json!(event.payload)).unwrap();
+            (GrantId::from_event_id(&event.event_id), grant.grant)
+        })
+        .find(|(_, grant)| {
+            grant
+                .actions
+                .iter()
+                .map(String::as_str)
+                .eq(BUSINESS_ACTIONS)
+        })
+        .expect("administrator-signed installation grant");
+    installed.actions = vec!["ak.message.create".into()];
+    let sources = [(installed_id.clone(), installed)];
+    let child =
+        boxed_step(|| obligation_terminal_child(fixture, package, &authority.actor_id, &sources))
+            .await
+            .unwrap();
+    let sibling =
+        boxed_step(|| obligation_terminal_child(fixture, package, &authority.actor_id, &sources))
+            .await
+            .unwrap();
+    assert_ne!(child, sibling);
     let after_issuance =
         boxed_step(|| super::realm_native_fixture::native_business_footprint(fixture)).await;
     for table in [
@@ -249,7 +318,11 @@ async fn realm_device_multi_parent_shared_ancestor_quota(
         )
     };
     let (status, value) = boxed_step(|| submit(first.clone())).await;
-    assert_eq!(status, StatusCode::OK, "real multi-parent message: {value}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "installed terminal message: {value}"
+    );
     let first_original = fixture
         .state
         .test_persistence()
@@ -296,7 +369,7 @@ async fn realm_device_multi_parent_shared_ancestor_quota(
     );
     let used = boxed_step(|| super::realm_native_fixture::native_business_footprint(fixture)).await;
     let counters = used["capability_quota_counters"].as_array().unwrap();
-    for id in [&ancestor, &parents[0].0] {
+    for id in [&installed_id, &child] {
         assert!(
             counters
                 .iter()
@@ -305,10 +378,9 @@ async fn realm_device_multi_parent_shared_ancestor_quota(
         );
     }
     assert!(
-        !counters
-            .iter()
-            .any(|row| row["grant_id"] == json!(parents[1].0)
-                || row["grant_id"] == json!(parents[2].0)),
+        !counters.iter().any(|row| row["grant_id"] == json!(sibling)
+            || row["grant_id"] == json!(ancestor)
+            || parents.iter().any(|(id, _)| row["grant_id"] == json!(id))),
         "unrelated action/sibling quota must not be spent"
     );
     let exhausted = make_message(

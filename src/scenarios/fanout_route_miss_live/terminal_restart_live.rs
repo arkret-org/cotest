@@ -488,7 +488,7 @@ pub async fn departure_survives_restart(ban: bool) -> Result<()> {
         .iter()
         .find(|row| {
             row["realm_id"] == fixture.realm
-                && row["member_actor_id"] == ActorId::account(account.clone()).to_string()
+                && row["member_id"] == ActorId::account(account.clone()).to_string()
         })
         .context("departed member row")?;
     ensure!(member["membership"] == if ban { "ban" } else { "leave" });
