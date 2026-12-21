@@ -670,8 +670,6 @@ pub async fn run_agent_content_grant_production() -> Result<crate::conformance::
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires independent Coland and Coauth processes and a paired Agent"]
 async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()> {
-    use arkret_models_kernel::session_grants::SessionBudgetOperation;
-
     use crate::scenarios::session_budget_live::observation;
     let scene = GrantFixture::establish().await?;
     let limit = serde_json::from_value(json!({"constraint_kind":"temporal","effect":"allow",
@@ -698,16 +696,9 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         &expired,
         "Zero-duration source cannot authorize a message",
     )?;
-    let http = &scene.deployment.http;
+    let db = &scene.deployment.coauth.pg.connect_url;
     let issuer = scene.deployment.coauth.base_url();
-    let denied_op = SessionBudgetOperation {
-        grant: ceiling.grant_ref(),
-        audience_id: ceiling.audience_id.clone(),
-        account_id: ceiling.account_id.clone(),
-        event_id: denied.event_id.clone(),
-        event_kind: denied.kind.clone(),
-    };
-    let initial_budget = observation(http, issuer, &denied_op).await?;
+    let initial_budget = observation(db, &ceiling.grant_ref(), &ceiling.account_id, false).await?;
     super::content_limit_evidence::refused_message(
         &scene,
         &initial,
@@ -717,7 +708,7 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
     )
     .await?;
     ensure!(
-        observation(http, issuer, &denied_op).await? == initial_budget,
+        observation(db, &ceiling.grant_ref(), &ceiling.account_id, false).await? == initial_budget,
         "the missing-scope refusal advanced the initial Agent session"
     );
     scene.revoke(&expired).await?;
@@ -775,13 +766,6 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         "issuer did not include the sole bounded Agent message source"
     );
     let event = scene.message(&scene.a, &grant, "Activity on the Agent session")?;
-    let operation = SessionBudgetOperation {
-        grant: claims.grant_ref(),
-        audience_id: claims.audience_id.clone(),
-        account_id: claims.account_id.clone(),
-        event_id: event.event_id.clone(),
-        event_kind: event.kind.clone(),
-    };
     let controller = &scene.deployment.controller;
     let controller_ref = controller
         .sdk()
@@ -790,17 +774,12 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         .session()?
         .grant_ref()
         .clone();
-    let controller_op = SessionBudgetOperation {
-        grant: controller_ref,
-        account_id: scene.deployment.account.clone(),
-        ..operation.clone()
-    };
-    let before = observation(http, issuer, &operation).await?;
+    let before = observation(db, &claims.grant_ref(), &claims.account_id, false).await?;
     ensure!(
         before == claims.not_before,
         "first Agent lineage did not retain the original issuance reservation"
     );
-    let owner_before = observation(http, issuer, &controller_op).await?;
+    let owner_before = observation(db, &controller_ref, &scene.deployment.account, false).await?;
     let id = committed(
         expect_json(
             runtime
@@ -819,8 +798,10 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
                 .reducer_input()
                 == Some(&event)
     );
-    ensure!(observation(http, issuer, &operation).await? == before);
-    ensure!(observation(http, issuer, &controller_op).await? == owner_before);
+    ensure!(observation(db, &claims.grant_ref(), &claims.account_id, false).await? == before);
+    ensure!(
+        observation(db, &controller_ref, &scene.deployment.account, false).await? == owner_before
+    );
     let station = &scene.deployment.station;
     let refresh = super::content_session_evidence::content_refresh_request(
         station,
@@ -842,12 +823,8 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
     )
     .await?;
     ensure!(metadata.scopes == claims.scopes && metadata.scope_details == claims.scope_details);
-    let operation = SessionBudgetOperation {
-        grant: metadata.grant_ref(),
-        ..operation
-    };
     ensure!(
-        observation(http, issuer, &operation).await? == before,
+        observation(db, &metadata.grant_ref(), &metadata.account_id, false).await? == before,
         "refresh reset Agent anchors"
     );
     let runtime = station.client_with_agent_runtime_grant(
@@ -875,7 +852,7 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         arkret_wire::ErrorCode::CAPABILITY_DENIED,
     )
     .await?;
-    ensure!(observation(http, issuer, &operation).await? == before);
+    ensure!(observation(db, &metadata.grant_ref(), &metadata.account_id, false).await? == before);
     scene.revoke(&grant).await?;
     scene
         .grant_with_constraints(&scene.a, &["ak.message.create"], zero)
@@ -883,16 +860,9 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
     let grant = scene.grant(&scene.a, &["ak.message.create"]).await?;
     let (runtime, alternative) = scene.issue().await?;
     ensure!(alternative.scopes.iter().any(|s| s == "ak.message.create"));
-    let operation = SessionBudgetOperation {
-        grant: alternative.grant_ref(),
-        ..operation
-    };
     let allowed = scene.message(&scene.a, &grant, "An independent source allows this write")?;
-    let operation = SessionBudgetOperation {
-        event_id: allowed.event_id.clone(),
-        ..operation
-    };
-    let before_alternative = observation(http, issuer, &operation).await?;
+    let before_alternative =
+        observation(db, &alternative.grant_ref(), &alternative.account_id, false).await?;
     let id = committed(
         expect_json(
             runtime
@@ -903,7 +873,10 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         .await?,
     )?;
     ensure!(id == allowed.event_id);
-    ensure!(observation(http, issuer, &operation).await? == before_alternative);
+    ensure!(
+        observation(db, &alternative.grant_ref(), &alternative.account_id, false).await?
+            == before_alternative
+    );
     let deny = serde_json::from_value(json!({"constraint_kind":"temporal","effect":"deny",
         "evaluation_class":"external","max_session_duration":"PT2H"}))?;
     let deny_grant = scene
@@ -933,7 +906,12 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         arkret_wire::ErrorCode::CAPABILITY_DENIED,
     )
     .await?;
-    ensure!(observation(http, issuer, &operation).await? == before_alternative);
-    ensure!(observation(http, issuer, &controller_op).await? == owner_before);
+    ensure!(
+        observation(db, &alternative.grant_ref(), &alternative.account_id, false).await?
+            == before_alternative
+    );
+    ensure!(
+        observation(db, &controller_ref, &scene.deployment.account, false).await? == owner_before
+    );
     Ok(())
 }

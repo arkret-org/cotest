@@ -1,42 +1,46 @@
 //! Local Realm submission across independently restarted Station and issuer processes.
+#[cfg(test)]
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_kernel::session_grants::{SessionBudgetCheck, SessionBudgetOperation};
+#[cfg(test)]
 use serde_json::json;
 
+#[cfg(test)]
 use super::_helpers::canonical_api::CanonicalApiFixture;
+#[cfg(test)]
 use super::_helpers::native_account::NativeAccountProvisioner;
+#[cfg(test)]
 use crate::harness::ClientSession;
+#[cfg(test)]
 use crate::harness::deployment::actual_agent_deployment;
 
+/// Test-only read of the issuer fixture. Production authorization always goes
+/// through the Station with the exact presented credential.
 pub(super) async fn observation(
-    http: &reqwest::Client,
-    issuer: &str,
-    operation: &SessionBudgetOperation,
+    url: &str,
+    grant: &arkret_wire::SessionGrantRef,
+    account: &arkret_wire::AccountId,
+    revoked: bool,
 ) -> Result<arkret_canonical::Timestamp> {
-    let check = http
-        .post(format!("{issuer}{}", SessionBudgetOperation::CHECK_PATH))
-        .bearer_auth("cotest-real-agent-session")
-        .json(operation)
-        .send()
-        .await?
-        .error_for_status()?
-        .json::<SessionBudgetCheck>()
-        .await?;
-    let SessionBudgetCheck::Current {
-        started_at,
-        operation: bound,
-        ..
-    } = check
-    else {
-        anyhow::bail!("issuer did not return current budget history")
-    };
-    ensure!(
-        bound.as_ref() == operation,
-        "issuer returned another operation"
-    );
-    Ok(started_at)
+    let url = url.to_owned();
+    let grant = grant.clone();
+    let account = account.clone();
+    tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+        let id = grant.id.as_str().rsplit(':').next().context("grant UUID")?;
+        let row = db.query_one(
+            "SELECT canonical_metadata, lifecycle_state FROM oauth_session_grants WHERE issuer_id=$1 AND grant_id::text=$2",
+            &[&grant.issuer_id.as_str(), &id],
+        )?;
+        let bytes: Vec<u8> = row.get(0);
+        let metadata: arkret_models_identity::SessionGrantMetadata = serde_json::from_slice(&bytes)?;
+        metadata.validate()?;
+        ensure!(metadata.grant_ref() == grant && metadata.account_id == account && metadata.audience_id == account.station_id);
+        ensure!(arkret_canonical::canonical_json_bytes(&metadata)? == bytes);
+        ensure!(row.get::<_, String>(1) == if revoked { "revoked" } else { "active" });
+        Ok(metadata.session_anchor_at)
+    }).await?
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -108,16 +112,11 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         .session()?
         .grant_ref()
         .clone();
-    let mut operation = SessionBudgetOperation {
-        grant: original,
-        audience_id: account.station_id.clone(),
-        account_id: account,
-        event_id: event.event_id.clone(),
-        event_kind: event.kind.clone(),
-    };
-    let start = observation(&http, &issuer_url, &operation).await?;
+    let mut grant_ref = original;
+    let db = issuer.pg.connect_url.clone();
+    let start = observation(&db, &grant_ref, &account, false).await?;
     member.submit_authored_event(&event).await?;
-    ensure!(observation(&http, &issuer_url, &operation).await? == start);
+    ensure!(observation(&db, &grant_ref, &account, false).await? == start);
     member.submit_authored_event(&event).await?;
     issuer.kill_immediately()?;
     issuer.restart_same_config().await?;
@@ -126,16 +125,16 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         .wait_for_owning_station(Duration::from_secs(60))
         .await?;
     ensure!(
-        observation(&http, &issuer_url, &operation).await? == start,
+        observation(&db, &grant_ref, &account, false).await? == start,
         "restart or replay reset anchors"
     );
     let fresh = fixture
         .refresh_for_device(&member)
         .await
         .context("refresh the presenting device session")?;
-    operation.grant.id = fresh.session_grant_id.clone();
+    grant_ref = fresh.grant_ref();
     ensure!(
-        observation(&http, &issuer_url, &operation).await? == start,
+        observation(&db, &grant_ref, &account, false).await? == start,
         "refresh reset anchors"
     );
     let ClientSession::Canonical { signing_key, .. } = member.session() else {
@@ -256,7 +255,7 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         "activity extended the original grant"
     );
     ensure!(
-        observation(&http, &issuer_url, &operation).await? == start,
+        observation(&db, &grant_ref, &account, false).await? == start,
         "grant expiry changed the independent issuer session"
     );
     // End the presenting credential at its actual issuer, then exercise the
@@ -285,22 +284,7 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
             problem["detail"]
         );
     }
-    let terminal = http
-        .post(format!(
-            "{issuer_url}{}",
-            SessionBudgetOperation::CHECK_PATH
-        ))
-        .bearer_auth("cotest-real-agent-session")
-        .json(&operation)
-        .send()
-        .await?
-        .error_for_status()?
-        .json::<SessionBudgetCheck>()
-        .await?;
-    ensure!(
-        matches!(terminal, SessionBudgetCheck::Inactive),
-        "revoked credential retained a live session budget"
-    );
+    ensure!(observation(&db, &grant_ref, &account, true).await? == start);
     let result = send(&attempted)?.send().await?;
     ensure!(
         matches!(result.status().as_u16(), 401 | 403),

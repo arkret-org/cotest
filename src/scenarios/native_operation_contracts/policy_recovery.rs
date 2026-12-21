@@ -81,7 +81,7 @@ pub(super) async fn run() -> Result<()> {
             let issuance = issuer.query_one("SELECT to_jsonb(i), canonical_request, canonical_outcome FROM recovery_completion_grant_issuances i WHERE issuer_id=$1 AND principal_id=$2 AND account_station_id=$3 AND transaction_id=$4", &[&issuer_id,&principal_id,&account_station_id,&transaction_id])?;
             let request: Vec<u8> = issuance.get(1);
             let outcome: Vec<u8> = issuance.get(2);
-            let grant = issuer.query_one("SELECT to_jsonb(g), canonical_metadata FROM oauth_session_grants g WHERE issuer_id=$1 AND session_grant=$2", &[&issuer_id,&token])?;
+            let grant = issuer.query_one("SELECT to_jsonb(g), canonical_metadata FROM oauth_session_grants g WHERE issuer_id=$1 AND credential_digest=$2", &[&issuer_id,&arkret_canonical::sha256_bytes(token.as_bytes()).as_slice()])?;
             let metadata_bytes: Vec<u8> = grant.get(1);
             let metadata: SessionGrantMetadata = serde_json::from_slice(&metadata_bytes)?;
             metadata.validate()?;

@@ -340,7 +340,7 @@ fn run_lineage_case(name: &str, case: &Value) -> Result<()> {
             current_root: &root,
             max_lifetime_ms: 86_400_000,
             shorter_lifetime: None,
-            session_budget: None,
+            session_anchor_at: None,
             managed_role: None,
         },
         &sources,

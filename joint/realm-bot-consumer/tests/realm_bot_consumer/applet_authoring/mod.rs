@@ -139,6 +139,7 @@ impl Fixture {
             config.public_base_url = base;
             config.embedded_webvh_provider_enabled = true;
         }
+        coland_test_support::introspection::pin_issuer(&mut config);
         config.register_test_internal_authority_channel("applet-http-standard-grant".to_owned());
         let persistence = Arc::new(coland_storage_postgres::PgPersistenceStore::new(
             pool.clone(),
@@ -247,6 +248,7 @@ impl Fixture {
             .into_iter()
             .map(str::to_owned)
             .collect::<std::collections::BTreeSet<_>>().into_iter().collect(),
+            session_anchor_at: arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1),
             not_before: arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1),
             session_id: uuid::Uuid::now_v7().to_string(), proof_kind: None,
             expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(30),
@@ -1164,10 +1166,16 @@ async fn spawn_introspection_mock(
                 } else {
                     serde_json::to_vec(&*slot.lock().unwrap()).expect("serialize outcome")
                 };
-                let headers = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                    body.len()
-                );
+                let headers = if headers
+                    .starts_with("POST /_coauth/internal/session-grants/introspect ")
+                {
+                    coland_test_support::introspection::signed_response_headers(&request, &body)
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        body.len()
+                    )
+                };
                 stream.write_all(headers.as_bytes()).await.unwrap();
                 stream.write_all(&body).await.unwrap();
             });

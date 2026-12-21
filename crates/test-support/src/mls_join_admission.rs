@@ -8,7 +8,6 @@ use arkret_wire::{
 };
 use base64::Engine as _;
 use ed25519_dalek::{Signer as _, SigningKey};
-use garth::mls::timeout_compensation::EscrowDelivery;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -164,7 +163,7 @@ pub struct PostJoinEscrow {
 }
 
 impl PostJoinEscrow {
-    pub fn sign(self, signer: &SigningKey) -> Result<EscrowDelivery> {
+    pub fn sign(self, signer: &SigningKey) -> Result<EventAdmissionSubmission> {
         let now = arkret_canonical::Timestamp::now();
         let mut submission = EventAdmissionSubmission::new(self.event);
         submission.mls_join_admission_receipt = Some(Box::new(self.receipt));
@@ -218,16 +217,14 @@ impl PostJoinEscrow {
             signer.sign(&value.signing_bytes()?).to_bytes(),
         ))
         .map_err(anyhow::Error::msg)?;
+        submission.post_join_claim_attestation = Some(Box::new(claim.clone()));
         submission.mls_join_timeout_compensation = Some(Box::new(value));
         arkret_identity::mls_join_delegation::verify_mls_join_delegation_author(
             &submission,
             &author,
             now,
         )?;
-        Ok(EscrowDelivery {
-            submission,
-            claim_attestation: claim.clone(),
-        })
+        Ok(submission)
     }
 }
 

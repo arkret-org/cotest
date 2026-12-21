@@ -59,8 +59,8 @@ async fn verify_issued(
         let mut database = postgres::Client::connect(&database_url, postgres::NoTls)?;
         Ok(database
             .query_one(
-                "SELECT canonical_metadata FROM oauth_session_grants WHERE session_grant=$1 AND issuer_id=$2",
-                &[&secret, &issuer],
+                "SELECT canonical_metadata FROM oauth_session_grants WHERE credential_digest=$1 AND issuer_id=$2",
+                &[&arkret_canonical::sha256_bytes(secret.as_bytes()).as_slice(), &issuer],
             )?
             .get(0))
     })
@@ -148,14 +148,17 @@ async fn ledger(deployment: &Deployment, issued: &str, refreshed: &str) -> Resul
         let mut database = postgres::Client::connect(&database, postgres::NoTls)?;
         let mut rows = Vec::new();
         for token in tokens {
-            let row = database.query_one("SELECT to_jsonb(g), to_jsonb(o), o.canonical_outcome, g.canonical_metadata FROM oauth_session_grants g JOIN oauth_session_grant_operations o ON o.id=g.issuance_operation_id WHERE g.session_grant=$1 AND g.issuer_id=$2", &[&token, &issuer])?;
+            let row = database.query_one("SELECT to_jsonb(g), to_jsonb(o), o.canonical_outcome, g.canonical_metadata, o.outcome_digest FROM oauth_session_grants g JOIN oauth_session_grant_operations o ON o.id=g.issuance_operation_id WHERE g.credential_digest=$1 AND g.issuer_id=$2", &[&arkret_canonical::sha256_bytes(token.as_bytes()).as_slice(), &issuer])?;
             let bytes: Vec<u8> = row.get(2);
+            let outcome_digest: Vec<u8> = row.get(4);
+            ensure!(bytes.starts_with(b"sg1:") && !bytes.windows(token.len()).any(|part| part == token.as_bytes()));
+            ensure!(row.get::<_,Value>(0)["session_grant"].as_str().is_some_and(|secret| secret.starts_with("sg1:") && secret != token));
             let preimage: Vec<u8> = row.get(3);
             let original: arkret_models_identity::SessionGrantMetadata = serde_json::from_slice(&preimage)?;
             original.validate()?;
             rows.push(json!({"grant":row.get::<_,Value>(0),"operation":row.get::<_,Value>(1),
                 "canonical_outcome_base64url":arkret_canonical::base64url_encode(&bytes),
-                "canonical_outcome":serde_json::from_slice::<Value>(&bytes)?,
+                "outcome_digest":arkret_canonical::base64url_encode(&outcome_digest),
                 "canonical_metadata_base64url":arkret_canonical::base64url_encode(&preimage),"metadata":original}));
         }
         let count: i64 = database.query_one("SELECT count(*) FROM oauth_session_grants", &[])?.get(0);
@@ -212,6 +215,7 @@ pub(super) async fn run() -> Result<()> {
         let refreshed_proof = verify_issued(&deployment, &refreshed, &holder_key).await?;
         let refreshed_metadata: SessionGrantMetadata = serde_json::from_value(refreshed_proof["metadata"].clone())?;
         ensure!(refreshed_metadata.session_id == claims.session_id
+            && refreshed_metadata.session_anchor_at == claims.session_anchor_at
             && refreshed_metadata.scope_details == claims.scope_details
             && refreshed_metadata.holder_binding == claims.holder_binding
             && refreshed_metadata.device_binding == claims.device_binding,
@@ -219,8 +223,8 @@ pub(super) async fn run() -> Result<()> {
         let originals = ledger(&deployment, issued.session_grant.as_str(), refreshed.session_grant.as_str()).await?;
         ensure!(originals["total_grants"] == 3 && originals["issued"]["grant"]["lifecycle_state"] == "superseded" &&
             originals["refreshed"]["grant"]["lifecycle_state"] == "active", "native replay minted extra grants or failed to supersede its predecessor");
-        ensure!(originals["issued"]["canonical_outcome"] == serde_json::to_value(&issued)? &&
-            originals["refreshed"]["canonical_outcome"] == serde_json::to_value(&refreshed)?, "native response differs from the issuer's immutable original");
+        ensure!(originals["issued"]["outcome_digest"] == arkret_canonical::base64url_encode(&arkret_canonical::sha256_bytes(&arkret_canonical::canonical_json_bytes(&issued)?)) &&
+            originals["refreshed"]["outcome_digest"] == arkret_canonical::base64url_encode(&arkret_canonical::sha256_bytes(&arkret_canonical::canonical_json_bytes(&refreshed)?)), "native response differs from the issuer's immutable original");
         let audit = deployment.controller.sdk().principal_resolution_audit(&arkret_models_identity::PrincipalResolutionAuditRequestBody::new(deployment.account.clone())).await?;
         let logout=super::account_logout::exercise(&deployment,issued.session_grant.as_str(),refreshed.session_grant.as_str(),&holder_key,&audit).await?;
         Ok::<_,anyhow::Error>((deployment, originals, issued_proof, refreshed_proof, audit, logout))

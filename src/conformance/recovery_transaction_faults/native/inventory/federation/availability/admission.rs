@@ -524,6 +524,7 @@ pub(super) async fn require_former_join_refused_at_origin(
 /// Neither import nor its exact replay can append another membership Event.
 pub(super) async fn escrow(
     governor: &ArkretServer,
+    claimant: &ArkretServer,
     author: &Member,
     a: &Admission,
     outcome: &KeyPackagesClaimResponseBody,
@@ -545,9 +546,8 @@ pub(super) async fn escrow(
     };
     human::ensure_commit_signed_by(&a.join, governor)?;
     let delivery = input.sign(&author.key)?;
-    governor.escrow_join(&delivery, &a.join).await?;
+    claimant.escrow_join(&delivery, &a.join).await?;
     Ok(*delivery
-        .submission
         .mls_join_timeout_compensation
         .context("missing signed escrow")?)
 }
@@ -791,7 +791,7 @@ pub(super) async fn author_offline(
             == Some(&a.join.commit_id)
     );
     let (_, _, material) = prepare_add(&executor, target, &mut candidate, &base, record).await?;
-    let compensation = escrow(&g.station, target, &a, &claims, &material).await?;
+    let compensation = escrow(&g.station, &c.station, target, &a, &claims, &material).await?;
     let mut reduction_event = executor
         .client
         .author_event(

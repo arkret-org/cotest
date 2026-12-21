@@ -109,7 +109,7 @@ pub(super) async fn add_with_join(
     };
     let (event, welcome, material) = prepare_add(owner, target, group, base, record).await?;
     if let AdmissionBasis::Reserved(a, g, _) = admission {
-        admission::escrow(g, target, a, &claim, &material).await?;
+        admission::escrow(g, governor, target, a, &claim, &material).await?;
     }
     let winner =
         welcome::submit_mls_commit(&material, owner, &event, std::slice::from_ref(&welcome))

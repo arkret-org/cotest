@@ -735,13 +735,15 @@ pub(crate) async fn native_account_session_capsule(
     });
     // This is the deployment-private harness issuer, never a client-facing
     // authentication route or a grant reconstructed from unverified JWT claims.
-    let result: SessionGrantValidationResponseBody = reqwest::Client::new()
-        .post(format!(
-            "{}/_coauth/internal/session-grants/introspect",
-            authority.origin.as_str().trim_end_matches('/')
-        ))
-        .bearer_auth(crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET)
-        .json(&request)
+    let result: SessionGrantValidationResponseBody =
+        crate::scenarios::_helpers::bridge::fixture_probe(
+            &format!(
+                "{}/_coauth/internal/session-grants/introspect",
+                authority.origin.as_str().trim_end_matches('/')
+            ),
+            crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET,
+            &request,
+        )?
         .send()
         .await?
         .error_for_status()?

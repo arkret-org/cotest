@@ -14,8 +14,8 @@ pub(super) async fn observed_issued_metadata(
     tokio::task::spawn_blocking(move || -> Result<_> {
         let mut db = postgres::Client::connect(&database_url, postgres::NoTls)?;
         let row = db.query_one(
-            "SELECT canonical_metadata FROM oauth_session_grants WHERE session_grant=$1",
-            &[&credential],
+            "SELECT canonical_metadata FROM oauth_session_grants WHERE credential_digest=$1",
+            &[&arkret_canonical::sha256_bytes(credential.as_bytes()).as_slice()],
         )?;
         let bytes: Vec<u8> = row.get(0);
         let metadata: arkret_models_identity::SessionGrantMetadata =

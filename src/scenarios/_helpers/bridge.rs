@@ -935,6 +935,65 @@ async fn mock_recovery_policy_approval(req: &mut Request, depot: &mut Depot, res
     }
 }
 
+/// Direct fixture probes also sign the exact body. A live Station supplies
+/// its own service signature through the normal HTTP client.
+pub fn fixture_probe(
+    url: &str,
+    channel: &str,
+    input: &impl serde::Serialize,
+) -> Result<reqwest::RequestBuilder> {
+    let bytes = arkret_canonical::canonical_json_bytes(input)?;
+    let authorization = format!("Bearer {channel}");
+    let signed = arkret_signatures::internal_introspection::sign_request(
+        "/_coauth/internal/session-grants/introspect",
+        &authorization,
+        &bytes,
+        arkret_canonical::Timestamp::now().as_second(),
+        &ed25519_dalek::SigningKey::from_bytes(&[0xa1; 32]),
+    )?;
+    let mut request = reqwest::Client::new()
+        .post(url)
+        .header("authorization", authorization)
+        .header("content-type", "application/json")
+        .body(bytes);
+    for (name, value) in signed.headers() {
+        request = request.header(name, value);
+    }
+    Ok(request)
+}
+
+fn render_introspection(
+    req: &Request,
+    res: &mut Response,
+    response: SessionGrantValidationResponseBody,
+) {
+    let Some(signature) = req
+        .headers()
+        .get("signature")
+        .and_then(|value| value.to_str().ok())
+    else {
+        res.status_code(salvo::http::StatusCode::UNAUTHORIZED);
+        return;
+    };
+    let bytes =
+        arkret_canonical::canonical_json_bytes(&response).expect("canonical fixture response");
+    let signed = arkret_signatures::internal_introspection::sign_response(
+        signature,
+        &bytes,
+        arkret_canonical::Timestamp::now().as_second(),
+        &ed25519_dalek::SigningKey::from_bytes(
+            &crate::scenarios::identity_test_support::HARNESS_ACCOUNT_AUTHORITY_KEY_SEED,
+        ),
+    )
+    .expect("sign fixture result");
+    for (name, value) in signed.headers() {
+        res.add_header(name, value, true).unwrap();
+    }
+    res.add_header("content-type", "application/json", true)
+        .unwrap();
+    res.write_body(bytes).unwrap();
+}
+
 #[handler]
 async fn coauth_introspect(req: &mut Request, depot: &mut Depot, res: &mut Response) {
     let state = depot
@@ -993,27 +1052,35 @@ async fn coauth_introspect(req: &mut Request, depot: &mut Depot, res: &mut Respo
         .iter()
         .find(|binding| binding.session_grant.as_str() == request.session_grant.as_str())
     else {
-        res.render(Json(inactive_grant_response(
-            SessionGrantAdminIntrospectionStatus::NotFound,
-        )));
+        render_introspection(
+            req,
+            res,
+            inactive_grant_response(SessionGrantAdminIntrospectionStatus::NotFound),
+        );
         return;
     };
     if request.audience_id != binding.metadata.audience_id {
-        res.render(Json(inactive_grant_response(
-            SessionGrantAdminIntrospectionStatus::AudienceMismatch,
-        )));
+        render_introspection(
+            req,
+            res,
+            inactive_grant_response(SessionGrantAdminIntrospectionStatus::AudienceMismatch),
+        );
         return;
     }
     if binding.revoked {
-        res.render(Json(inactive_grant_response(
-            SessionGrantAdminIntrospectionStatus::Revoked,
-        )));
+        render_introspection(
+            req,
+            res,
+            inactive_grant_response(SessionGrantAdminIntrospectionStatus::Revoked),
+        );
         return;
     }
     if arkret_canonical::Timestamp::now() >= binding.metadata.expires_at {
-        res.render(Json(inactive_grant_response(
-            SessionGrantAdminIntrospectionStatus::Expired,
-        )));
+        render_introspection(
+            req,
+            res,
+            inactive_grant_response(SessionGrantAdminIntrospectionStatus::Expired),
+        );
         return;
     }
     let response = SessionGrantValidationResponseBody {
@@ -1034,7 +1101,7 @@ async fn coauth_introspect(req: &mut Request, depot: &mut Depot, res: &mut Respo
         res.status_code(salvo::http::StatusCode::INTERNAL_SERVER_ERROR);
         return;
     }
-    res.render(Json(response));
+    render_introspection(req, res, response);
 }
 
 fn inactive_grant_response(
@@ -1125,6 +1192,7 @@ fn fixture_grant_metadata(
         device_id,
         audience_id: coordinates.account_id.station_id.clone(),
         scopes,
+        session_anchor_at: recorded_at,
         not_before: recorded_at,
         expires_at,
         session_id: arkret_identifiers::new_prefixed_uuid7("fixture-session-"),
@@ -1180,10 +1248,7 @@ mod opaque_grant_tests {
             audience_id: audience.parse()?,
             proof: None,
         });
-        let response = reqwest::Client::new()
-            .post(issuer.url())
-            .bearer_auth("principal-token")
-            .json(&request)
+        let response = super::fixture_probe(&issuer.url(), "principal-token", &request)?
             .send()
             .await?
             .error_for_status()?
@@ -1405,12 +1470,11 @@ mod opaque_independent_issuer_tests {
         issuer: &MockCoauthIntrospectionServer,
         body: Value,
     ) -> Result<reqwest::Response> {
-        Ok(reqwest::Client::new()
-            .post(issuer.url())
-            .bearer_auth("principal-token")
-            .json(&body)
-            .send()
-            .await?)
+        Ok(
+            super::fixture_probe(&issuer.url(), "principal-token", &body)?
+                .send()
+                .await?,
+        )
     }
 
     #[tokio::test]

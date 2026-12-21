@@ -46,8 +46,7 @@ export async function restartRunnerStation(request: APIRequestContext) {
     current_process_started_at: after.current_process_started_at, whole_owned_tree_restarted: true };
 }
 
-// Only a locally managed governor can import this private original. Resolve it
-// from the signer of J, not the claiming Station or the target's home.
+// H verifies the original against its durable claim and forwards to G if needed.
 export async function escrowAtGovernor(
   commit: Record<string, unknown>,
   delivery: string,
@@ -59,12 +58,16 @@ export async function escrowAtGovernor(
       kind: string; executable_path?: string; config_path?: string; working_directory?: string;
     } } }>;
   };
-  const method = (commit.signature as { verification_method?: string })?.verification_method;
-  const signer = method?.split("#")[0];
-  const matches = topology.servers.filter(row => signer && row.coland.service_did === signer);
+  const claim = JSON.parse(delivery)?.post_join_claim_attestation;
+  if (!claim?.source_station_id || claim.target_membership_commit_id !== commit.commit_id) {
+    throw new Error("Missing post-join claim for this membership Commit");
+  }
+  const { projectDidToCoreId } = await import("./coland-api");
+  const matches = topology.servers.filter(row =>
+    projectDidToCoreId(row.coland.service_did) === claim.source_station_id);
   const control = matches.length === 1 ? matches[0]?.coland.control : undefined;
   if (control?.kind !== "process" || !control.executable_path || !control.config_path) {
-    throw new Error("Missing unique runner-owned governor and private configuration for J");
+    throw new Error("Missing unique runner-owned claiming Station and private configuration for J");
   }
   const directory = await mkdtemp(join(tmpdir(), "cotest-escrow-"));
   try {

@@ -216,7 +216,15 @@ async fn run_case(
             ArkretMlsGroup::restore_from_state_record(&peer_group.export_state_record()?)?;
         let (late, delivery, material) =
             prepare_add(&peer, &newcomer, &mut candidate, &base, &claims.claims[0]).await?;
-        admission::escrow(&governor.station, &newcomer, &admitted, &claims, &material).await?;
+        admission::escrow(
+            &governor.station,
+            &third.station,
+            &newcomer,
+            &admitted,
+            &claims,
+            &material,
+        )
+        .await?;
         exchange(
             &owner,
             &peer,

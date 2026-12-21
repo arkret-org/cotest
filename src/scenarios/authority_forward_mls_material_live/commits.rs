@@ -141,6 +141,7 @@ async fn member_variant(scene: &Scene, name: &str) -> Result<()> {
     };
 
     let request = PeerAuthorityForwardMlsRequestBody {
+        session_anchor_at: None,
         endpoint_auth_bundles: vec![],
         service_resolutions: vec![],
         branch: AuthorityForwardBranch::AuthorityForward,

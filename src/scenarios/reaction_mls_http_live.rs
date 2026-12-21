@@ -21,7 +21,7 @@ use crate::scenarios::mls_lifecycle_live::{self as lifecycle, Member};
 
 mod capacity;
 
-const CONTENT_TYPE: &str = "application/vnd.arkret.reaction+json";
+const CONTENT_TYPE: &str = "application/json";
 
 pub async fn verify_domains() -> Result<()> {
     heap_future(domain_case).await

@@ -1295,6 +1295,8 @@ fn event_forward_body(
 ) -> Result<Value> {
     Ok(serde_json::to_value(
         PeerAuthorityForwardEventRequestBody {
+            claim_issuer_resolution: None,
+            session_anchor_at: None,
             endpoint_auth_bundles: vec![endpoint.clone()],
             service_resolutions: vec![],
             content_backup_sources: None,
@@ -2058,6 +2060,8 @@ fn human_without_evidence(world: &World) -> Result<Value> {
         world.setup.event_created_at,
     )?;
     let body = serde_json::to_value(PeerAuthorityForwardEventRequestBody {
+        claim_issuer_resolution: None,
+        session_anchor_at: None,
         endpoint_auth_bundles: vec![],
         service_resolutions: vec![],
         content_backup_sources: None,

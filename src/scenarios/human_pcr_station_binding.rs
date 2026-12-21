@@ -217,7 +217,7 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
             vec![limit],
         )
         .await?;
-    let budget_http = deployment.http.clone();
+    let issuer_db = deployment.coauth.pg.connect_url.clone();
     let account = deployment.account.clone();
     let mut fixture = super::_helpers::canonical_api::CanonicalApiFixture::from_owned(
         deployment.station,
@@ -269,6 +269,7 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         dpop_jkt: refreshed.session_public_key.thumbprint_sha256()?,
         pending_refresh: None,
     };
+    super::session_budget_live::observation(&issuer_db, &state.grant_ref, &account, false).await?;
     let client = fixture.server.actor_client(
         principal.did.as_str(),
         principal.device_id.as_str(),
@@ -304,35 +305,6 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
     let frozen_submission = arkret_canonical::canonical_json_bytes(
         &crate::publication::initial_submission(attempted.clone(), "")?,
     )?;
-    let budget_operation = arkret_models_kernel::session_grants::SessionBudgetOperation {
-        grant: arkret_wire::SessionGrantRef::new(
-            refreshed.issuer_id.clone(),
-            refreshed.session_grant_id.clone(),
-        ),
-        account_id: account.clone(),
-        audience_id: account.station_id.clone(),
-        event_id: attempted.event_id.clone(),
-        event_kind: attempted.kind.clone(),
-    };
-    use arkret_models_kernel::session_grants::{SessionBudgetCheck, SessionBudgetOperation};
-    let check_budget = || async {
-        budget_http
-            .post(format!(
-                "{coauth_url}{}",
-                SessionBudgetOperation::CHECK_PATH
-            ))
-            .bearer_auth("cotest-real-agent-session")
-            .json(&budget_operation)
-            .send()
-            .await?
-            .error_for_status()?
-            .json::<SessionBudgetCheck>()
-            .await
-    };
-    ensure!(
-        matches!(check_budget().await?, SessionBudgetCheck::Current { operation, .. } if *operation == budget_operation),
-        "accepted device lacked a current session budget"
-    );
     let recovery_authority = recovery::prepare_recovery_authority(&fixture.client)
         .await
         .context("founding Device publishes the native recovery policy before revocation")?;

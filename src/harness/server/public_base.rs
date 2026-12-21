@@ -4,13 +4,24 @@ use anyhow::ensure;
 use super::*;
 
 impl ArkretServer {
-    /// Run G's private operator import, without sending author material through
+    /// Run H's private operator import, without sending author material through
     /// the public membership submission route. An exact retry must return J.
     pub async fn escrow_join(
         &self,
-        original: &garth::mls::timeout_compensation::EscrowDelivery,
+        original: &arkret_wire::EventAdmissionSubmission,
         join: &arkret_wire::StreamCommit,
     ) -> Result<()> {
+        original.validate()?;
+        let claim = original
+            .post_join_claim_attestation
+            .as_deref()
+            .context("missing post-join claim")?;
+        ensure!(
+            &claim.source_station_id == self.service_id()
+                && claim.target_membership_commit_id.as_ref() == Some(&join.commit_id)
+                && original.event.event_id == join.event_ref,
+            "wrong private escrow source or membership"
+        );
         let file = tempfile::NamedTempFile::new()?;
         serde_json::to_writer(file.as_file(), original)?;
         for _ in 0..2 {

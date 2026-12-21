@@ -68,9 +68,10 @@ pub(super) async fn exercise(
         let mut db=postgres::Client::connect(&issuer_database,postgres::NoTls)?;
         let mut originals=Vec::new();
         for token in tokens {
-            let row=db.query_one("SELECT to_jsonb(g),to_jsonb(s),o.canonical_outcome FROM oauth_session_grants g JOIN user_sessions s ON s.id=g.user_session_id JOIN oauth_session_grant_operations o ON o.id=g.issuance_operation_id WHERE g.session_grant=$1 AND g.issuer_id=$2",&[&token,&issuer_id])?;
+            let row=db.query_one("SELECT to_jsonb(g),to_jsonb(s),o.canonical_outcome FROM oauth_session_grants g JOIN user_sessions s ON s.id=g.user_session_id JOIN oauth_session_grant_operations o ON o.id=g.issuance_operation_id WHERE g.credential_digest=$1 AND g.issuer_id=$2",&[&arkret_canonical::sha256_bytes(token.as_bytes()).as_slice(),&issuer_id])?;
             let bytes:Vec<u8>=row.get(2);
-            originals.push(json!({"grant":row.get::<_,Value>(0),"browser_session":row.get::<_,Value>(1),"canonical_outcome_base64url":arkret_canonical::base64url_encode(&bytes),"canonical_outcome":serde_json::from_slice::<Value>(&bytes)?}));
+            ensure!(bytes.starts_with(b"sg1:") && !bytes.windows(token.len()).any(|part| part == token.as_bytes()));
+            originals.push(json!({"grant":row.get::<_,Value>(0),"browser_session":row.get::<_,Value>(1),"canonical_outcome_base64url":arkret_canonical::base64url_encode(&bytes),"credential_digest":arkret_canonical::sha256_digest(token.as_bytes())}));
         }
         ensure!(originals[1]["grant"]["lifecycle_state"]=="revoked" && originals[1]["grant"]["revoked_at"].is_string(),"issuer did not durably revoke the actual successor");
         ensure!(originals.iter().all(|row|row["browser_session"]["finished_at"].is_string()),"logout retained a live underlying browser session");
@@ -110,7 +111,7 @@ pub(super) fn verify(
 ) -> Result<()> {
     let claims: arkret_models_identity::SessionGrantMetadata =
         serde_json::from_value(claims.clone())?;
-    let token = evidence["issuer_originals"][1]["grant"]["session_grant"]
+    let expected_digest = evidence["issuer_originals"][1]["credential_digest"]
         .as_str()
         .context("actual issuer credential original")?;
     let expected = claims.session_public_key.thumbprint_sha256()?;
@@ -131,9 +132,13 @@ pub(super) fn verify(
             target.origin() == issuer.origin() && target.path() == "/_arkret/gate/account/logout",
             "client-visible logout bypassed its actual Account Authority origin"
         );
+        let token = exchange
+            .explicit_request_headers
+            .get("authorization")
+            .and_then(|value| value.strip_prefix("DPoP "))
+            .context("missing logout credential")?;
         ensure!(
-            exchange.explicit_request_headers.get("authorization")
-                == Some(&format!("DPoP {token}")),
+            arkret_canonical::sha256_digest(token.as_bytes()) == expected_digest,
             "logout substituted its actual issuer credential"
         );
         let verified = arkret_signatures::dpop::verify_dpop_proof(

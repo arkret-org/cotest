@@ -253,6 +253,7 @@ pub(super) async fn run(
         ("missing-source", &valid.0, &valid.1, None),
     ] {
         let envelope = PeerAuthorityForwardMlsRequestBody {
+            session_anchor_at: None,
             endpoint_auth_bundles: vec![],
             service_resolutions: vec![],
             branch: AuthorityForwardBranch::AuthorityForward,

@@ -253,6 +253,7 @@ pub(super) async fn create(
         recovery_policy_approval: None,
         mls_group_state_material: None,
         mls_join_admission_receipt: None,
+        post_join_claim_attestation: None,
         mls_join_timeout_compensation: None,
         event,
         approval_signatures: Some(vec![vote]),
@@ -265,6 +266,8 @@ pub(super) async fn create(
         arkret_canonical::Timestamp::now(),
     )?;
     let request = PeerAuthorityForwardEventRequestBody {
+        claim_issuer_resolution: None,
+        session_anchor_at: None,
         endpoint_auth_bundles: vec![],
         service_resolutions: vec![],
         branch: AuthorityForwardBranch::AuthorityForward,
