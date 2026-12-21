@@ -2394,6 +2394,37 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         agent_group.verified_leaf_bindings()?.len() == 2,
         "complete roster did not bind both the founder and Agent leaves"
     );
+    // Installing Add invalidates the creator's old attribution. Authenticate
+    // the new roster separately under the controller's own session.
+    let controller_roster = arkret::MlsMemberRosterAuthorityReadRequestBody {
+        caller_actor_id: ActorId::account(agent.controller_account.clone()),
+        ..roster_request.clone()
+    };
+    let controller_http = controller.sdk();
+    let controller_page = controller_http
+        .self_mls_roster_authority(&controller_roster)
+        .await?;
+    let controller_peer = arkret::verify_mls_member_roster_authority_pages(
+        std::slice::from_ref(&controller_page),
+        &controller_roster,
+    )?;
+    let controller_public = controller_http
+        .self_mls_group_state_material(&arkret::mls_roster_genesis_material_request(
+            &controller_peer,
+            &controller_page.roster.manifest,
+        ))
+        .await?;
+    arkret::install_verified_mls_self_roster_bindings(
+        &mut controller_group,
+        &[controller_page],
+        &controller_roster,
+        &controller_public,
+    )
+    .map_err(anyhow::Error::msg)?;
+    ensure!(
+        controller_group.verified_leaf_bindings()?.len() == 2,
+        "controller did not install both accepted leaves"
+    );
     let scan = arkret::StreamScanRequestBody {
         stream_ref: arkret::StreamRef::from_scope(&welcome.effective_scope, None)?,
         direction: arkret::StreamScanDirection::After(None),

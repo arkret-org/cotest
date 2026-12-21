@@ -134,7 +134,7 @@ pub(super) async fn run() -> Result<()> {
         let source_original=tokio::task::spawn_blocking(move ||->Result<Value>{let mut db=postgres::Client::connect(&database,postgres::NoTls)?;Ok(db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_id=$2",&[&source_id,&id])?.get(0))}).await??;
         ensure!(source_original["state"]=="claimed" && source_original["outcome"]==json!(issued),"source did not capture the destination's actual final original");
         let mls_add=crate::harness::heap_future(||super::mls_roster_claim::exercise(&source.station,&destination.station,&alice,&bob,bob_identity,roster,&issued)).await?;
-        Ok::<_,anyhow::Error>(json!({"remote_mimi":remote_mimi,"mls_add":mls_add,"peer_watch":peer_watch,"peer_event":peer_event,"request":request,"issued":issued,"relay_pending":relay_pending,"source_original":source_original,"recovered":recovered,"query":query,"queried":queried,"material":material,"upload":upload,"uploaded":uploaded,"genesis":genesis,"membership":membership,"originals":originals,"source_description":alice.client.sdk().describe_for_role(arkret_wire::ServiceKind::Station).await?,"destination_description":bob.client.sdk().describe_for_role(arkret_wire::ServiceKind::Station).await?,"processes":[source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,destination.coauth.server.native_process_identity()?,destination.station.native_process_identity()?]}))
+        Ok::<_,anyhow::Error>(json!({"station_domains":{(source.station.service_id().to_string()):source.station.trust_domain(),(destination.station.service_id().to_string()):destination.station.trust_domain()},"remote_mimi":remote_mimi,"mls_add":mls_add,"peer_watch":peer_watch,"peer_event":peer_event,"request":request,"issued":issued,"relay_pending":relay_pending,"source_original":source_original,"recovered":recovered,"query":query,"queried":queried,"material":material,"upload":upload,"uploaded":uploaded,"genesis":genesis,"membership":membership,"originals":originals,"source_description":alice.client.sdk().describe_for_role(arkret_wire::ServiceKind::Station).await?,"destination_description":bob.client.sdk().describe_for_role(arkret_wire::ServiceKind::Station).await?,"processes":[source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,destination.coauth.server.native_process_identity()?,destination.station.native_process_identity()?]}))
     })).await;
     retain_attempt("peer-keypackage-claims", &observations)?;
     let mut artifact = result?;
@@ -157,10 +157,34 @@ pub(super) async fn run() -> Result<()> {
         SCOPE.contains(&row.operation_id.as_str())
             || row.operation_id.as_str() == super::mls_roster_claim::READ_OPERATION
     }) {
-        let mut required = vec![
-            arkret_signatures::http_signature::Component::Header("source-trust-domain".into()),
-            arkret_signatures::http_signature::Component::Header("destination-trust-domain".into()),
-        ];
+        let mut required = Vec::new();
+        let headers = &exchange.explicit_request_headers;
+        let domains = &artifact["station_domains"];
+        let source = domains[headers["source-service-id"].as_str()]
+            .as_str()
+            .context("unknown source Station")?;
+        let destination = domains[headers["destination-service-id"].as_str()]
+            .as_str()
+            .context("unknown destination Station")?;
+        for (name, domain) in [
+            ("source-trust-domain", source),
+            ("destination-trust-domain", destination),
+        ] {
+            if source == destination {
+                ensure!(
+                    !headers.contains_key(name),
+                    "same-domain peer supplied {name}"
+                );
+            } else {
+                ensure!(
+                    headers.get(name).map(String::as_str) == Some(domain),
+                    "wrong peer {name}"
+                );
+                required.push(arkret_signatures::http_signature::Component::Header(
+                    name.into(),
+                ));
+            }
+        }
         if exchange.operation_id.as_str() == SCOPE[0] {
             required.push(arkret_signatures::http_signature::Component::Header(
                 "idempotency-key".into(),

@@ -184,7 +184,7 @@ async fn provision_companion_bot(
         },
         approval_signatures: None,
     };
-    let endpoint = format!("/_arkret/self/applets/{applet_id}/configuration");
+    let endpoint = format!("/_arkret/self/applets/{applet_id}/configurations");
     let body = json!(request);
     let (status, value) = boxed_step(|| {
         fixture.admin_post(

@@ -40,6 +40,11 @@ impl NativeRecipientStoreFault {
             return Ok(());
         }
         let phase = self.phase.load(SeqCst);
+        // Delivery and consume settle independently. After the failed ACK
+        // cleanup, also fail the subsequent consume receipt write.
+        if phase == 2 {
+            self.arm(3, 1);
+        }
         let next = writes
             .iter()
             .find(|(candidate, _)| candidate == key)
@@ -209,9 +214,8 @@ async fn welcome_checkpoint_consume_and_ack_recovery<F>(
     drop(device);
     drop(runtime);
     drop(edge);
-    // Phase 2: cold resume installs the group/consume (CAS 1), then actual
-    // authenticated HTTP consume succeeds. Lose only its durable local receipt
-    // at CAS 2. This is receipt-persistence failure, not an OS kill claim.
+    // Cold resume installs the group and frozen consume. Both remote requests
+    // succeed, but their independent local confirmations fail before CAS.
     let edge = make_edge();
     let runtime = ManagedDeviceRuntime::new(edge.clone()).unwrap();
     let device = boxed_step(|| runtime.device_for_actor(actor))
@@ -231,6 +235,7 @@ async fn welcome_checkpoint_consume_and_ack_recovery<F>(
         "{error}"
     );
     fault.prove_failed_postimage(2, path);
+    fault.prove_failed_postimage(3, path);
     assert_eq!(runtime.installed_mls_epoch(&device).await.unwrap(), Some(1));
     let ledger = fixture
         .state
@@ -242,42 +247,25 @@ async fn welcome_checkpoint_consume_and_ack_recovery<F>(
         .unwrap();
     assert_eq!(ledger.state, "consumed");
     let terminal = ledger.consume_receipt.unwrap();
-    assert_eq!(
-        welcome_ids(
-            &device
-                .client()
-                .receive_device_messages(None, Some(100))
-                .await
-                .unwrap(),
-            device.effective_scope(),
-            actor,
-            &id
-        ),
-        vec![welcome.welcome_id.clone()]
+    strict_empty_native_page(
+        &device.client().receive_device_messages(None, Some(100)).await.unwrap(),
     );
     drop(reader);
     drop(device);
     drop(runtime);
     drop(edge);
-    // Phase 3: frozen consume exact-replays and stores the original receipt
-    // (CAS 1); actual HTTP ACK prunes the queue, then cursor cleanup CAS 2 fails.
+    // Recover the original consume receipt independently. A subsequent
+    // exact ACK replay must survive another loss of its local cursor CAS.
     let edge = make_edge();
     let runtime = ManagedDeviceRuntime::new(edge.clone()).unwrap();
-    let device = boxed_step(|| runtime.device_for_actor(actor))
-        .await
-        .unwrap();
-    let reader = boxed_step(|| runtime.open_reader(&device)).await.unwrap();
-    fault.arm(3, 2);
-    let error = boxed_step(|| runtime.poll_welcome_queue(&device, &reader))
+    let device = boxed_step(|| runtime.device_for_actor(actor)).await.unwrap();
+    fault.arm(4, 2);
+    boxed_step(|| runtime.drain_durable_welcome_consumes(&device)).await.unwrap();
+    let error = boxed_step(|| runtime.complete_durable_recipient_page(&device))
         .await
         .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("injected recipient write phase=3"),
-        "{error}"
-    );
-    fault.prove_failed_postimage(3, path);
+    assert!(error.to_string().contains("injected recipient write phase=4"), "{error}");
+    fault.prove_failed_postimage(4, path);
     strict_empty_native_page(
         &device
             .client()
@@ -285,7 +273,6 @@ async fn welcome_checkpoint_consume_and_ack_recovery<F>(
             .await
             .unwrap(),
     );
-    drop(reader);
     drop(device);
     drop(runtime);
     drop(edge);
@@ -341,8 +328,8 @@ async fn welcome_checkpoint_consume_and_ack_recovery<F>(
     assert_eq!(ledger.consume_receipt, Some(terminal));
     assert_eq!(
         fault.hits.lock().unwrap().len(),
-        3,
-        "all three exact boundaries reached"
+        4,
+        "all four exact boundaries reached"
     );
 }
 

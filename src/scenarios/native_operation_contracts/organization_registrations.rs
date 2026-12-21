@@ -174,6 +174,10 @@ pub(super) async fn run() -> Result<()> {
         let refresh_head=Hash::new(arkret_canonical::canonical_sha256(&rotation.log_entry)?)?;
         let refresh_request=OrganizationRegistrationEnsureRequestBody {local_admin_subject_id:administrator.clone(),requested_scopes:request.requested_scopes.clone(),handle_attestation:None,organization_id:organization.clone(),organization_did:did.clone(),challenge_id:refresh_challenge.challenge_id.clone(),version_id:rotation.version_id.clone(),log_head_digest:refresh_head.clone(),control_proof:control(&refresh_challenge,&rotation.version_id,&refresh_head,&control_key)?};
         refresh_request.validate_for_challenge_at(&refresh_challenge,arkret_canonical::Timestamp::now())?;
+        // A changed external head first closes the active binding. The rejected
+        // attempt must leave its challenge usable for a same-generation refresh.
+        let stale=expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&refresh_request),reqwest::StatusCode::CONFLICT).await?;
+        ensure!(stale["type"]=="https://arkret.org/problems/organization_registration_stale","changed head did not fence the previous binding");
         let refreshed:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&refresh_request),reqwest::StatusCode::OK).await?)?;
         refreshed.validate()?;ensure!(!refreshed.created && refreshed.registration_generation()==1 && refreshed.version_id()==rotation.version_id && refreshed.registration_receipt.log_head_digest==refresh_head,"refresh changed generation or ignored the actual rotation");
         let refresh_replay:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&refresh_request),reqwest::StatusCode::OK).await?)?;

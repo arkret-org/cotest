@@ -14,7 +14,7 @@ if ($ast.Extent.Text -match 'Get-DescribedServiceId -BaseUrl \$CoauthBaseUrl') {
 }
 $requiredFunctions = @(
     "Quote-PsLiteral", "Write-DotEnvFile", "Get-ContainerHostGatewayIpv4", "Convert-ToContainerReachableUrl",
-    "New-StationInternalChannelBindings", "Build-ColandCommand",
+    "New-StationInternalChannelBindings", "Build-ColandCommand", "Resolve-ManagedColandTlsProxyPeer",
     "Build-ColandDockerEnvironment", "Test-JointLoopbackUrl", "Wait-HttpReady", "Resolve-ManagedCoauthEmailMockRequirement"
 )
 foreach ($name in $requiredFunctions) {
@@ -174,6 +174,13 @@ Start-Sleep -Seconds 60
         }
     }
 
+    $jointTlsAssets = @{ CaPemPath = "joint-test-ca.pem" }
+    Build-ColandCommand @processArguments | Out-Null
+    $tlsConfig = Get-Content -LiteralPath $configPath -Raw
+    if ($tlsConfig -notmatch '(?m)^SSL_CERT_FILE="joint-test-ca\.pem"\r?$') {
+        throw "Hermetic Station startup requires the run-specific CA in the config"
+    }
+    $jointTlsAssets = $null
     Build-ColandCommand @processArguments | Out-Null
     $bootstrapConfig = Get-Content -LiteralPath $configPath -Raw
     if ($bootstrapConfig -match "COLAND_ACCOUNT_AUTHORITY_SERVICE_ID=") {

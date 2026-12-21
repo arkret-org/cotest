@@ -349,13 +349,62 @@ async fn exercise() -> Result<Value> {
             .as_array()
             .context("actual publication jobs")?
             .iter()
-            .find(|job| job["payload"]["body"]["publication"]["record"] == row["record"])
+            .find(|job| job["payload"]["body"]["record"] == row["record"])
             .context("original immutable publication job")?;
         let body: arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody =
             serde_json::from_value(job["payload"]["body"].clone())?;
         let key = job["payload"]["idempotency_key"]
             .as_str()
             .context("original publication identity")?;
+        let actual = completion["replica"]
+            .as_array()
+            .context("actual replica originals")?
+            .iter()
+            .find(|original| original["record"] == row["record"])
+            .context("actual record was not durably published")?;
+        let receipt: arkret_models_kernel::account_status::AccountStatusReceipt =
+            serde_json::from_value(actual["receipt"].clone())?;
+        receipt.validate_for_record(&record)?;
+        let document = arkret_identity::authenticated_service_document_at(
+            &source_resolution,
+            &source_resolution.service_id,
+            receipt.accepted_at,
+        )?;
+        arkret_identity::validate_verification_method_relationship(
+            &document,
+            &receipt.proof.verification_method,
+            &document.id,
+            arkret_identity::DidVerificationRelationship::AssertionMethod,
+        )?;
+        let receipt_key = arkret_identity::public_key_material_from_document(
+            &document,
+            &receipt.proof.verification_method,
+        )?;
+        arkret_signatures::account_status::verify_account_status_receipt(&receipt, &receipt_key)?;
+        // A historical record retains its original receipt but can no longer
+        // be republished once the receiver has advanced its status head.
+        if originals["records"].as_array().and_then(|rows| rows.last()) != Some(row) {
+            let request = source
+                .station
+                .signed_peer_post_request_with_idempotency_key(
+                    &source.station,
+                    "/_arkret/peer/account-status",
+                    &arkret_canonical::canonical_json_bytes(&body)?,
+                    source.station.service_id(),
+                    Some(key),
+                )?;
+            let (status, bytes) = transport::send(&source.station, request).await?;
+            let problem: Value = serde_json::from_slice(&bytes)?;
+            ensure!(
+                status == 409
+                    && problem["type"] == "https://arkret.org/problems/failed_precondition"
+                    && problem["reason_code"] == "account_status_record_stale"
+                    && problem.get("receipt").is_none(),
+                "older account status was not fenced"
+            );
+            publications.push(json!({"body":body,"key":key,"refusal":problem}));
+            continue;
+        }
         let (bytes, published) = transport::post(
             &source.station,
             &source.station,
@@ -376,35 +425,10 @@ async fn exercise() -> Result<Value> {
             bytes == replayed && published == replay,
             "publication replay changed its frozen receiver original"
         );
-        let actual = completion["replica"]
-            .as_array()
-            .context("actual replica originals")?
-            .iter()
-            .find(|original| original["record"] == row["record"])
-            .context("actual record was not durably published")?;
         ensure!(
             published["receipt"] == actual["receipt"],
             "HTTP publication substituted the original durable receiver receipt"
         );
-        let receipt: arkret_models_kernel::account_status::AccountStatusReceipt =
-            serde_json::from_value(actual["receipt"].clone())?;
-        receipt.validate_for_record(&record)?;
-        let document = arkret_identity::authenticated_service_document_at(
-            &source_resolution,
-            &source_resolution.service_id,
-            receipt.accepted_at,
-        )?;
-        arkret_identity::validate_verification_method_relationship(
-            &document,
-            &receipt.proof.verification_method,
-            &document.id,
-            arkret_identity::DidVerificationRelationship::AssertionMethod,
-        )?;
-        let receipt_key = arkret_identity::public_key_material_from_document(
-            &document,
-            &receipt.proof.verification_method,
-        )?;
-        arkret_signatures::account_status::verify_account_status_receipt(&receipt, &receipt_key)?;
         publications.push(json!({"body":body,"key":key,"accepted":published,"replay":replay}));
     }
     let resolve_request =

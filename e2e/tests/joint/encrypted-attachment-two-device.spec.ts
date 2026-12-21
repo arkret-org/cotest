@@ -159,10 +159,27 @@ async function drop(page: Page, filePath: string) {
 }
 
 async function scrollTimeline(page: Page, edge: "oldest" | "latest") {
+  await page.bringToFront();
   await page.locator(".message-list").evaluate((feed, last) => {
     feed.scrollTop = last ? feed.scrollHeight : 0;
     feed.dispatchEvent(new Event("scroll", {bubbles: true}));
   }, edge === "latest");
+}
+
+// History is applied in batches. A scroll before the first row arrives can
+// be superseded by tail-follow. Keep the original in view until its automatic
+// read finishes, without clicking the manual load control or reloading.
+async function showHistoricalImage(page: Page, expected: "verified" | "tampered") {
+  const image = page.getByRole("img", {name: "private-image.png", exact: true});
+  const load = page.getByRole("button", {name: "Load image: private-image.png", exact: true});
+  const failure = page.locator(".attachment-verification-failed").first();
+  await expect.poll(async () => {
+    if (await image.isVisible()) return "verified";
+    if (await failure.isVisible()) return "tampered";
+    await scrollTimeline(page, "oldest");
+    await load.evaluateAll(buttons => buttons[0]?.scrollIntoView({block: "center"}));
+    return "loading";
+  }, {timeout: 120_000, intervals: [250, 500, 1000]}).toBe(expected);
 }
 
 function recordBlobRanges(page: Page, reference: string): string[] {
@@ -201,8 +218,14 @@ function trackAttachmentRead(page: Page) {
 }
 
 async function verifyDemandAndRemount(page: Page, filename: string, plain: Buffer, ciphertextSize: number, receivedRanges: string[], retry?: ReturnType<Page["locator"]>) {
+  await page.bringToFront();
   const largeLink = page.getByRole("button", {name: filename, exact: true});
   await expect(retry ?? largeLink).toBeVisible({timeout: 120_000});
+  // Scroll the virtualized row into place before starting a user demand.
+  // Resizing the preceding long-text reader can move it out of the window.
+  await (retry ?? largeLink).evaluate(node => node.scrollIntoView({block: "center", behavior: "instant"}));
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(retry ?? largeLink).toBeInViewport({timeout: 30_000});
   expect(receivedRanges, "mounting a file must not start a body read").toEqual([]);
   const [download] = await Promise.all([
     page.waitForEvent("download", {timeout: 120_000}),
@@ -213,7 +236,15 @@ async function verifyDemandAndRemount(page: Page, filename: string, plain: Buffe
     const state = await page.locator(".attachment-failure, .attachment-progress, .verified-attachment-download, .attachment-retry").evaluateAll(elements =>
       elements.map(element => ({classes: element.className, visible: element.getClientRects().length > 0}))).catch(() => []);
     await test.info().attach("attachment-verification-state", {body: JSON.stringify({state, receivedRanges}), contentType: "application/json"});
-    throw error;
+    const diagnostic = await page.evaluate(() => ({
+      open: document.querySelectorAll(".attachment-open").length,
+      retry: document.querySelectorAll(".attachment-retry").length,
+      loading: document.querySelectorAll(".attachment-loading").length,
+      verified: document.querySelectorAll(".verified-attachment-download").length,
+      errors: Array.from(document.querySelectorAll(".attachment-failure *")).flatMap(n =>
+        Array.from(n.classList).filter(c => /^attachment-[a-z-]+$/.test(c))),
+    })).catch(() => null);
+    throw new Error(`File verification failed ${JSON.stringify({diagnostic, ranges: receivedRanges.length})}`, {cause: error});
   });
   const largeDownloadPath = await download.path();
   if (!largeDownloadPath) throw new Error("The verified attachment download has no local artifact");
@@ -233,9 +264,15 @@ async function verifyDemandAndRemount(page: Page, filename: string, plain: Buffe
   await page.goBack();
   await expect(largeLink).toBeVisible({timeout: 120_000});
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(receiverDocument);
-  const repeatDownload = page.waitForEvent("download");
-  await page.getByRole("button", {name: filename, exact: true}).click();
-  const repeatPath = await (await repeatDownload).path();
+  const [repeatDownload] = await Promise.all([
+    page.waitForEvent("download", {timeout: 120_000}),
+    largeLink.click(),
+  ]).catch(async cause => {
+    const classes = await page.locator("[class*=attachment]").evaluateAll(nodes =>
+      [...new Set(nodes.flatMap(n => Array.from(n.classList).filter(c => /^(verified-)?attachment-[a-z-]+$/.test(c))))]);
+    throw new Error(`Remounted file did not download ${JSON.stringify({classes, ranges: receivedRanges.length})}`, {cause});
+  });
+  const repeatPath = await repeatDownload.path();
   if (!repeatPath) throw new Error("The remounted attachment download has no local artifact");
   expect(sha(readFileSync(repeatPath))).toBe(sha(plain));
   expect(receivedRanges).toEqual(expectedRanges);
@@ -254,7 +291,19 @@ test("encrypted attachment demand on reopening a committed file @fully-implement
     const marker = `attachment readback ${Date.now()}`;
     const realm = await reader.createRealm({title: marker, discoverability: "listed", joinRule: "invite", historyAccess: "since_join", mlsActivated: true});
     await reader.completeMlsAccountRecoveryIfPrompted(session.recoveryKey!);
+    // Exercise the ordinary encrypted composer on this device before the
+    // attachment-only checks. The first chat visit also drives local recovery.
     await reader.gotoTimelineRealm(realm);
+    await reader.completeMlsAccountRecoveryIfPrompted(session.recoveryKey!);
+    await reader.sendTimelineMessage(realm, "Preparing encrypted file transfer");
+    // Realm creation and MLS Genesis are separate commits. A local group
+    // cannot authorize the upload until its Genesis is on the accepted cut.
+    await expect.poll(() => readScopeMlsGroupCurrentApi(request, session.grantJwt, realm),
+      {timeout: 120_000, intervals: [500, 1_000, 2_000]}).toBeDefined();
+    // The accepted snapshot and local MLS state must both be ready before
+    // file selection. A blocked selection has no frozen upload to retry.
+    await reader.page.locator(".chat-input").fill(marker);
+    await expect(reader.page.locator(".send-chat-button")).toBeEnabled({timeout: 120_000});
     const filename = "demand-readback.bin";
     const bytes = Buffer.alloc(3 * 1024 * 1024 + 11, 0xa5);
     const file = testInfo.outputPath(filename);
@@ -264,7 +313,14 @@ test("encrypted attachment demand on reopening a committed file @fully-implement
     const chooser = reader.page.waitForEvent("filechooser");
     await reader.page.locator("button.attachment-file-picker").click();
     await (await chooser).setFiles(file);
-    const stored = await (await upload).json();
+    const stored = await (await upload.catch(async (cause) => {
+      const progress = (await reader.page.locator(".compose-upload-progress").allTextContents()).join(" ").toLowerCase();
+      const markers = ["failed", "unavailable", "error", "upload", "encrypt", "save", "persist", "storage",
+        "blob", "http", "quota", "index", "secure", "device", "commit", "target", "changed", "policy", "genesis",
+        "digest", "key", "ciphertext", "missing", "invalid", "unsupported", "prepare", "frozen", "retry", "permission",
+        "session", "scope", "mls", "pending", "format", "browser", "local", "exceed", "size", "metadata", "network"];
+      throw new Error(`Attachment upload stalled: ${markers.filter(m => progress.includes(m)).join(",")}`, {cause});
+    })).json();
     const encryptedSize = bytes.length + Math.ceil(bytes.length / 262_144) * 16;
     expect(Number(stored.size_bytes)).toBe(encryptedSize);
     const ranges = recordBlobRanges(reader.page, stored.blob_ref);
@@ -637,10 +693,14 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
       await expect(accepted).toHaveCount(1, {timeout: 120_000});
       await expect(accepted).toHaveClass(/\bis-canonical-message\b/, {timeout: 120_000});
     }
-    await alice.page.getByRole("button", {name: "Read full text", exact: true}).click();
-    await bob.page.getByRole("button", {name: "Read full text", exact: true}).click();
-    await expect(alice.page.locator(".verified-long-text-viewport")).toContainText(`${marker} long text`, {timeout: 120_000});
-    await expect(bob.page.locator(".verified-long-text-viewport")).toContainText(`${marker} long text`, {timeout: 120_000});
+    for (const page of [alice.page, bob.page]) {
+      await page.bringToFront();
+      const open = page.getByRole("button", {name: "Read full text", exact: true});
+      await open.scrollIntoViewIfNeeded();
+      await expect(open).toBeInViewport();
+      await open.click();
+      await expect(page.locator(".verified-long-text-viewport")).toContainText(`${marker} long text`, {timeout: 120_000});
+    }
     const textReader = bob.page.locator(".verified-long-text");
     const firstReaderNode = await textReader.elementHandle();
     if (!firstReaderNode) throw new Error("The verified long-text reader has no mounted element");
@@ -726,7 +786,10 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     const storedBlobs = await inspectStoredBlobs(preparedBlobs.map(o => o.blobRef));
     expect(storedBlobs).toHaveLength(preparedBlobs.length);
     for (const stored of storedBlobs) {
-      expect(stored.payload).toEqual({encryption: {encryption_profile: "ak.blob.stream_aead.v1"}});
+      expect(stored.payload).toEqual({
+        scope_ref: {kind: "realm", realm_id: realm},
+        encryption: {encryption_profile: "ak.blob.stream_aead.v1"},
+      });
       expect(stored.media_type).toBe("application/octet-stream");
       expect(stored.filename).toBeNull();
       expect(stored.size_bytes).toBe(preparedBlobs.find(o => o.blobRef === stored.id)!.ciphertext.length);
@@ -763,8 +826,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     await expect(late.page.locator(".verified-long-text")).toHaveCount(0);
     await bob.page.reload({waitUntil: "domcontentloaded"});
     await bob.gotoTimelineRealm(realm);
-    await scrollTimeline(bob.page, "oldest");
-    await expect(bob.page.getByRole("img", {name: "private-image.png", exact: true})).toBeVisible({timeout: 120_000});
+    await showHistoricalImage(bob.page, "verified");
     await verifyImage();
     const previousPreviewUrl = await bob.page.getByRole("img", {name: "private-image.png", exact: true}).getAttribute("src");
     expect(previousPreviewUrl).toMatch(/^blob:/);
@@ -774,15 +836,13 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     }, previousPreviewUrl)).toBe(false);
     await expect(bob.page.locator(".verified-attachment-image")).toHaveCount(0);
     await bob.gotoTimelineRealm(realm);
-    await scrollTimeline(bob.page, "oldest");
-    await expect(bob.page.getByRole("img", {name: "private-image.png", exact: true})).toBeVisible({timeout: 120_000});
+    await showHistoricalImage(bob.page, "verified");
     await scrollTimeline(bob.page, "latest");
     await bob.page.getByRole("button", {name: "Read full text", exact: true}).click();
     await expect(bob.page.locator(".verified-long-text-viewport")).toContainText(`${marker} long text`, {timeout: 120_000});
     await bob.page.reload({waitUntil: "domcontentloaded"});
     await bob.gotoTimelineRealm(realm);
-    await scrollTimeline(bob.page, "oldest");
-    await expect(bob.page.getByRole("img", {name: "private-image.png", exact: true})).toBeVisible({timeout: 120_000});
+    await showHistoricalImage(bob.page, "verified");
     await verifyImage();
 
     const base = colandBaseUrl();
@@ -802,7 +862,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     });
     await bob.page.reload({waitUntil: "domcontentloaded"});
     await bob.gotoTimelineRealm(realm);
-    await scrollTimeline(bob.page, "oldest");
+    await showHistoricalImage(bob.page, "tampered");
     await expect(bob.page.locator(".attachment-verification-failed").first()).toHaveText(
       "Could not load and verify this attachment.", {timeout: 120_000});
     expect(tampered).toBeGreaterThan(0);
@@ -828,6 +888,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
       if (!reader) continue;
       const path = testInfo.outputPath(`attachment-failure-state-${label}.json`);
       writeFileSync(path, JSON.stringify(await reader.page.evaluate(() => ({
+        readers: Array.from(document.querySelectorAll(".attachment-open,.attachment-progress,.attachment-failure,.verified-attachment,.verified-long-text-viewport")).map(node => node.className),
         attachments: document.querySelectorAll(".compose-attachment").length,
         draft_nonempty: Boolean((document.querySelector(".chat-input") as HTMLTextAreaElement | null)?.value),
         send_disabled: (document.querySelector(".send-chat-button") as HTMLButtonElement | null)?.disabled ?? true,

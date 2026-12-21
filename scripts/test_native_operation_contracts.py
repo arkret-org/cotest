@@ -22,7 +22,7 @@ class NativeContactAndWatchBindings(unittest.TestCase):
         requester = {"kind": "human", "account_id": source["account_id"]}
         recipient = {"kind": "human", "account_id": target["account_id"]}
         request = {"kind": "current_refresh", "requester": requester, "contact_address": {"recipient": recipient},
-                   "known_revision": 2, "grant_event_refs": ["grant"]}
+                   "known_revision": 2, "grant_event_ids": ["grant"]}
         direction = {"head_operation": "head", "scope_instances": ["scope"], "scope_grants": ["grant"]}
         state = {"current_state": {"directions": [direction], "initial_identity": "first", "round_events": ["first"]}}
         material = {**direction, "historical_intervals": ["interval"], "initial_identity": "first",
@@ -145,7 +145,7 @@ class NativeOperationContractGates(unittest.TestCase):
 
     def test_mimi_notification_requires_the_exact_recorded_exchange(self):
         # Structural component only. No execution, issuer or signature credit.
-        binding = {"event": {"realm_id": "component-realm", "payload": {"mimi_room_uri": "component-room"}}}
+        binding = {"event": {"scope_ref": {"kind": "realm", "realm_id": "component-realm"}, "payload": {"mimi_room_uri": "component-room"}}}
         message = {"directory": {"service_id": "component-service", "mimi": {"provider_id": "component-provider"}},
                    "committed": {"event": {"event_id": "component-event"}, "commit": {"component_commit": True}}}
         request = {"origin_provider_id": "component-service", "routing": {"mimi_room_uri": "component-room", "target_provider_ids": ["component-service"]},
@@ -329,10 +329,10 @@ class NativeOperationContractGates(unittest.TestCase):
 
     def test_genesis_realm_comes_from_its_content_address_and_exact_commit(self):
         original = {"event": {"event_id": "ak:event:structural-component", "scope_ref": {"kind": "realm_genesis"}},
-                    "commit": {"realm_id": "ak:realm:structural-component"}}
+                    "commit": {"stream_ref": {"kind":"realm","realm_id": "ak:realm:structural-component"}}}
         # Structural regression only; this is not an admitted Event fixture.
-        self.assertEqual(gate.native_genesis_realm(original), original["commit"]["realm_id"])
-        original["commit"]["realm_id"] = "ak:realm:another"
+        self.assertEqual(gate.native_genesis_realm(original), original["commit"]["stream_ref"]["realm_id"])
+        original["commit"]["stream_ref"]["realm_id"] = "ak:realm:another"
         with self.assertRaisesRegex(ValueError, "exact accepted Realm"):
             gate.native_genesis_realm(original)
 
@@ -504,7 +504,7 @@ class NativeOperationContractGates(unittest.TestCase):
     def test_invite_attempt_times_do_not_replace_immutable_quarantine_and_quota(self):
         event = {"event_id": "invite", "actor_id": {"actor": "sender"}}
         account = {"account": "holder"}
-        cell = {"revision": 1, "content": {"quarantine_entries": [{"invite_event_id": "invite",
+        cell = {"revision": "1", "content": {"quarantine_entries": [{"invite_event_id": "invite",
                  "source_peer_actor_id": event["actor_id"], "account_id": account}]}}
         originals = {"quota": [{"source_digest": "source", "first_admitted_at": "2026-10-26T00:00:00.000Z"}],
                      "cells": [{"account_data_key": "ak.account.holder_quarantine", "payload": cell["content"], "revision": 1}]}
@@ -539,7 +539,7 @@ class AppletInstallationProofGates(unittest.TestCase):
         actor = {"kind":"account","account_id":{"principal_id":"component-human","station_id":"component-station"}}
         scope = {"kind":"realm","realm_id":"component-realm"}
         def original(kind, label, position, payload):
-            return {"event":{"kind":kind,"realm_id":"component-realm","scope_ref":scope,"actor_id":actor,
+            return {"event":{"kind":kind,"scope_ref":scope,"actor_id":actor,
                              "event_id":"component-event-"+label,"payload":payload},
                     "commit":{"commit_id":"component-commit-"+label,"event_id":"component-event-"+label,
                               "stream_ref":scope,"stream_position":position}}
@@ -548,11 +548,12 @@ class AppletInstallationProofGates(unittest.TestCase):
         revoke = original("ak.capability.revoke","revoke",2,{"grant_id":"component-grant","expected_commit_id":grant["commit"]["commit_id"]})
         package = {"applet_id":"component-applet","service_id":"component-service","registration_epoch":"component-epoch","package_digest":"component-package","requested_scopes":["ak.call.record"],
                    "webhook_signature_policy":{"key_ref":"component-service#key"}}
-        grant["event"]["payload"]={"grant":{"issuer_id":actor,"subject":{"kind":"service","service_id":"component-service"},
+        grant["event"]["payload"]={"grant":{"issuer_actor_id":actor,"subject":{"kind":"service","service_id":"component-service"},
             "actions":["ak.call.record"],"resources":[scope],"constraints":[{"constraint_kind":"authority_control","constraint_subkind":"applet_authority",
             "applet_id":"component-applet","executed_by":{"kind":"service","service_id":"component-service"},"registration_epoch":"component-epoch"}]}}
         basis = {"effective_scope":scope,"install_actor_id":actor,"target_station_id":"component-station",
                  "applet_id":"component-applet","service_id":"component-service","package_digest":"component-package",
+                 "approval_request":{},"actor_policy":{},"e2ee_policy":{},"widget_policy":{},
                  "registration_event":reg["event"],"capability_grant_events":[grant["event"]]}
         request = {"applet_package":package,"authoring_request_basis":basis,"plan_digest":"component-plan"}
         install = {"install_id":"component-install","applet_id":"component-applet","service_id":"component-service",
@@ -562,7 +563,7 @@ class AppletInstallationProofGates(unittest.TestCase):
             grant_status = "active" if status=="installed" else "revoked"
             return {"installations":[{"record":{"install_id":"component-install","status":status,"effective_scope":scope,"owner_actor_id":actor,
                         "target_station_id":"component-station","install_body_digest":"sha256:"+gate.canonical_digest(request)}}],
-                    "sources":[{"install_id":"component-install","grant_id":"component-grant","registration_event_id":reg["event"]["event_id"],
+                    "sources":[{"install_id":"component-install","grant_id":"component-grant","registration_event_ref":reg["event"]["event_id"],
                                 "realm_id":"component-realm","applet_id":"component-applet","service_id":"component-service"}],
                     "grants":[{"grant_id":"component-grant","status":grant_status,"current_commit_id":(grant if status=="installed" else revoke)["commit"]["commit_id"]}],
                     "committed":committed,"events":[x["event"] for x in committed],
@@ -594,7 +595,8 @@ class AppletInstallationProofGates(unittest.TestCase):
                           "content-digest":"sha-256=:"+base64.b64encode(hashlib.sha256(raw).digest()).decode()+":"})
             exchanges.append({"operation_id":operation,"request_body":body,"response_body":response,"response_status":status,
                               "explicit_request_headers":h,"request_json_base64url":base64.urlsafe_b64encode(raw).decode().rstrip("=")})
-        exchange("ak.self.applet.install.command.preview.v1",{"authoring_request_basis":basis},{"plan":{"plan_digest":"component-plan"}})
+        intent = {k:copy.deepcopy(v) for k,v in basis.items() if k not in {"registration_event","capability_grant_events"}}
+        exchange("ak.self.applet.install.read.preview.v1",{"install_intent":intent,"applet_package":copy.deepcopy(package)},{"plan":{"plan_digest":"component-plan"}})
         for status in [201,200,200]:exchange("ak.self.applet.command.install.v1",request,install,status,{"idempotency-key":"component-install-key"})
         for name in ["active","inactive","still_inactive"]:exchange("ak.edge.applet.authority_material.read.resolve.v1",evidence["material_request"],evidence[name])
         exchange("ak.self.applet.revoke.read.preview.v1",evidence["revoke_preview_request"],evidence["revoke_preview"])
@@ -663,7 +665,7 @@ def push_gateway_component_fixture():
         "request_digest":accepted["receipt"]["request_digest"],"receipt_json":json.dumps(accepted["receipt"]),"route_ciphertext":"component-opaque-ciphertext"}]
     installed["push_registration_handoff_intents"] = [{"source_station_id":source,"registration_id":request["registration_id"],
         "request_digest":accepted["receipt"]["request_digest"],"receipt":copy.deepcopy(accepted["receipt"]),"status":"receipt_verified",
-        "destination_gateway_id":destination,"canonical_request":"\\x"+json.dumps(request,sort_keys=True,separators=(",", ":")).encode().hex()}]
+        "destination_gateway_id":destination,"canonical_request":"\\x"+"ab"*(40+len(json.dumps(request,sort_keys=True,separators=(",", ":")).encode()))}]
     installed["push_devices"] = [{"public_handoff":True,"device_id":device,"payload":{
         "registration_id":request["registration_id"],"push_target_id":request["push_target_id"]}}]
     notify = {"push_target_id":request["push_target_id"],"wakeup_kind":"message","devices":[{"registration_id":request["registration_id"]}]}

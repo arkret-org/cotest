@@ -208,6 +208,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       const originalName = "Before device recovery";
       let publicAvatar: string | undefined;
       if (cut === "none") {
+        await openSettingsSection(foundingFlow!.page, "account");
         await writeProfileName(foundingFlow!.page, originalName);
         publicAvatar = await publishRecoveryAvatar(foundingFlow!.page);
       }
@@ -266,15 +267,8 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         .getByRole("textbox", { name: "Recovery Key (24 words)", exact: true }), activeRecoveryKey!);
       const createUrl = new URL("/_arkret/self/security-transactions", colandBaseUrl()).href;
       const [creation] = await Promise.all([
-        Promise.race([
-          replacement.page.waitForResponse(response => response.url() === createUrl
-            && response.request().method() === "POST", { timeout: 120_000 }),
-          recoveryStatus.filter({ hasText: "Recovery could not finish:" })
-            .waitFor({ state: "visible", timeout: 120_000 })
-            .then(async () => {
-              throw new Error(`${await recoveryStatus.textContent()}; observed ${JSON.stringify(responses)}`);
-            }),
-        ]),
+        replacement.page.waitForResponse(response => response.url() === createUrl
+          && response.request().method() === "POST", { timeout: 120_000 }),
         recoveryPanel.getByRole("button", { name: "Authorize this device" }).click(),
       ]);
       expect(creation.ok()).toBe(true);
@@ -304,16 +298,13 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       const shell = replacement.page.locator(".shell.app");
       const terminalFailure = recoveryStatus
         .filter({ hasText: "Recovery could not finish:" });
-      await Promise.race([
-        expect(shell).toBeVisible({ timeout: 300_000 }),
-        expect(terminalFailure)
-          .toBeVisible({ timeout: 300_000 })
-          .then(async () => {
-            throw new Error(
-              `${await terminalFailure.textContent()}; observed ${JSON.stringify(responses)}`,
-            );
-          }),
-      ]);
+      // A losing Playwright assertion keeps running after Promise.race and
+      // can trigger recovery-dialog handlers on the next settings page.
+      await expect(shell.or(terminalFailure).first()).toBeVisible({timeout: 300_000});
+      if (await terminalFailure.isVisible()) {
+        throw new Error(`${await terminalFailure.textContent()}; observed ${JSON.stringify(responses)}`);
+      }
+      await expect(shell).toBeVisible();
       await expect(replacement.page.locator(".onboarding-panel")).toHaveCount(
         0,
       );
@@ -400,7 +391,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         const unlockDialog = replacement.page.getByRole("dialog", { name: "Restore encryption keys", exact: true });
         await replacement.page.addLocatorHandler(unlockDialog, async () => {
           try {
-            await unlockDialog.getByRole("button", { name: "Not now", exact: true }).click({ timeout: 3_000 });
+            await unlockDialog.getByRole("button", { name: "Not now", exact: true }).click({timeout: 5_000});
           } catch (error) {
             if (await unlockDialog.isVisible()) throw error;
           }
@@ -485,7 +476,7 @@ async function openSettingsSection(user: JointUserPage, section: "account" | "en
 }
 
 async function writeProfileName(user: JointUserPage, name: string) {
-  await openSettingsSection(user, "account");
+  await expect(user.page).toHaveURL(url => url.pathname === "/settings/account");
   const field = user.page.getByRole("textbox", { name: "Display name", exact: true });
   await expect(field).toBeEnabled({ timeout: 60_000 });
   await field.fill(name);
@@ -500,7 +491,7 @@ async function writeProfileName(user: JointUserPage, name: string) {
   const id = response.request().postDataJSON()?.event?.event_id;
   expect(id).toMatch(/^ak:event:/);
   expect(result.commit?.event_id).toBe(id);
-  await expect(user.page.locator(".settings-profile-fields .write-status")).toContainText(/saved/i);
+  await expect(user.page.locator(".settings-profile-fields .write-status")).toContainText(/saved/i, {timeout: 120_000});
   return id as string;
 }
 

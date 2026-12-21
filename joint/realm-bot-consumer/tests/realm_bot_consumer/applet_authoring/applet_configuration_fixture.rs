@@ -54,6 +54,10 @@ pub(super) async fn run_configuration(pool: PgPool) {
         .unwrap();
     let package = &native.package;
     let did = applet_service_did(package);
+    // Pin both actual Station signing methods before the operator handoff.
+    let destination_database = coland_storage_postgres::test_database::TestDatabase::lease().await;
+    let (next_governor, _next_server) =
+        boxed_step(|| network_fixture(destination_database.pool())).await;
     let config: arkret_bridge_runtime::Config = serde_json::from_value(json!({
         "bridge":{"bridge_id":"actual-configuration"},
         "arkret":{
@@ -64,6 +68,17 @@ pub(super) async fn run_configuration(pool: PgPool) {
             "applet_id":id,"signing_key_seed_hex":"2a".repeat(32),
             "verification_method_fragment":"#applet-service-key",
             "trusted_server_did":factory.fixture.state.service_did(),
+            "trusted_verification_methods":[{
+                "verification_method": factory.fixture.state.service_verification_method("station-signing").unwrap(),
+                "public_key": arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+                    bytes: factory.fixture.state.station_verifying_key().to_bytes().to_vec(),
+                }
+            }, {
+                "verification_method": next_governor.state.service_verification_method("station-signing").unwrap(),
+                "public_key": arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+                    bytes: next_governor.state.station_verifying_key().to_bytes().to_vec(),
+                }
+            }],
             "applet_namespaces":package.namespaces,
             "managed_actor_authoring":{"principal_endpoint":package.base_url,"key_encryption_key_hex":"54".repeat(32)}
         }
@@ -86,6 +101,9 @@ pub(super) async fn run_configuration(pool: PgPool) {
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .unwrap();
+    let next_url: Url = next_governor.state.config().public_base_url.parse().unwrap();
+    assert_eq!(next_url.host_str(), station_url.host_str());
+    let client = client.with_additional_loopback_discovery_port(next_url.port().unwrap()).unwrap();
     let make_edge = || {
         Arc::new(
             ArkretEdge::new_outbound(
@@ -112,7 +130,7 @@ pub(super) async fn run_configuration(pool: PgPool) {
         ))
     };
     *native.managed_router.lock().unwrap() = Some(make_router());
-    let endpoint = format!("/_arkret/self/applets/{id}/configuration");
+    let endpoint = format!("/_arkret/self/applets/{id}/configurations");
     let mut request = AppletConfigurationRequestBody {
         command: Command::Recover,
         intent: AppletConfigurationIntent {
@@ -564,9 +582,6 @@ pub(super) async fn run_configuration(pool: PgPool) {
         serde_json::from_value(pending["source_response_body"]["create_event"].clone()).unwrap();
     let mut approved_request = request.clone();
     approved_request.approval_signatures = Some(vec![approve_creation(&original)]);
-    let destination_database = coland_storage_postgres::test_database::TestDatabase::lease().await;
-    let (next_governor, _next_server) =
-        boxed_step(|| network_fixture(destination_database.pool())).await;
     let store = PgAuthorityCommitStore { pool: pool.clone() };
     let (completed, observed) = tokio::sync::oneshot::channel();
     let (release, delayed) = std::sync::mpsc::channel();
@@ -835,32 +850,33 @@ async fn activate_fixture_handoff(
     )
     .await;
     assert_eq!(restored.service_core_id(), next.state.service_core_id());
-    // The receiving operator knows the outgoing peer's locator. Discovery still
-    // authenticates its complete history and Describe over the real HTTPS host.
-    // The old Station learns the new route from the production handoff itself.
-    next.state
-        .service_route_resolver()
-        .unwrap()
-        .resolve_carrier(
-            &arkret_models_identity::ServiceResolutionCarrier::ResolutionUrl {
-                resolution_url: format!(
-                    "{}{}",
-                    previous
-                        .state
-                        .config()
-                        .public_base_url
-                        .trim_end_matches('/'),
-                    arkret_models_identity::canonical_service_resolution_path(
-                        &previous.state.service_core_id(),
+    // The transport authenticates both directions before applying the
+    // handoff. Verify both operator-provided locators over live HTTPS.
+    for (reader, peer) in [(next, previous), (previous, next)] {
+        reader.state
+            .service_route_resolver()
+            .unwrap()
+            .resolve_carrier(
+                &arkret_models_identity::ServiceResolutionCarrier::ResolutionUrl {
+                    resolution_url: format!(
+                        "{}{}",
+                        peer
+                            .state
+                            .config()
+                            .public_base_url
+                            .trim_end_matches('/'),
+                        arkret_models_identity::canonical_service_resolution_path(
+                            &peer.state.service_core_id(),
+                        ),
                     ),
-                ),
-            },
-            &previous.state.service_core_id(),
-            "station",
-            arkret_canonical::Timestamp::now(),
-        )
-        .await
-        .unwrap();
+                },
+                &peer.state.service_core_id(),
+                "station",
+                arkret_canonical::Timestamp::now(),
+            )
+            .await
+            .unwrap();
+    }
     target
         .import_management_private_state(manifest, bytes)
         .await
@@ -1295,7 +1311,7 @@ async fn configuration_handoff_resume(
     let mut continued = request.clone();
     continued.command = arkret_models_applet::AppletConfigurationCommand::Recover;
     let path = format!(
-        "/_arkret/self/applets/{}/configuration",
+        "/_arkret/self/applets/{}/configurations",
         candidate_payload.applet_id
     );
     let (status, resumed) = previous
@@ -1465,7 +1481,7 @@ async fn cross_station_configuration(
         StatusCode::OK,
         "foreign administrator membership: {result}"
     );
-    let endpoint = format!("/_arkret/self/applets/{applet}/configuration");
+    let endpoint = format!("/_arkret/self/applets/{applet}/configurations");
     let mut request = arkret_models_applet::AppletConfigurationRequestBody {
         command: arkret_models_applet::AppletConfigurationCommand::Recover,
         intent: arkret_models_applet::AppletConfigurationIntent {
@@ -1610,7 +1626,7 @@ async fn peer_configuration_post(
     tamper: bool,
 ) -> (StatusCode, Value) {
     let bytes = arkret_canonical::canonical_json_bytes(body).unwrap();
-    let path = format!("/_arkret/peer/applets/{applet}/configuration");
+    let path = format!("/_arkret/peer/applets/{applet}/configurations");
     let sent = if tamper {
         let mut changed = body.clone();
         changed.requester_account_id = destination.pcr.history.account.clone();

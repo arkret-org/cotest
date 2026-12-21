@@ -56,16 +56,29 @@ export async function expectIdentityEntry(
   page: Page,
   selector: ".choose-new-identity" | ".device-setup-required",
 ): Promise<void> {
+  const onboarding: number[] = [];
+  const observe = (response: import("@playwright/test").Response) => {
+    if (new URL(response.url()).pathname === "/_arkret/gate/account/onboarding") onboarding.push(response.status());
+  };
+  page.on("response", observe);
   try {
-    await expect(page.locator(selector)).toBeVisible({ timeout: 120_000 });
+    await expect(page.locator(selector).or(page.locator(".onboarding-refresh-error")).first()).toBeVisible({ timeout: 120_000 });
+    await expect(page.locator(selector)).toBeVisible({ timeout: 5_000 });
   } catch (cause) {
+    const guidance = page.locator(".onboarding-refresh-error .onboarding-guidance");
+    if (await guidance.isVisible()) {
+      await guidance.locator("button, summary, [role=button]").first().click({timeout: 2_000}).catch(() => {});
+    }
     const states = await page.evaluate(() => {
       const panels = [".auth-panel", ".login-container", ".onboarding-panel",
         ".device-setup-required", ".auth-error", ".auth-status", ".shell.app",
         ".choose-new-identity", ".station-connection-review", ".registration-panel", ".onboarding-refresh-error", ".onboarding-authenticate"];
-      const status = Array.from(document.querySelectorAll(".auth-panel .auth-status, .onboarding-error-detail, .onboarding-panel h2"))
+      const status = Array.from(document.querySelectorAll(".auth-panel .auth-status, .onboarding-error-detail, .onboarding-refresh-error h2"))
         .map(node => node.textContent ?? "").join(" ").toLowerCase();
-      const markers = ["checking identity", "restoring identity", "could not be verified",
+      const markers = ["configure", "reconcile", "save", "load the pending", "read the account", "key", "client", "url", "network", "cors", "fetch", "response", "transport", "json",
+        "browser", "expected", "unknown", "timeout", "server", "operation", "error", "secure", "setup",
+        "not found", "timestamp", "clock", "secret", "token", "local", "conflict", "scope", "holder",
+        "checking identity", "restoring identity", "could not be verified",
         "all set", "handoff", "authority", "grant", "credential", "store", "snapshot", "lease", "parse",
         "onboarding", "deserialize", "decode", "field", "binding", "proof", "http", "403", "401", "422", "400", "500",
         "superseded", "another", "replaced", "callback", "station", "oidc", "issuer",
@@ -75,12 +88,15 @@ export async function expectIdentityEntry(
         "sign in again", "authentication", "could not", "expired", "request", "mismatch",
         "resum", "restart", "already", "persist", "policy", "recovery", "unauthorized"];
       return {
+        technicalDetail: !!document.querySelector(".onboarding-error-detail"),
         callback: new URL(location.href).searchParams.has("code"),
         panels: panels.filter((s) => document.querySelector(s)),
         status: markers.filter((marker) => status.includes(marker)),
       };
     });
-    throw new Error(`identity entry did not reach ${selector} ${JSON.stringify(states)}`, { cause });
+    throw new Error(`identity entry did not reach ${selector} ${JSON.stringify({ ...states, onboarding })}`, { cause });
+  } finally {
+    page.off("response", observe);
   }
 }
 

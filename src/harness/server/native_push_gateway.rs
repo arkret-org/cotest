@@ -32,11 +32,21 @@ impl ArkretServer {
             endpoint.scheme() == "https",
             "native Gateway onboarding requires actual HTTPS"
         );
-        let registry = serde_json::json!([{"canonical_origin":endpoint.origin().ascii_serialization(),"service_did":document.id,"receipt_verification_method":receipt_method,"receipt_public_key_multibase":arkret_canonical::ed25519_pubkey_to_did_key_multibase(&key)}]);
+        let entry = serde_json::json!({"canonical_origin":endpoint.origin().ascii_serialization(),"service_did":document.id,"receipt_verification_method":receipt_method,"receipt_public_key_multibase":arkret_canonical::ed25519_pubkey_to_did_key_multibase(&key)});
         let config = self
             .external_restart
             .as_mut()
             .context("native Push Gateway onboarding requires an owned Station")?;
+        // A second registration must not orphan existing revocation work.
+        let mut registry: Vec<serde_json::Value> = config
+            .extra_env
+            .iter()
+            .find(|(name, _)| name == "COLAND_TRUSTED_PUSH_GATEWAYS")
+            .map(|(_, value)| serde_json::from_str(value))
+            .transpose()?
+            .unwrap_or_default();
+        registry.retain(|old| old["service_did"] != entry["service_did"]);
+        registry.push(entry);
         config
             .extra_env
             .retain(|(name, _)| name != "COLAND_TRUSTED_PUSH_GATEWAYS");

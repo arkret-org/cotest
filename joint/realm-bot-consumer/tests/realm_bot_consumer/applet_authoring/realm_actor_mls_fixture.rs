@@ -2,7 +2,7 @@
 use arkret_models_crypto::*;
 use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
 use arkret_models_kernel::governance::grant_constraint::{
-    GrantConstraintKind, GrantConstraintSubkind,
+    GrantConstraintEffect, GrantConstraintKind, GrantConstraintSubkind, ManagedActorRole,
 };
 use arkret_wire::{DeviceId, DidUrl, GrantId, ServiceOperationId};
 use coland_storage::MlsGroupCurrentStore as _;
@@ -289,6 +289,7 @@ async fn business_terminal_child(
         } else if constraint.constraint_kind == GrantConstraintKind::AuthorityControl {
             constraint.allowed_managed_actor_roles.clear();
             constraint.max_authority_depth = Some(0);
+            constraint.authority_regrant_allowed = Some(false);
         }
     }
     let signer = Ed25519PayloadSigner::new(

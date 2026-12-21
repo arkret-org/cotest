@@ -366,10 +366,17 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         "provider directory changed its signed original"
     );
     let key = native_station_key(observations, &proof.verification_method, proof.created_at)?;
-    let jws = proof.effective_detached_jws()?;
-    arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &jws,
+    // The directory registry binds Ed25519 directly to the JCS object.
+    ensure!(
+        proof.jws.is_none(),
+        "unexpected JWS in Ed25519 provider directory"
+    );
+    arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
         &directory.proof_binding_bytes()?,
+        proof
+            .signature
+            .as_deref()
+            .context("missing provider directory signature")?,
         &key,
     )?;
     for exchange in &observations.exchanges {

@@ -4623,6 +4623,8 @@ try {
             COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER = $CoauthEmbeddedWebvhRegistrationBearer
         }
         if ($jointTlsAssets) {
+            # The hermetic Station reads trust roots from its explicit config.
+            $values.SSL_CERT_FILE = $jointTlsAssets.CaPemPath
             $values.COLAND_TLS_TERMINATION_PROXY_IPS = Resolve-ManagedColandTlsProxyPeer `
                 -ManagedHttps $true -Runtime binary -LinuxHost $IsLinux
         }
@@ -4749,9 +4751,6 @@ try {
             FederationPeers = $server1Peer
         }
         $ColandCommand = Build-ColandCommand @colandProcessArguments -InitializeCustody
-        if ($jointTlsAssets) {
-            $ColandCommand = "`$env:SSL_CERT_FILE=$(Quote-PsLiteral $jointTlsAssets.CaPemPath); $ColandCommand"
-        }
     }
     if ($ColandCommand) {
         $colandWorkingDirectory = if ($generatedColandCommand) { $repoRoot } else { Split-Path -Parent $SutManifest }
@@ -4862,9 +4861,6 @@ try {
                 FederationPeers = (@($allColandBaseUrls | Where-Object { $_ -ne $colandServer2BaseUrl }) -join ",")
             }
             $colandServer2Command = Build-ColandCommand @colandServer2ProcessArguments -InitializeCustody
-            if ($jointTlsAssets) {
-                $colandServer2Command = "`$env:SSL_CERT_FILE=$(Quote-PsLiteral $jointTlsAssets.CaPemPath); $colandServer2Command"
-            }
             $launchName = if ($needsAuthorityBootstrap) { "coland-server2-bootstrap" } else { "coland-server2" }
             $colandServer2Service = Start-ManagedCommand -Name $launchName -Command $colandServer2Command -WorkingDirectory $repoRoot -LogDirectory $serverServiceLogDirs["server2"]
             $managedServices.Add($colandServer2Service)
@@ -4921,7 +4917,6 @@ try {
             $configArguments.Port = $server.ColandPort
             $configArguments.LogFile = $traceFile
             $command = Build-ColandCommand @configArguments -InitializeCustody
-            if ($jointTlsAssets) { $command = "`$env:SSL_CERT_FILE=$(Quote-PsLiteral $jointTlsAssets.CaPemPath); $command" }
             $launchName = if ($needsAuthorityBootstrap) { "$($server.ColandName)-bootstrap" } else { $server.ColandName }
             $server.ColandService = Start-ManagedCommand -Name $launchName -Command $command -WorkingDirectory $repoRoot -LogDirectory $serverServiceLogDirs[$server.Name]
             $managedServices.Add($server.ColandService)

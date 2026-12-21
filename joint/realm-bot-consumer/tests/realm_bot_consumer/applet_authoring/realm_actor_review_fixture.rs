@@ -8,9 +8,19 @@ fn realm_review_vote(
     context: arkret_wire::ApprovalContext,
     action: arkret_wire::CapabilityActionId,
 ) -> arkret_wire::ApprovalSignature {
+    realm_review_signed_vote(&fixture.pcr, [70; 32], event, context, action)
+}
+
+fn realm_review_signed_vote(
+    voter: &PcrGenesisFixture,
+    seed: [u8; 32],
+    event: &Event,
+    context: arkret_wire::ApprovalContext,
+    action: arkret_wire::CapabilityActionId,
+) -> arkret_wire::ApprovalSignature {
     use arkret_wire::*;
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-    let key = SigningKey::from_bytes(&[70; 32]);
+    let key = SigningKey::from_bytes(&seed);
     let multibase =
         arkret_canonical::ed25519_pubkey_to_did_key_multibase(key.verifying_key().as_bytes());
     let method = DidUrl::new(format!("did:key:{multibase}#{multibase}")).unwrap();
@@ -28,7 +38,7 @@ fn realm_review_vote(
             action,
             realm_id: event.require_realm_id().expect("Realm fixture"),
             initiating_actor_id: event.actual_signer().clone(),
-            approver_did: fixture.pcr.history.did.clone(),
+            approver_did: voter.history.did.clone(),
             approved_at: at,
             nonce: format!(
                 "{}{}",
@@ -42,7 +52,7 @@ fn realm_review_vote(
         },
     };
     vote.proof.signature =
-        arkret_signatures::Ed25519DetachedJwsSigner::from_seed([70; 32], method.as_str())
+        arkret_signatures::Ed25519DetachedJwsSigner::from_seed(seed, method.as_str())
             .sign_raw_base64url(
                 &arkret_signatures::approval_signature::approval_signature_signing_bytes(&vote)
                     .unwrap(),
@@ -248,9 +258,16 @@ async fn realm_review_admin_event(
 }
 
 async fn realm_review_voter_permission(fixture: &Fixture) -> arkret_wire::GrantId {
+    grant_voter_permission(fixture, &fixture.pcr).await
+}
+
+async fn grant_voter_permission(
+    fixture: &Fixture,
+    voter: &PcrGenesisFixture,
+) -> arkret_wire::GrantId {
     let account = ActorId::account(fixture.pcr.history.account.clone());
     let event = fixture.admin_event(EventKind::CapabilityGrant, ScopeRef::Realm { realm_id: fixture.realm.clone() }, json!({"grant": {
-        "schema":"ak.schema.capability.v1","realm_id":fixture.realm,"issuer_actor_id":account,"subject":account,
+        "schema":"ak.schema.capability.v1","realm_id":fixture.realm,"issuer_actor_id":account,"subject":ActorId::account(voter.history.account.clone()),
         "actions":["ak.realm.admin","ak.message.create"],"resources":[{"kind":"realm","realm_id":fixture.realm}],"constraints":[],
         "issuer_authority_refs":[{"kind":"realm_root","realm_id":fixture.realm,"authority_event_id":fixture.authority_event_ref,"authority_generation":"0"}],
         "issued_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())
@@ -335,26 +352,26 @@ async fn realm_review_governance(fixture: &Fixture, action: &str) {
     boxed_step(|| realm_review_admin_event(fixture, event)).await;
 }
 
-fn realm_review_required(fixture: &Fixture) -> GrantConstraint {
+fn realm_review_required(voter: &PcrGenesisFixture) -> GrantConstraint {
     serde_json::from_value(json!({"constraint_kind":"claim_based","constraint_subkind":"approval","effect":"require_review","approval_required":true,
-        "approval_mode":"before_commit","approval_principal_ids":[fixture.pcr.history.account.principal_id],"approval_threshold":1,"timeout":"PT5M"})).unwrap()
+        "approval_principal_ids":[voter.history.account.principal_id],"approval_threshold":1,"timeout_ms":300000})).unwrap()
 }
 
 async fn realm_review_creation_grant(
     context: &RealmReviewFixture,
     action: &str,
-    with_review: bool,
+    reviewer: Option<&PcrGenesisFixture>,
 ) -> arkret_wire::GrantId {
     let original = realm_review_install_grant(context, action);
     let mut payload: CapabilityGrantPayload =
         serde_json::from_value(json!(original.payload)).unwrap();
-    payload.grant.constraints.make_present().push(serde_json::from_value(json!({"constraint_kind":"quota","constraint_subkind":"rate","effect":"allow","max_operation_count":1,"period":"P1D","constraint_scope":"per_realm"})).unwrap());
-    if with_review {
+    payload.grant.constraints.make_present().push(serde_json::from_value(json!({"constraint_kind":"quota","constraint_subkind":"rate","effect":"allow","max_operation_count":1,"period_ms":86400000,"constraint_scope":"per_realm"})).unwrap());
+    if let Some(reviewer) = reviewer {
         payload
             .grant
             .constraints
             .make_present()
-            .push(realm_review_required(&context.factory.fixture));
+            .push(realm_review_required(reviewer));
     }
     payload.grant.issued_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
@@ -372,14 +389,17 @@ async fn realm_review_candidate(
     context: &RealmReviewFixture,
     grant: &arkret_wire::GrantId,
 ) -> (RealmActorCreatePayload, Ed25519PayloadSigner) {
-    authority_admission_candidate(
+    // The control signature and the preview must cover the same original,
+    // bounded by the five-minute approval window.
+    let (candidate, signer) = realm_candidate(
         &context.package,
-        &context.factory.fixture,
+        &context.factory.fixture.realm,
         &context.registration.event_id,
         grant,
         &context._native.archive,
-    )
-    .await
+    );
+    retain_candidate_preview(&context.factory.fixture, &context.package, &candidate).await;
+    (candidate, signer)
 }
 
 fn realm_review_create_event(
@@ -433,11 +453,24 @@ fn realm_review_resign_service_original(context: &RealmReviewFixture, mut event:
     event
 }
 
-async fn realm_review_service_submit(
+async fn realm_review_creation_submit(
     context: &RealmReviewFixture,
     event: &Event,
     votes: &[arkret_wire::ApprovalSignature],
 ) -> (StatusCode, Value) {
+    // The approving account carries the unmodified Service original for Ghost mapping.
+    if event.kind == EventKind::RealmGhostCreate {
+        return context
+            .factory
+            .fixture
+            .admin_post(
+                "/_arkret/self/events",
+                arkret_wire::ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
+                &json!(realm_review_submission(event, votes)),
+                None,
+            )
+            .await;
+    }
     context
         .factory
         .fixture
@@ -458,8 +491,8 @@ fn realm_review_assert_required(status: StatusCode, problem: &Value) {
         "current review refusal: {problem}"
     );
     assert_eq!(
-        problem["type"],
-        "https://arkret.org/problems/claim_required"
+        problem["type"], "https://arkret.org/problems/claim_required",
+        "{problem}"
     );
     assert_eq!(problem["reason_code"], "approval_required");
 }
@@ -491,7 +524,9 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
     } else {
         ManagementOperation::MapGhost
     };
-    let grant = boxed_step(|| realm_review_creation_grant(&context, action.as_str(), true)).await;
+    let grant =
+        boxed_step(|| realm_review_creation_grant(&context, action.as_str(), Some(&fixture.pcr)))
+            .await;
     let event = if bot {
         let (candidate, signer) = realm_review_candidate(&context, &grant).await;
         let event = realm_review_create_event(&candidate, &signer);
@@ -512,7 +547,7 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
         );
         let before = boxed_step(|| realm_review_footprint(fixture)).await;
         let (status, problem) =
-            boxed_step(|| realm_review_service_submit(&context, &corrupt, &[])).await;
+            boxed_step(|| realm_review_creation_submit(&context, &corrupt, &[])).await;
         assert!(
             status.is_client_error(),
             "a valid Service signature cannot repair invalid native control possession: {problem}"
@@ -563,8 +598,17 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
     .await;
     boxed_step(|| realm_review_governance(fixture, action.as_str())).await;
     let before = boxed_step(|| realm_review_footprint(fixture)).await;
-    let (status, problem) = boxed_step(|| realm_review_service_submit(&context, &event, &[])).await;
-    realm_review_assert_required(status, &problem);
+    let (status, problem) =
+        boxed_step(|| realm_review_creation_submit(&context, &event, &[])).await;
+    if bot {
+        realm_review_assert_required(status, &problem);
+    } else {
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            problem["type"], "https://arkret.org/problems/capability_denied",
+            "{problem}"
+        );
+    }
     assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, before);
     let management = management_vote(
         fixture,
@@ -593,7 +637,7 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
     assert_ne!(changed.event_id, event.event_id);
     let changed_votes = vec![management.clone(), grant_vote.clone()];
     let (status, problem) =
-        boxed_step(|| realm_review_service_submit(&context, &changed, &changed_votes)).await;
+        boxed_step(|| realm_review_creation_submit(&context, &changed, &changed_votes)).await;
     assert!(
         status.is_client_error(),
         "approval for a prior exact signed Event must not approve another valid Service original: {problem}"
@@ -608,8 +652,16 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
         vec![management.clone(), governance],
     ] {
         let (status, problem) =
-            boxed_step(|| realm_review_service_submit(&context, &event, &votes)).await;
-        realm_review_assert_required(status, &problem);
+            boxed_step(|| realm_review_creation_submit(&context, &event, &votes)).await;
+        if !bot && votes == [grant_vote.clone()] {
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert_eq!(
+                problem["type"], "https://arkret.org/problems/capability_denied",
+                "{problem}"
+            );
+        } else {
+            realm_review_assert_required(status, &problem);
+        }
         assert_eq!(
             boxed_step(|| realm_review_footprint(fixture)).await,
             approved,
@@ -635,7 +687,7 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
             conn.batch_execute(&format!("CREATE FUNCTION test_realm_review_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'actual approved RealmActor writer failure'; END $$; CREATE TRIGGER test_realm_review_failure BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION test_realm_review_failure();")).await.unwrap();
         }
         let (status, problem) =
-            boxed_step(|| realm_review_service_submit(&context, &event, &votes)).await;
+            boxed_step(|| realm_review_creation_submit(&context, &event, &votes)).await;
         {
             let mut conn = fixture.pool.get().await.unwrap();
             conn.batch_execute(&format!("DROP TRIGGER test_realm_review_failure ON {table}; DROP FUNCTION test_realm_review_failure();")).await.unwrap();
@@ -652,7 +704,7 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
         );
     }
     let (status, result) =
-        boxed_step(|| realm_review_service_submit(&context, &event, &votes)).await;
+        boxed_step(|| realm_review_creation_submit(&context, &event, &votes)).await;
     assert_eq!(
         status,
         StatusCode::OK,
@@ -677,7 +729,7 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
         "only the accepted creation spends the one-operation quota"
     );
     let (status, result) =
-        boxed_step(|| realm_review_service_submit(&context, &event, &votes)).await;
+        boxed_step(|| realm_review_creation_submit(&context, &event, &votes)).await;
     assert_eq!(
         status,
         StatusCode::OK,
@@ -698,7 +750,7 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
     assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, after);
     if bot {
         let (status, bare) =
-            boxed_step(|| realm_review_service_submit(&context, &event, &[])).await;
+            boxed_step(|| realm_review_creation_submit(&context, &event, &[])).await;
         assert_eq!(status, StatusCode::OK, "{bare}");
         assert_eq!(bare["status"], "duplicate");
         assert_eq!(bare["commit"], json!(accepted.commit));
@@ -706,7 +758,7 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
         forged[0].proof.signature = arkret_canonical::base64url_encode([0u8; 64]);
         for changed in [forged, vec![votes[0].clone()]] {
             let (status, problem) =
-                boxed_step(|| realm_review_service_submit(&context, &event, &changed)).await;
+                boxed_step(|| realm_review_creation_submit(&context, &event, &changed)).await;
             assert!(status.is_client_error(), "{problem}");
             assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, after);
         }
@@ -742,17 +794,66 @@ pub(super) async fn run_reviews(pool: PgPool) {
     }
 }
 
+async fn withdraw_review_grant(fixture: &Fixture, grant: arkret_wire::GrantId) {
+    let rows = fixture
+        .state
+        .test_persistence()
+        .capability_grant_current_states()
+        .snapshot_for_realm(&fixture.realm)
+        .await
+        .unwrap();
+    let current = rows.iter().find(|row| row.grant_id == grant).unwrap();
+    let revoke = fixture.admin_event(
+        EventKind::CapabilityRevoke,
+        ScopeRef::Realm { realm_id: fixture.realm.clone() },
+        json!({"grant_id":grant,"expected_commit_id":current.revision.commit_id,"reason":"review fixture grant withdrawn"}),
+    );
+    boxed_step(|| realm_review_admin_event(fixture, revoke)).await;
+}
+
 async fn realm_review_governance_only_creation(pool: PgPool) {
     use arkret_wire::{ApprovalContext, CapabilityActionId};
     let context = boxed_step(|| realm_review_setup(pool)).await;
     let fixture = &context.factory.fixture;
-    let grant =
-        boxed_step(|| realm_review_creation_grant(&context, "ak.applet.bot.provision", true)).await;
+    // The installation issuer already holds RealmAdmin. Use a distinct principal
+    // so withdrawing the only reviewer grant actually removes that authority.
+    let reviewer = boxed_step(|| {
+        Fixture::new_at(
+            fixture.pool.clone(),
+            Some(fixture.state.config().public_base_url.clone()),
+            Some([103; 32]),
+        )
+    })
+    .await;
+    let voter = &reviewer.pcr;
+    let seed = [70; 32];
+    assert_ne!(
+        voter.history.account.principal_id,
+        fixture.pcr.history.account.principal_id
+    );
+    let join = reviewer.admin_event(
+        EventKind::MemberState,
+        ScopeRef::Realm {
+            realm_id: fixture.realm.clone(),
+        },
+        json!(
+            arkret_models_kernel::governance::membership_invite::MembershipPayload::join_realm(
+                fixture.realm.clone(),
+                ActorId::account(voter.history.account.clone()),
+            )
+        ),
+    );
+    boxed_step(|| realm_review_admin_event(&reviewer, join)).await;
+    let grant = boxed_step(|| {
+        realm_review_creation_grant(&context, "ak.applet.bot.provision", Some(voter))
+    })
+    .await;
     let (candidate, signer) = realm_review_candidate(&context, &grant).await;
     let event = realm_review_create_event(&candidate, &signer);
     boxed_step(|| realm_review_governance(fixture, "ak.applet.bot.provision")).await;
-    let governance = realm_review_vote(
-        fixture,
+    let governance = realm_review_signed_vote(
+        voter,
+        seed,
         &event,
         ApprovalContext::RealmGovernance {},
         CapabilityActionId::AppletBotProvision,
@@ -760,29 +861,31 @@ async fn realm_review_governance_only_creation(pool: PgPool) {
     let before = boxed_step(|| realm_review_footprint(fixture)).await;
     for votes in [vec![], vec![governance]] {
         let (status, problem) =
-            boxed_step(|| realm_review_service_submit(&context, &event, &votes)).await;
+            boxed_step(|| realm_review_creation_submit(&context, &event, &votes)).await;
         realm_review_assert_required(status, &problem);
         assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, before);
     }
     // A qualifying grant-context vote may also satisfy the governance
     // tightening requirement on that exact dependency.
-    let votes = vec![realm_review_vote(
-        fixture,
+    let votes = vec![realm_review_signed_vote(
+        voter,
+        seed,
         &event,
-        ApprovalContext::Grant { grant_id: grant },
+        ApprovalContext::Grant {
+            grant_id: grant.clone(),
+        },
         CapabilityActionId::AppletBotProvision,
     )];
-    // Realm ownership, membership, and the Service's accepted provision grant
-    // do not constitute the explicit current RealmAdmin approver authority.
+    // Membership alone does not qualify the independent reviewer as RealmAdmin.
     // Keep the candidate, signature action, vote nonce and target unchanged.
     let before = boxed_step(|| realm_review_footprint(fixture)).await;
     let (status, problem) =
-        boxed_step(|| realm_review_service_submit(&context, &event, &votes)).await;
+        boxed_step(|| realm_review_creation_submit(&context, &event, &votes)).await;
     realm_review_assert_required(status, &problem);
     assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, before);
-    let permission = boxed_step(|| realm_review_voter_permission(fixture)).await;
+    let permission = boxed_step(|| grant_voter_permission(fixture, voter)).await;
     let (status, result) =
-        boxed_step(|| realm_review_service_submit(&context, &event, &votes)).await;
+        boxed_step(|| realm_review_creation_submit(&context, &event, &votes)).await;
     assert_eq!(
         status,
         StatusCode::OK,
@@ -799,7 +902,7 @@ async fn realm_review_governance_only_creation(pool: PgPool) {
         .unwrap();
     assert_eq!(original.event, event);
     let (status, result) =
-        boxed_step(|| realm_review_service_submit(&context, &event, &votes)).await;
+        boxed_step(|| realm_review_creation_submit(&context, &event, &votes)).await;
     assert_eq!(
         status,
         StatusCode::OK,
@@ -819,43 +922,36 @@ async fn realm_review_governance_only_creation(pool: PgPool) {
     );
     assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, after);
 
+    // Review constraints apply across all matching grants, even when a
+    // previous grant has spent its quota. Retire it before isolating revocation.
+    boxed_step(|| withdraw_review_grant(fixture, grant)).await;
     // A fresh original has its own unused creation quota. Removing only the
     // approver's authority must make its already signed vote ineligible, and
     // restoring real RealmAdmin must admit that same original and vote.
-    let grant =
-        boxed_step(|| realm_review_creation_grant(&context, "ak.applet.bot.provision", true)).await;
+    let grant = boxed_step(|| {
+        realm_review_creation_grant(&context, "ak.applet.bot.provision", Some(voter))
+    })
+    .await;
     let (candidate, signer) = realm_review_candidate(&context, &grant).await;
     let fresh = realm_review_create_event(&candidate, &signer);
     assert_ne!(fresh.payload["actor_id"], event.payload["actor_id"]);
     assert_ne!(fresh.payload["request_id"], event.payload["request_id"]);
-    let votes = vec![realm_review_vote(
-        fixture,
+    let votes = vec![realm_review_signed_vote(
+        voter,
+        seed,
         &fresh,
         ApprovalContext::Grant { grant_id: grant },
         CapabilityActionId::AppletBotProvision,
     )];
-    let rows = fixture
-        .state
-        .test_persistence()
-        .capability_grant_current_states()
-        .snapshot_for_realm(&fixture.realm)
-        .await
-        .unwrap();
-    let current = rows.iter().find(|row| row.grant_id == permission).unwrap();
-    let revoke = fixture.admin_event(
-        EventKind::CapabilityRevoke,
-        ScopeRef::Realm { realm_id: fixture.realm.clone() },
-        json!({"grant_id":permission,"expected_commit_id":current.revision.commit_id,"reason":"current approver qualification withdrawn"}),
-    );
-    boxed_step(|| realm_review_admin_event(fixture, revoke)).await;
+    boxed_step(|| withdraw_review_grant(fixture, permission)).await;
     let before = boxed_step(|| realm_review_footprint(fixture)).await;
     let (status, problem) =
-        boxed_step(|| realm_review_service_submit(&context, &fresh, &votes)).await;
+        boxed_step(|| realm_review_creation_submit(&context, &fresh, &votes)).await;
     realm_review_assert_required(status, &problem);
     assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, before);
-    boxed_step(|| realm_review_voter_permission(fixture)).await;
+    boxed_step(|| grant_voter_permission(fixture, voter)).await;
     let (status, result) =
-        boxed_step(|| realm_review_service_submit(&context, &fresh, &votes)).await;
+        boxed_step(|| realm_review_creation_submit(&context, &fresh, &votes)).await;
     assert_eq!(
         status,
         StatusCode::OK,
@@ -883,10 +979,10 @@ async fn realm_review_current_actor(
     DeviceId,
 ) {
     let grant =
-        boxed_step(|| realm_review_creation_grant(context, "ak.applet.bot.provision", false)).await;
+        boxed_step(|| realm_review_creation_grant(context, "ak.applet.bot.provision", None)).await;
     let (candidate, signer) = realm_review_candidate(context, &grant).await;
     let event = realm_review_create_event(&candidate, &signer);
-    let (status, outcome) = boxed_step(|| realm_review_service_submit(context, &event, &[])).await;
+    let (status, outcome) = boxed_step(|| realm_review_creation_submit(context, &event, &[])).await;
     assert_eq!(status, StatusCode::OK, "actual review subject: {outcome}");
     let original = context
         .factory
@@ -1068,10 +1164,7 @@ async fn realm_review_join_case(pool: PgPool) {
         realm_review_device_submit(&context, &candidate, &device, &event, vec![mismatched])
     })
     .await;
-    assert!(
-        status.is_client_error(),
-        "approval bound to unrelated Commit: {problem}"
-    );
+    realm_review_assert_required(status, &problem);
     let vote = approve(&policy_commit);
     let approved = boxed_step(|| realm_review_footprint(fixture)).await;
     assert_eq!(approved, before);
@@ -1214,7 +1307,7 @@ async fn realm_review_profile_case(pool: PgPool) {
     );
     assert_ne!(wrong_subject, candidate.actor_id);
     let mut wrong_profile = vec![json!({"object":{
-        "actor_id":wrong_subject,"actor_kind":"integration","display_name":"Wrong complete subject"
+        "actor_id":wrong_subject,"actor_kind":"bot","display_name":"Wrong complete subject"
     }})];
     for scope in [
         ScopeRef::Realm {
@@ -1233,7 +1326,7 @@ async fn realm_review_profile_case(pool: PgPool) {
         let _: arkret_models_identity::AppletInteractionIntent =
             serde_json::from_value(json!(reserved)).unwrap();
         wrong_profile.push(json!({"object":{
-            "actor_id":candidate.actor_id,"actor_kind":"integration","display_name":"Wrong reserved intent scope",
+            "actor_id":candidate.actor_id,"actor_kind":"bot","display_name":"Wrong reserved intent scope",
             "profile_fields":{"applet_interaction":reserved}
         }}));
     }
@@ -1284,7 +1377,7 @@ async fn realm_review_profile_case(pool: PgPool) {
         ScopeRef::RealmControl {
             realm_id: fixture.realm.clone(),
         },
-        json!({"object":{"actor_id":candidate.actor_id,"actor_kind":"integration","display_name":"Current private Profile"}}),
+        json!({"object":{"actor_id":candidate.actor_id,"actor_kind":"bot","display_name":"Current private Profile"}}),
         None,
     );
     let profile_id = arkret_wire::ActorProfileId::from_event_id(&private.event_id);
@@ -1517,7 +1610,7 @@ async fn realm_review_message_grants(
     control.authority_regrant_allowed = Some(false);
     control.max_authority_depth = Some(1);
     control.allowed_managed_actor_roles = vec![ManagedActorRole::Bot];
-    let quota: GrantConstraint=serde_json::from_value(json!({"constraint_kind":"quota","constraint_subkind":"rate","effect":"allow","max_operation_count":1,"period":"P1D","constraint_scope":"per_realm"})).unwrap();
+    let quota: GrantConstraint=serde_json::from_value(json!({"constraint_kind":"quota","constraint_subkind":"rate","effect":"allow","max_operation_count":1,"period_ms":86400000,"constraint_scope":"per_realm"})).unwrap();
     let parent = CapabilityGrantCreateBody {
         schema: arkret_wire::SchemaId::CAPABILITY_V1.into(),
         realm_id: Some(fixture.realm.clone()),
@@ -1534,7 +1627,7 @@ async fn realm_review_message_grants(
                 context.package.registration_epoch.clone(),
             ),
             control,
-            realm_review_required(fixture),
+            realm_review_required(&fixture.pcr),
             quota,
         ]
         .into(),

@@ -99,9 +99,104 @@ struct Fixture {
     authority_event_ref: Option<EventId>,
     token: String,
     holder_key: SigningKey,
+    introspection_slot: Arc<Mutex<Value>>,
 }
 
 impl Fixture {
+    fn issue_session(
+        state: &AppState,
+        pcr: &PcrGenesisFixture,
+        device: &arkret_wire::DeviceId,
+        authorization: &EventId,
+        slot: &Mutex<Value>,
+        holder_seed: [u8; 32],
+    ) -> (SigningKey, String) {
+        let holder_key = SigningKey::from_bytes(&holder_seed);
+        let token = arkret_identifiers::SessionGrantSecret::from_bytes(
+            Sha256::digest(uuid::Uuid::now_v7().as_bytes()).into(),
+        )
+        .into_string();
+        let jwk =
+            arkret_signatures::JsonWebKey::from_ed25519_verifying_key(&holder_key.verifying_key());
+        let jkt = arkret_signatures::dpop::dpop_jwk_thumbprint(&jwk).unwrap();
+        let session_public_key =
+            arkret_models_identity::session_credential::CanonicalSessionPublicJwk::new(
+                serde_json::to_string(&json!({
+                    "crv":"Ed25519", "kty":"OKP",
+                    "x": arkret_canonical::base64url_encode(holder_key.verifying_key().to_bytes()),
+                }))
+                .unwrap(),
+            )
+            .expect("canonical public holder JWK");
+        assert_eq!(session_public_key.thumbprint_sha256().unwrap(), jkt);
+        let grant = arkret_models_kernel::session_grants::SessionGrantValidationMetadata {
+            metadata: arkret_models_identity::SessionGrantMetadata {
+            id: arkret_identifiers::SessionGrantId::new(format!("ak:session_grant:{}",uuid::Uuid::now_v7())).unwrap(),
+            issuer_id: state.service_core_id(),
+            account_id: pcr.history.account.clone(),
+            device_id: Some(device.clone()),
+            audience_id: state.service_core_id(),
+            scopes: vec![
+                arkret_wire::ServiceOperationId::SELF_APPLET_INSTALL_READ_PREVIEW_V1,
+                arkret_wire::ServiceOperationId::SELF_APPLET_COMMAND_INSTALL_V1,
+                arkret_wire::ServiceOperationId::SELF_APPLET_REVOKE_READ_PREVIEW_V1,
+                arkret_wire::ServiceOperationId::SELF_APPLET_COMMAND_REVOKE_V1,
+                arkret_wire::ServiceOperationId::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
+                arkret_wire::ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
+                arkret_wire::ServiceOperationId::SELF_SIDECAR_COMMAND_ENSURE_V1,
+                arkret_wire::ServiceOperationId::SELF_REALM_ACTOR_MATERIAL_READ_RESOLVE_V1,
+                arkret_wire::ServiceOperationId::SELF_ACTOR_PROFILE_READ_RESOLVE_V1,
+                arkret_wire::ServiceOperationId::SELF_IDENTITY_RESOLUTION_AUDIT_READ_LIST_V1,
+                arkret_wire::ServiceOperationId::SELF_CONSENT_READ_LIST_V1,
+                arkret_wire::ServiceOperationId::SELF_MEDIA_SERVICE_BINDING_READ_RESOLVE_V1,
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>().into_iter().collect(),
+            session_anchor_at: arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1),
+            not_before: arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1),
+            session_id: uuid::Uuid::now_v7().to_string(), proof_kind: None,
+            expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(30),
+            session_public_key,
+            cnf_jkt: jkt,
+            credential_class:
+                arkret_models_identity::session_credential::SessionGrantCredentialClass::Standard,
+            holder_binding:
+                arkret_models_identity::session_credential::SessionGrantHolderBinding::HumanDevice {
+                    device_binding: device.to_string(),
+                },
+            device_binding: Some(
+                arkret_models_identity::session_credential::SessionGrantDeviceBinding {
+                    device_id: device.clone(),
+                    authorization_event_id: authorization.clone(),
+                    device_generation: 1,
+                },
+            ),
+            scope_details: None,
+        },
+            revoked_at: None, revocation_ref: format!("session-revocation-{}",uuid::Uuid::now_v7()),
+        };
+        grant
+            .validate()
+            .expect("actual accepted device StandardGrant metadata");
+        let introspection = arkret_models_kernel::session_grants::SessionGrantValidationResponseBody {
+            active: true,
+            status: arkret_models_identity::admin_grant::SessionGrantAdminIntrospectionStatus::Active,
+            proof_required: false,
+            one_time_use_consumed: false,
+            grant: Some(grant),
+        };
+        let wire = serde_json::to_value(&introspection).unwrap();
+        serde_json::from_value::<
+            arkret_models_kernel::session_grants::SessionGrantValidationResponseBody,
+        >(wire.clone())
+        .expect("typed introspection response round-trip")
+        .validate()
+        .expect("valid serialized introspection metadata");
+        *slot.lock().unwrap() = wire;
+        (holder_key, token)
+    }
+
     async fn new(pool: PgPool) -> Self {
         Box::pin(Self::new_at(pool, None, None)).await
     }
@@ -111,11 +206,13 @@ impl Fixture {
         public_base: Option<String>,
         founding_device_seed: Option<[u8; 32]>,
     ) -> Self {
+        coland_test_support::native_tls::require_trust_store();
         let slot = Arc::new(Mutex::new(Value::Null));
         let management_authority = Arc::new(Mutex::new(None));
         let origin = spawn_introspection_mock(slot.clone(), management_authority.clone()).await;
         let mut config = AppConfig {
             development_mode: true,
+            mls_last_resort_enabled: true,
             rate_limiter: coland_http::ratelimit::RateLimiterConfig::resolve(
                 true,
                 Default::default(),
@@ -145,6 +242,9 @@ impl Fixture {
             pool.clone(),
         ));
         let state = coland_test_support::app_state_with_persistence(config, persistence).await;
+        let created_at = arkret_canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(5),
+        );
         let pcr = match founding_device_seed {
             None => PcrGenesisFixture::new(state.service_did()),
             Some(seed) => PcrGenesisFixture::new_with(
@@ -152,6 +252,8 @@ impl Fixture {
                 coland_test_support::device_authorization_history::DeviceHistoryFixtureOptions {
                     local_id: format!("applet-independent-{}", uuid::Uuid::now_v7().simple()),
                     founding_device_signing_seed: seed,
+                    created_at,
+                    founding_not_before: created_at,
                     ..Default::default()
                 },
             ),
@@ -206,89 +308,14 @@ impl Fixture {
             })
             .await
             .expect("production account directory prerequisite after accepted PCR");
-        let holder_key = SigningKey::from_bytes(&[88; 32]);
-        let token = arkret_identifiers::SessionGrantSecret::from_bytes(
-            Sha256::digest(uuid::Uuid::now_v7().as_bytes()).into(),
-        )
-        .into_string();
-        let jwk =
-            arkret_signatures::JsonWebKey::from_ed25519_verifying_key(&holder_key.verifying_key());
-        let jkt = arkret_signatures::dpop::dpop_jwk_thumbprint(&jwk).unwrap();
-        let session_public_key =
-            arkret_models_identity::session_credential::CanonicalSessionPublicJwk::new(
-                serde_json::to_string(&json!({
-                    "crv":"Ed25519", "kty":"OKP",
-                    "x": arkret_canonical::base64url_encode(holder_key.verifying_key().to_bytes()),
-                }))
-                .unwrap(),
-            )
-            .expect("canonical public holder JWK");
-        assert_eq!(session_public_key.thumbprint_sha256().unwrap(), jkt);
-        let grant = arkret_models_kernel::session_grants::SessionGrantValidationMetadata {
-            metadata: arkret_models_identity::SessionGrantMetadata {
-            id: arkret_identifiers::SessionGrantId::new(format!("ak:session_grant:{}",uuid::Uuid::now_v7())).unwrap(),
-            issuer_id: state.service_core_id(),
-            account_id: pcr.history.account.clone(),
-            device_id: Some(pcr.history.founding_device_id.clone()),
-            audience_id: state.service_core_id(),
-            scopes: vec![
-                arkret_wire::ServiceOperationId::SELF_APPLET_INSTALL_READ_PREVIEW_V1,
-                arkret_wire::ServiceOperationId::SELF_APPLET_COMMAND_INSTALL_V1,
-                arkret_wire::ServiceOperationId::SELF_APPLET_REVOKE_READ_PREVIEW_V1,
-                arkret_wire::ServiceOperationId::SELF_APPLET_COMMAND_REVOKE_V1,
-                arkret_wire::ServiceOperationId::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
-                arkret_wire::ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
-                arkret_wire::ServiceOperationId::SELF_SIDECAR_COMMAND_ENSURE_V1,
-                arkret_wire::ServiceOperationId::SELF_REALM_ACTOR_MATERIAL_READ_RESOLVE_V1,
-                arkret_wire::ServiceOperationId::SELF_ACTOR_PROFILE_READ_RESOLVE_V1,
-                arkret_wire::ServiceOperationId::SELF_IDENTITY_RESOLUTION_AUDIT_READ_LIST_V1,
-                arkret_wire::ServiceOperationId::SELF_CONSENT_READ_LIST_V1,
-                arkret_wire::ServiceOperationId::SELF_MEDIA_SERVICE_BINDING_READ_RESOLVE_V1,
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<std::collections::BTreeSet<_>>().into_iter().collect(),
-            session_anchor_at: arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1),
-            not_before: arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1),
-            session_id: uuid::Uuid::now_v7().to_string(), proof_kind: None,
-            expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(30),
-            session_public_key,
-            cnf_jkt: jkt,
-            credential_class:
-                arkret_models_identity::session_credential::SessionGrantCredentialClass::Standard,
-            holder_binding:
-                arkret_models_identity::session_credential::SessionGrantHolderBinding::HumanDevice {
-                    device_binding: pcr.history.founding_device_id.to_string(),
-                },
-            device_binding: Some(
-                arkret_models_identity::session_credential::SessionGrantDeviceBinding {
-                    device_id: pcr.history.founding_device_id.clone(),
-                    authorization_event_id: pcr.history.events[1].event_id.clone(),
-                    device_generation: 1,
-                },
-            ),
-            scope_details: None,
-        },
-            revoked_at: None, revocation_ref: format!("session-revocation-{}",uuid::Uuid::now_v7()),
-        };
-        grant
-            .validate()
-            .expect("actual accepted founding-device StandardGrant metadata");
-        let introspection = arkret_models_kernel::session_grants::SessionGrantValidationResponseBody {
-            active: true,
-            status: arkret_models_identity::admin_grant::SessionGrantAdminIntrospectionStatus::Active,
-            proof_required: false,
-            one_time_use_consumed: false,
-            grant: Some(grant),
-        };
-        let wire = serde_json::to_value(&introspection).unwrap();
-        serde_json::from_value::<
-            arkret_models_kernel::session_grants::SessionGrantValidationResponseBody,
-        >(wire.clone())
-        .expect("typed introspection response round-trip")
-        .validate()
-        .expect("valid serialized introspection metadata");
-        *slot.lock().unwrap() = wire;
+        let (holder_key, token) = Self::issue_session(
+            &state,
+            &pcr,
+            &pcr.history.founding_device_id,
+            &pcr.history.events[1].event_id,
+            &slot,
+            [88; 32],
+        );
         let realm = pcr.unit.transactions[0]
             .event
             .require_realm_id()
@@ -301,6 +328,7 @@ impl Fixture {
             authority_event_ref: None,
             token,
             holder_key,
+            introspection_slot: slot,
         });
         let profile = fixture.admin_event(EventKind::ActorProfileCreate,ScopeRef::Realm {realm_id:fixture.pcr.unit.transactions[0].event.require_realm_id().expect("Realm fixture")},
             json!({"object":{"principal_id":fixture.pcr.history.account.principal_id,"actor_kind":"user","display_name":"Applet admin"}}));
@@ -398,7 +426,13 @@ impl Fixture {
         self.sign_admin(event)
     }
 
-    async fn bridge_admin_grant(&self, realm: &RealmId, actions: &[&str]) -> EventId {
+    async fn bridge_admin_grant(
+        &self,
+        realm: &RealmId,
+        actions: &[&str],
+        package: &AppletPackage,
+        delegate: bool,
+    ) -> EventId {
         // All child grants must descend from one exact, current parent. The
         // registered Bridge actions require an explicit administrator grant.
         let mut parent_actions = std::collections::BTreeSet::new();
@@ -416,6 +450,19 @@ impl Fixture {
             parent_actions.insert(issuer_action.to_owned());
         }
         let issuer = ActorId::account(self.pcr.history.account.clone());
+        let mut control = GrantConstraint::authority_control(if delegate { 2 } else { 1 }, true);
+        if delegate {
+            control.allowed_managed_actor_roles =
+                vec![arkret_models_kernel::governance::grant_constraint::ManagedActorRole::Bot];
+        }
+        let mut constraints = vec![control];
+        if parent_actions.contains("ak.applet.bridge_error") {
+            constraints.push(GrantConstraint::applet_authority(
+                package.applet_id.clone(),
+                issuer.clone(),
+                package.registration_epoch.clone(),
+            ));
+        }
         let grant = CapabilityGrantCreateBody {
             schema: arkret_wire::SchemaId::CAPABILITY_V1.to_owned(),
             realm_id: Some(realm.clone()),
@@ -423,7 +470,7 @@ impl Fixture {
             subject: CapabilitySubject::Actor(issuer),
             actions: parent_actions.into_iter().collect(),
             resources: vec![arkret_wire::WireResourceSelector::realm(realm.clone())],
-            constraints: vec![GrantConstraint::authority_control(1, true)].into(),
+            constraints: constraints.into(),
             issuer_authority_refs: vec![IssuerAuthorityRef::RealmRoot {
                 realm_id: realm.clone(),
                 authority_event_ref: realm.event_id(),
@@ -1399,6 +1446,11 @@ impl AppletAuthoringFactory {
         }
     }
 
+    pub(super) async fn service_document(&self, id: &AppletId) -> arkret_identity::W3cDidDocument {
+        let packages = self.packages.lock().await;
+        applet_service_id_document(&packages[id.as_str()])
+    }
+
     async fn scope(&self, label: &str) -> ScopeRef {
         let mut scopes = self.scopes.lock().await;
         if let Some(scope) = scopes.get(label) {
@@ -1780,12 +1832,25 @@ impl AppletFormalCommitFactory for AppletAuthoringFactory {
         // Durable capabilities are the canonical set projection of the
         // accepted grants, as in the production install finalizer.
         actions.sort_unstable();
-        let authority_ref = self.fixture.bridge_admin_grant(realm, &actions).await;
+        let business = realm_actor_mls_fixture::BUSINESS_ACTIONS;
+        let delegate = business
+            .iter()
+            .all(|action| package.requested_scopes.iter().any(|s| s == action));
+        if delegate {
+            actions.extend(business);
+            actions.sort_unstable();
+            actions.dedup();
+        }
+        let authority_ref = self
+            .fixture
+            .bridge_admin_grant(realm, &actions, &package, delegate)
+            .await;
         let source = IssuerAuthorityRef::Grant {
             grant_id: arkret_wire::GrantId::from_event_id(&authority_ref),
         };
-        let grants = actions
+        let mut grants = actions
             .iter()
+            .filter(|action| !delegate || !business.contains(action))
             .map(|action| {
                 let mut binding = GrantConstraint::applet_authority(
                     package.applet_id.clone(),
@@ -1812,6 +1877,27 @@ impl AppletFormalCommitFactory for AppletAuthoringFactory {
                 }
             })
             .collect::<Vec<_>>();
+        if delegate {
+            let mut control = GrantConstraint::authority_control(1, true);
+            control.allowed_managed_actor_roles =
+                vec![arkret_models_kernel::governance::grant_constraint::ManagedActorRole::Bot];
+            let mut limits = vec![
+                control,
+                GrantConstraint::applet_authority(
+                    package.applet_id.clone(),
+                    ActorId::service(package.service_id.clone()),
+                    package.registration_epoch.clone(),
+                ),
+            ];
+            if scope_label == "realm-native-installed-quota" {
+                limits.push(serde_json::from_value(json!({"constraint_kind":"quota","constraint_subkind":"rate","effect":"allow","max_operation_count":2,"period_ms":86400000,"constraint_scope":"per_actor"})).unwrap());
+            }
+            grants.push(InstallCapabilityGrantIntent {
+                actions: business.into_iter().map(str::to_owned).collect(),
+                constraints: limits.into(),
+            });
+            grants.sort_by(|a, b| a.actions.cmp(&b.actions));
+        }
         let intent: AppletInstallIntent = serde_json::from_value(json!({
             "schema": arkret_wire::SchemaId::APPLET_INSTALL_INTENT_V1,
             "target_station_id": self.fixture.state.service_core_id(),
@@ -1967,6 +2053,41 @@ mod realm_native_fixture {
     pub(super) const NATIVE_BACKUP_CUSTODY_MODE: u8 = 5;
     pub(super) const NATIVE_BACKUP_ARCHIVE_READ_MODE: u8 = 6;
     include!("applet_configuration_fixture.rs");
+    async fn rejoin_after_owner_pause(
+        fixture: &Fixture,
+        devices: &arkret_bridge_runtime::managed_device::ManagedDeviceRuntime,
+        device: &arkret_bridge_runtime::managed_device::ManagedDevice,
+        mut human_group: Box<arkret_mls::ArkretMlsGroup>,
+    ) -> (
+        Box<arkret_mls::ArkretMlsGroup>,
+        arkret_bridge_runtime::managed_device::ManagedDeviceReader,
+    ) {
+        // Reactivation cannot revive the excluded leaf. Cover its
+        // removal before issuing another Add to this authorized Device.
+        boxed_step(|| {
+            realm_actor_mls_fixture::human_rotates_out_runtime(fixture, device, &mut human_group)
+        })
+        .await;
+        boxed_step(|| devices.maintain_mls_key_packages(device, 2))
+            .await
+            .unwrap();
+        let human_group = boxed_step(|| {
+            realm_actor_mls_fixture::human_adds_runtime_to_group(fixture, device, human_group)
+        })
+        .await;
+        let reader = boxed_step(|| devices.open_reader(device)).await.unwrap();
+        let welcome = boxed_step(|| devices.poll_welcome_queue(device, &reader))
+            .await
+            .unwrap();
+        assert_eq!(welcome.durable_welcomes, 1);
+        assert!(welcome.acknowledged);
+        assert_eq!(
+            devices.installed_mls_epoch(device).await.unwrap(),
+            Some(human_group.epoch())
+        );
+        (human_group, reader)
+    }
+
     include!("realm_actor_archive_fixture.rs");
     include!("realm_actor_transport_fixture.rs");
     include!("project_freshness.rs");
@@ -3232,7 +3353,7 @@ mod realm_native_fixture {
             "schema": RealmActorCreatePayload::SCHEMA,
             "actor_id": {"kind":"realm", "realm_actor_id": {"realm_id":realm,"principal_id":project_did_to_core_id(&document.id).unwrap()}},
             "applet_id":package.applet_id, "service_id":service,
-            "actor_role":"bot", "request_id":"ak:request:01904100-0000-7000-8000-aaaaaaaaaaaa",
+            "actor_role":"bot", "request_id":arkret_wire::new_prefixed_uuid7("ak:request:"),
             "creation_scope":{"kind":"realm","realm_id":realm},
             "registration_ref":registration,
             "creation_authorization_grant_id":grant,
@@ -3351,7 +3472,7 @@ mod realm_native_fixture {
         let generation_commit_id =
             current_commit_id(fixture, &creation.actor_id, "realm_actor_device_generation").await;
         let mut value = json!({
-            "target_actor_id":creation.actor_id,"request_id":"ak:request:01904100-0000-7000-8000-aaaaaaaaaaaa",
+            "target_actor_id":creation.actor_id,"request_id":arkret_wire::new_prefixed_uuid7("ak:request:"),
             "manager_ref":source,"recovery_ref":source,"expected_control_commit_id":control_commit_id,
             "expected_owner_status_commit_id":owner_commit_id,"expected_governance_status_commit_id":governance_commit_id,
             "expected_device_generation_commit_id":generation_commit_id,"expected_generation":1,"new_generation":2,
@@ -7893,7 +8014,7 @@ mod realm_native_fixture {
                 "applet_namespaces":package.namespaces,
                 "managed_actor_authoring":{"principal_endpoint":package.base_url,"key_encryption_key_hex":"53".repeat(32),
                     "device":{"actions":["ak.applet.join","ak.event.read","ak.message.create","ak.message.redact","ak.mls.commit","ak.object.read_content","ak.self.blob.resource.get.v1","ak.self.blob.command.presign.v1","ak.self.blob.command.upload.v1","ak.strand.create",
-                        "ak.self.keys.backups.resource.replace.v1","ak.self.keys.backups.read.list.v1","ak.self.keys.backup.unlock_challenge.command.issue.v1","ak.self.keys.backups.command.unlock.v1"],
+                        "ak.self.keys.backup.resource.replace.v1","ak.self.keys.backup.read.list.v1","ak.self.keys.backup.unlock_challenge.command.issue.v1","ak.self.keys.backup.command.unlock.v1"],
                         "lifetime_seconds":3600,"mls":true,"key_package_inventory_target":2}}
             }
         })).unwrap();
@@ -8011,7 +8132,7 @@ mod realm_native_fixture {
                 },
                 approval_signatures: None,
             };
-            let endpoint = format!("/_arkret/self/applets/{id}/configuration");
+            let endpoint = format!("/_arkret/self/applets/{id}/configurations");
             let body = json!(request);
             let (status, value) = boxed_step(|| {
                 factory.fixture.admin_post(
@@ -8576,7 +8697,11 @@ mod realm_native_fixture {
                 .is_none(),
                 "failed paused business publication must leave no portal Event"
             );
-            let reader = boxed_step(|| devices.open_reader(&device)).await.unwrap();
+            let (updated, reader) = boxed_step(|| {
+                rejoin_after_owner_pause(&factory.fixture, &devices, &device, human_group)
+            })
+            .await;
+            human_group = updated;
             (edge, author, manager, devices, device, reader, Some(packet))
         } else {
             (edge, author, manager, devices, device, reader, None)
@@ -8599,17 +8724,31 @@ mod realm_native_fixture {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
+            // Retrying the unknown ACK must preserve exactly one copy of
+            // the original. The fresh Add requires a distinct epoch root.
+            assert_eq!(packets.len(), 2);
+            let (prior, fresh): (Vec<_>, Vec<_>) = packets
+                .into_iter()
+                .partition(|packet| packet.backup_id == original.backup_id);
+            assert_eq!(prior.len(), 1);
             assert_eq!(
-                packets.len(),
-                1,
-                "cold unknown-ACK recovery must not allocate a second root packet"
-            );
-            assert_eq!(
-                arkret_canonical::canonical_json_bytes(packets[0]).unwrap(),
+                arkret_canonical::canonical_json_bytes(prior[0]).unwrap(),
                 arkret_canonical::canonical_json_bytes(original).unwrap()
             );
+            assert_eq!(fresh.len(), 1);
+            assert_eq!(fresh[0].contents.len(), 1);
+            let root = &fresh[0].contents[0];
+            let context = root.root_context.as_ref().unwrap();
+            assert_eq!(context.effective_scope, content_scope);
+            assert_eq!(context.epoch, human_group.epoch());
+            assert_ne!(
+                root.root_ref.as_ref().unwrap(),
+                original.contents[0].root_ref.as_ref().unwrap()
+            );
+            assert_eq!(fresh[0].supersedes_id.as_ref(), Some(&original.backup_id));
+            assert_eq!(fresh[0].series_sequence, original.series_sequence + 1);
         }
-        if let Some((permission, advanced)) = &backup_toggle {
+        let reader = if let Some((permission, advanced)) = &backup_toggle {
             boxed_step(|| {
                 fixture_native_backup_outcomes(
                     &factory.fixture,
@@ -8634,7 +8773,16 @@ mod realm_native_fixture {
                 arkret_canonical::canonical_json_bytes(&selected_series).unwrap(),
                 "benign enable/source advancement must not rotate the selected native series"
             );
-        }
+            drop(reader);
+            let (updated, reader) = boxed_step(|| {
+                rejoin_after_owner_pause(&factory.fixture, &devices, &device, human_group)
+            })
+            .await;
+            human_group = updated;
+            reader
+        } else {
+            reader
+        };
         if recipient_mode == NATIVE_BACKUP_CUSTODY_MODE
             || recipient_mode == NATIVE_BACKUP_ARCHIVE_READ_MODE
         {
@@ -9061,7 +9209,17 @@ mod realm_native_fixture {
             .await
             .unwrap();
         let reader = boxed_step(|| devices.open_reader(&device)).await.unwrap();
-        assert_eq!(devices.installed_mls_epoch(&device).await.unwrap(), Some(1));
+        let expected_epoch = if recipient_mode == NATIVE_BACKUP_CUSTODY_MODE {
+            // Initial Add followed by two pause/Remove/re-Add cycles.
+            5
+        } else {
+            1
+        };
+        assert_eq!(human_group.epoch(), expected_epoch);
+        assert_eq!(
+            devices.installed_mls_epoch(&device).await.unwrap(),
+            Some(expected_epoch)
+        );
         assert!(
             boxed_step(|| devices.drain_content(&device, &reader, &sink))
                 .await
@@ -9394,7 +9552,10 @@ mod realm_native_fixture {
                     .any(|action| action == "ak.applet.bot.provision")
             })
             .unwrap();
-        let grant = boxed_step(|| realm_creation_quota_grant(&factory.fixture, source)).await;
+        let grant = boxed_step(|| {
+            realm_creation_quota_grant(&factory.fixture, source, count.try_into().unwrap())
+        })
+        .await;
         for index in 0..count {
             let (candidate, signer) = realm_candidate(
                 &package,
@@ -9472,6 +9633,7 @@ mod realm_native_fixture {
         GhostIdentity,
         Mls,
         MlsAdmission,
+        InstalledQuota,
         MlsBoundary(realm_actor_mls_fixture::BoundaryCase),
     }
 
@@ -9488,7 +9650,10 @@ mod realm_native_fixture {
         use arkret_models_kernel::authority_commit::{
             SelfAuthoritySubmitRequestBody, SelfAuthoritySubmitResponseBody,
         };
-        let mls = !matches!(suite, NativeSuite::Lifecycle | NativeSuite::GhostIdentity);
+        let mls = !matches!(
+            suite,
+            NativeSuite::Lifecycle | NativeSuite::GhostIdentity | NativeSuite::InstalledQuota
+        );
         let (fixture, _governor_server) = Box::pin(network_fixture(pool.clone())).await;
         boxed_step(|| super::native_read_evidence::account_reads(&fixture)).await;
         let factory = AppletAuthoringFactory {
@@ -9496,9 +9661,17 @@ mod realm_native_fixture {
             packages: Default::default(),
             scopes: Default::default(),
         };
+        // Establish held Realm streams before the installation and Device
+        // originals they must replay for the later cross-Station claim.
+        let recipients = if matches!(suite, NativeSuite::Mls) {
+            Some(boxed_step(|| realm_actor_mls_fixture::join_recipients(&factory.fixture)).await)
+        } else {
+            None
+        };
         let id = AppletId::new(format!("ak:applet:{}", uuid::Uuid::now_v7())).unwrap();
         let mut native = NativeService::new(&id, &factory.fixture.state.service_core_id());
-        if mls {
+        let quota = matches!(suite, NativeSuite::InstalledQuota);
+        if mls || quota {
             realm_actor_mls_fixture::enable(&mut native.package);
         }
         factory
@@ -9506,13 +9679,21 @@ mod realm_native_fixture {
             .lock()
             .await
             .insert(id.to_string(), native.package.clone());
-        let install = boxed_step(|| factory.prepare_install(&id, "realm-native-control")).await;
+        let label = if quota {
+            "realm-native-installed-quota"
+        } else {
+            "realm-native-control"
+        };
+        let install = boxed_step(|| factory.prepare_install(&id, label)).await;
         let applets = PgAppletStore { pool: pool.clone() };
         if matches!(
             &suite,
             NativeSuite::MlsBoundary(
                 realm_actor_mls_fixture::BoundaryCase::ClaimExpiry
                     | realm_actor_mls_fixture::BoundaryCase::QueryExpiry
+                    | realm_actor_mls_fixture::BoundaryCase::MaterialExpiry
+                    | realm_actor_mls_fixture::BoundaryCase::ExactCurrentFloor
+                    | realm_actor_mls_fixture::BoundaryCase::SnapshotExpiry
                     | realm_actor_mls_fixture::BoundaryCase::EncryptedReadExpiry,
             )
         ) {
@@ -9588,7 +9769,7 @@ mod realm_native_fixture {
         )
         .unwrap();
         let creation_grant =
-            boxed_step(|| realm_creation_quota_grant(&factory.fixture, &grant_event)).await;
+            boxed_step(|| realm_creation_quota_grant(&factory.fixture, &grant_event, 1)).await;
         let (candidate, signer) = realm_candidate(
             &package,
             &factory.fixture.realm,
@@ -9729,6 +9910,19 @@ mod realm_native_fixture {
         };
         eprintln!("native lifecycle: Device-authored self join");
         boxed_step(|| self_join(&factory.fixture, &candidate, &device, &record)).await;
+        if matches!(suite, NativeSuite::InstalledQuota) {
+            boxed_step(|| {
+                realm_actor_mls_fixture::run_installed_quota(
+                    &factory.fixture,
+                    &package,
+                    &candidate,
+                    &device,
+                    &record,
+                )
+            })
+            .await;
+            return;
+        }
         if mls {
             match suite {
                 NativeSuite::Mls => {
@@ -9738,6 +9932,7 @@ mod realm_native_fixture {
                             &package,
                             &candidate,
                             &device,
+                            recipients.unwrap(),
                         )
                     })
                     .await
@@ -9768,7 +9963,9 @@ mod realm_native_fixture {
                     })
                     .await
                 }
-                NativeSuite::Lifecycle | NativeSuite::GhostIdentity => unreachable!(),
+                NativeSuite::Lifecycle
+                | NativeSuite::GhostIdentity
+                | NativeSuite::InstalledQuota => unreachable!(),
             }
             return;
         }
@@ -9868,6 +10065,10 @@ pub async fn realm_native_review_admission(pool: PgPool) {
     realm_native_fixture::run_reviews(pool).await;
 }
 
+pub async fn realm_native_installed_quota(pool: PgPool) {
+    realm_native_fixture::run_suite(pool, realm_native_fixture::NativeSuite::InstalledQuota).await;
+}
+
 macro_rules! native_boundary_entry {
     ($name:ident, $case:ident) => {
         pub async fn $name(pool: PgPool) {
@@ -9886,6 +10087,8 @@ native_boundary_entry!(
     WorkerPublicationBudget
 );
 native_boundary_entry!(realm_native_human_pcr_handoff, HumanPcrHandoff);
+native_boundary_entry!(realm_native_material_expiry, MaterialExpiry);
+native_boundary_entry!(realm_native_snapshot_expiry, SnapshotExpiry);
 native_boundary_entry!(realm_native_claim_e2ee_expiry, ClaimExpiry);
 native_boundary_entry!(realm_native_query_e2ee_expiry, QueryExpiry);
 native_boundary_entry!(realm_native_encrypted_read_e2ee_expiry, EncryptedReadExpiry);

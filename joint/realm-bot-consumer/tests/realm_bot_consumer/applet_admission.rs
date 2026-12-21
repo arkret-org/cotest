@@ -274,8 +274,9 @@ async fn postgres_applet_parent_sources_keep_exact_installation_instances() {
             effective_scope:first.effective_scope.clone(),
             grant_ids:first_body.capability_grant_refs.clone(),
         };
+        let document = factory.service_document(&applet).await;
         let old_material=ordinary_realm::case_future(||store.authority_material(
-            &applet,&first_body.service_id,&target,&old_request,
+            &applet,&first_body.service_id,&document,&target,&old_request,
         )).await.unwrap();
         old_material.validate_structural().unwrap();
         assert_eq!(old_material.registration.event.event_id,first_body.registration_event_ref);
@@ -290,7 +291,7 @@ async fn postgres_applet_parent_sources_keep_exact_installation_instances() {
         let mut wrong_scope=old_request.clone();
         wrong_scope.effective_scope=keeper.effective_scope.clone();
         assert!(ordinary_realm::case_future(||store.authority_material(
-            &applet,&first_body.service_id,&target,&wrong_scope,
+            &applet,&first_body.service_id,&document,&target,&wrong_scope,
         )).await.is_err(),"an installation in another Realm cannot authorize this Service");
 
         // NULL generic and Some(I) parents of the same original registration
@@ -310,7 +311,7 @@ async fn postgres_applet_parent_sources_keep_exact_installation_instances() {
             effective_scope:keeper.effective_scope.clone(),grant_ids:mixed_ids,
         };
         let mixed=ordinary_realm::case_future(||store.authority_material(
-            &applet,&keeper_body.service_id,&target,&mixed_request,
+            &applet,&keeper_body.service_id,&document,&target,&mixed_request,
         )).await.unwrap();
         mixed.validate_structural().unwrap();
         assert!(matches!(mixed.current_binding,

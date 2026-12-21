@@ -153,20 +153,28 @@ async fn boundary_reopen(fixture: &Fixture) -> AppState {
 
 async fn boundary_publish_human(fixture: &Fixture) -> arkret_wire::KeyPackageRef {
     let history = &fixture.pcr.history;
+    boundary_publish_endpoint(fixture, history.founding_device_id.clone(),
+        history.founding_device_signing_seed, history.founding_endpoint(), &history.device_verification_method).await
+}
+
+async fn boundary_publish_endpoint(
+    fixture: &Fixture, device: arkret_wire::DeviceId, seed: [u8;32],
+    endpoint: arkret_wire::EndpointAuthBundleEntry, method: &arkret_wire::DidUrl,
+) -> arkret_wire::KeyPackageRef {
     let identity = arkret_mls::ArkretMlsIdentity::new_human_device(
-        ActorId::account(history.account.clone()),
-        history.founding_device_id.clone(),
+        ActorId::account(fixture.pcr.history.account.clone()),
+        device,
         arkret_mls::ArkretMlsSigner::from_ed25519_signing_key(SigningKey::from_bytes(
-            &history.founding_device_signing_seed,
+            &seed,
         )),
     )
     .unwrap()
-    .with_endpoint_auth_bundle(history.founding_endpoint())
+    .with_endpoint_auth_bundle(endpoint)
     .unwrap();
     let upload = identity
         .signed_key_packages_upload_request(
             &[identity.key_package_record().unwrap()],
-            history.device_verification_method.as_str(),
+            method.as_str(),
         )
         .unwrap();
     let reference =
@@ -1708,13 +1716,15 @@ async fn boundary_human_pcr_handoff(
     assert_ne!(human.pcr.history.account, fixture.pcr.history.account);
     boxed_step(|| boundary_refresh_accepted_human_pcr(&mut human)).await;
     let human_persistence = human.state.test_persistence();
-    let revoker = boxed_step(|| {
+    let target = boxed_step(|| {
         human
             .pcr
             .admit_accepted_device(human_persistence.as_ref(), [181; 32])
     })
     .await
     .unwrap();
+    let target_id = arkret_wire::DeviceId::new(target.authorization.device_id.clone()).unwrap();
+    let target_event = target.authorization.authorization_ref.event_id.clone();
     assert_eq!(
         human
             .state
@@ -1722,7 +1732,7 @@ async fn boundary_human_pcr_handoff(
             .device_revocations()
             .pcr_device_admission(
                 &human.pcr.history.account,
-                &human.pcr.history.founding_device_id,
+                &target_id,
                 arkret_canonical::Timestamp::now()
             )
             .await
@@ -1769,13 +1779,24 @@ async fn boundary_human_pcr_handoff(
     // joins before MLS Genesis and explicitly authorizes that device allocation.
     boxed_step(|| genesis(fixture, package, candidate, device, authority, child)).await;
     // Upload uses this Human's own true session/Device, not the native key.
-    let reference = boxed_step(|| boundary_publish_human(&human)).await;
+    // Only the independent founding Device can revoke its child. Publish
+    // and claim against the child using its own session and accepted chain.
+    (human.holder_key, human.token) = Fixture::issue_session(
+        &human.state, &human.pcr, &target_id, &target_event, &human.introspection_slot, [182;32],
+    );
+    let endpoint = human_persistence.endpoint_auth_bundle(
+        &human.pcr.history.account, &target_event, arkret_canonical::Timestamp::now(),
+    ).await.unwrap();
+    let reference = boxed_step(|| boundary_publish_endpoint(
+        &human, target_id.clone(), target.signing_seed, endpoint, &target.verification_method,
+    )).await;
     let mut command = claim_request_with_lifetime(
         authority,
         &human,
         reference.as_str(),
         jiff::SignedDuration::from_mins(4),
     );
+    command.target_device_ids = vec![target_id.clone()];
     use arkret_wire::{EndpointId, MlsJoinSigner, MlsLeafAllocation};
     let current = coland_storage_postgres::PgMlsGroupCurrentStore {
         pool: fixture.pool.clone(),
@@ -1785,7 +1806,7 @@ async fn boundary_human_pcr_handoff(
     .unwrap()
     .unwrap()
     .value;
-    let method = human.pcr.history.device_verification_method.clone();
+    let method = target.verification_method.clone();
     let committer_method =
         DidUrl::new(format!("{}#{}", authority.native_did, authority.device_id)).unwrap();
     let mut grant = MlsLeafAllocation {
@@ -1799,9 +1820,9 @@ async fn boundary_human_pcr_handoff(
         target: MlsJoinSigner {
             actor_id: ActorId::account(human.pcr.history.account.clone()),
             endpoint: EndpointId::Device {
-                device_id: human.pcr.history.founding_device_id.clone(),
+                device_id: target_id.clone(),
             },
-            authorization_event_ref: human.pcr.history.events[1].event_id.clone(),
+            authorization_event_ref: target_event.clone(),
             verification_method: method.clone(),
         },
         committer: MlsJoinSigner {
@@ -1822,7 +1843,7 @@ async fn boundary_human_pcr_handoff(
     };
     grant.signature = Some(
         arkret_signatures::keypackages::sign_keypackage_signing_input(
-            &human.pcr.history.founding_device_signing_seed,
+            &target.signing_seed,
             method.as_str(),
             &grant.signing_bytes().unwrap(),
         )
@@ -1876,7 +1897,7 @@ async fn boundary_human_pcr_handoff(
             .expect("Realm fixture")
     );
     let (writer_phase, writer_phase_rx) = tokio::sync::watch::channel("not_started");
-    let revoke = boxed_step(|| boundary_terminal_human_revoke(&human, &revoker, &writer_phase));
+    let revoke = boxed_step(|| boundary_terminal_human_revoke(&human, &target, &writer_phase));
     tokio::pin!(revoke);
     let until = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut revoke_finished = false;
@@ -1941,7 +1962,7 @@ async fn boundary_human_pcr_handoff(
             .device_revocations()
             .pcr_device_admission(
                 &human.pcr.history.account,
-                &human.pcr.history.founding_device_id,
+                &target_id,
                 arkret_canonical::Timestamp::now()
             )
             .await
@@ -1956,7 +1977,7 @@ async fn boundary_human_pcr_handoff(
     );
     assert_eq!(
         received.claims[0].device_id.as_ref(),
-        Some(&human.pcr.history.founding_device_id)
+        Some(&target_id)
     );
     let before = boxed_step(|| obligation_mls_footprint(fixture)).await;
     let mut refused = boxed_step(|| {
@@ -1985,7 +2006,7 @@ async fn boundary_human_pcr_handoff(
 // backup-erasure phases are deliberately not claimed as complete.
 async fn boundary_terminal_human_revoke(
     fixture: &Fixture,
-    other: &coland_test_support::pcr_genesis::AcceptedDevice,
+    target: &coland_test_support::pcr_genesis::AcceptedDevice,
     writer_phase: &tokio::sync::watch::Sender<&'static str>,
 ) {
     use arkret_models_crypto::*;
@@ -1997,19 +2018,19 @@ async fn boundary_terminal_human_revoke(
     use ed25519_dalek::Signer as _;
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let account = fixture.pcr.history.account.clone();
-    let device = fixture.pcr.history.founding_device_id.clone();
-    let authorizer = arkret_wire::DeviceId::new(other.authorization.device_id.clone()).unwrap();
-    let sign_as_other = |mut event: Event| {
+    let device = arkret_wire::DeviceId::new(target.authorization.device_id.clone()).unwrap();
+    let authorizer = fixture.pcr.history.founding_device_id.clone();
+    let sign_as_founder = |mut event: Event| {
         event.producer_proof = None;
         coland_test_support::signed_event::sign_fixture_event(
             event,
             fixture.pcr.history.did.as_str(),
             authorizer.as_str(),
-            other.signing_seed,
+            fixture.pcr.history.founding_device_signing_seed,
         )
     };
     let source: DeviceAuthorizePayload = serde_json::from_value(
-        serde_json::to_value(&fixture.pcr.history.events.last().unwrap().payload).unwrap(),
+        serde_json::to_value(&fixture.pcr.history.events[1].payload).unwrap(),
     )
     .unwrap();
     let old_series =
@@ -2025,9 +2046,9 @@ async fn boundary_terminal_human_revoke(
             "encryption":{"recipient_kind":"secret_storage_key","recipient_key_ref":"source-history-fixture-key","aead":{"name":"xchacha20_poly1305","nonce":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}},
             "contents":[{"item_kind":"recovery_key_share","secret_id":"device-source-history"}],
             "ciphertext":"AAAA",
-            "signature_proof":{"device_id":other.authorization.device_id,"verification_method":other.verification_method,"signature_algorithm":"Ed25519","signature":"AA","device_authorize_event_id":other.authorization.authorization_ref.event_id}
+            "signature_proof":{"device_id":authorizer,"verification_method":fixture.pcr.history.device_verification_method,"signature_algorithm":"Ed25519","signature":"AA","device_authorize_event_id":fixture.pcr.history.events[1].event_id}
         })).unwrap();
-        let signature = SigningKey::from_bytes(&other.signing_seed)
+        let signature = SigningKey::from_bytes(&fixture.pcr.history.founding_device_signing_seed)
             .sign(&backup.signing_payload_bytes().unwrap());
         backup.signature_proof.signature = arkret_wire::Base64UrlString::new(
             arkret_canonical::base64url_encode(signature.to_bytes()),
@@ -2057,14 +2078,14 @@ async fn boundary_terminal_human_revoke(
             replaces,
             head,
             at,
-            other.verification_method.clone(),
+            fixture.pcr.history.device_verification_method.clone(),
             ControllerBackupTrustAnchor {
-                authorize_event_id: other.authorization.authorization_ref.event_id.clone(),
+                authorize_event_id: fixture.pcr.history.events[1].event_id.clone(),
                 generation_ref: source.authorized_device_generation,
             },
         )
         .unwrap();
-        let signature = SigningKey::from_bytes(&other.signing_seed)
+        let signature = SigningKey::from_bytes(&fixture.pcr.history.founding_device_signing_seed)
             .sign(&unsigned.signing_payload_bytes().unwrap());
         let payload = unsigned
             .attach_signature(
@@ -2074,7 +2095,7 @@ async fn boundary_terminal_human_revoke(
                 .unwrap(),
             )
             .unwrap();
-        sign_as_other(
+        sign_as_founder(
             fixture.admin_event(
                 EventKind::KeyBackupActiveSeries,
                 ScopeRef::Realm {
@@ -2123,7 +2144,7 @@ async fn boundary_terminal_human_revoke(
         .await
         .unwrap();
     let _ = writer_phase.send_replace("revoke_prepare");
-    let revoke = sign_as_other(fixture.admin_event(EventKind::DeviceRevoke,ScopeRef::Realm {realm_id:stream.require_realm_id().expect("Realm fixture").clone()},json!({"device_id":device,"revoked_by":authorizer,"revoked_at":arkret_canonical::format_timestamp_canonical(at),"reason":"security_rotation"})));
+    let revoke = sign_as_founder(fixture.admin_event(EventKind::DeviceRevoke,ScopeRef::Realm {realm_id:stream.require_realm_id().expect("Realm fixture").clone()},json!({"device_id":device,"revoked_by":authorizer,"revoked_at":arkret_canonical::format_timestamp_canonical(at),"reason":"security_rotation"})));
     let transaction = coland_services::authority_commit::AuthorityCommitApplication::new(
         coland_services::persistence::PersistenceHandle::from_shared(
             fixture.state.test_persistence(),

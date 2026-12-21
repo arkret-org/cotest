@@ -3,8 +3,7 @@ use arkret_models_collaboration::authority_commit::{
     PeerAuthoritySubmitRequestBody, PeerAuthoritySubmitResponseBody,
 };
 use arkret_models_kernel::authority_commit::{
-    ForwardedAuthorityResponseBody, PeerAuthorityForwardEventRequestBody,
-    SelfAuthoritySubmitRequestBody, authority_forward_body_digest,
+    ForwardedAuthorityResponseBody, SelfAuthoritySubmitRequestBody, authority_forward_body_digest,
 };
 use arkret_wire::{AuthoritySubmitResponseBody, CommittedEventFullView};
 
@@ -89,55 +88,52 @@ pub(super) async fn exercise(
     else {
         anyhow::bail!("native origin has no actual ordinary self submission")
     };
-    let mut recovered = None;
-    let at = arkret_canonical::Timestamp::now();
-    for row in original["device_evidence_originals"]
-        .as_array()
-        .context("native source evidence archive absent")?
-    {
-        let evidence: arkret_models_identity::ForwardAccountDeviceSignerEvidence =
-            serde_json::from_value(row["evidence_json"]["evidence"].clone())?;
-        let resolutions: Vec<arkret_models_identity::AuthenticatedServiceResolution> =
-            serde_json::from_value(row["evidence_json"]["service_resolutions"].clone())?;
-        let entry: arkret_wire::EndpointAuthBundleEntry =
-            serde_json::from_value(row["endpoint"].clone())?;
-        ensure!(
-            evidence.endpoint_liveness_attestation.endpoint_bundle_id == entry.endpoint_bundle_id
-                && entry.bundle.content_id()? == entry.endpoint_bundle_id
-        );
-        // Only the transport wrapper is reconstructed. The original native
-        // signature must bind its exact canonical body and destination, and
-        // the target's accepted Commit must bind the resulting signer fact.
-        let mut forward = PeerAuthorityForwardEventRequestBody::new(
-            submission.clone(),
-            None,
-            None,
-            Some(evidence.clone()),
-            resolutions.clone(),
-        )?;
-        forward.endpoint_auth_bundles.push(entry);
-        let bundles = forward.endpoint_auth_bundles.clone();
-        let request = PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(forward);
-        let digest = authority_forward_body_digest(&request)?;
-        let Ok(fact) = arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_signer_fact((&evidence, &resolutions, &bundles), &accepted.event, origin.service_id(), target.service_id(), &digest, accepted.event.event_id.digest_suite_code().digest_suite(), at) else { continue };
-        if fact
-            .into_fact()
-            .validate_commit_binding(
-                accepted,
-                accepted.event.event_id.digest_suite_code().digest_suite(),
-            )
-            .is_ok()
-        {
-            recovered = Some((request, row.clone()));
-            break;
-        }
-    }
-    let (request, device_evidence_original) = recovered
-        .context("no actual native archive binds the exact request and accepted Commit")?;
+    // Only the archived forward includes the original signed session anchor.
+    let request: PeerAuthoritySubmitRequestBody =
+        serde_json::from_value(original["peer_request_json"].clone())?;
     request.validate()?;
     let PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(forward) = &request else {
         anyhow::bail!("actual native origin has no ordinary forward")
     };
+    ensure!(
+        json!(request) == original["peer_request_json"]
+            && json!(forward.event_submission) == json!(submission),
+        "native forward changed the archived submission"
+    );
+    let device_evidence_original = original["device_evidence_originals"]
+        .as_array()
+        .context("native device evidence archive")?
+        .iter()
+        .find(|row| {
+            row["evidence_json"]["evidence"]
+                == original["peer_request_json"]["producer_device_evidence"]
+                && row["evidence_json"]["service_resolutions"]
+                    == original["peer_request_json"]["service_resolutions"]
+                && json!([row["endpoint"]])
+                    == original["peer_request_json"]["endpoint_auth_bundles"]
+        })
+        .context("native forward differs from the signed evidence archive")?;
+    let evidence = forward
+        .producer_device_evidence
+        .as_ref()
+        .context("native device evidence")?;
+    let digest = authority_forward_body_digest(&request)?;
+    let suite = accepted.event.event_id.digest_suite_code().digest_suite();
+    arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_signer_fact(
+        (
+            evidence,
+            &forward.service_resolutions,
+            &forward.endpoint_auth_bundles,
+        ),
+        &accepted.event,
+        origin.service_id(),
+        target.service_id(),
+        &digest,
+        suite,
+        arkret_canonical::Timestamp::now(),
+    )?
+    .into_fact()
+    .validate_commit_binding(accepted, suite)?;
     ensure!(
         forward.event_submission.event == accepted.event
             && original["terminal_outcome_json"]["commit"] == json!(accepted.commit),
@@ -160,6 +156,7 @@ pub(super) async fn exercise(
     );
     for key in [
         "original_submission_json",
+        "peer_request_json",
         "device_evidence_originals",
         "terminal_outcome_json",
     ] {

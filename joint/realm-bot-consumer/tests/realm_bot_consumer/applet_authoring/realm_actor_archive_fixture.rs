@@ -731,15 +731,18 @@ async fn fixture_native_backup_outcomes(
     let entry = inventory
         .entries
         .iter()
-        .find_map(|entry| match entry {
+        .filter_map(|entry| match entry {
             arkret_models_applet::RealmActorArchiveInventoryEntry::Backup(entry)
-                if entry.backup.device_id.as_ref() == Some(&device.device_id) =>
+                if entry.backup.device_id.as_ref() == Some(&device.device_id)
+                    && entry.backup.series_id == selection.active_series_id =>
             {
                 Some(entry)
             }
             _ => None,
         })
-        .expect("first real Bot portal must first durably PUT its original root");
+        // Archive order is independent of the accepted series sequence.
+        .max_by_key(|entry| entry.backup.series_sequence)
+        .expect("the active series must contain the portal's accepted root");
     assert_eq!(entry.backup.series_id, selection.active_series_id);
     assert_eq!(
         entry

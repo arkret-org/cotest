@@ -689,10 +689,18 @@ def account_private_storage(evidence):
 
 def mls_interop(evidence):
     binding = evidence["mimi_control"]["binding_commit"]
-    expected = {"selector": {"kind": "mimi_room_binding", "mimi_room_uri": binding["event"]["payload"]["mimi_room_uri"]},
-                "source_stream_ref": binding["commit"]["stream_ref"],
-                "revision": {"commit_id": binding["commit"]["commit_id"], "stream_position": binding["commit"]["stream_position"]},
-                "value": binding["event"]["payload"]}
+    snapshot = evidence["peer_reads"]["bootstrap"]["snapshot"]
+    commit = binding["commit"]
+    value = dict(binding["event"]["payload"])
+    room = value.pop("mimi_room_uri")
+    require(snapshot["realm_id"] == binding["event"]["scope_ref"]["realm_id"] and
+            any(head["stream_ref"] == commit["stream_ref"] and
+                (head["stream_position"] > commit["stream_position"] or
+                 (head["stream_position"] == commit["stream_position"] and head["commit_id"] == commit["commit_id"]))
+                for head in snapshot["visible_stream_heads"]), "bootstrap does not cover the accepted binding stream")
+    expected = {"selector": {"kind": "mimi_room_binding", "mimi_room_uri": room},
+                "revision": {"commit_id": commit["commit_id"], "stream_position": commit["stream_position"]},
+                "value": value}
     require(expected in evidence["peer_reads"]["bootstrap"]["snapshot"]["current_state_entries"],
             "bootstrap omitted or changed the actual accepted MIMI binding Current")
     mimi_message(evidence["mimi_message"])
@@ -708,7 +716,7 @@ def mls_interop(evidence):
     binding = originals["welcome_binding"]
     welcome = evidence["welcome"]
     require(binding["welcome_id"] == welcome["welcome_id"] and
-            binding["commit_event_ref"] == evidence["committed"]["event"]["event_id"] == welcome["commit_event_ref"] and
+            binding["commit_event_ref"] == evidence["committed"]["event"]["event_id"] == welcome["commit_event_id"] and
             evidence["committed"]["event"] == evidence["submission"]["commit_event"] and
             evidence["submission"]["welcomes"] == [welcome], "claim Welcome is not the actual admitted Add original")
     require(evidence["query"] == evidence["claim"] and evidence["restored_epoch"] == 1 and
@@ -743,7 +751,7 @@ def native_genesis_realm(original):
     event, commit = original["event"], original["commit"]
     realm = "ak:realm:" + event["event_id"].removeprefix("ak:event:")
     require(event["event_id"].startswith("ak:event:") and event["scope_ref"] == {"kind": "realm_genesis"} and
-            commit["realm_id"] == realm, "native genesis does not derive its exact accepted Realm")
+            commit["stream_ref"] == {"kind": "realm", "realm_id": realm}, "native genesis does not derive its exact accepted Realm")
     return realm
 
 
@@ -756,7 +764,7 @@ def peer_membership_reads(evidence, genesis, observations):
     require(response["request_id"]==request["request_id"] and request["realm_id"]==native_genesis_realm(genesis) and
             request["membership_commit_id"]==evidence["membership"]["commit"]["commit_id"] and
             bundle["genesis_event"]==genesis["event"] and bundle["genesis_commit"]==genesis["commit"] and
-            int(bundle["current_generation"])==0 and bundle["authority_transitions"]==[] and
+            int(bundle["current_assertion"]["current_generation"])==int(snapshot["governance_generation"])==0 and bundle["authority_transitions"]==[] and
             bool(snapshot["current_state_entries"]) and bool(snapshot["visible_stream_heads"]) and
             snapshot["realm_id"]==request["realm_id"], "peer bootstrap lacks its actual genesis, member and complete authority snapshot")
     nonce=base64.urlsafe_b64encode(hashlib.sha256(request["request_id"].encode()).digest()).decode().rstrip("=")
@@ -993,7 +1001,7 @@ def mimi_control(evidence):
     require(evidence["receipt"]["accepted"] is True and "room_state_event_id" not in evidence["receipt"] and
             evidence["before_receipt"]==evidence["after_receipt"],"receipt-only update claimed an Event or changed durable native state")
     identifiers=evidence["identifiers"]
-    require(identifiers["has_more"] is False and identifiers.get("proofs",[])==[] and
+    require(set(identifiers)=={"matches"} and
             len(identifiers["matches"])==len(evidence["identifier_request"]["identifiers"]),"MIMI no-discovery response omitted commitments or disclosed proof")
     for requested,matched in zip(evidence["identifier_request"]["identifiers"],identifiers["matches"]):
         require(requested["identifier_commitment"]==matched["identifier_commitment"] and matched["matched"] is False and
@@ -1140,7 +1148,7 @@ def mimi_notify(evidence, message, binding, observations=None):
             "MIMI notification has no refresh on the exact authorized subscriber connection")
     request = evidence["request"]
     service = message["directory"]["service_id"]
-    require(evidence["binding"] == binding and evidence["realm_id"] == binding["event"]["realm_id"] and
+    require(evidence["binding"] == binding and evidence["realm_id"] == binding["event"]["scope_ref"]["realm_id"] and
             request["origin_provider_id"] == evidence["recipient_account"]["station_id"] == service and
             request["routing"]["mimi_room_uri"] == binding["event"]["payload"]["mimi_room_uri"] and
             request["routing"]["target_provider_ids"] == [service] and
@@ -1203,9 +1211,16 @@ def account_erasure_status(evidence):
             "next_status_sequence" not in evidence["resolved"] and len(evidence["replica"])==len(evidence["publications"])==len(records),"resolve returned a partial or invented issuer chain")
     jobs=evidence["originals"]["jobs"]
     for publication,record,replica in zip(evidence["publications"],records,evidence["replica"]):
-        require(publication["body"]["publication"]["record"]==record==replica["record"] and publication["accepted"]==publication["replay"] and
-                publication["accepted"]["status"] in {"accepted","duplicate"} and publication["accepted"]["receipt"]==replica["receipt"],
-                "native publication lacks the exact actual record, receiver receipt or safe replay")
+        require(publication["body"]["record"]==record==replica["record"], "publication and durable records differ")
+        if record != records[-1]:
+            refusal=publication["refusal"]
+            require(refusal["status"]==409 and refusal["type"]=="https://arkret.org/problems/failed_precondition" and
+                    refusal["reason_code"]=="account_status_record_stale" and "receipt" not in refusal and "accepted" not in publication,
+                    "historical publication retry was not fenced")
+        else:
+            require(publication["accepted"]==publication["replay"] and
+                    publication["accepted"]["status"] in {"accepted","duplicate"} and publication["accepted"]["receipt"]==replica["receipt"],
+                    "current publication lacks the original receiver receipt or safe replay")
         require(any(job["payload"]["body"]==publication["body"] and job["payload"]["idempotency_key"]==publication["key"] and
                     job["payload"]["body_digest"]=="sha256:"+canonical_digest(publication["body"]) for job in jobs),
                 "native publication was reconstructed rather than retained from the actual durable job")
@@ -1286,7 +1301,13 @@ def native_active_erasure_gateway(evidence, observations, package, account):
     require(len(before["intents"])==len(before["push_devices"])==len(before["gateway_registrations"])==1 and
             before["completions"]==[],"active Gateway had no unique original installation before erasure")
     installed=before["intents"][0]
-    active=json.loads(base64.b64decode("".join(installed["canonical_request_base64"].split()),validate=True))
+    def sealed_handoff(row, request):
+        envelope = base64.b64decode("".join(row["canonical_request_base64"].split()), validate=True)
+        canonical = json.dumps(request, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        return len(envelope) == 24 + len(canonical) + 16 and canonical not in envelope
+
+    active = evidence["apply"][0]["request"]
+    require(sealed_handoff(installed, active), "source active handoff envelope differs")
     fields=("registration_id","push_target_id")
     require(active["state"]=="active" and installed["local_account_id"]==account and installed["source_station_id"]==source and
             installed["desired_state"]=="active" and installed["status"]=="receipt_verified" and
@@ -1332,7 +1353,7 @@ def native_active_erasure_gateway(evidence, observations, package, account):
             "active Gateway Completed lacks the exact signed completion or verified source revocation")
     retained=next((row for row in after["intents"] if row["registration_id"]==active["registration_id"]),None)
     require(retained is not None and evidence["revoke_request"]==revoke and
-            json.loads(base64.b64decode("".join(retained["canonical_request_base64"].split()),validate=True))==revoke and
+            sealed_handoff(retained, revoke) and
             retained["request_digest"]=="sha256:"+canonical_digest(revoke) and
             retained["receipt"]==evidence["revoke_receipt"]["receipt"] and retained["destination_gateway_id"]==gateway["service_id"],
             "active Gateway original successful revoke bytes or receipt changed")
@@ -1453,24 +1474,26 @@ def mimi_message(evidence):
             all(400 <= case["http_status"] < 500 for case in evidence["refusals"]),
             "MIMI did not reject substitutions before writes or persist the receipt in its accepting transaction")
     changed = evidence["changed_replay"]
-    require(changed["request"] == {k: v for k, v in request.items() if k != "associated_data"} and
-            "associated_data" in request and changed["problem"]["type"].endswith("/duplicate_conflict"),
-            "MIMI replay did not distinguish a changed wrapper from its exact accepted original")
-    envelope = decoded_json(request["ciphertext"]["payload"])
+    require(changed["request"] == {"event_submission": request["event_submission"]} and
+            changed["problem"]["type"]=="https://arkret.org/problems/schema_violation",
+            "encrypted MIMI replay without the MLS group was not rejected")
+    binding = evidence["binding"]["event"]["payload"]
     receipt = evidence["mapping_receipt"]
-    endpoint = request["sender_endpoint"]
-    require(bool(evidence["plaintext_base64url"]) and
-            event == request["event_submission"]["event"] and
-            event["actor_id"] == request["sender_actor_id"] and
-            event["producer_proof"]["verification_method"].split("#")[-1] == endpoint["device_id"] and
-            event["payload"]["encrypted_content"] == envelope and "content" not in event["payload"] and
-            request["ciphertext"]["ciphertext_digest"] == "sha256:" + canonical_digest(envelope),
+    envelope = event["payload"]["encrypted_content"]
+    state = evidence["mls_state"]["event"]
+    require(bool(evidence["plaintext_base64url"]) and bool(evidence["sender_public_key"]) and
+            event == request["event_submission"]["event"] and bool(event["producer_proof"]["signature"]) and
+            request["mls_group_id"] == binding["mls_group_id"] and "content" not in event["payload"] and
+            envelope["encryption_context"]["group_state_event_id"] == state["event_id"] and
+            bool(envelope["ciphertext"]),
             "MIMI lost the participant-signed original or substituted its encrypted slot")
-    require(receipt["arkret_event_id"] == event["event_id"] == evidence["response"]["event_id"] and
+    transcript = {key: value for key, value in receipt.items() if key != "proof"}
+    transcript["context"] = "ak.mimi_content_mapping_receipt_proof.v1"
+    require("context" not in receipt and receipt == evidence["response"]["content_mapping_receipt"] and
+            receipt["mapped_event_id"] == event["event_id"] == evidence["response"]["event_id"] and
             receipt["original_envelope_digest"] == "sha256:" + canonical_digest(request) and
-            receipt["mimi_room_uri"] == evidence["binding"]["event"]["payload"]["mimi_room_uri"] and
-            receipt["proof"]["payload_digest"] == "sha256:" + canonical_digest(
-                {key: value for key, value in receipt.items() if key != "proof"}) and
+            receipt["mimi_room_uri"] == binding["mimi_room_uri"] and
+            receipt["proof"]["payload_digest"] == "sha256:" + canonical_digest(transcript) and
             bool(receipt["proof"].get("signature")) and "jws" not in receipt["proof"],
             "MIMI receipt did not bind its admitted original and room")
 
@@ -1531,7 +1554,7 @@ def peer_invite(evidence):
             "peer Invite replay changed its accepted private original or charged quota twice")
     cell = evidence["quarantine_original"]
     require(any(row["account_data_key"] == "ak.account.holder_quarantine" and
-                row["payload"] == cell["content"] and row["revision"] == cell["revision"]
+                row["payload"] == cell["content"] and str(row["revision"]) == cell["revision"]
                 for row in evidence["originals"]["cells"]),
             "holder quarantine response differs from its actual stored revision")
     attempts = evidence["attempts"]
@@ -1554,7 +1577,10 @@ def peer_events(evidence, observations):
             request["submission_kind"] == response["submission_kind"] == "authority_forward" and
             request["event_submission"] == original["original_submission_json"] and
             evidence["device_evidence_original"] in original["device_evidence_originals"] and
-            evidence["device_evidence_original"]["evidence_json"] == request["producer_device_evidence"] and
+            request == original["peer_request_json"] and
+            evidence["device_evidence_original"]["evidence_json"]["evidence"] == request["producer_device_evidence"] and
+            evidence["device_evidence_original"]["evidence_json"]["service_resolutions"] == request["service_resolutions"] and
+            [evidence["device_evidence_original"]["endpoint"]] == request["endpoint_auth_bundles"] and
             request["event_submission"]["event"] == accepted["event"] and
             original["terminal_outcome_json"]["commit"] == response["response_body"]["commit"] == accepted["commit"] and
             response["response_body"]["status"] in {"committed", "duplicate"} and response == evidence["replay"],
@@ -1564,14 +1590,14 @@ def peer_events(evidence, observations):
             evidence["before"]["event"]["envelope"] == accepted["event"] and
             evidence["before"]["commit"]["commit_json"] == accepted["commit"] and
             all(original[key] == evidence["origin_after"][key] for key in
-                ("original_submission_json", "device_evidence_originals", "terminal_outcome_json")),
+                ("original_submission_json", "peer_request_json", "device_evidence_originals", "terminal_outcome_json")),
             "peer Events has no unique durable original or changed canonical history on exact replay")
     ev = request["producer_device_evidence"]
     attestation = ev["endpoint_liveness_attestation"]
     auth = ev["event_authorization"]
     bundle = next((b["bundle"] for b in request.get("endpoint_auth_bundles", [])
                    if b.get("endpoint_bundle_id") == attestation["endpoint_bundle_id"]), None)
-    unsigned = {key: value for key, value in request.items() if key != "producer_device_evidence"}
+    unsigned = {key: value for key, value in request.items() if key not in {"producer_device_evidence", "service_resolutions"}}
     require(bundle is not None and
             bundle["account_id"]["station_id"] == evidence["origin_service_id"] and
             accepted["event"]["actor_id"] == {"kind": "account", "account_id": bundle["account_id"]} and
@@ -1630,7 +1656,7 @@ def peer_contacts(evidence):
             request["requester"]["account_id"] == evidence["source_actor"]["account_id"] and
             request["contact_address"]["recipient"] == proof["holder"] and
             proof["peer"] == request["requester"] and proof["revision"] >= request["known_revision"] and
-            bool(request["grant_event_refs"]) and bool(material["historical_intervals"]),
+            bool(request["grant_event_ids"]) and bool(material["historical_intervals"]),
             "peer Contact used a loopback, absent acceptance, wrong direction or empty authority intervals")
     control = evidence["control"]
     key = evidence["wire_key"]
@@ -1669,7 +1695,7 @@ def mls_roster_claim(evidence, parent):
     require(claim == parent["issued"]["claims"][0]["claim_attestation"] and
             claim["issuer_station_id"] == parent["destination_description"]["service_id"] and
             claim["claim_id"] == welcome["keypackage_claim_id"] and
-            records[1]["commit_event_ref"] == welcome["commit_event_ref"] == event["event_id"] and
+            records[1]["commit_event_id"] == welcome["commit_event_id"] == event["event_id"] and
             evidence["recipient_welcome"] == [welcome] and evidence["restored_epoch"] == 1 and
             evidence["submission"]["commit_event"] == event and evidence["submission"]["welcomes"] == [welcome] and
             re.fullmatch(r"sha256:[a-f0-9]{64}", evidence["durable_state_digest"]),
@@ -1715,7 +1741,10 @@ def peer_keypackage_claims(evidence):
             missing["request"]["event_submission"]["event"] == remote["event"] and
             "producer_device_evidence" not in missing["request"] and
             missing["response"]["type"].endswith("/schema_violation") and
-            unbound["response"]["type"].endswith("/dependency_missing") and
+            unbound["response"]["type"].endswith("/signature_invalid") and
+            unbound["request"]["producer_device_evidence"] != remote["request"]["producer_device_evidence"] and
+            missing["request"] == {k:v for k,v in remote["request"].items() if k != "producer_device_evidence"} and
+            remote["response"]["event_id"] == remote["event"]["event_id"] and
             unbound["request"]["producer_device_evidence"] and
             missing["request"] == {k:v for k,v in unbound["request"].items() if k != "producer_device_evidence"},
             "cross-Station MIMI accepted absent or peer-only Device evidence")
@@ -1736,33 +1765,29 @@ def account_security_rotation(evidence):
             originals["transaction"]["accepted_steps"] == rotation["accepted_steps"] and
             originals["transaction"]["terminal_outcome"] == rotation["terminal_outcome"],
             "Rotation original request, plan digests or final accepted resource changed")
-    require(evidence["final_get"] == evidence["create_replay"] == evidence["continue_replay"] == rotation and
-            len(evidence["worker_completed"]["accepted_steps"]) == 4 and
-            len(rotation["accepted_steps"]) == 5 and
-            rotation["accepted_steps"][:4] == evidence["worker_completed"]["accepted_steps"] and
-            rotation["terminal_outcome"]["outcome"] == "completed",
-            "Rotation did not preserve four workers then exact local_commit/replay")
+    paused, renewed = evidence["paused"], evidence["renewed"]
+    require(evidence["final_get"] == evidence["create_replay"] == rotation and
+            evidence["continue_replay"] == renewed and "aa_rotation_approval" in evidence["continuation_request"] and
+            paused["transaction_id"] == renewed["transaction_id"] == rotation["transaction_id"] and
+            paused["continuation_basis"] and "continuation_basis" not in renewed and
+            paused["accepted_steps"] == renewed["accepted_steps"] == rotation["accepted_steps"][:1] and
+            len(rotation["accepted_steps"]) == 4 and rotation["terminal_outcome"]["outcome"] == "completed",
+            "Rotation did not preserve the paused prefix and exact renewed result through all four steps")
     steps = originals["steps"]
-    require(len(steps) == 5 and {step["step"] for step in steps} ==
-            {"revoke", "upload_new_material", "switch_authoritative_pointer", "erase_old_material", "local_commit"},
-            "Rotation lacks one exact durable outcome for every step")
+    order = ["revoke", "upload_new_material", "switch_authoritative_pointer", "erase_old_material"]
+    require(len(steps) == 4 and {step["step"] for step in steps} == set(order) and
+            all(step["response"]["accepted_steps"] == rotation["accepted_steps"][:order.index(step["step"])+1] for step in steps) and
+            next(step for step in steps if step["step"]=="erase_old_material")["response"] == rotation,
+            "Rotation lacks its exact ordered durable outcomes")
     for step in steps:
         require(decoded_json(step["canonical_request_bytes"]) == step["canonical_request"] and
                 step["response"]["transaction_id"] == rotation["transaction_id"],
                 "Rotation step original is not bound to its own immutable transaction")
-    local = next(step for step in steps if step["step"] == "local_commit")
-    require(local["canonical_request"] == evidence["local_commit_request"] and
-            local["response"] == rotation and
-            local["participant_outcome"] == evidence["local_commit_request"]["client_attestation"]["artifact"] and
-            evidence["local_commit_request"]["expected_accepted_step_count"] == 4 and
-            evidence["local_commit_request"]["request_digest"] == rotation["request_digest"] and
-            evidence["local_commit_request"]["prepared_plan_digest"] == rotation["prepared_plan_digest"],
-            "Rotation local_commit was not the exact real signed terminal action")
     plan = request["prepared_plan"]
     binding = evidence["binding"]
     require(len(plan["backup_rotations"]) == 1 and plan["backup_rotations"][0]["binding"] == binding and
-            evidence["revoke"]["event"] == plan["revoke_unit"]["request"]["events"][0]["event"] and
-            evidence["pointer"]["event"] == plan["backup_rotations"][0]["active_series_unit"]["request"]["events"][0]["event"] and
+            evidence["revoke"]["event"] == plan["revoke_unit"]["request"]["event"] and
+            evidence["pointer"]["event"] == plan["backup_rotations"][0]["active_series_unit"]["request"]["event"] and
             evidence["revoke"]["event"]["payload"]["device_id"] == evidence["target_device_id"] and
             evidence["target_denial"] in {"device_revoked", "device_revocation_pending", "device_generation_fenced"} and
             rotation["revoke_command_outcome"]["outcome"] == "accepted",
@@ -1788,8 +1813,8 @@ def account_security_rotation(evidence):
             "Rotation erase has no durable completed object accounting")
     exchanges = evidence["observations"]["exchanges"]
     continued = [row for row in exchanges if row["operation_id"] == "ak.self.security_transaction.command.continue.v1"]
-    require(len(continued) == 2 and all(row["request_body"] == evidence["local_commit_request"] and
-            row["response_body"] == rotation for row in continued),
+    require(len(continued) == 2 and all(row["request_body"] == evidence["continuation_request"] and
+            row["response_body"] == renewed for row in continued),
             "Rotation did not actually replay one exact successful native continue")
     require(bool(evidence["observations"]["accepted_identity_material"]),
             "Rotation has no actually admitted identity prerequisite")
@@ -1826,7 +1851,7 @@ def applet_installations(evidence):
             install["registration_epoch"] == package["registration_epoch"] and not install["rejections"],
             "Applet installation changed its exact producer originals")
     body = grant["event"]["payload"]["grant"]
-    require(len(install["capability_grant_ids"]) == 1 and body["issuer_id"] == actor and
+    require(len(install["capability_grant_ids"]) == 1 and body["issuer_actor_id"] == actor and
             body["subject"] == {"kind":"service","service_id":service} and
             body["actions"] == package["requested_scopes"] and body["resources"] == [scope] and
             basis["applet_id"] == applet and basis["service_id"] == service and
@@ -1870,7 +1895,7 @@ def applet_installations(evidence):
             single(revoked, "installations")["record"]["install_id"] == source["install_id"] == install["install_id"] and
             single(installed, "installations")["record"]["status"] == "installed" and
             single(revoked, "installations")["record"]["status"] == "revoked" and
-            source["registration_event_id"] == registration["event"]["event_id"] and
+            source["registration_event_ref"] == registration["event"]["event_id"] and
             source["realm_id"] == realm and source["applet_id"] == applet and source["service_id"] == service and
             source["grant_id"] == install["capability_grant_ids"][0] == current["grant_id"] == terminal["grant_id"] and
             current["status"] == "active" and terminal["status"] == "revoked" and
@@ -1880,7 +1905,7 @@ def applet_installations(evidence):
             "Applet source/current lost its immutable instance or revocation")
     for original in (registration, grant, revoke):
         event, commit = original["event"], original["commit"]
-        require(event["realm_id"] == realm and event["scope_ref"] == scope and event["actor_id"] == actor and
+        require(event["scope_ref"]["realm_id"] == realm and event["scope_ref"] == scope and event["actor_id"] == actor and
                 commit["stream_ref"] == scope and commit["event_id"] == event["event_id"] and
                 sum(row == original for row in revoked["committed"]) == 1,
                 "Applet original differs from the one actual accepted Event/Commit")
@@ -1929,8 +1954,11 @@ def applet_installations(evidence):
         found = [row for row in exchanges if row["operation_id"] == operation]
         require(bool(found), "Applet native operation has no real owning-process exchange")
         return found
-    previews = actual("ak.self.applet.install.command.preview.v1")
-    require(len(previews) == 1 and previews[0]["request_body"]["authoring_request_basis"] == basis and
+    previews = actual("ak.self.applet.install.read.preview.v1")
+    require(len(previews) == 1 and previews[0]["request_body"]["applet_package"] == package and
+            all(previews[0]["request_body"]["install_intent"][key] == basis[key] for key in
+                ("target_station_id", "install_actor_id", "applet_id", "service_id", "package_digest",
+                 "effective_scope", "approval_request", "actor_policy", "e2ee_policy", "widget_policy")) and
             previews[0]["response_body"]["plan"]["plan_digest"] == request["plan_digest"],
             "Applet install is not bound to its actual preview")
     installs = actual("ak.self.applet.command.install.v1")
@@ -2177,13 +2205,19 @@ def push_gateway(evidence):
             len(installed["gateway_registrations"]) == len(installed["push_devices"]) == len(installed["push_registration_handoff_intents"]) == 1,
             "push effect omitted its exact original Station and Gateway durable rows")
     row, intent, local = installed["gateway_registrations"][0], installed["push_registration_handoff_intents"][0], installed["push_devices"][0]
+    # The Station seals its canonical request at rest. The gateway receipt
+    # and the signed exchange bind the original, not the randomized ciphertext.
+    sealed = intent["canonical_request"]
+    raw = json.dumps(request, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     require(row["source_station_id"] == intent["source_station_id"] == source and
             row["registration_id"] == intent["registration_id"] == request["registration_id"] and
             row["push_target_id"] == request["push_target_id"] and "device_id" not in row and row["state"] == "active" and
             row["request_digest"] == intent["request_digest"] == response["receipt"]["request_digest"] and
             json.loads(row["receipt_json"]) == intent["receipt"] == response["receipt"] and
             intent["status"] == "receipt_verified" and intent["destination_gateway_id"] == resolution["service_id"] and
-            intent["canonical_request"] == "\\x" + json.dumps(request, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode().hex() and
+            intent["request_digest"] == "sha256:" + canonical_digest(request) and
+            sealed.startswith("\\x") and len(bytes.fromhex(sealed[2:])) == len(raw) + 24 + 16 and
+            request["push_key"].encode() not in bytes.fromhex(sealed[2:]) and
             local["public_handoff"] is True and local["device_id"] == device and
             local["payload"]["registration_id"] == request["registration_id"] and
             local["payload"]["push_target_id"] == request["push_target_id"] and

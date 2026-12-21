@@ -303,12 +303,32 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
     phase.mark("verify_bootstrap_current", line!());
     let binding: arkret_wire::CommittedEventFullView =
         serde_json::from_value(artifact["mimi_control"]["binding_commit"].clone())?;
-    let binding_payload = serde_json::to_value(&binding.event.payload)?;
+    let mut value = serde_json::to_value(&binding.event.payload)?;
+    let room = value
+        .as_object_mut()
+        .and_then(|body| body.remove("mimi_room_uri"))
+        .context("binding room URI")?;
+    let snapshot = &artifact["peer_reads"]["bootstrap"]["snapshot"];
+    ensure!(
+        snapshot["realm_id"] == json!(binding.event.scope_ref.require_realm_id()?)
+            && snapshot["visible_stream_heads"]
+                .as_array()
+                .context("visible heads")?
+                .iter()
+                .any(|head| {
+                    head["stream_ref"] == json!(binding.commit.stream_ref)
+                        && head["stream_position"].as_u64().is_some_and(|pos| {
+                            pos > binding.commit.stream_position
+                                || (pos == binding.commit.stream_position
+                                    && head["commit_id"] == json!(binding.commit.commit_id))
+                        })
+                }),
+        "bootstrap does not cover the accepted binding stream"
+    );
     let expected = json!({
-        "selector":{"kind":"mimi_room_binding", "mimi_room_uri":binding_payload["mimi_room_uri"]},
-        "source_stream_ref":binding.commit.stream_ref,
+        "selector":{"kind":"mimi_room_binding", "mimi_room_uri":room},
         "revision":{"commit_id":binding.commit.commit_id, "stream_position":binding.commit.stream_position},
-        "value":binding.event.payload
+        "value":value
     });
     ensure!(
         artifact["peer_reads"]["bootstrap"]["snapshot"]["current_state_entries"]

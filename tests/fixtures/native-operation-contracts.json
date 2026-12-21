@@ -67,7 +67,7 @@
     },
     "account_security_rotation": {
       "target": "native_operation_contracts",
-      "test": "account_security_rotation_retains_worker_and_local_commit_originals",
+      "test": "account_security_rotation_retains_four_steps_and_continuation_originals",
       "artifact": "account-security-rotation.json"
     },
     "applet_installations": {

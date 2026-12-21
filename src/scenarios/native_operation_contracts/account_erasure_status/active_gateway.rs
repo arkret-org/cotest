@@ -113,8 +113,8 @@ async fn cut(source: &Deployment, gateway: &NativeFloria, registration: &str) ->
         let mut tx = source.build_transaction().isolation_level(postgres::IsolationLevel::RepeatableRead).read_only(true).start()?;
         let intents: Vec<Value> = tx.query(
             "SELECT to_jsonb(r)-'canonical_request' || jsonb_build_object('canonical_request_base64',encode(canonical_request,'base64')) \
-             FROM push_registration_handoff_intents r WHERE source_station_id=$1 AND local_account_id=$2 ORDER BY registration_id",
-            &[&station, &account],
+             FROM push_registration_handoff_intents r WHERE source_station_id=$1 AND local_account_id=$2 ORDER BY (registration_id=$3) DESC, registration_id",
+            &[&station, &account, &registration],
         )?.into_iter().map(|row| row.get(0)).collect();
         let devices: Vec<Value> = tx.query(
             "SELECT to_jsonb(r) FROM push_devices r WHERE payload->'account_id'=$1 ORDER BY id", &[&account],
@@ -133,7 +133,9 @@ async fn cut(source: &Deployment, gateway: &NativeFloria, registration: &str) ->
     }).await?
 }
 
-fn original_request(row: &Value) -> Result<PushRegistrationHandoffRequestBody> {
+// The durable source is sealed. Bind the observed Gateway original to
+// the retained digest without exporting the Station's storage key.
+fn verify_stored_request(row: &Value, request: &PushRegistrationHandoffRequestBody) -> Result<()> {
     // PostgreSQL's base64 encoder wraps long bytea values at 76 columns.
     let encoded = row["canonical_request_base64"]
         .as_str()
@@ -143,16 +145,17 @@ fn original_request(row: &Value) -> Result<PushRegistrationHandoffRequestBody> {
         .filter(|byte| !byte.is_ascii_whitespace())
         .collect();
     let raw = base64::engine::general_purpose::STANDARD.decode(encoded)?;
-    let request: PushRegistrationHandoffRequestBody = serde_json::from_slice(&raw)?;
+    let canonical = arkret_canonical::canonical_json_bytes(request)?;
     ensure!(
-        raw == arkret_canonical::canonical_json_bytes(&request)?,
-        "handoff original is not canonical"
+        raw.len() == 24 + canonical.len() + 16
+            && !raw.windows(canonical.len()).any(|part| part == canonical),
+        "stored handoff lacks the expected sealed request envelope"
     );
     ensure!(
         row["request_digest"] == json!(request.request_digest()?),
         "handoff digest does not bind its original bytes"
     );
-    Ok(request)
+    Ok(())
 }
 
 pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePushFixture> {
@@ -257,10 +260,7 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
             && before["gateway_registrations"][0]["has_route_ciphertext"] == true,
         "fixture was not durably active in both real stores"
     );
-    ensure!(
-        original_request(&before["intents"][0])? == active,
-        "source active original differs from Gateway request"
-    );
+    verify_stored_request(&before["intents"][0], &active)?;
     Ok(NativeErasurePushFixture {
         gateway,
         registered: registered.clone(),
@@ -398,7 +398,17 @@ impl NativeErasurePushFixture {
             .iter()
             .find(|row| row["registration_id"] == json!(self.registered.registration_id))
             .context("original revoke intent missing after Completed")?;
-        let request = original_request(intent)?;
+        let original = exchanges
+            .iter()
+            .find(|item| {
+                item["status"] == 200
+                    && item["request"]["registration_id"] == json!(self.registered.registration_id)
+                    && item["request"]["state"] == "revoked"
+            })
+            .context("missing successful Gateway revocation exchange")?;
+        let request: PushRegistrationHandoffRequestBody =
+            serde_json::from_value(original["request"].clone())?;
+        verify_stored_request(intent, &request)?;
         ensure!(
             request.state() == PushRegistrationHandoffState::Revoked
                 && request.registration_id() == self.active.registration_id()

@@ -339,14 +339,14 @@ async fn realm_creation_writer_failure_rolls_back(
     }
 }
 
-async fn realm_creation_quota_grant(fixture: &Fixture, source: &Event) -> arkret_wire::GrantId {
+async fn realm_creation_quota_grant(fixture: &Fixture, source: &Event, limit: u64) -> arkret_wire::GrantId {
     use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
     let mut payload: arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload =
         serde_json::from_value(json!(source.payload)).unwrap();
     payload.grant.constraints.make_present().push(
         serde_json::from_value(json!({
             "constraint_kind":"quota","constraint_subkind":"rate","effect":"allow",
-            "max_operation_count":1,"period_ms":86400000,"constraint_scope":"per_realm"
+            "max_operation_count":limit,"period_ms":86400000,"constraint_scope":"per_realm"
         }))
         .unwrap(),
     );
