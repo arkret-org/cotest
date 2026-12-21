@@ -56,11 +56,14 @@ async fn verified_policy_rows(
     let service_id: arkret_identifiers::DidCoreId = source.client.service_id().parse()?;
     let resolution = http.open_service_resolution(&service_id).await?;
     ensure!(
-        cotest_test_support::wire::verify_realm_state_snapshot(json!({
-            "snapshot":snapshot,"expected_snapshot_id":snapshot.snapshot_id,
-            "authority_request":request,"authority_bundle":bundle,
-            "trusted_service_id":service_id,"service_resolution":resolution
-        }))? == json!({"verified":true}),
+        cotest_test_support::wire::verify_assembled_snapshot(
+            &snapshot,
+            &snapshot.snapshot_id,
+            &request,
+            &bundle,
+            &service_id,
+            &resolution,
+        )? == json!({"verified":true}),
         "scope policy snapshot failed native SDK/Garth verification"
     );
     let mut rows = snapshot
@@ -285,32 +288,36 @@ pub(super) async fn deliver(
 }
 
 pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
-    let message = crate::scenarios::message_mls_cross_station_live::submit_and_open(
-        ctx.source,
-        ctx.holder,
-        ctx.source_group,
-        ctx.holder_group,
-        ctx.realm,
-        ctx.strand,
-        ctx.state,
-        "receipt encrypted target",
-    )
+    let message = crate::harness::heap_future(|| {
+        crate::scenarios::message_mls_cross_station_live::submit_and_open(
+            ctx.source,
+            ctx.holder,
+            ctx.source_group,
+            ctx.holder_group,
+            ctx.realm,
+            ctx.strand,
+            ctx.state,
+            "receipt encrypted target",
+        )
+    })
     .await?;
     let scope = ScopeRef::Realm {
         realm_id: ctx.realm.clone(),
     };
-    deliver(
-        ctx.source,
-        ctx.holder,
-        ctx.source_group,
-        ctx.holder_group,
-        ctx.realm,
-        ctx.strand,
-        ctx.state,
-        &scope,
-        &message.event_ref,
-        1,
-    )
+    crate::harness::heap_future(|| {
+        deliver(
+            ctx.source,
+            ctx.holder,
+            ctx.source_group,
+            ctx.holder_group,
+            ctx.realm,
+            ctx.strand,
+            ctx.state,
+            &scope,
+            &message.event_ref,
+            1,
+        )
+    })
     .await?;
     let head = crate::scenarios::websocket_live::realm_head(&ctx.source.client, ctx.realm.as_str())
         .await?;
@@ -358,12 +365,15 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         4,
     )?;
     refused(&ctx.source.client, &mismatched, "capability_denied").await?;
-    let outsider = Member::provision_native(
-        ctx.station,
-        ctx.issuer,
-        "receipt-outsider",
-        &arkret_identifiers::new_prefixed_uuid7("ak:device:"),
-    )
+    let outsider_device = arkret_identifiers::new_prefixed_uuid7("ak:device:");
+    let outsider = crate::harness::heap_future(|| {
+        Member::provision_native(
+            ctx.station,
+            ctx.issuer,
+            "receipt-outsider",
+            &outsider_device,
+        )
+    })
     .await?;
     // This negative preserves an opaque member ciphertext while the outsider
     // signs its own complete header; admission must fail before any recipient
@@ -429,18 +439,20 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
             "receipt policy snapshot lost its exact accepted current revision"
         );
         // An encrypted relay cannot select a plaintext target or reader.
-        deliver(
-            ctx.source,
-            ctx.holder,
-            ctx.source_group,
-            ctx.holder_group,
-            ctx.realm,
-            ctx.strand,
-            ctx.state,
-            &scope,
-            &message.event_ref,
-            6 + index as u64,
-        )
+        crate::harness::heap_future(|| {
+            deliver(
+                ctx.source,
+                ctx.holder,
+                ctx.source_group,
+                ctx.holder_group,
+                ctx.realm,
+                ctx.strand,
+                ctx.state,
+                &scope,
+                &message.event_ref,
+                6 + index as u64,
+            )
+        })
         .await?;
     }
     ctx.receipt_policy_probe = Some(ScopePolicyRestartProbe {

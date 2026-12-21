@@ -24,15 +24,43 @@ fn session_auth(session: &ClientSession) -> Result<Auth> {
     )))
 }
 
+// Pair only through the configured issuer. The joint TLS proxy serves both
+// hosts under the Station's existing loopback namespace and port. Keep the
+// run-scoped CA and build a fresh client for the chosen DPoP credential.
+fn pairing_gate_builder(
+    fixture: &CanonicalApiFixture,
+) -> Result<arkret_http_client::ClientBuilder> {
+    let gate = url::Url::parse(&fixture.endpoints.coauth_base_url)?;
+    let builder = fixture.server.sdk_builder_for(gate.clone())?;
+    if gate
+        .host_str()
+        .is_some_and(|host| host.ends_with(".localhost"))
+    {
+        ensure!(
+            fixture.client.sdk().permits_loopback_discovery(&gate),
+            "pairing issuer falls outside the fixture Station's HTTPS loopback scope"
+        );
+        return Ok(builder.loopback_service_discovery(
+            "localhost",
+            gate.port_or_known_default()
+                .context("missing pairing gate port")?,
+        )?);
+    }
+    // Isolated fixtures also use a literal loopback HTTP issuer.
+    if gate.scheme() == "http"
+        && matches!(gate.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    {
+        return Ok(builder.allow_insecure_localhost());
+    }
+    Ok(builder)
+}
+
 pub(super) fn handoff_client(
     fixture: &CanonicalApiFixture,
     handoff: &provisioning::AccountHandoff,
 ) -> Result<Client> {
     let key = handoff.device_key.signing_key();
-    Ok(fixture
-        .server
-        .sdk_builder_for(fixture.endpoints.coauth_base_url.parse()?)?
-        .allow_insecure_localhost()
+    Ok(pairing_gate_builder(fixture)?
         .auth(Auth::Dpop(DpopAuth::with_dpop_token(
             handoff.account_handoff_grant.clone(),
             move |request| {
@@ -104,10 +132,7 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
         &hpke_entropy.signing_key().to_bytes(),
         0,
     )?;
-    let public = fixture
-        .server
-        .sdk_builder_for(fixture.endpoints.coland_base_url.parse()?)?
-        .build()?;
+    let public = fixture.server.sdk()?;
     let keys = fixture
         .client
         .sdk()
@@ -199,10 +224,7 @@ pub(super) async fn prepare_pairing_request(
     arkret_identity::VerifiedSubmission<AccountDevicePairRequestBody>,
 )> {
     let prepared = prepare_pairing(fixture).await?;
-    let gate = fixture
-        .server
-        .sdk_builder_for(fixture.endpoints.coauth_base_url.parse()?)?
-        .allow_insecure_localhost()
+    let gate = pairing_gate_builder(fixture)?
         .auth(session_auth(fixture.client.session())?)
         .build()?;
     let approval = fixture.client.verify_publication(prepared.approval)?;
@@ -226,10 +248,7 @@ pub async fn pair(fixture: &CanonicalApiFixture) -> Result<TestActorClient> {
         .as_ref()
         .context("founding principal")?;
     let event_id = approval.authorize_event.event.event_id.clone();
-    let gate = fixture
-        .server
-        .sdk_builder_for(fixture.endpoints.coauth_base_url.parse()?)?
-        .allow_insecure_localhost()
+    let gate = pairing_gate_builder(fixture)?
         .auth(session_auth(fixture.client.session())?)
         .build()?;
     let verified = fixture.client.verify_publication(approval.clone())?;
@@ -435,10 +454,7 @@ pub(super) async fn refresh_for_device(
         original.device_id.clone(),
         proof,
     )?;
-    let gate = fixture
-        .server
-        .sdk_builder_for(fixture.endpoints.coauth_base_url.parse()?)?
-        .allow_insecure_localhost()
+    let gate = pairing_gate_builder(fixture)?
         .auth(session_auth(client.session())?)
         .build()?;
     source.check_session()?;

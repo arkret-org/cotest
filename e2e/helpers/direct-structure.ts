@@ -1,3 +1,4 @@
+import { verifiedSnapshot } from "./snapshot-pages";
 import { snapshotBody } from "./snapshot-url";
 import type { ActorPrivateEventSubmitResponseBody, AgentParticipationResponseBody, AgentParticipationSetPayload } from "./generated/spec-wire-objects";
 import { prepareDirectStructureForm } from "./direct-structure-form";
@@ -14,9 +15,9 @@ import type { Page, Response, Request, APIRequestContext } from "@playwright/tes
 import { assertAuthoritySubmitOutcome, authHeaders, canonicalJson, readCommitStreamHeadApi, readCommitStreamCutApi, scanRealmStreamApi, sdkEventDerivedIds, sha256CanonicalJson, rawSignedEventEnvelope, wireErrCode } from "./coland-api";
 import { eventIsInRealm, requireEventRealmId, decodeEventIngressBody, ingressEvents, type IngressEvent } from "./event-ingress";
 import { readFile, writeFile, rename, rm } from "node:fs/promises";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { colandBaseUrl, colandServiceDid, colandServiceId, colandServiceResolution, configuredServerKeys, type ColandKey } from "./env";
+import { colandBaseUrl, colandServiceId, type ColandKey } from "./env";
 import { cotestWire } from "./coland-api/wire-client";
 import { orderByCanonicalKey } from "./direct-structure-order";
 import { readCurrentSnapshot } from "./direct-current-snapshot";
@@ -161,41 +162,13 @@ async function observeSelectedHumanSend(page: Page, strandId: string) {
 const structuralBoundaries = new WeakMap<Page, DirectStructureProof>();
 type StructureCut = { rows: Array<Record<string, any>>; floor: unknown;
   position: number; head: string; groups: Array<Record<string, unknown>>; authority: Record<string, any> };
-async function verifyStructureSnapshotAuthority(request: APIRequestContext, realm: string,
-  snapshot: Record<string, any>) {
-  // Replicas retain the governing Station's original Snapshot signature.
-  // Its method is only a routing hint; the SDK below must still qualify the
-  // complete nonce-bound authority chain and method-native key history.
-  const signerDid = snapshot.signature?.verification_method?.split("#")[0];
-  const candidates = configuredServerKeys().filter(key => colandServiceDid(key) === signerDid);
-  expect(candidates.length, "Snapshot signer has one configured authority candidate").toBe(1);
-  const candidate = candidates[0]!;
-  const authorityRequest = { realm_id: realm, nonce: randomBytes(32).toString("base64url") };
-  const [authority, resolution] = await Promise.all([
-    request.post(`${colandBaseUrl(candidate)}/_arkret/open/realm-authority-bundles/resolve`, {
-      headers: { "content-type": "application/json" }, data: canonicalJson(authorityRequest) }),
-    request.get(colandServiceResolution(candidate).resolution_url),
-  ]);
-  expect(authority.status(), "candidate must supply the actual nonce-bound authority bundle").toBe(200);
-  expect(resolution.status(), "candidate's method-native service history is available").toBe(200);
-  const authorityBundle = await authority.json();
-  expect(cotestWire<{ verified: boolean }>("verify-realm-state-snapshot", {
-    snapshot, expected_snapshot_id: snapshot.snapshot_id, authority_request: authorityRequest,
-    authority_bundle: authorityBundle, trusted_service_id: colandServiceId(candidate),
-    service_resolution: await resolution.json(),
-  }).verified, "SDK must verify the whole current snapshot and native authority history").toBe(true);
-  return authorityBundle as Record<string, any>;
-}
 async function readDirectCurrentSnapshot(proof: DirectStructureProof, realm: string,
   viewer?: { token: string; server: ColandKey }): Promise<Record<string, any>> {
   const url = new URL(`${colandBaseUrl(viewer?.server)}/_arkret/self/realm-state-snapshots/head/resolve`);
   return readCurrentSnapshot(
     remainingMs => proof.request.post(url.toString(), { data: snapshotBody(realm), headers: authHeaders(viewer?.token ?? proof.token, "POST", url.toString()), timeout: Math.min(30_000, remainingMs) }),
-    async body => {
-      const snapshot = body as Record<string, any>;
-      await verifyStructureSnapshotAuthority(proof.request, realm, snapshot);
-      return snapshot;
-    },
+    body => verifiedSnapshot(proof.request, colandBaseUrl(viewer?.server),
+      viewer?.token ?? proof.token, realm, body),
   );
 }
 async function structureCut(proof: DirectStructureProof, realm: string,
@@ -206,8 +179,9 @@ async function structureCut(proof: DirectStructureProof, realm: string,
     const url = `${base}/_arkret/self/realm-state-snapshots/head/resolve`;
     const response = await proof.request.post(url, { data: snapshotBody(realm), headers: authHeaders(viewer?.token ?? proof.token, "POST", url) });
     expect(response.status(), "complete signed structure-boundary snapshot").toBe(200);
-    const snapshot = await response.json();
-    const authority = await verifyStructureSnapshotAuthority(proof.request, realm, snapshot);
+    const { manifest: snapshot, entries, authorityBundle: authority } = await verifiedSnapshot(
+      proof.request, base, viewer?.token ?? proof.token, realm, await response.json(),
+    );
     const stream = { kind: "realm", realm_id: realm };
     const heads = snapshot.visible_stream_heads.filter((head: any) => isDeepStrictEqual(head.stream_ref, stream));
     expect(heads.length, "exact visible Realm head").toBe(1);
@@ -219,7 +193,7 @@ async function structureCut(proof: DirectStructureProof, realm: string,
     const protectedKinds = ["member_state", "realm_history_access",
       "direct_conversation_binding", "mls_group"];
     const rows = orderByCanonicalKey(
-      snapshot.current_state_entries.filter((row: any) => protectedKinds.includes(row.selector.kind)),
+      entries.filter((row: any) => protectedKinds.includes(row.selector.kind)),
       (row: any) => canonicalJson(row.selector),
     );
     expect(rows.filter((r: any) => r.selector.kind === "member_state").length).toBeGreaterThan(0);
@@ -933,7 +907,7 @@ export async function rejectDirectStructureEvent(proof: DirectStructureProof, te
   const beforeHead = await readCommitStreamHeadApi(proof.request, proof.token, realm);
   expect(beforeHead, "refusal must have a real observer's accepted head").toBeDefined();
   const beforeSnapshot = await snapshot();
-  const before = beforeSnapshot.current_state_entries;
+  const before = beforeSnapshot.entries;
   const event = rawSignedEventEnvelope({
     actorId: sender?.actor ?? template.actor_id as ActorId, realmId: realm, kind, payload,
     authorizationRef: template.authorization_ref as string,
@@ -980,7 +954,7 @@ export async function rejectDirectStructureEvent(proof: DirectStructureProof, te
     entries,
     row => canonicalJson(row.selector),
   );
-  expect(unchangedRows((await snapshot()).current_state_entries)).toEqual(unchangedRows(before));
+  expect(unchangedRows((await snapshot()).entries)).toEqual(unchangedRows(before));
   const after = await scanRealmStreamApi(proof.request, proof.token, realm, { afterPosition: beforeHead!.stream_position });
   expect(after.truncated).toBe(false);
   expect(after.commits.length).toBe(after.eventSlots.length);
@@ -1564,7 +1538,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
     await expect(option).toContainText(secondTopicName);
     await expect(option).not.toContainText("(archived)");
   }
-  const rawEntries = (await readDirectCurrentSnapshot(proof!, requireEventRealmId(migrated))).current_state_entries as Array<{ selector: { kind: string; strand_id?: string }; value: unknown }>;
+  const rawEntries = (await readDirectCurrentSnapshot(proof!, requireEventRealmId(migrated))).entries as Array<{ selector: { kind: string; strand_id?: string }; value: unknown }>;
   const exactChat = rawEntries.filter(row => row.selector.kind === "strand" && row.selector.strand_id === chatId);
   expect(exactChat).toHaveLength(1);
   await rejectDirectStructureEvent(proof!, migrated, "classify-archived-topic", "ak.strand.update", {
@@ -1723,7 +1697,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   const snapshot = async (viewer?: { token: string; server: ColandKey }) => {
     if (!proof) return undefined;
     const body = await readDirectCurrentSnapshot(proof, realmId, viewer);
-    return body.current_state_entries as Array<Record<string, unknown>>;
+    return body.entries as Array<Record<string, unknown>>;
   };
   const rejectSigned = (name: string, template: IngressEvent, kind: string, payload: Record<string, unknown>, reason?: string) =>
     rejectDirectStructureEvent(proof!, template, name, kind, payload, reason);

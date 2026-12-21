@@ -1,3 +1,4 @@
+import { verifiedSnapshot } from "../snapshot-pages";
 // MLS group lifecycle for API-level fixtures.
 //
 // Spec: crypto-media/encryption-and-audit.md §2.5 (a scope is end-to-end
@@ -239,7 +240,7 @@ async function committedEventFullView(
 
 /// The scope's current `mls_group` typed result from the caller-visible
 /// Realm state snapshot (realm-state-snapshot.schema.json
-/// `current_state_entries`), or `undefined` before any accepted Genesis.
+/// verified page entries), or `undefined` before any accepted Genesis.
 export async function readScopeMlsGroupCurrentApi(
   request: APIRequestContext,
   token: string,
@@ -261,17 +262,10 @@ export async function readScopeMlsGroupCurrentApi(
     // read is retried; no cached row or partial response stands in for it.
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  const snapshot = await expectJsonOk<{
-    current_state_entries?: Array<{
-      selector?: { kind?: unknown; scope_ref?: unknown };
-      value?: unknown;
-    }>;
-  }>(
-    response,
-    `read Realm state snapshot for ${realmId}`,
-  );
+  const snapshot = await verifiedSnapshot(request, colandBaseUrl(server), token, realmId,
+    await expectJsonOk(response, `read Realm state snapshot for ${realmId}`));
   const scopeKey = canonicalJson(scopeRef);
-  const entries = (snapshot.current_state_entries ?? []).filter(
+  const entries = snapshot.entries.filter(
     (entry) =>
       entry.selector?.kind === "mls_group" &&
       canonicalJson(entry.selector.scope_ref) === scopeKey,

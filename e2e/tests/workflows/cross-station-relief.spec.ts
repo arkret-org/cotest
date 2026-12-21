@@ -1,4 +1,4 @@
-import { requestedSnapshotRealm } from "../../helpers/snapshot-url";
+import { observeSnapshotPages } from "../../helpers/snapshot-pages";
 import { acceptPrivateRealmInviteLink } from "../../helpers/private-realm-invitation";
 // Contract: e2e/scenarios/workflows/cross-station-relief.md
 import { createHash } from "node:crypto";
@@ -121,6 +121,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
           fetchedReports.set(server, fetched);
           const completedReads = new Map<string, number>();
           reads.set(server, completedReads);
+          const observeSnapshot = observeSnapshotPages();
           page.on("response", async response => {
             const path = new URL(response.url()).pathname;
             if (path.startsWith("/_arkret/") && response.status() >= 400) failures.push({ server, method: response.request().method(), path, status: response.status(), code: wireErrCode(await response.json().catch(() => undefined)) });
@@ -138,11 +139,10 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
                 visit(body, 0);
               }
             }
-            if (index !== 0 || path !== "/_arkret/self/realm-state-snapshots/head/resolve" || response.status() !== 200) return;
-            const body = await response.json().catch(() => undefined);
-            const entries = body?.current_state_entries;
-            if (!Array.isArray(entries)) return;
-            const target = requestedSnapshotRealm(response.request());
+            if (index !== 0) return;
+            const cut = await observeSnapshot(response);
+            if (!cut) return;
+            const { entries, realm: target } = cut;
             const mls = entries.find(entry => entry.selector?.kind === "mls_group" && entry.selector.scope_ref?.kind === "realm" && entry.selector.scope_ref.realm_id === target)?.value;
             if (target && mls) cuts.set(target, {
               members: new Set(entries.filter(entry => entry.selector?.kind === "member_state" && entry.value?.membership === "join").map(entry => canonicalJson(entry.selector.actor_id))),

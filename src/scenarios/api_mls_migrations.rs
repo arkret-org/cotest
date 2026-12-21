@@ -57,9 +57,9 @@ pub(super) async fn exercise(
         receipt_policy_probe: None,
     };
     match case {
-        MlsApiCase::MarkerPrivacy => marker_privacy(&mut ctx).await,
-        MlsApiCase::Discussion => discussion::run(&mut ctx).await,
-        MlsApiCase::ReceiptSignals => receipts::run(&mut ctx).await,
+        MlsApiCase::MarkerPrivacy => crate::harness::heap_future(|| marker_privacy(&mut ctx)).await,
+        MlsApiCase::Discussion => crate::harness::heap_future(|| discussion::run(&mut ctx)).await,
+        MlsApiCase::ReceiptSignals => crate::harness::heap_future(|| receipts::run(&mut ctx)).await,
     }?;
     Ok(ctx.receipt_policy_probe)
 }

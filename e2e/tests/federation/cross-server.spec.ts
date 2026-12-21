@@ -1,3 +1,4 @@
+import { verifiedSnapshot } from "../../helpers/snapshot-pages";
 // Cross-server federation
 // Contract: e2e/scenarios/federation/cross-server.md
 // Spec refs:
@@ -505,7 +506,9 @@ test.describe("cross-server federation", () => {
             if (!response.ok()) {
               return false;
             }
-            const body = await response.json();
+            const body = await verifiedSnapshot(request, colandBaseUrl("server1"),
+              url => selfPathHeadersForDpopSession(aliceFlow.session, "GET", url),
+              realmId, await response.json());
             return joinedRealmActors(body).some((member) =>
               accountActorRoutesThrough(member, colandServiceId("server2"), bob.id),
             );

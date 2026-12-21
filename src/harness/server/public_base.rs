@@ -123,6 +123,10 @@ impl ArkretServer {
             .env("COLAND_TRUST_DOMAIN", self.trust_domain.as_str())
             .env("COLAND_DEVELOPMENT_MODE", "true")
             .env("COLAND_MLS_LAST_RESORT_ENABLED", "true")
+            .env(
+                "COLAND_RESUMABLE_UPLOAD_DIR",
+                blob.join("resumable-uploads"),
+            )
             .env("COLAND_OBJECT_STORAGE_LOCAL_ROOT", blob.join("objects"))
             .env(
                 "COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER",

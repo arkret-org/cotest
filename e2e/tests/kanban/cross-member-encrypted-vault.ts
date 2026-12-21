@@ -1,3 +1,4 @@
+import { verifiedSnapshot } from "../../helpers/snapshot-pages";
 import { snapshotBody } from "../../helpers/snapshot-url";
 import { createHash } from "node:crypto";
 import { readOutboundVaults, writeOutboundVaultFault } from "../../helpers/outbound-vault";
@@ -271,9 +272,12 @@ export async function waitForOriginalCreatorReady(
       return "current:snapshot_pending";
     }
     expect(response.status(), "formal MLS current read must succeed").toBe(200);
-    const snapshot = await response.json();
+    const snapshot = await verifiedSnapshot(proof.request, colandBaseUrl(),
+      target => selfPathGrantHeaders({ deviceKey: proof.session.deviceKey,
+        grantJwt: proof.session.grantJwt, method: "GET", url: target }),
+      realmId, await response.json(), remaining);
     const scope = { kind: "realm", realm_id: realmId };
-    const entries = (snapshot.current_state_entries ?? []).filter((entry: Record<string, any>) =>
+    const entries = snapshot.entries.filter((entry: Record<string, any>) =>
       entry.selector?.kind === "mls_group" && canonicalJson(entry.selector.scope_ref) === canonicalJson(scope));
     expect(entries.length <= 1).toBe(true);
     if (!entries.length) return "current:genesis_pending";

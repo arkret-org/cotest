@@ -1,3 +1,4 @@
+import { verifiedSnapshot } from "../../helpers/snapshot-pages";
 // Core object invariants — common fields, patch precondition CAS, lifecycle
 // cascade, relation cardinality, object projection.
 //
@@ -139,13 +140,9 @@ test.describe("core object invariants", () => {
         headers: authFor("POST", snapshotUrl.toString()),
       });
       expect(realmRes.status(), await realmRes.text()).toBe(200);
-      const snapshot = (await realmRes.json()) as {
-        current_state_entries: Array<{
-          selector: { kind: string; actor_id?: ActorId };
-          value?: { membership?: string };
-        }>;
-      };
-      expect(snapshot.current_state_entries).toContainEqual(expect.objectContaining({
+      const snapshot = await verifiedSnapshot(request, colandBaseUrl(),
+        url => authFor("GET", url), realmId, await realmRes.json());
+      expect(snapshot.entries).toContainEqual(expect.objectContaining({
         selector: { kind: "member_state", actor_id: accountActorId(alice.id) },
         value: expect.objectContaining({ membership: "join" }),
       }));
@@ -481,9 +478,9 @@ test.describe("core object invariants", () => {
         headers: authHeaders(token, "POST", url.toString()),
       });
       expect(response.status(), await response.text()).toBe(200);
-      const body = await response.json() as Record<string, unknown>;
-      expect(Array.isArray(body.current_state_entries)).toBe(true);
-      return body.current_state_entries as Array<Record<string, unknown>>;
+      const body = await verifiedSnapshot(request, colandBaseUrl(), token, realmId, await response.json());
+      expect(Array.isArray(body.entries)).toBe(true);
+      return body.entries;
     };
     const entry = (entries: Array<Record<string, unknown>>, selector: Record<string, unknown>) => {
       const matches = entries.filter(row => canonicalJson(row.selector) === canonicalJson(selector));

@@ -1,4 +1,4 @@
-import { requestedSnapshotRealm } from "../../helpers/snapshot-url";
+import { observeSnapshotPages } from "../../helpers/snapshot-pages";
 import { acceptPrivateRealmInviteLink } from "../../helpers/private-realm-invitation";
 import { withDiscussionUsersPanel } from "../../helpers/product-locators";
 // A single project carried from browser-owned registration to shared delivery.
@@ -114,15 +114,15 @@ test("three browser-owned members deliver a community event through encrypted di
       flow.page.page.on("console", message => {
         if (message.type() === "error" || ["outbound writer scope", "ordinary Event submission failed", "exact assignee state read failed", "MLS send gate publication mismatch", "MLS send readiness", "kanban submit failed", "MLS coverage repair"].some(text => message.text().includes(text))) browserFailures.push({ actor, type: "console", message: message.text() });
       });
+      const observeSnapshot = observeSnapshotPages();
       flow.page.page.on("response", async response => {
         const url = new URL(response.url());
         const path = url.pathname;
         if (path.startsWith("/_arkret/self/")) requests.push({ actor, method: response.request().method(), path, status: response.status() });
-        if (actor !== "manager" || path !== "/_arkret/self/realm-state-snapshots/head/resolve" || response.status() !== 200) return;
-        const snapshot = await response.json().catch(() => undefined);
-        const entries = snapshot?.current_state_entries;
-        if (!Array.isArray(entries)) return;
-        const scopeRealm = requestedSnapshotRealm(response.request());
+        if (actor !== "manager") return;
+        const cut = await observeSnapshot(response);
+        if (!cut) return;
+        const { entries, realm: scopeRealm } = cut;
         const mls = entries.find(entry => entry.selector?.kind === "mls_group"
           && entry.selector.scope_ref?.kind === "realm" && entry.selector.scope_ref.realm_id === scopeRealm)?.value;
         const members = new Set<string>(entries.filter(entry => entry.selector?.kind === "member_state"

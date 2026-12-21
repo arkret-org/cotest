@@ -867,7 +867,10 @@ pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SnapshotVerificationInput {
-    snapshot: arkret_wire::RealmStateSnapshot,
+    snapshot: arkret_wire::SnapshotFirst,
+    pages: Vec<arkret_wire::SnapshotPage>,
+    #[serde(default)]
+    materialize: bool,
     expected_snapshot_id: arkret_wire::RealmSnapshotId,
     authority_request: arkret_wire::RealmAuthorityBundleRequestBody,
     authority_bundle: arkret_wire::RealmAuthorityBundle,
@@ -875,39 +878,71 @@ struct SnapshotVerificationInput {
     service_resolution: arkret_models_identity::AuthenticatedServiceResolution,
 }
 
-/// Verify a live snapshot with the shared client verifier and retained
-/// method-native service history. This CLI result is test tooling, not a wire
-/// verdict or a substitute for the Station's authorization decision.
+/// Verify page identity, ordering and commitments before installing any heads.
 pub fn verify_realm_state_snapshot(input: Value) -> Result<Value> {
     let input: SnapshotVerificationInput = serde_json::from_value(input)?;
+    let assembled = (|| -> Result<_> {
+        let mut assembly = input.snapshot.start()?;
+        for page in input.pages {
+            ensure!(
+                assembly.continuation()?.is_some(),
+                "unexpected snapshot page"
+            );
+            assembly.push(page)?;
+        }
+        ensure!(assembly.continuation()?.is_none(), "missing snapshot page");
+        Ok(assembly.finish()?)
+    })();
+    let Ok(snapshot) = assembled else {
+        return Ok(json!({"verified":false, "failure_stage":"snapshot"}));
+    };
+    let mut result = verify_assembled_snapshot(
+        &snapshot,
+        &input.expected_snapshot_id,
+        &input.authority_request,
+        &input.authority_bundle,
+        &input.trusted_service_id,
+        &input.service_resolution,
+    )?;
+    if input.materialize && result["verified"] == true {
+        result["current_state_entries"] = serde_json::to_value(&snapshot.current_state_entries)?;
+    }
+    Ok(result)
+}
+
+/// The SDK serializes an assembled snapshot as its signed manifest only.
+pub fn verify_assembled_snapshot(
+    snapshot: &arkret_wire::RealmStateSnapshot,
+    expected_snapshot_id: &arkret_wire::RealmSnapshotId,
+    authority_request: &arkret_wire::RealmAuthorityBundleRequestBody,
+    authority_bundle: &arkret_wire::RealmAuthorityBundle,
+    trusted_service_id: &DidCoreId,
+    service_resolution: &arkret_models_identity::AuthenticatedServiceResolution,
+) -> Result<Value> {
     let mut failure_stage = "service_history";
     let verified = (|| -> Result<()> {
         let now = arkret_canonical::Timestamp::now();
-        ensure!(
-            input.authority_bundle.current_assertion.current_service_id == input.trusted_service_id
-        );
+        ensure!(authority_bundle.current_assertion.current_service_id == *trusted_service_id);
         arkret_identity::verify_authenticated_service_resolution_history(
-            &input.service_resolution,
-            &input.trusted_service_id,
+            service_resolution,
+            trusted_service_id,
             now,
         )?;
         failure_stage = "verification_methods";
         let mut methods = std::collections::BTreeSet::from([
-            input
-                .authority_bundle
+            authority_bundle
                 .genesis_commit
                 .signature
                 .verification_method
                 .clone(),
-            input
-                .authority_bundle
+            authority_bundle
                 .current_assertion
                 .signature
                 .verification_method
                 .clone(),
-            input.snapshot.signature.verification_method.clone(),
+            snapshot.signature.verification_method.clone(),
         ]);
-        for transition in &input.authority_bundle.authority_transitions {
+        for transition in &authority_bundle.authority_transitions {
             methods.insert(
                 transition
                     .change_commit
@@ -933,36 +968,30 @@ pub fn verify_realm_state_snapshot(input: Value) -> Result<Value> {
         let mut keys = arkret_identity::RealmAuthorityKeyMap::new();
         for method in methods {
             let key = arkret_identity::resolve_verification_method_key_from_document(
-                &input.service_resolution.normalized_did_document,
+                &service_resolution.normalized_did_document,
                 method.as_str(),
             )?;
             keys.insert(&method, key.public_key);
         }
-        let freshness = arkret_identity::RealmAuthorityFreshness::new(
-            now,
-            input.authority_request.nonce.clone(),
-        );
-        let mut replica = garth::RealmReplica::new(input.authority_request.realm_id.clone());
+        let freshness =
+            arkret_identity::RealmAuthorityFreshness::new(now, authority_request.nonce.clone());
+        let mut replica = garth::RealmReplica::new(authority_request.realm_id.clone());
         failure_stage = "authority";
         replica.install_verified_authority(
-            &input.authority_request,
-            input.authority_bundle.clone(),
+            authority_request,
+            authority_bundle.clone(),
             &freshness,
             &keys,
         )?;
         failure_stage = "snapshot";
         let mut current_replica = replica.clone();
         replica.install_verified_snapshot_heads(
-            &input.snapshot,
-            &input.expected_snapshot_id,
+            snapshot,
+            expected_snapshot_id,
             &freshness,
             &keys,
         )?;
-        current_replica.install_verified_current_snapshot_heads(
-            &input.snapshot,
-            &freshness,
-            &keys,
-        )?;
+        current_replica.install_verified_current_snapshot_heads(snapshot, &freshness, &keys)?;
         Ok(())
     })()
     .is_ok();

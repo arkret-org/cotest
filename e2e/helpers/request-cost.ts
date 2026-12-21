@@ -85,14 +85,14 @@ export function observeRequestCost(page: Page) {
         row.request_body_bytes = known(sizes.requestBodySize);
         row.request_header_bytes = known(sizes.requestHeadersSize);
       } catch { /* Unavailable transport sizes remain null. */ }
-      const snapshot = row.path === "/_arkret/self/realm-state-snapshots/head/resolve";
+      const snapshot = row.path.startsWith("/_arkret/self/realm-state-snapshots/");
       try {
         const response = await request.response();
         row.status = response?.status() ?? null;
         if (!snapshot && !key && !/\/(scan|snapshot|current)$/.test(row.path)) return;
         if (!response?.ok() || !(await response.headerValue("content-type"))?.includes("application/json")) return;
         const body = await response.json();
-        const values = snapshot ? body.current_state_entries
+        const values = snapshot ? body.page?.entries ?? body.entries
           : key ? body[key] : body.committed_events ?? body.events ?? body.items;
         if (Array.isArray(values)) row.rows = values.length;
       } catch { /* A non-list response has no inferred zero row count. */ }

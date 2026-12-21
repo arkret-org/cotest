@@ -1,3 +1,4 @@
+import { downloadSnapshot, snapshotByIdUrl } from "../../helpers/snapshot-pages";
 // Conformance — Snapshot / Query / Scalability Vectors
 // Contract: e2e/scenarios/conformance/realm-state-snapshot-query-scalability.md
 // Spec:
@@ -137,11 +138,17 @@ test.describe("conformance snapshot/query/scalability vectors @fully-implemented
         return response.status();
       }, { timeout: 30_000, intervals: [250, 500, 1_000, 2_000] }).toBe(200);
       if (!snapshot) throw new Error("signed snapshot head returned no body");
-      const exactUrl = `${colandBaseUrl()}/_arkret/self/realm-state-snapshots/${encodeURIComponent(snapshot.snapshot_id)}`;
+      const { pages } = await downloadSnapshot(request, colandBaseUrl(), token, realmId, snapshot);
+      const exactUrl = snapshotByIdUrl(colandBaseUrl(), snapshot.manifest.snapshot_id);
       const exact = await expectJsonOk(await request.get(exactUrl, {
         headers: authHeaders(token, "GET", exactUrl),
       }), "read exact signed snapshot");
-      expect(canonicalJson(exact)).toBe(canonicalJson(snapshot));
+      const historical = await downloadSnapshot(request, colandBaseUrl(), token, realmId, exact);
+      // Exact reads can issue new opaque cursors. Signed manifests and page contents must agree.
+      expect(canonicalJson(historical.snapshot.manifest)).toBe(canonicalJson(snapshot.manifest));
+      const rows = (first: Record<string, any>, rest: Record<string, any>[]) =>
+        [...(first.page ? [first.page] : []), ...rest].map(page => page.entries);
+      expect(rows(historical.snapshot, historical.pages)).toEqual(rows(snapshot, pages));
       const authorityRequest = {
         realm_id: realmId,
         nonce: randomBytes(32).toString("base64url"),
@@ -156,8 +163,8 @@ test.describe("conformance snapshot/query/scalability vectors @fully-implemented
         colandServiceResolution().resolution_url,
       ), "read retained Station history");
       const evidence = {
-        snapshot,
-        expected_snapshot_id: snapshot.snapshot_id,
+        snapshot, pages,
+        expected_snapshot_id: snapshot.manifest.snapshot_id,
         authority_request: authorityRequest,
         authority_bundle: authorityBundle,
         trusted_service_id: colandServiceId(),
@@ -168,15 +175,22 @@ test.describe("conformance snapshot/query/scalability vectors @fully-implemented
       ).verified;
       expect(cotestWire("verify-realm-state-snapshot", evidence)).toEqual({ verified: true });
 
+      expect(verify({ ...evidence, ...historical })).toBe(true);
+      const changedPage = structuredClone({ snapshot, pages });
+      const firstPage = changedPage.snapshot.page ?? changedPage.pages[0];
+      expect(firstPage.entries.length, "created Realm must have state rows").toBeGreaterThan(0);
+      firstPage.entries.pop();
+      expect(verify({ ...evidence, ...changedPage })).toBe(false);
+      expect(verify({ ...evidence, pages: [...pages, snapshot.page ?? pages[0]] })).toBe(false);
       const changedBody = structuredClone(snapshot);
-      changedBody.governance_generation = (BigInt(changedBody.governance_generation) + 1n).toString();
+      changedBody.manifest.governance_generation = (BigInt(changedBody.manifest.governance_generation) + 1n).toString();
       expect(verify({ ...evidence, snapshot: changedBody })).toBe(false);
       const changedSignature = structuredClone(snapshot);
-      const signature = changedSignature.signature.signature as string;
-      changedSignature.signature.signature = `${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`;
+      const signature = changedSignature.manifest.signature.signature as string;
+      changedSignature.manifest.signature.signature = `${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`;
       expect(verify({ ...evidence, snapshot: changedSignature })).toBe(false);
       const unknownMethod = structuredClone(snapshot);
-      unknownMethod.signature.verification_method = `${snapshot.signature.verification_method.split("#")[0]}#unavailable-snapshot-key`;
+      unknownMethod.manifest.signature.verification_method = `${snapshot.manifest.signature.verification_method.split("#")[0]}#unavailable-snapshot-key`;
       expect(verify({ ...evidence, snapshot: unknownMethod })).toBe(false);
       expect(verify({ ...evidence, authority_request: {
         ...authorityRequest, nonce: randomBytes(32).toString("base64url"),

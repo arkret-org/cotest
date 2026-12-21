@@ -170,10 +170,10 @@ pub fn run_read_receipt_policy_fixture_suite() -> Result<()> {
         names.len() == cases.len()
             && names.len() >= 29
             && [
-                "realm_base",
-                "wrong_target_scope",
-                "private_same_principal_other_station",
-                "public_excludes_unqualified_observer"
+                "decision_cases_realm_base",
+                "decision_cases_wrong_target_scope",
+                "decision_cases_private_same_principal_other_station",
+                "decision_cases_public_excludes_unqualified_observer"
             ]
             .iter()
             .all(|name| names.contains(name)),

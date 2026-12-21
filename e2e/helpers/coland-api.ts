@@ -1,3 +1,4 @@
+import { verifiedSnapshot } from "./snapshot-pages";
 import { requireGrantAction } from "./generated/spec-wire-objects";
 import { snapshotBody } from "./snapshot-url";
 import {
@@ -2616,24 +2617,31 @@ export async function resolveDefaultStrandId(
   return strandId;
 }
 
-export function readRealmSnapshotHead(request: APIRequestContext, token: string, baseUrl: string, realmId: string) {
+export async function readRealmSnapshotHead(request: APIRequestContext, token: string, baseUrl: string, realmId: string) {
   const url = `${baseUrl}/_arkret/self/realm-state-snapshots/head/resolve`;
-  return request.post(url, { headers: authHeaders(token, "POST", url), data: snapshotBody(realmId) });
+  const response = await request.post(url, { headers: authHeaders(token, "POST", url), data: snapshotBody(realmId) });
+  const cut = response.status() === 200
+    ? await verifiedSnapshot(request, baseUrl, token, realmId, await response.json())
+    : undefined;
+  return {
+    ok: () => response.ok(), status: () => response.status(), text: () => response.text(),
+    json: () => cut ? Promise.resolve(cut) : response.json(),
+  };
 }
 
-export async function pendingRealmSnapshot(response: APIResponse): Promise<boolean> {
+export async function pendingRealmSnapshot(response: Pick<APIResponse, "status" | "json">): Promise<boolean> {
   return response.status() === 404 ||
     (response.status() === 503 &&
       wireErrCode(await response.json()) === "realm_state_snapshot_unavailable");
 }
 
 export function joinedRealmActors(snapshot: {
-  current_state_entries: Array<{
+  entries: Array<{
     selector: { kind: string; actor_id?: ActorId };
     value?: { membership?: string };
   }>;
 }): ActorId[] {
-  return snapshot.current_state_entries.flatMap(({ selector, value }) =>
+  return snapshot.entries.flatMap(({ selector, value }) =>
     selector.kind === "member_state" && selector.actor_id && value?.membership === "join"
       ? [selector.actor_id]
       : [],

@@ -1,3 +1,4 @@
+import { storedSnapshotRows } from "../../helpers/snapshot-pages";
 import { contentHistoryProof } from "../../helpers/content-history-proof";
 import { openNewBoard, addBoardList, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
 import { restartRunnerStation } from "../../helpers/station-runtime";
@@ -182,16 +183,16 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         expect(record!.intent.creator_endpoint).toEqual({ kind: "device", device_id: creatorDeviceAuthority.device_id });
         expect(creatorDeviceAuthority.projection.authorized_device_generation).toEqual(expect.any(Number));
         expect(creatorDeviceAuthority.projection.authorized_device_generation).toBe(creatorDeviceAuthority.generation.current_device_generation);
-        expect(pin.genesis_absence.current_state_entries.some(
+        expect(storedSnapshotRows(pin.genesis_absence, payload.event.scope_ref.realm_id).some(
           (entry: Record<string, any>) => entry.selector?.kind === "mls_group" && entry.selector.scope_ref.realm_id === payload.event.scope_ref.realm_id,
         )).toBe(false);
         expect(record!.accepted_create.accepted_event).toEqual(record!.intent.signed_scope_create_unit.events[0].event);
         expect(record!.accepted_create.covering_commit.event_id).toBe(record!.intent.scope_create_event_id);
-        expect(record!.genesis_absence.realm_id).toBe(payload.event.scope_ref.realm_id);
-        expect(record!.genesis_absence.visible_stream_heads.some(
+        expect(record!.genesis_absence.manifest.realm_id).toBe(payload.event.scope_ref.realm_id);
+        expect(record!.genesis_absence.manifest.visible_stream_heads.some(
           (head: Record<string, any>) => head.stream_ref.kind === "realm" && head.stream_ref.realm_id === payload.event.scope_ref.realm_id,
         )).toBe(true);
-        expect(record!.genesis_absence.current_state_entries.some(
+        expect(storedSnapshotRows(record!.genesis_absence, payload.event.scope_ref.realm_id).some(
           (entry: Record<string, any>) => entry.selector?.kind === "mls_group" && entry.selector.scope_ref.realm_id === payload.event.scope_ref.realm_id,
         )).toBe(false);
       }
