@@ -435,11 +435,15 @@ pub async fn run_agent_session_content_production()
     )
     .await?;
     let ledger = coauth_session_evidence::grant_ledger(&deployment.coauth.pg.connect_url).await?;
+    let old_digest = format!(
+        "\\x{}",
+        arkret_canonical::sha256_hex(old_credential.as_bytes())
+    );
     let old_rows = ledger
         .as_array()
         .context("issuer grant rows")?
         .iter()
-        .filter(|row| row["session_grant"] == old_credential)
+        .filter(|row| row["credential_digest"] == old_digest)
         .collect::<Vec<_>>();
     ensure!(
         old_rows.len() == 1

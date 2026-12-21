@@ -836,11 +836,24 @@ pub async fn account_identity_creation() -> Result<()> {
         .context("issuer originals absent")?;
     ensure!(
         sessions.len() == 1
-            && sessions[0]["session_grant"] == json!(accepted.issued_session.session_grant),
+            && sessions[0]["session_grant"]
+                .as_str()
+                .is_some_and(|sealed| sealed.starts_with("sg1:"))
+            && sessions[0]["credential_digest"]
+                == format!(
+                    "\\x{}",
+                    arkret_canonical::sha256_hex(
+                        accepted.issued_session.session_grant.as_str().as_bytes()
+                    )
+                ),
         "registration replay minted another credential or lost the issuer original"
     );
     ensure!(
-        ledger["identity_creation_lease"]["register_outcome"] == registration.response_body,
+        ledger["identity_creation_lease"]["register_outcome"]["sealed"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("sg1:"))
+            && ledger["identity_creation_lease"]["register_outcome"]["outcome_digest"]
+                == arkret_canonical::canonical_sha256(&registration.response_body)?,
         "register response is not the issuer's exact accepted outcome"
     );
     ensure!(
