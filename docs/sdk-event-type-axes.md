@@ -17,7 +17,7 @@ The local artifact manifest records:
 - `sdk`: exact rlib path, SHA-256, package id, actual Cargo features and publication
   status; use `unpublished_candidate` for a development candidate.
 - `dependencies`: same-build dependency artifact paths and SHA-256 values.
-- `externs`: exact `arkret`, `chrono`, `serde`, `serde_json` and `ed25519_dalek`
+- `externs`: exact `arkret`, `jiff`, `serde`, `serde_json` and `ed25519_dalek`
   paths, all included in the hashed inventory. The Ed25519 crate must be the one
   used by the SDK signature API, including when another MLS dependency also uses
   a different crate release.

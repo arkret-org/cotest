@@ -381,7 +381,7 @@ impl World {
             leaf_allocation_digest: None,
             issuer_station_id: self.station_id.clone(),
             source_station_id: self.station_id.clone(),
-            claim_request_id: request.claim_request_id.clone(),
+            claim_request_token: request.claim_request_token.clone(),
             request_digest: Hash::new(arkret_canonical::canonical_sha256(request)?)?,
             claim_id: KeypackageClaimId::new(claim_id)?,
 
@@ -441,7 +441,7 @@ impl World {
         endpoint: ClaimedEndpoint,
         identity: &ArkretMlsIdentity,
     ) -> Result<KeyPackagesClaimResponseBody> {
-        let claim_request_id =
+        let claim_request_token =
             Base64UrlString::new(arkret_canonical::base64url_encode([request_seed; 24]))
                 .map_err(anyhow::Error::msg)?;
         let required = keypackage
@@ -485,7 +485,7 @@ impl World {
             target_membership_commit_id: None,
             requester_actor_id: None,
             target_actor_id: None,
-            claim_request_id: claim_request_id.clone(),
+            claim_request_token: claim_request_token.clone(),
             target_account_id,
             requester_account_id: Some(self.alice.clone()),
 
@@ -524,7 +524,7 @@ impl World {
         let claims = vec![self.claim_record(claim_id, keypackage, endpoint, &request)?];
         let mut receipt = PeerKeyPackageClaimReceipt {
             claim_authority_ref: None,
-            claim_request_id: claim_request_id.clone(),
+            claim_request_token: claim_request_token.clone(),
             request_digest: Hash::new(arkret_canonical::canonical_sha256(&request)?)?,
             claims_digest: Hash::new(arkret_canonical::canonical_sha256(&claims)?)?,
             source_id: self.station_id.clone(),
@@ -548,7 +548,7 @@ impl World {
                     .context("claim endpoint certificate")?
                     .clone(),
             ],
-            claim_request_id,
+            claim_request_token,
             claim_receipt: receipt,
             claims,
         };

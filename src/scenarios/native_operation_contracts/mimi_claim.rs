@@ -95,7 +95,7 @@ pub(super) async fn exercise(
     typed.validate_shape().map_err(anyhow::Error::msg)?;
     ensure!(
         typed.state == PeerKeyPackagesClaimQueryState::Claimed
-            && typed.claim_request_id == request.claim_request_id,
+            && typed.claim_request_token == request.claim_request_token,
         "MIMI did not reach the actual claimed state"
     );
     let outcome = typed
@@ -115,10 +115,10 @@ pub(super) async fn exercise(
         .owned_database_url()
         .context("owned MIMI ledger")?
         .to_owned();
-    let claim_id = request.claim_request_id.to_string();
+    let claim_id = request.claim_request_token.to_string();
     let source = station.service_id().to_string();
     let reference = material.keypackage_ref.to_string();
-    let originals=tokio::task::spawn_blocking(move||->Result<Value>{let mut db=postgres::Client::connect(&database,postgres::NoTls)?;let ledger:Value=db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_id=$2",&[&source,&claim_id])?.get(0);let package:Value=db.query_one("SELECT to_jsonb(k) FROM mls_key_packages k WHERE keypackage_ref=$1",&[&reference])?.get(0);Ok(json!({"ledger":ledger,"package":package}))}).await??;
+    let originals=tokio::task::spawn_blocking(move||->Result<Value>{let mut db=postgres::Client::connect(&database,postgres::NoTls)?;let ledger:Value=db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_token=$2",&[&source,&claim_id])?.get(0);let package:Value=db.query_one("SELECT to_jsonb(k) FROM mls_key_packages k WHERE keypackage_ref=$1",&[&reference])?.get(0);Ok(json!({"ledger":ledger,"package":package}))}).await??;
     ensure!(
         originals["ledger"]["state"] == "claimed"
             && originals["ledger"]["outcome"] == json!(outcome)
@@ -157,7 +157,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         );
         ensure!(
             headers.get("idempotency-key").map(String::as_str)
-                == Some(request.claim_request_id.as_str())
+                == Some(request.claim_request_token.as_str())
                 && headers.get("provider-id") == headers.get("source-service-id")
                 && headers.get("mimi-room-uri").map(String::as_str) == evidence["room"].as_str(),
             "MIMI claim changed its exact ledger key, source or accepted room"

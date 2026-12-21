@@ -379,7 +379,7 @@ async fn exercise_token_invitation_mismatches(
                 context.invitation.media.audio = false;
                 context.invitation.media.video = true;
             }
-            "signer" => context.invitation.proof.verification_method = holder.method.to_string(),
+            "signer" => context.invitation.proof.verification_method = holder.method.clone(),
             "ciphertext" => {
                 let mut bytes = arkret_canonical::base64url_decode(
                     &context.envelope.encrypted_payload.ciphertext,

@@ -23,7 +23,7 @@ pub(crate) async fn await_source_claim(
         let response = crate::harness::send_recorded(
             alice
                 .post("/_arkret/self/keys/keypackages/claim")
-                .header("Idempotency-Key", request.claim_request_id.as_str())
+                .header("Idempotency-Key", request.claim_request_token.as_str())
                 .json(request),
         )
         .await?;
@@ -121,17 +121,17 @@ pub(super) async fn run() -> Result<()> {
         // its own signed peer delivery. Only its accepted original is replayed.
         let (issued,relay_pending)=await_source_claim(&alice.client,&request).await?;
         issued.validate_shape().map_err(anyhow::Error::msg)?;
-        let recovered=peer(&destination.station,&source.station,"/_arkret/peer/keys/keypackages/claim",&request,Some(request.claim_request_id.as_str())).await?;
+        let recovered=peer(&destination.station,&source.station,"/_arkret/peer/keys/keypackages/claim",&request,Some(request.claim_request_token.as_str())).await?;
         let typed:PeerKeyPackagesClaimQueryResponseBody=serde_json::from_value(recovered.clone())?;typed.validate_shape().map_err(anyhow::Error::msg)?;
         ensure!(typed.state==PeerKeyPackagesClaimQueryState::Claimed && json!(typed.claim_outcome)==json!(issued),"peer recovery split the real source's accepted material");
-        let query=PeerKeyPackagesClaimQueryRequestBody {claim_request_id:request.claim_request_id.clone(),request_digest:arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&request)?)?};
+        let query=PeerKeyPackagesClaimQueryRequestBody {claim_request_token:request.claim_request_token.clone(),request_digest:arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&request)?)?};
         let queried=peer(&destination.station,&source.station,"/_arkret/peer/keys/keypackage-claims/resolve",&query,None).await?;
         ensure!(queried==recovered,"native peer query changed its actual original");
-        let database=destination.station.owned_database_url().context("native target claim ledger")?.to_owned();let id=request.claim_request_id.to_string();let source_id=source.station.service_id().to_string();let reference=material.keypackage_ref.to_string();
-        let originals=tokio::task::spawn_blocking(move ||->Result<Value>{let mut db=postgres::Client::connect(&database,postgres::NoTls)?;let ledger:Value=db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_id=$2",&[&source_id,&id])?.get(0);let package:Value=db.query_one("SELECT to_jsonb(k) FROM mls_key_packages k WHERE keypackage_ref=$1",&[&reference])?.get(0);Ok(json!({"ledger":ledger,"package":package}))}).await??;
+        let database=destination.station.owned_database_url().context("native target claim ledger")?.to_owned();let id=request.claim_request_token.to_string();let source_id=source.station.service_id().to_string();let reference=material.keypackage_ref.to_string();
+        let originals=tokio::task::spawn_blocking(move ||->Result<Value>{let mut db=postgres::Client::connect(&database,postgres::NoTls)?;let ledger:Value=db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_token=$2",&[&source_id,&id])?.get(0);let package:Value=db.query_one("SELECT to_jsonb(k) FROM mls_key_packages k WHERE keypackage_ref=$1",&[&reference])?.get(0);Ok(json!({"ledger":ledger,"package":package}))}).await??;
         ensure!(originals["ledger"]["state"]=="claimed" && originals["ledger"]["outcome"]==json!(issued) && originals["package"]["claimed_by_mls_group_id"]==json!(group),"native destination has no actual single-use CAS or immutable original");
-        let database=source.station.owned_database_url().context("native source relay ledger")?.to_owned();let id=request.claim_request_id.to_string();let source_id=source.station.service_id().to_string();
-        let source_original=tokio::task::spawn_blocking(move ||->Result<Value>{let mut db=postgres::Client::connect(&database,postgres::NoTls)?;Ok(db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_id=$2",&[&source_id,&id])?.get(0))}).await??;
+        let database=source.station.owned_database_url().context("native source relay ledger")?.to_owned();let id=request.claim_request_token.to_string();let source_id=source.station.service_id().to_string();
+        let source_original=tokio::task::spawn_blocking(move ||->Result<Value>{let mut db=postgres::Client::connect(&database,postgres::NoTls)?;Ok(db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_token=$2",&[&source_id,&id])?.get(0))}).await??;
         ensure!(source_original["state"]=="claimed" && source_original["outcome"]==json!(issued),"source did not capture the destination's actual final original");
         let mls_add=crate::harness::heap_future(||super::mls_roster_claim::exercise(&source.station,&destination.station,&alice,&bob,bob_identity,roster,&issued)).await?;
         Ok::<_,anyhow::Error>(json!({"station_domains":{(source.station.service_id().to_string()):source.station.trust_domain(),(destination.station.service_id().to_string()):destination.station.trust_domain()},"remote_mimi":remote_mimi,"mls_add":mls_add,"peer_watch":peer_watch,"peer_event":peer_event,"request":request,"issued":issued,"relay_pending":relay_pending,"source_original":source_original,"recovered":recovered,"query":query,"queried":queried,"material":material,"upload":upload,"uploaded":uploaded,"genesis":genesis,"membership":membership,"originals":originals,"source_description":alice.client.sdk().describe_for_role(arkret_wire::ServiceKind::Station).await?,"destination_description":bob.client.sdk().describe_for_role(arkret_wire::ServiceKind::Station).await?,"processes":[source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,destination.coauth.server.native_process_identity()?,destination.station.native_process_identity()?]}))

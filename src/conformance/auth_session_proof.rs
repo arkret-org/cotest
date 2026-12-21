@@ -13,11 +13,11 @@ use arkret_models_kernel::session_grants::{
     human_session_grant_intent_digest,
 };
 use arkret_signatures::http_signature::{
-    Component, ContentDigest, ContentDigestAlgorithm, HTTP_SIGNATURE_COMMON_COVERED_COMPONENTS,
-    HTTP_SIGNATURE_CREATED_SKEW_SECONDS, HTTP_SIGNATURE_FRESHNESS_PROFILE_ID,
-    HTTP_SIGNATURE_MAX_LIFETIME_SECONDS, HttpSignatureScenario, SignatureInput,
-    SignatureVerificationPolicy, SignedRequestParts, canonical_message,
-    http_signature_scenario_components, sign_message, verify_signed_http_message,
+    Component, ContentDigest, ContentDigestAlgorithm, HTTP_SIGNATURE_CREATED_SKEW_SECONDS,
+    HTTP_SIGNATURE_FRESHNESS_PROFILE_ID, HTTP_SIGNATURE_MAX_LIFETIME_SECONDS,
+    HttpSignatureScenario, SignatureInput, SignatureVerificationPolicy, SignedRequestParts,
+    canonical_message, http_signature_scenario_components, sign_message,
+    verify_signed_http_message,
 };
 use arkret_wire::{AccountId, ProfileId, ProofContextId};
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -332,7 +332,10 @@ fn sign_self_request(request: SelfRequestSigning<'_>) -> Result<SignedRequest> {
         expires,
     } = request;
     let mut applicable_components = Vec::new();
-    let mut headers = Vec::new();
+    let mut headers = vec![(
+        "authorization".to_owned(),
+        "DPoP fixture-session".to_owned(),
+    )];
     let mut signed_headers = headers.clone();
     let digest = if body.is_empty() {
         None
@@ -723,10 +726,10 @@ fn run_http_signature_boundary_rows(vector: &Value, field: &str) -> Result<()> {
         let input = SignatureInput {
             nonce: "AAECAwQFBgcICQoLDA0ODw".to_owned(),
             label: "sig1".to_owned(),
-            covered_components: HTTP_SIGNATURE_COMMON_COVERED_COMPONENTS
-                .iter()
-                .map(|component| Component::parse(component))
-                .collect(),
+            covered_components: http_signature_scenario_components(
+                HttpSignatureScenario::ClientSessionPopV1,
+                &[],
+            )?,
             created,
             expires,
             key_id: "did:web:fixture.example#key-1".to_owned(),
@@ -905,6 +908,10 @@ pub fn run_http_signature_operation_route_binding_vector() -> Result<()> {
 
     let digest = ContentDigest::compute(body, ContentDigestAlgorithm::Sha256);
     let base_headers = vec![
+        (
+            "authorization".to_owned(),
+            "DPoP fixture-session".to_owned(),
+        ),
         ("content-digest".to_owned(), digest.wire_value.clone()),
         ("idempotency-key".to_owned(), idempotency_key.to_owned()),
         ("x-arkret-wait-for".to_owned(), wait_for.to_owned()),
@@ -972,7 +979,13 @@ pub fn run_http_signature_operation_route_binding_vector() -> Result<()> {
             target_uri: target_uri.to_owned(),
             authority: authority.to_owned(),
             path: path.to_owned(),
-            headers: vec![("content-digest".to_owned(), digest.wire_value.clone())],
+            headers: vec![
+                (
+                    "authorization".to_owned(),
+                    "DPoP fixture-session".to_owned(),
+                ),
+                ("content-digest".to_owned(), digest.wire_value.clone()),
+            ],
             body_digest: Some(digest.wire_value),
         },
         scenario,

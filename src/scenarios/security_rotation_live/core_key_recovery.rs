@@ -467,7 +467,7 @@ async fn run_core_recovery_case(migration_first: bool) -> Result<()> {
         )
     };
     let migration = migration?;
-    let (deletion, challenge_id) = deletion?;
+    let (deletion, challenge_token) = deletion?;
     if migration_first {
         ensure!(
             migration.status() == StatusCode::OK,
@@ -495,7 +495,7 @@ async fn run_core_recovery_case(migration_first: bool) -> Result<()> {
     assert_recovery_delete_rows(
         &live.database.connect_url,
         next.backup_id.as_str(),
-        &challenge_id,
+        &challenge_token,
         revision == 3,
         revision == 2,
     )

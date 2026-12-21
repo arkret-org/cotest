@@ -301,7 +301,7 @@ fn claim_outcome_value(record: Value, realm: &RealmId, allow_last_resort: bool) 
         realm_id: realm.clone(),
     };
     let mut request = json!({
-        "claim_request_id": "AAAAAAAAAAAAAAAAAAAAAA",
+        "claim_request_token": "AAAAAAAAAAAAAAAAAAAAAA",
         "target_account_id": record["actor_id"]["account_id"],
         "target_device_ids": [record["device_id"]],
         "intended_scope": scope,
@@ -346,7 +346,7 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
         "endpoint_bundle_id": bundle.endpoint_bundle_id,
         "issuer_station_id": station,
         "source_station_id": request["requester_account_id"]["station_id"],
-        "claim_request_id": request["claim_request_id"],
+        "claim_request_token": request["claim_request_token"],
         "request_digest": request_digest,
         "claim_id": record["claim_id"],
         "intended_scope": request["intended_scope"],
@@ -372,7 +372,7 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
     let claims = vec![record];
     let mut receipt: arkret_models_crypto::PeerKeyPackageClaimReceipt =
         serde_json::from_value(json!({
-            "claim_request_id": request["claim_request_id"],
+            "claim_request_token": request["claim_request_token"],
             "request_digest": request_digest,
             "claims_digest": arkret_canonical::canonical_sha256(&claims)?,
             "source_id": request["requester_account_id"]["station_id"],
@@ -384,7 +384,7 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
     receipt.signature.signature =
         sign(&arkret_models_crypto::peer_keypackage_claim_receipt_signing_bytes(&receipt)?)?;
     Ok(
-        json!({ "claim_request_id": request["claim_request_id"], "claims": claims, "claim_receipt": receipt, "endpoint_auth_bundles": [bundle] }),
+        json!({ "claim_request_token": request["claim_request_token"], "claims": claims, "claim_receipt": receipt, "endpoint_auth_bundles": [bundle] }),
     )
 }
 
@@ -1360,10 +1360,11 @@ fn welcome_keypackage_hash_case(
     schema_invalid(MLS_WELCOME_DELIVERY_SCHEMA, &wrong_context)?;
     let mut wrong_scope = delivery_value.clone();
     wrong_scope["realm_id"] = json!("ak:realm:AYmzq24KUdbYXjZtMiyVdibogezW-fCFD3oy0iviR-UD");
-    schema_valid(MLS_WELCOME_DELIVERY_SCHEMA, &wrong_scope)?;
-    serde_json::from_value::<MlsWelcomeDelivery>(wrong_scope)?
-        .validate_shape()
-        .expect_err("cross-Realm scope must be rejected");
+    tally.check(
+        schema_valid(MLS_WELCOME_DELIVERY_SCHEMA, &wrong_scope).is_err()
+            && serde_json::from_value::<MlsWelcomeDelivery>(wrong_scope).is_err(),
+        || "Welcome accepted an extra Realm mirror".to_owned(),
+    )?;
     let mut wrong_branch = queue_value;
     wrong_branch["delivery_kind"] = json!("device_message");
     tally.check(
@@ -1446,7 +1447,7 @@ fn self_claim_authorization_idempotency_case(
 
     let identity = (
         typed.service_binding.source_id.as_str().to_owned(),
-        typed.claim_request_id.as_str().to_owned(),
+        typed.claim_request_token.as_str().to_owned(),
     );
     let target = typed
         .target_account_id
@@ -1483,7 +1484,7 @@ fn self_claim_authorization_idempotency_case(
         serde_json::from_value(conflict)?;
     let conflict_digest = arkret_canonical::canonical_sha256(&serde_json::to_value(&conflict)?)?;
     tally.check(conflict_digest != replay.0, || {
-        "same requester/claim_request_id with a changed payload did not conflict".to_owned()
+        "same requester/claim_request_token with a changed payload did not conflict".to_owned()
     })?;
     let conflict_binding = arkret_models_crypto::keypackage_claim_authorization_signing_bytes(
         &conflict.unsigned_request(),
@@ -1495,17 +1496,17 @@ fn self_claim_authorization_idempotency_case(
     })?;
 
     let mut next_attempt = serde_json::to_value(&typed)?;
-    next_attempt["claim_request_id"] = json!("AAAAAAAAAAAAAAAAAAAAAg");
+    next_attempt["claim_request_token"] = json!("AAAAAAAAAAAAAAAAAAAAAg");
     let next_attempt: arkret_models_crypto::KeyPackagesClaimRequestBody =
         serde_json::from_value(next_attempt)?;
     next_attempt.validate_shape()?;
     let next_identity = (
         next_attempt.service_binding.source_id.as_str().to_owned(),
-        next_attempt.claim_request_id.as_str().to_owned(),
+        next_attempt.claim_request_token.as_str().to_owned(),
     );
     tally.check(
         !(next_identity == identity || ledger.contains_key(&next_identity)),
-        || "a new claim attempt reused the prior claim_request_id ledger identity".to_owned(),
+        || "a new claim attempt reused the prior claim_request_token ledger identity".to_owned(),
     )?;
 
     let mut missing = serde_json::to_value(&typed)?;

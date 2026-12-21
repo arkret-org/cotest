@@ -236,6 +236,7 @@ fn window(at: Timestamp) -> Result<u64> {
 }
 
 fn tag(
+    actor_id: &arkret_wire::ActorId,
     group: &ArkretMlsGroup,
     scope: &ScopeRef,
     target: &EventId,
@@ -247,6 +248,7 @@ fn tag(
     let key = arkret_mls::exporter_kdf::derive_reaction_routing_key(
         &root,
         &arkret_mls::exporter_kdf::ReactionRoutingKeyContext {
+            actor_id: actor_id.clone(),
             effective_scope: scope.clone(),
             target_ref: arkret_wire::MessageId::from_event_id(target),
             routing_window: window(at)?,
@@ -273,7 +275,7 @@ async fn seal(
     kind: EventKind,
 ) -> Result<Event> {
     let scope = group.scope().clone();
-    let key = tag(group, &scope, domain.target, domain.at, "👍")?;
+    let key = tag(&member.actor, group, &scope, domain.target, domain.at, "👍")?;
     let plaintext = arkret_canonical::canonical_json_bytes(&json!({"key":"👍"}))?;
     let mut event = member
         .client

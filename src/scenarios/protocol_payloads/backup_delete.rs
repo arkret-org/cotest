@@ -66,7 +66,7 @@ pub async fn run(server: &ArkretServer, token: &str, actor_id: &str) -> Result<(
 
     let body = serde_json::json!({
         "request_id": request_id,
-        "challenge_id": challenge.challenge_id,
+        "challenge_token": challenge.challenge_token,
         "proof": {
             "kind": "current_device",
             "proof": proof,

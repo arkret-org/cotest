@@ -2,7 +2,6 @@ import { readFile } from "node:fs/promises";
 import { expect, type Page, type Response } from "@playwright/test";
 import { selectProductOptionByLabel } from "./product-select";
 import { assertAuthoritySubmitOutcome } from "./coland-api";
-import { escrowAtGovernor } from "./station-runtime";
 import type { JointUserPage } from "./users";
 
 async function openAdmission(holder: JointUserPage, realm: string) {
@@ -38,21 +37,12 @@ async function step(page: Page, key: string, action: string, inputs: string[], f
   try {
     const submit = panel.getByRole("button", { name: action, exact: true });
     const success = key === "publish" ? "Membership accepted"
-      : key === "escrow" ? "Governance Station accepted the timeout compensation"
       : "Saved to private device storage";
     const saved = panel.getByText(success, { exact: true });
     const refused = panel.getByText(/^Request failed\. Check the Realm/);
-    if (key === "export_claim") {
-      // The committer may still be receiving J. Only retry the local read.
-      await expect(async () => {
-        await submit.click();
-        await expect(saved).toBeVisible({ timeout: 1_000 });
-      }).toPass({ timeout: 90_000, intervals: [250, 500, 1_000] });
-    } else {
-      await submit.click();
+    await submit.click();
       await expect(saved.or(refused), action).toBeVisible({ timeout: 90_000 });
       await expect(saved, `${action} (${statuses.join(", ")})`).toBeVisible();
-    }
   } finally {
     page.off("response", observe);
   }
@@ -94,15 +84,6 @@ async function acceptPrivateRealmMembership(committer: JointUserPage, target: Jo
   const outcome = await response.json();
   assertAuthoritySubmitOutcome(outcome, original, "reserved private membership");
   await committer.page.bringToFront();
-  const candidate = await step(committer.page, "export_claim", "Export the signed claim and candidate tree",
-    [receipt], "mls-claim-candidate.json");
-  await target.page.bringToFront();
-  const delivery = await step(target.page, "sign_compensation", "Sign join timeout compensation",
-    [event, receipt, candidate], "mls-timeout-submission.json");
-  const imported = await escrowAtGovernor(outcome.commit, delivery);
-  await committer.page.bringToFront();
-  await step(committer.page, "escrow", "I confirm the governance Station completed private escrow",
-    [delivery, imported]);
   await target.page.bringToFront();
   return { event_id: original.event_id as string, commit_id: String(outcome.commit.commit_id),
     stream_position: Number(outcome.commit.stream_position) };

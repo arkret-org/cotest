@@ -1,3 +1,4 @@
+import { requireGrantAction } from "../../helpers/generated/spec-wire-objects";
 import { sign } from "node:crypto";
 import { type APIRequestContext } from "../../helpers/arkret-test";
 import { colandServiceId } from "../../helpers/env";
@@ -37,7 +38,7 @@ export async function prepareAppletInstallAuthoringBasis(
     registrationManifest as Record<string, unknown>,
   );
   const approvedActions = Array.from(
-    new Set(signed.applet_package.requested_scopes),
+    new Set(signed.applet_package.requested_scopes.map(requireGrantAction)),
   );
   if (approvedActions.length === 0) {
     throw new Error("Applet install plan approved no capability actions");

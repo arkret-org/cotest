@@ -410,7 +410,7 @@ async fn check_allocation_after_restart(
                     "/_arkret/peer/keys/keypackages/claim",
                     &body,
                     home.service_id(),
-                    Some(request.claim_request_id.as_str()),
+                    Some(request.claim_request_token.as_str()),
                 )
                 .await?;
             if response.0 != reqwest::StatusCode::SERVICE_UNAVAILABLE
@@ -444,7 +444,7 @@ async fn check_allocation_after_restart(
         let mut fresh = original.clone();
         let mut id = [0u8; 16];
         getrandom::fill(&mut id)?;
-        fresh.claim_request_id =
+        fresh.claim_request_token =
             arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(id))
                 .map_err(anyhow::Error::msg)?;
         crate::scenarios::mls_lifecycle_live::sign_device_claim(committer, &mut fresh)?;
@@ -468,7 +468,7 @@ async fn check_allocation_after_restart(
             .terminal_receipt
             .context("H has no signed zero-allocation outcome")?;
         ensure!(
-            terminal.claim_request_id == request.claim_request_id
+            terminal.claim_request_token == request.claim_request_token
                 && &terminal.source_id == origin.service_id()
                 && &terminal.destination_id == home.service_id()
                 && terminal.request_digest.as_str() == arkret_canonical::canonical_sha256(request)?

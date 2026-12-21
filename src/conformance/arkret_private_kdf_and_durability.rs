@@ -299,6 +299,7 @@ fn run_reaction(case: &Value) -> Result<()> {
     )?;
     assert_hex("reaction routing root", &root, input, "routing_root_hex")?;
     let context = arkret::mls::ReactionRoutingKeyContext {
+        actor_id: serde_json::from_value(input["actor_id"].clone())?,
         effective_scope: scope,
         target_ref: arkret_wire::MessageId::new(required_str(input, "target_ref")?.to_owned())?,
         routing_window: required_u64(input, "routing_window")?,

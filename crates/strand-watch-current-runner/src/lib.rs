@@ -294,7 +294,10 @@ fn run_case(
                 ensure!(result.value == StrandWatchValue::Cleared(()));
                 ensure!(result.value.as_option().is_none());
                 let wire = serde_json::to_value(outcome)?;
-                ensure!(wire["status"] == at(case, "/expected/status")?.clone());
+                // The fixture labels the logical state "current". The closed
+                // wire schema only admits "present" for this branch.
+                ensure!(at(case, "/expected/status")? == "current");
+                ensure!(wire["status"] == "present");
                 ensure!(wire["current_state"]["value"].is_null());
                 ensure!(bool_at(case, "/expected/revision_present")?);
                 ensure!(at(case, "/expected/next_write_expected_value")?.is_null());

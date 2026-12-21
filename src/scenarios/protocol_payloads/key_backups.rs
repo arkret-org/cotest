@@ -434,7 +434,7 @@ async fn unlock_proof(
 
         schema: AccountKeyBackupUnlockProof::SCHEMA.to_owned(),
         authority: KeyBackupUnlockAuthority::CurrentDevice {
-            challenge_id: challenge.challenge_id,
+            challenge_token: challenge.challenge_token,
         },
         account_id: challenge.account_id,
         requesting_device_id: challenge.requesting_device_id,

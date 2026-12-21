@@ -216,7 +216,11 @@ fn verify_closure(kat: &Value, receipt: &Value) -> Result<(), String> {
     )?;
     signature(
         station.as_bytes(),
-        &bytes(&unsigned(c, &["signature_proof"])?)?,
+        &[
+            b"ak.completion_attestation_signature.v1\n".as_slice(),
+            &bytes(&unsigned(c, &["signature_proof"])?)?,
+        ]
+        .concat(),
         text(&c["signature_proof"], "signature")?,
     )
 }
@@ -342,7 +346,8 @@ impl Ledger {
             "crv": public_jwk["crv"], "kty": public_jwk["kty"], "x": public_jwk["x"]
         }))?));
         check(
-            request["terminal_receipt"] == *r
+            request["receipt_digest"] == digest(r)?
+                && request["transaction_id"] == r["transaction_id"]
                 && source["authenticated_handoff"] == true
                 && source["dpop_verified"] == true
                 && source["current_device_active"] == true
@@ -797,7 +802,13 @@ mod tests {
         c["signature_proof"]["signature"] = json!(
             URL_SAFE_NO_PAD.encode(
                 signer
-                    .sign(&bytes(&unsigned(c, &["signature_proof"]).unwrap()).unwrap())
+                    .sign(
+                        &[
+                            b"ak.completion_attestation_signature.v1\n".as_slice(),
+                            &bytes(&unsigned(c, &["signature_proof"]).unwrap()).unwrap()
+                        ]
+                        .concat()
+                    )
                     .to_bytes()
             )
         );

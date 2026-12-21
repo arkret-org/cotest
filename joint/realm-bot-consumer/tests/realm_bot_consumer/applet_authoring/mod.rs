@@ -2574,7 +2574,7 @@ mod realm_native_fixture {
                 .matches_http_request("POST", path.split_once('?').map_or(path, |(path, _)| path))
         );
         let idempotency = body
-            .get("claim_request_id")
+            .get("claim_request_token")
             .or_else(|| body.get("idempotency_key"))
             .and_then(Value::as_str)
             .map(str::to_owned)

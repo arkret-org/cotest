@@ -271,7 +271,7 @@ async fn admit_and_consume(
     }
     let mut claim: arkret_models_crypto::KeyPackagesClaimRequestBody = serde_json::from_value(
         json!({
-            "claim_request_id":base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(nonce),
+            "claim_request_token":base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(nonce),
             "target_agent_id":agent.agent_account.principal_id,
             "target_agent_verification_method":agent.verification_method,
             "target_agent_key_authorize_event_id":agent.key_authorization,
@@ -564,7 +564,7 @@ async fn admit_and_consume(
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1,
         )
         .map_err(anyhow::Error::msg)?,
-        claim_request_id: claim.claim_request_id,
+        claim_request_token: claim.claim_request_token,
         keypackage_ref: arkret_wire::NonEmptyString::new(selected.keypackage_ref.clone())
             .map_err(anyhow::Error::msg)?,
         recipient: arkret_models_crypto::RecipientMlsDurableSigner::Agent {
@@ -730,7 +730,7 @@ pub(crate) fn installed_group_value(
     Ok(arkret_wire::MlsGroupValue {
         current_mls_commit_event_ref: accepted.event.event_id.clone(),
         epoch: payload.next_epoch(),
-        covered_key_access_revision: payload.covers_key_access_revision(),
+        covered_key_access_revision: payload.covered_key_access_revision(),
         public_tree_ref: payload.ratchet_tree_ref().clone(),
         ..prior.clone()
     })

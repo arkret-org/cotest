@@ -10,8 +10,20 @@ use crate::scenarios::identity_test_support::{
     spawn_with_harness_account_authority,
 };
 
+// These deliberately small cuts must fit page zero. Exercise the same
+// manifest and digest checks as the SDK before inspecting compact rows.
+fn checked_small_snapshot(value: serde_json::Value) -> Result<arkret_wire::RealmStateSnapshot> {
+    let first: arkret_wire::SnapshotFirst = serde_json::from_value(value)?;
+    let assembly = first.start()?;
+    ensure!(
+        assembly.continuation()?.is_none(),
+        "small fixture unexpectedly requires a continuation"
+    );
+    Ok(assembly.finish()?)
+}
+
 fn ensure_paired_calendar_source(snapshot: &serde_json::Value) -> Result<()> {
-    let entries = snapshot["current_state_entries"]
+    let entries = snapshot["page"]["entries"]
         .as_array()
         .context("snapshot current entries")?;
     let strands = entries
@@ -35,7 +47,7 @@ fn ensure_paired_calendar_source(snapshot: &serde_json::Value) -> Result<()> {
             && source.get("source_stream_ref").is_none()
             && strand.get("source_stream_ref").is_none()
             && source["value"]["effective_scope"]
-                == snapshot["visible_stream_heads"][0]["stream_ref"]
+                == snapshot["manifest"]["visible_stream_heads"][0]["stream_ref"]
             && strand["value"].get("id").is_none()
             && strand["value"].get("realm_id").is_none()
             && strand["value"].get("schema").is_none()
@@ -122,7 +134,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         StatusCode::OK,
     )
     .await?;
-    let rows = genesis_snapshot["current_state_entries"]
+    let rows = genesis_snapshot["page"]["entries"]
         .as_array()
         .context("snapshot entries")?;
     for kind in ["realm_genesis", "realm_profile"] {
@@ -136,7 +148,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         );
     }
     let genesis_typed: arkret_wire::RealmStateSnapshot =
-        serde_json::from_value(genesis_snapshot.clone())
+        checked_small_snapshot(genesis_snapshot.clone())
             .context("seven-Commit head must be a signed wire snapshot")?;
     ensure!(
         genesis_typed.visible_stream_heads.len() == 1
@@ -157,7 +169,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         StatusCode::OK,
     )
     .await?;
-    let typed: arkret_wire::RealmStateSnapshot = serde_json::from_value(snapshot.clone())
+    let typed: arkret_wire::RealmStateSnapshot = checked_small_snapshot(snapshot.clone())
         .context("head must be the complete signed wire snapshot")?;
     ensure!(
         typed.realm_id.as_str() == realm_id,
@@ -173,19 +185,19 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     );
     ensure_paired_calendar_source(&snapshot)?;
     ensure!(
-        snapshot["visible_stream_heads"]
+        snapshot["manifest"]["visible_stream_heads"]
             .as_array()
             .is_some_and(|heads| heads.len() == 1),
         "single-stream creator cut omitted or added a stream head: {snapshot}"
     );
     ensure!(
-        snapshot["retention_and_history_floor"]["stream_floors"]
+        snapshot["manifest"]["retention_and_history_floor"]["stream_floors"]
             .as_array()
             .is_some_and(|floors| floors.len() == 1),
         "creator cut omitted its history floor: {snapshot}"
     );
     ensure!(
-        snapshot["signature"].is_object(),
+        snapshot["manifest"]["signature"].is_object(),
         "unsigned snapshot: {snapshot}"
     );
     verify_live_station_snapshot(author, &typed).await?;
@@ -250,7 +262,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     )
     .await?;
     let facet_typed: arkret_wire::RealmStateSnapshot =
-        serde_json::from_value(facet_snapshot.clone())
+        checked_small_snapshot(facet_snapshot.clone())
             .context("facet head must be a signed wire snapshot")?;
     ensure!(
         facet_typed.visible_stream_heads.len() == 1
@@ -274,7 +286,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     author
         .send_message(with_plaintext_id, &strand_id, "hello")
         .await?;
-    let with_message: arkret_wire::RealmStateSnapshot = serde_json::from_value(
+    let with_message: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
             author.post(head_path).json(
                 &serde_json::json!({"stream_ref":{"kind":"realm","realm_id":with_plaintext_id}}),
@@ -286,21 +298,22 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     .context("head after a message must be a signed wire snapshot")?;
     ensure!(
         with_message.visible_stream_heads[0].stream_position == 10
-            && with_message.current_state_entries.len() == 13
-            && with_message
+            && with_message.current_state_entries.len() == facet_typed.current_state_entries.len()
+            && !with_message
                 .current_state_entries
                 .iter()
                 .any(|row| matches!(
                     row,
                     arkret_wire::CurrentState::Value {
                         selector: arkret_wire::CurrentSelector::MessageRevision { .. },
-                        revision,
                         ..
-                    } if revision.stream_position == 10
+                    }
                 )),
-        "head after a message must disclose its message_revision: {with_message:?}"
+        "Message commits must advance the head without adding content to pages"
     );
-    ensure_paired_calendar_source(&serde_json::to_value(&with_message)?)?;
+    ensure_paired_calendar_source(
+        &json!({"manifest":&with_message,"page":{"entries":with_message.compact_pages()?[0]}}),
+    )?;
     verify_live_station_snapshot(author, &with_message).await?;
     ensure_same_object(
         &with_message,
@@ -348,7 +361,7 @@ pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_k
         .await?;
     let realm = bootstrap["realm_id"].as_str().context("realm_id")?;
     let realm_id = arkret_wire::RealmId::new(realm.to_owned())?;
-    let issued: arkret_wire::RealmStateSnapshot = serde_json::from_value(
+    let issued: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
             author
                 .post("/_arkret/self/realm-state-snapshots/head/resolve")
@@ -376,7 +389,7 @@ pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_k
         .await
         .context("typed by-ref read")?;
     ensure_same_object(&issued, &snapshot)?;
-    let with_signatures: arkret_wire::RealmStateSnapshot = serde_json::from_value(
+    let with_signatures: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
             by_ref_request(author, &issued.snapshot_id, realm)
                 .query(&[("include_authority_signatures", true)]),
@@ -522,7 +535,7 @@ pub fn realm_detail(
         frame.kind
     );
     frame
-        .realms
+        .realms_page
         .as_ref()
         .and_then(|realms| realms.entries.get(realm_id))
         .cloned()
@@ -563,7 +576,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         .as_str()
         .context("realm_id")?
         .to_owned();
-    let issued: arkret_wire::RealmStateSnapshot = serde_json::from_value(
+    let issued: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
             author
                 .post("/_arkret/self/realm-state-snapshots/head/resolve").json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id.as_str()}})),
@@ -638,7 +651,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
     // The basis reads back by reference as the exact issued signed object.
     // (This Station's signing seed is not the one `read_by_ref` pins, so the
     // exact-object comparison against the verified `/head` body stands in.)
-    let by_ref: arkret_wire::RealmStateSnapshot = serde_json::from_value(
+    let by_ref: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
             by_ref_request(&author, &basis.snapshot_ref, &realm_id),
             StatusCode::OK,
@@ -667,7 +680,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         by_ref.require_full_recovery().is_err(),
         "history must never replace current"
     );
-    let reread: arkret_wire::RealmStateSnapshot = serde_json::from_value(
+    let reread: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
             by_ref_request(&author, &basis.snapshot_ref, &realm_id),
             StatusCode::OK,
@@ -676,7 +689,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
     )?;
     ensure_same_object(&by_ref, &reread)?;
     // The window's current equals the signed current of a fresh head at 8.
-    let at_head: arkret_wire::RealmStateSnapshot = serde_json::from_value(
+    let at_head: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
             author
                 .post("/_arkret/self/realm-state-snapshots/head/resolve").json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id.as_str()}})),
@@ -752,7 +765,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
     )
     .await?;
     ensure!(
-        refused.realms.as_ref().is_none_or(|realms| {
+        refused.realms_page.as_ref().is_none_or(|realms| {
             realms.entries.values().all(|entry| {
                 entry.streams.as_ref().is_none_or(Vec::is_empty)
                     && entry.committed_events.as_ref().is_none_or(Vec::is_empty)
@@ -797,7 +810,7 @@ pub async fn read_by_ref(
     )
     .await?;
     let snapshot: arkret_wire::RealmStateSnapshot =
-        serde_json::from_value(body).context("by-ref body must be a closed signed snapshot")?;
+        checked_small_snapshot(body).context("by-ref body must be a closed signed snapshot")?;
     ensure!(
         &snapshot.snapshot_id == snapshot_id && snapshot.realm_id.as_str() == realm_id,
         "by-ref response IDs differ from the request"

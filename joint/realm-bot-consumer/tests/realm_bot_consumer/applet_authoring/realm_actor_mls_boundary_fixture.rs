@@ -84,7 +84,7 @@ async fn boundary_native_response(
         covered.push("content-digest");
         if operation.descriptor().idempotency_mechanism == Some("idempotency_key") {
             let id = value
-                .get("claim_request_id")
+                .get("claim_request_token")
                 .and_then(Value::as_str)
                 .map(str::to_owned)
                 .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
@@ -276,7 +276,7 @@ async fn boundary_worker_publication_and_budget(
             let row = store
                 .get_peer_claim(
                     command.service_binding.source_id.as_str(),
-                    command.claim_request_id.as_str(),
+                    command.claim_request_token.as_str(),
                 )
                 .await
                 .unwrap()
@@ -745,7 +745,7 @@ async fn boundary_claim_native_recipient(
             "/_arkret/self/keys/keypackages/claim",
             ServiceOperationId::SelfKeysKeypackagesCommandClaimV1.as_str(),
             &command_body,
-            Some(command.claim_request_id.as_str()),
+            Some(command.claim_request_token.as_str()),
         )
     })
     .await;

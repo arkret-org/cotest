@@ -198,7 +198,7 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
         let seen = |realm: &str| {
             batch.iter().any(|frame| {
                 frame
-                    .realms
+                    .realms_page
                     .as_ref()
                     .is_some_and(|realms| realms.entries.contains_key(realm))
             })
@@ -212,7 +212,7 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
             .iter()
             .find(|frame| {
                 frame
-                    .realms
+                    .realms_page
                     .as_ref()
                     .is_some_and(|realms| realms.entries.contains_key(realm))
             })
@@ -311,7 +311,7 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
 
     let mut forged = preview_frame.clone();
     let rows = forged
-        .realms
+        .realms_page
         .as_mut()
         .and_then(|realms| realms.entries.get_mut(&preview_id))
         .and_then(|entry| entry.committed_events.as_mut())
@@ -460,7 +460,7 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
     // frame never settled fails the whole frame closed.
     let mut forged = frame.clone();
     let forged_entries = &mut forged
-        .realms
+        .realms_page
         .as_mut()
         .and_then(|realms| realms.entries.get_mut(&realm_id))
         .and_then(|entry| entry.current.as_mut())
@@ -615,7 +615,7 @@ pub async fn message_tail_window_beyond_twenty_commits_verifies_through_inkson()
     .into_iter()
     .find(|frame| {
         frame
-            .realms
+            .realms_page
             .as_ref()
             .is_some_and(|realms| realms.entries.contains_key(&realm_id))
     })

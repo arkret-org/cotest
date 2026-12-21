@@ -2314,7 +2314,7 @@ mod tests {
 
     #[test]
     fn regex_path_normalizes_to_placeholder() {
-        let line = r#"url.pathname.match(/^\/_arkret\/open\/mimi\/strands\/[^/]+\/update$/)"#;
+        let line = r#"url.pathname.match(/^\/_arkret\/peer\/mimi\/strands\/[^/]+\/update$/)"#;
         let paths = extract_regex_path_candidates(line);
         assert_eq!(paths, vec!["/_arkret/peer/mimi/strands/{wildcard}/update"]);
     }

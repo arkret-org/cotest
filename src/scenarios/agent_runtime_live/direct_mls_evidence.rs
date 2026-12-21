@@ -130,7 +130,7 @@ async fn capture_claim_diagnostics(
     std::fs::write(
         std::path::PathBuf::from(directory).join(format!(
             "direct-claim-private-diagnostic-{}.json",
-            request.claim_request_id
+            request.claim_request_token
         )),
         serde_json::to_vec_pretty(&json!({"request":request,"state":state}))?,
     )?;
@@ -232,7 +232,7 @@ pub(super) async fn send_controller_add(
     getrandom::fill(&mut claim_entropy)
         .map_err(|error| anyhow::anyhow!("Direct claim entropy: {error}"))?;
     let mut request: KeyPackagesClaimRequestBody = serde_json::from_value(json!({
-        "claim_request_id":URL_SAFE_NO_PAD.encode(claim_entropy),
+        "claim_request_token":URL_SAFE_NO_PAD.encode(claim_entropy),
         "target_agent_id":recipient.account.principal_id,
         "target_agent_verification_method":recipient.method,
         "target_agent_key_authorize_event_id":recipient.authorization,
@@ -264,7 +264,7 @@ pub(super) async fn send_controller_add(
     let claim_result = expect_json(
         controller_client
             .post("/_arkret/self/keys/keypackages/claim")
-            .header("idempotency-key", request.claim_request_id.as_str())
+            .header("idempotency-key", request.claim_request_token.as_str())
             .header("Content-Type", "application/json")
             .body(arkret_canonical::canonical_json_bytes(&request)?),
         StatusCode::OK,
@@ -542,7 +542,7 @@ pub(super) async fn join(
                 arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
             )
             .map_err(anyhow::Error::msg)?,
-            claim_request_id: request.claim_request_id.clone(),
+            claim_request_token: request.claim_request_token.clone(),
             keypackage_ref: NonEmptyString::new(claim.keypackage_ref.clone())
                 .map_err(anyhow::Error::msg)?,
             recipient: arkret_models_crypto::RecipientMlsDurableSigner::Agent {

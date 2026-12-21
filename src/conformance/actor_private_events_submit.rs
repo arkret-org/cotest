@@ -967,7 +967,7 @@ pub(super) fn submit_participation_selection(case: &Value) -> Result<()> {
     else {
         bail!("unexpected private selection outcome");
     };
-    ensure!(revision == super::expected_u64(case, "revision")?);
+    ensure!(revision.to_string() == super::expected_str(case, "revision")?);
     ensure!(
         station
             .participation

@@ -95,6 +95,9 @@ pub(super) async fn exercise(
     let shown: PeerRealmJoinPreviewResponseBody = serde_json::from_value(preview.clone())?;
     shown.validate_for_request(&preview_request)?;
     let bootstrap_request = PeerRealmJoinBootstrapRequestBody {
+        cursor: None,
+        snapshot_id: None,
+        governance_generation: None,
         request_id: arkret_wire::RequestId::new(arkret_identifiers::new_prefixed_uuid7(
             "ak:request:",
         ))?,

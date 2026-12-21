@@ -145,7 +145,7 @@ impl MlsPairOriginals {
             .error_for_status()?;
         crate::scenarios::direct_conversation_founding_live::consume_member_welcome(
             holder,
-            &self.claim_request.claim_request_id,
+            &self.claim_request.claim_request_token,
             &self.claim.claims[0],
             &self.welcome,
             &self.committed.event.scope_ref,
@@ -380,7 +380,7 @@ async fn invitation(
         envelope_digest: call_invitation_envelope_digest(&envelope)?,
         expires_at: envelope.expires_at,
         proof: CallInvitationProof {
-            verification_method: alice.method.to_string(),
+            verification_method: alice.method.clone(),
             signature: String::new(),
         },
     };

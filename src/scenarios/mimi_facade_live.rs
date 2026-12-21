@@ -275,7 +275,10 @@ pub(crate) async fn signed_post_from(
     if path == "/_arkret/peer/mimi/key-material/request" {
         let claim: arkret_models_crypto::KeyPackagesClaimRequestBody =
             serde_json::from_slice(&body)?;
-        headers.push(("idempotency-key".into(), claim.claim_request_id.to_string()));
+        headers.push((
+            "idempotency-key".into(),
+            claim.claim_request_token.to_string(),
+        ));
         covered.push(Component::Header("idempotency-key".into()));
     }
     if source.trust_domain() != server.trust_domain() {

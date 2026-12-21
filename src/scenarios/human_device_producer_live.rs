@@ -1371,7 +1371,7 @@ async fn run_durable_account_round(
                 let found = batch
                     .frames
                     .iter()
-                    .filter_map(|frame| frame.realms.as_ref())
+                    .filter_map(|frame| frame.realms_page.as_ref())
                     .flat_map(|realms| realms.entries.values())
                     .filter_map(|entry| entry.committed_events.as_ref())
                     .flatten()
@@ -1959,7 +1959,7 @@ mod committed_event_read_diagnostic_tests {
                     retry_after: None,
                 },
                 Some(409_u16),
-                None,
+                Some("internal_error"),
             ),
             (
                 arkret_http_client::Error::Http(PRIVATE.to_owned()),

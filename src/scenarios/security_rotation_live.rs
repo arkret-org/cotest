@@ -1719,7 +1719,7 @@ async fn unlock(
 
         schema: AccountKeyBackupUnlockProof::SCHEMA.to_owned(),
         authority: KeyBackupUnlockAuthority::CurrentDevice {
-            challenge_id: challenge.challenge_id.clone(),
+            challenge_token: challenge.challenge_token.clone(),
         },
         account_id: challenge.account_id.clone(),
         requesting_device_id: challenge.requesting_device_id.clone(),
@@ -2245,7 +2245,7 @@ async fn quorum_delete(
         .collect::<Result<Vec<_>>>()?;
     let body = KeysBackupsDeleteRequestBody {
         request_id,
-        challenge_id: challenge.challenge_id,
+        challenge_token: challenge.challenge_token,
         proof: HighRiskAuthorityProof::DeviceQuorum(
             arkret_models_crypto::HighRiskDeviceQuorumProofBody {
                 kind: arkret_models_crypto::DeviceQuorumProofKind::DeviceQuorum,
@@ -2685,7 +2685,7 @@ async fn prepare_recovery_unlock_delete(
     };
     Ok(KeysBackupsDeleteRequestBody {
         request_id,
-        challenge_id: challenge.challenge_id,
+        challenge_token: challenge.challenge_token,
         proof: HighRiskAuthorityProof::RecoveryUnlock(
             arkret_models_crypto::HighRiskRecoveryUnlockProofBody {
                 kind: arkret_models_crypto::RecoveryUnlockProofKind::RecoveryUnlock,
@@ -2703,7 +2703,7 @@ async fn send_prepared_recovery_unlock_delete(
 ) -> Result<(reqwest::Response, String)> {
     use arkret_models_crypto::KeysBackupsIssueDeleteChallengeRequestBody;
 
-    let challenge_id = body.challenge_id.to_string();
+    let challenge_token = body.challenge_token.to_string();
     let response = client
         .post(&format!("/_arkret/self/keys/backups/{backup_id}/erase"))
         .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -2735,19 +2735,19 @@ async fn send_prepared_recovery_unlock_delete(
             "original delete result unavailable"
         );
     }
-    Ok((response, challenge_id))
+    Ok((response, challenge_token))
 }
 
 async fn assert_recovery_delete_rows(
     database_url: &str,
     backup_id: &str,
-    challenge_id: &str,
+    challenge_token: &str,
     backup_exists: bool,
     challenge_consumed: bool,
 ) -> Result<()> {
     let database_url = database_url.to_owned();
     let backup_id = backup_id.to_owned();
-    let challenge_id = challenge_id.to_owned();
+    let challenge_token = challenge_token.to_owned();
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut database = postgres::Client::connect(&database_url, postgres::NoTls)?;
         let actual_backup: bool = database
@@ -2758,8 +2758,8 @@ async fn assert_recovery_delete_rows(
             .get(0);
         let actual_consumed: bool = database
             .query_one(
-                "SELECT consumed_at IS NOT NULL FROM key_backup_delete_challenges WHERE challenge_id=$1",
-                &[&challenge_id],
+                "SELECT consumed_at IS NOT NULL FROM key_backup_delete_challenges WHERE challenge_token=$1",
+                &[&challenge_token],
             )?
             .get(0);
         ensure!(
@@ -3055,16 +3055,16 @@ pub async fn key_backup_recovery_unlock_delete_binds_online_proof_without_sessio
         RECOVERY_SEED,
     )
     .await?;
-    let expired_challenge_id = expired_body.challenge_id.to_string();
+    let expired_challenge_token = expired_body.challenge_token.to_string();
     let db_url = database.connect_url.clone();
     let expired_at = (arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1))
         .format_rfc3339(true);
-    let cid = expired_challenge_id.clone();
+    let cid = expired_challenge_token.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut db = postgres::Client::connect(&db_url, postgres::NoTls)?;
         ensure!(
             db.execute(
-                "UPDATE key_backup_delete_challenges SET expires_at=$2::text::timestamptz WHERE challenge_id=$1",
+                "UPDATE key_backup_delete_challenges SET expires_at=$2::text::timestamptz WHERE challenge_token=$1",
                 &[&cid, &expired_at],
             )? == 1,
             "delete challenge expiry update missed its row"

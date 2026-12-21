@@ -1685,7 +1685,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             .map_err(anyhow::Error::msg)
     };
     let mut claim: KeyPackagesClaimRequestBody = serde_json::from_value(json!({
-        "claim_request_id": fresh_claim_id()?,
+        "claim_request_token": fresh_claim_id()?,
         "target_agent_id": agent.agent_account.principal_id,
         "target_agent_verification_method": agent.verification_method,
         "target_agent_key_authorize_event_id": agent.key_authorization,
@@ -1884,7 +1884,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         } if commit.event_ref == join_event.event_id),
         "controller's Agent join was not committed"
     );
-    claim.claim_request_id = fresh_claim_id()?;
+    claim.claim_request_token = fresh_claim_id()?;
     claim.intended_scope = ScopeRef::Realm {
         realm_id: joined_realm.clone(),
     };
@@ -1924,7 +1924,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     ))
     .map_err(anyhow::Error::msg)?;
     let mut controller_claim = claim.clone();
-    controller_claim.claim_request_id = fresh_claim_id()?;
+    controller_claim.claim_request_token = fresh_claim_id()?;
     controller_claim.target_keypackage_ref = Some(serde_json::from_value(json!(
         add_keypackage.keypackage_ref
     ))?);
@@ -1977,7 +1977,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             .post("/_arkret/self/keys/keypackages/claim")
             .header(
                 "idempotency-key",
-                controller_claim.claim_request_id.as_str(),
+                controller_claim.claim_request_token.as_str(),
             )
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(arkret_canonical::canonical_json_bytes(&invalid)?)
@@ -2476,7 +2476,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
         )
         .map_err(anyhow::Error::msg)?,
-        claim_request_id: controller_claim.claim_request_id.clone(),
+        claim_request_token: controller_claim.claim_request_token.clone(),
         keypackage_ref: arkret_wire::NonEmptyString::new(add_claim.keypackage_ref.clone())
             .map_err(anyhow::Error::msg)?,
         recipient: arkret_models_crypto::RecipientMlsDurableSigner::Agent {
@@ -2499,7 +2499,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         },
     };
     let mut wrong_binding = receipt.clone();
-    wrong_binding.claim_request_id = claim.claim_request_id.clone();
+    wrong_binding.claim_request_token = claim.claim_request_token.clone();
     let wrong_binding = agent_group
         .identity()
         .sign_recipient_mls_durable_receipt(wrong_binding)?;

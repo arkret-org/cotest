@@ -376,7 +376,7 @@ impl World {
             "base_group_state_event_id": base,
             "previous_epoch": (previous_epoch).to_string(),
             "next_epoch": (previous_epoch + 1).to_string(),
-            "covers_key_access_revision": (previous_epoch).to_string(),
+            "covered_key_access_revision": (previous_epoch).to_string(),
             "commit_base64url": arkret_canonical::base64url_encode(
                 format!("commit adding {}", adds.join(",")).as_bytes()
             ),

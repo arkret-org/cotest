@@ -268,6 +268,15 @@ pub fn run_proof_detached_jws_vector() -> Result<()> {
             .pointer_mut(pointer)
             .ok_or_else(|| anyhow!("Signal fixture has no AAD field at {pointer}"))? = replacement;
         let mutated: SignalEnvelope = serde_json::from_value(mutated)?;
+        if matches!(
+            pointer,
+            "/encrypted_payload/encryption_profile" | "/encrypted_payload/purpose"
+        ) {
+            if mutated.validate_wire_shape().is_ok() {
+                bail!("accepted unknown constant {pointer}");
+            }
+            continue;
+        }
         let mutated_aad = mutated
             .aead_binding()
             .aad_bytes(&mutated.encrypted_payload.nonce)?;
@@ -279,7 +288,7 @@ pub fn run_proof_detached_jws_vector() -> Result<()> {
     // Negative: tampering the ciphertext changes `envelope_digest`, so the
     // envelope no longer validates against its own proof.
     let mut tampered = envelope.clone();
-    tampered.encrypted_payload.ciphertext = "VGFtcGVyZWQ".to_owned();
+    tampered.encrypted_payload.ciphertext = arkret_canonical::base64url_encode([0x55; 24]);
     tampered.validate_structural()?;
     if tampered.envelope_digest()? == envelope.envelope_digest()?
         || verify_ed25519_signal_proof(&tampered, &public).is_ok()
@@ -422,14 +431,7 @@ fn call_signal_plaintext(signal_kind: &str, sequence: u64) -> Value {
     let data = match signal_kind {
         "invite" => json!({
             "lifetime_ms": 60_000,
-            "offer": {
-                "type": "offer",
-                "sdp": "v=0"
-            },
-            "media": {
-                "audio": true,
-                "video": false
-            }
+            "media": {"audio_enabled":true,"video_enabled":false,"screen_share_enabled":false}
         }),
         "candidate" => json!({ "candidates": [] }),
         _ => json!({}),

@@ -1139,39 +1139,18 @@ fn validate_search_surface_contract(
             }
         }
         "privacy_preserving_search" => {
-            if profile != "ak.profile.search.blind_index.v1" {
-                bail!("privacy_preserving_search must use blind_index profile");
-            }
-            if payload.get("title").is_some()
-                || payload.get("summary").is_some()
-                || payload.get("room_id").is_some()
+            if profile != "ak.profile.search.client_index.v1"
+                || !required_str(payload, "blob_ref")?.starts_with("ak:blob:")
+                || payload
+                    .pointer("/storage_encryption/encryption_profile")
+                    .and_then(Value::as_str)
+                    != Some("ak.blob.whole_file_aead.v1")
+                || payload.as_object().is_none_or(|p| {
+                    p.keys()
+                        .any(|key| !matches!(key.as_str(), "blob_ref" | "storage_encryption"))
+                })
             {
-                bail!("privacy_preserving_search mixed directory or bridge fields");
-            }
-            let scope = payload
-                .get("effective_scope")
-                .ok_or_else(|| anyhow!("privacy_preserving_search missing effective_scope"))?;
-            if scope.get("kind").and_then(Value::as_str) != Some("realm") {
-                bail!("privacy_preserving_search effective_scope must be realm-scoped");
-            }
-            let tokens = payload
-                .get("query_tokens")
-                .and_then(Value::as_array)
-                .ok_or_else(|| anyhow!("privacy_preserving_search missing query_tokens"))?;
-            if tokens.is_empty() {
-                bail!("privacy_preserving_search query_tokens must not be empty");
-            }
-            for token in tokens {
-                let token = token
-                    .as_str()
-                    .ok_or_else(|| anyhow!("privacy_preserving_search token must be string"))?;
-                if !is_sha256_digest(token) {
-                    bail!("privacy_preserving_search token is not a sha256 digest");
-                }
-            }
-            let candidate_digest = required_str(payload, "candidate_digest")?;
-            if !is_sha256_digest(candidate_digest) {
-                bail!("privacy_preserving_search candidate_digest is invalid");
+                bail!("client search requires a sealed shard without queries or directory fields");
             }
         }
         "bridge_interop" => {

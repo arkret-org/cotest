@@ -165,21 +165,15 @@ fn recovery_session_state(value: &Value) -> Result<FrozenUnlockSession> {
 }
 
 fn backup_envelope_state(value: &Value) -> Result<BackupEnvelopeState> {
+    let decoded: arkret_models_crypto::KeyBackup = serde_json::from_value(value.clone())?;
+    decoded.validate_ciphertext_digest()?;
     Ok(BackupEnvelopeState {
-        backup_id: required_str(value, "backup_id")?.to_owned(),
-        actor_id: serde_json::from_value(
-            value
-                .get("actor_id")
-                .cloned()
-                .ok_or_else(|| anyhow!("envelope missing actor_id"))?,
-        )?,
-        backup_kind: required_str(value, "backup_kind")?.to_owned(),
-        series_id: required_str(value, "series_id")?.to_owned(),
-        series_sequence: value
-            .get("series_sequence")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| anyhow!("envelope missing series_sequence"))?,
-        ciphertext_digest: required_str(value, "ciphertext_digest")?.to_owned(),
+        backup_id: decoded.backup_id.to_string(),
+        actor_id: decoded.actor_id,
+        backup_kind: decoded.backup_kind.as_str().to_owned(),
+        series_id: decoded.series_id.to_string(),
+        series_sequence: decoded.series_sequence,
+        ciphertext_digest: decoded.ciphertext_digest.to_string(),
     })
 }
 
@@ -581,7 +575,7 @@ pub fn run_key_backup_delete_authority_vector() -> Result<()> {
     use serde_json::json;
 
     let challenge: KeysBackupsDeleteChallenge = serde_json::from_value(json!({
-        "challenge_id": "AAAAAAAAAAAAAAAAAAAAAA",
+        "challenge_token": "AAAAAAAAAAAAAAAAAAAAAA",
         "challenge": arkret_canonical::base64url_encode([0x42_u8; 32]),
         "operation": "ak.self.keys.backup.command.erase.v1",
         "account_id": {
@@ -589,6 +583,12 @@ pub fn run_key_backup_delete_authority_vector() -> Result<()> {
             "station_id": "ak:did_core:webvh:z6mkauthorityfixture"
         },
         "backup_id": "ak:backup:0196419b-0000-7000-8000-000000000001",
+        "tail_backup_id": "ak:backup:0196419b-0000-7000-8000-000000000001",
+        "policy_authority_commit_ref":null,
+        "root_authority_commit_ref":"ak:stream_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4",
+        "active_series_id":"ak:backup_series:01964137-1000-7000-8000-000000000000",
+        "series_pointer_revision":"1",
+        "series_tail_mutation_revision":"1",
         "audience": "https://authority.example",
         "service_id": "ak:did_core:webvh:z6mkauthorityfixture",
         "request_id": "ak:request:0196419b-0000-7000-8000-000000000002",
@@ -616,8 +616,14 @@ pub fn run_key_backup_delete_authority_vector() -> Result<()> {
         "request_id",
         "account_id",
         "backup_id",
+        "tail_backup_id",
+        "policy_authority_commit_ref",
+        "root_authority_commit_ref",
+        "active_series_id",
+        "series_pointer_revision",
+        "series_tail_mutation_revision",
         "reason",
-        "challenge_id",
+        "challenge_token",
         "challenge",
         "audience",
         "service_id",
@@ -657,6 +663,7 @@ pub fn run_key_backup_delete_authority_vector() -> Result<()> {
     mutations.push(foreign_context_digest);
     let mut backup = serde_json::to_value(&challenge)?;
     backup["backup_id"] = json!("ak:backup:0196419b-0000-7000-8000-000000000002");
+    backup["tail_backup_id"] = backup["backup_id"].clone();
     mutations.push(key_backup_delete_intent_digest(
         &serde_json::from_value::<KeysBackupsDeleteChallenge>(backup)?,
         reason,
@@ -749,7 +756,7 @@ pub fn run_key_backup_delete_authority_vector() -> Result<()> {
     );
     let request_digest = arkret_canonical::canonical_sha256(&json!({
         "request_id": challenge.request_id,
-        "challenge_id": challenge.challenge_id,
+        "challenge_token": challenge.challenge_token,
         "proof": {"kind": "recovery_unlock", "digest": baseline},
         "reason": reason
     }))?;
@@ -768,7 +775,7 @@ pub fn run_key_backup_delete_authority_vector() -> Result<()> {
     }
     let conflicting_digest = arkret_canonical::canonical_sha256(&json!({
         "request_id": challenge.request_id,
-        "challenge_id": challenge.challenge_id,
+        "challenge_token": challenge.challenge_token,
         "proof": {"kind": "recovery_unlock", "digest": baseline},
         "reason": "changed"
     }))?;

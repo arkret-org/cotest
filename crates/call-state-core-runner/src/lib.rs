@@ -306,7 +306,7 @@ fn token_request() -> CallMediaTokenExchangeRequestBody {
                 nonce: base64url_encode([18u8; 32]),
                 proof: Some(
                     arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof {
-                        verification_method: "did:web:alice.example#device".to_owned(),
+                        verification_method: DidUrl::new("did:web:alice.example#device").unwrap(),
                         signature: base64url_encode([1_u8; 64]),
                     },
                 ),

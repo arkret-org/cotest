@@ -33,8 +33,12 @@ fn build_event(kind: &str, realm_id: &RealmId, payload: Value) -> Result<Event> 
     let actor_id = project_did_to_core_id(&actor_did)?;
     arkret_wire::test_support::raw_event(
         kind.to_owned(),
-        arkret_wire::ScopeRef::Realm {
-            realm_id: realm_id.clone(),
+        if kind == arkret_wire::event_kind_str::REALM_CREATE {
+            arkret_wire::ScopeRef::RealmGenesis
+        } else {
+            arkret_wire::ScopeRef::Realm {
+                realm_id: realm_id.clone(),
+            }
         },
         actor_id,
         DidCoreId::new("ak:did_core:web:principal.example")?,
@@ -115,7 +119,7 @@ fn round_trip_positive(vector: &WireVector, realm_id: &RealmId) -> Result<String
     // realm_id on the wire — receivers derive it from the Event. Every other
     // kind still round-trips the field unchanged.
     if vector.kind == "ak.realm.create" {
-        if parsed.get("realm_id").is_some() {
+        if parsed.pointer("/scope_ref/realm_id").is_some() {
             return Err(anyhow!(
                 "round-tripped {}: ak.realm.create must omit realm_id",
                 vector.label
@@ -123,7 +127,7 @@ fn round_trip_positive(vector: &WireVector, realm_id: &RealmId) -> Result<String
         }
     } else {
         let parsed_realm_id = parsed
-            .get("realm_id")
+            .pointer("/scope_ref/realm_id")
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow!("round-tripped {}: missing realm_id field", vector.label))?;
         if parsed_realm_id != realm_id.as_str() {

@@ -47,7 +47,7 @@ async fn delete_footprint(
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
         let raw_id=backup.strip_prefix("ak:backup:").context("backup id prefix")?;
         let backup=db.query("SELECT payload FROM key_backups WHERE id::text=$1",&[&raw_id])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
-        let challenge:Value=db.query_one("SELECT to_jsonb(c) FROM key_backup_delete_challenges c WHERE challenge_id=$1",&[&challenge])?.get(0);
+        let challenge:Value=db.query_one("SELECT to_jsonb(c) FROM key_backup_delete_challenges c WHERE challenge_token=$1",&[&challenge])?.get(0);
         let receipts=db.query("SELECT to_jsonb(r) FROM idempotency_keys r WHERE operation_id='ak.self.keys.backup.command.erase' AND idempotency_key=$1",&[&replay_key])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
         Ok(json!({"backups":backup,"challenge":challenge,"receipts":receipts}))
     }).await?
@@ -155,7 +155,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(challenge.account_id==deployment.account && challenge.backup_id==envelope.backup_id && challenge.requesting_device_id==principal.device_id && challenge.ciphertext_digest==envelope.ciphertext_digest, "unlock challenge changed its accepted target");
         let mut proof = AccountKeyBackupUnlockProof {
     content_history: None,
- schema:AccountKeyBackupUnlockProof::SCHEMA.into(), authority:KeyBackupUnlockAuthority::CurrentDevice { challenge_id:challenge.challenge_id.clone() },
+ schema:AccountKeyBackupUnlockProof::SCHEMA.into(), authority:KeyBackupUnlockAuthority::CurrentDevice { challenge_token:challenge.challenge_token.clone() },
             account_id:challenge.account_id.clone(),requesting_device_id:challenge.requesting_device_id.clone(),backup_id:challenge.backup_id.clone(),backup_kind:envelope.backup_kind,series_id:challenge.series_id.clone(),ciphertext_digest:challenge.ciphertext_digest.clone(),challenge:challenge.challenge.clone(),service_id:challenge.service_id.clone(),audience:challenge.audience.clone(),issued_at:challenge.issued_at,expires_at:challenge.expires_at,
             signature_proof:KeyBackupUnlockSignatureProof { verification_method:method.clone(),signature_algorithm:KeyBackupSignatureAlgorithm::Ed25519,signature:encoded(&[0u8;64])? } };
         proof.signature_proof.signature=encoded(&principal.device_signing_key.sign(&proof.signing_payload_bytes()?).to_bytes())?;
@@ -199,7 +199,7 @@ pub(super) async fn run() -> Result<()> {
         let recovery_signer = ed25519_dalek::SigningKey::from_bytes(&recovery_authority.seed);
         let delete_request = KeysBackupsDeleteRequestBody {
             request_id: delete_challenge.request_id.clone(),
-            challenge_id: delete_challenge.challenge_id.clone(),
+            challenge_token: delete_challenge.challenge_token.clone(),
             proof: HighRiskAuthorityProof::RecoveryUnlock(HighRiskRecoveryUnlockProofBody {
                 kind: RecoveryUnlockProofKind::RecoveryUnlock,
                 proof: PayloadProof {
@@ -218,7 +218,7 @@ pub(super) async fn run() -> Result<()> {
             reason: None,
         };
         let replay_key=format!("{}:{}:{}",SCOPE[3],deletion_envelope.backup_id,delete_request.request_id);
-        let rollback_before=delete_footprint(&database,deletion_envelope.backup_id.as_str(),delete_challenge.challenge_id.as_str(),&replay_key).await?;
+        let rollback_before=delete_footprint(&database,deletion_envelope.backup_id.as_str(),delete_challenge.challenge_token.as_str(),&replay_key).await?;
         let fault_database=database.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
             let mut db=postgres::Client::connect(&fault_database,postgres::NoTls)?;
@@ -228,7 +228,7 @@ pub(super) async fn run() -> Result<()> {
         let refused=client.post(&format!("{deletion_base}/erase")).canonical_json(&delete_request)?.send().await?;
         let refused_status=refused.status();
         let refused_body:Value=refused.json().await?;
-        let rollback_after=delete_footprint(&database,deletion_envelope.backup_id.as_str(),delete_challenge.challenge_id.as_str(),&replay_key).await?;
+        let rollback_after=delete_footprint(&database,deletion_envelope.backup_id.as_str(),delete_challenge.challenge_token.as_str(),&replay_key).await?;
         let fault_database=database.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
             postgres::Client::connect(&fault_database,postgres::NoTls)?.batch_execute("DROP TRIGGER cotest_reject_delete_receipt ON idempotency_keys; DROP FUNCTION cotest_reject_delete_receipt();")?;
@@ -240,7 +240,7 @@ pub(super) async fn run() -> Result<()> {
         let delete_replay=delete_empty(client.post(&format!("{deletion_base}/erase")).json(&delete_request)).await?;
         ensure!(deleted==204 && deleted==delete_replay,"delete exact replay lost the atomically accepted outcome");
         client.sdk().delete_key_backup(&deletion_envelope.backup_id,&delete_request).await?;
-        let accepted_delete=delete_footprint(&database,deletion_envelope.backup_id.as_str(),delete_challenge.challenge_id.as_str(),&replay_key).await?;
+        let accepted_delete=delete_footprint(&database,deletion_envelope.backup_id.as_str(),delete_challenge.challenge_token.as_str(),&replay_key).await?;
         ensure!(accepted_delete["receipts"].as_array().is_some_and(|rows|rows.len()==1 && rows[0]["response_body"].is_null() && rows[0]["response_status"]==deleted),"delete response differs from its durable receipt");
         let trusted_base=format!("/_arkret/self/keys/backups/{}",trusted_envelope.backup_id);
         let trusted_challenge:KeysBackupsDeleteChallenge=serde_json::from_value(expect_json(client.post(&format!("{trusted_base}/delete-challenges")).json(&KeysBackupsIssueDeleteChallengeRequestBody { request_id: arkret_wire::RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64) }),reqwest::StatusCode::OK).await?)?;
@@ -288,7 +288,7 @@ pub(super) async fn run() -> Result<()> {
         };
         let trusted_request = KeysBackupsDeleteRequestBody {
             request_id: trusted_challenge.request_id.clone(),
-            challenge_id: trusted_challenge.challenge_id.clone(),
+            challenge_token: trusted_challenge.challenge_token.clone(),
             proof: HighRiskAuthorityProof::TrustedRecoveryService(
                 HighRiskTrustedRecoveryServiceProofBody {
                     kind: TrustedRecoveryServiceProofKind::TrustedRecoveryService,
@@ -327,15 +327,15 @@ pub(super) async fn run() -> Result<()> {
             "trusted-service delete did not preserve its accepted original"
         );
         let trusted_key=format!("{}:{}:{}",SCOPE[3],trusted_envelope.backup_id,trusted_request.request_id);
-        let trusted_original=delete_footprint(&database,trusted_envelope.backup_id.as_str(),trusted_challenge.challenge_id.as_str(),&trusted_key).await?;
+        let trusted_original=delete_footprint(&database,trusted_envelope.backup_id.as_str(),trusted_challenge.challenge_token.as_str(),&trusted_key).await?;
         ensure!(accepted_delete["backups"].as_array().is_some_and(Vec::is_empty), "native delete did not remove the accepted envelope");
         let id=deletion_envelope.backup_id.to_string();
-        let challenge_id=delete_challenge.challenge_id.to_string();
+        let challenge_token=delete_challenge.challenge_token.to_string();
         let after=tokio::task::spawn_blocking(move || -> Result<Value> {
             let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
             let raw_id=id.strip_prefix("ak:backup:").context("backup id prefix")?;
             let remaining:i64=db.query_one("SELECT count(*) FROM key_backups WHERE id::text=$1",&[&raw_id])?.get(0);
-            let challenge:Value=db.query_one("SELECT to_jsonb(c) FROM key_backup_delete_challenges c WHERE challenge_id=$1",&[&challenge_id])?.get(0);
+            let challenge:Value=db.query_one("SELECT to_jsonb(c) FROM key_backup_delete_challenges c WHERE challenge_token=$1",&[&challenge_token])?.get(0);
             Ok(json!({"backup_count":remaining,"delete_challenge":challenge}))
         }).await??;
         ensure!(after["backup_count"]==0 && after["delete_challenge"]["consumed_at"].is_string(), "native delete side effect is missing");

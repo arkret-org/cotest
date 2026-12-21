@@ -509,7 +509,7 @@ async fn run_at_stations(
             .error_for_status()?;
         crate::scenarios::direct_conversation_founding_live::consume_member_welcome(
             &h,
-            &intent.claim_request_id,
+            &intent.claim_request_token,
             &claim.claims[0],
             &delivery,
             &scope,
@@ -746,7 +746,7 @@ async fn run_at_stations(
             "inventory_sha256": arkret_canonical::sha256_hex(&document.1),
             "inventory_digest": arkret_crypto::content_history::recovery_inventory_digest(&inv)?,
             "remote_add": {"event": event.event_id, "commit": winner.commit_id, "home_blobs_before_add": locally_available,
-                "welcome_id": delivery.welcome_id, "original_claim": intent.claim_request_id,
+                "welcome_id": delivery.welcome_id, "original_claim": intent.claim_request_token,
                 "attestation_digest": arkret_canonical::canonical_sha256(&signed)?},
             "station_h": process_evidence(fixture.server.native_process_identity()?)?,
             "station_g": process_evidence(governor.station.native_process_identity()?)?

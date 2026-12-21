@@ -179,7 +179,7 @@ impl AccountSubscribeTransport for ObservedRail {
             let mut removed = 0;
             for frame in &mut batch.frames {
                 for entry in frame
-                    .realms
+                    .realms_page
                     .iter_mut()
                     .flat_map(|realms| realms.entries.values_mut())
                 {
@@ -349,7 +349,7 @@ impl AccountSubscribeTransport for StreamGapRail {
             *self.retry_dependencies.lock().unwrap() = batch
                 .frames
                 .iter()
-                .flat_map(|frame| &frame.realms)
+                .flat_map(|frame| &frame.realms_page)
                 .flat_map(|realms| realms.entries.values())
                 .flat_map(|entry| entry.streams.iter().flatten())
                 .filter(|window| window.stream_ref == self.affected_stream)
@@ -361,7 +361,7 @@ impl AccountSubscribeTransport for StreamGapRail {
             let healthy = batch
                 .frames
                 .iter()
-                .flat_map(|f| &f.realms)
+                .flat_map(|f| &f.realms_page)
                 .flat_map(|r| r.entries.values())
                 .flat_map(|e| e.committed_events.iter().flatten())
                 .filter(|row| row.commit().stream_ref == self.healthy_stream)
@@ -372,7 +372,7 @@ impl AccountSubscribeTransport for StreamGapRail {
             *self.healthy_commit.lock().unwrap() = Some(healthy.commit().clone());
             let mut faults = 0;
             for frame in &mut batch.frames {
-                if let Some(realms) = &mut frame.realms {
+                if let Some(realms) = &mut frame.realms_page {
                     for entry in realms.entries.values_mut() {
                         for window in entry.streams.iter_mut().flatten() {
                             if self.row_fault.is_none() && window.stream_ref == self.affected_stream
@@ -1328,7 +1328,7 @@ impl SidecarSyncObserver for Probe {
                     && observed[0]
                         .frames
                         .iter()
-                        .flat_map(|frame| frame.realms.iter())
+                        .flat_map(|frame| frame.realms_page.iter())
                         .flat_map(|realms| realms.entries.values())
                         .flat_map(|entry| entry.committed_events.iter().flatten())
                         .any(|row| row
@@ -1484,7 +1484,7 @@ impl Probe {
         let mut segments = 0;
         for frame in &mut partial.frames {
             if let Some(entry) = frame
-                .realms
+                .realms_page
                 .as_mut()
                 .and_then(|r| r.entries.get_mut(realm.as_str()))
                 && let Some(baseline) = &mut entry.baseline
@@ -1522,7 +1522,7 @@ impl Probe {
         let prior_head = old
             .frames
             .iter()
-            .filter_map(|frame| frame.realms.as_ref())
+            .filter_map(|frame| frame.realms_page.as_ref())
             .filter_map(|realms| realms.entries.get(realm.as_str()))
             .filter_map(|entry| entry.current.as_ref())
             .flat_map(|current| &current.stream_heads)
@@ -1536,7 +1536,7 @@ impl Probe {
         let mut prefix = old
             .frames
             .iter()
-            .filter_map(|frame| frame.realms.as_ref())
+            .filter_map(|frame| frame.realms_page.as_ref())
             .filter_map(|realms| realms.entries.get(realm.as_str()))
             .flat_map(|entry| entry.committed_events.iter().flatten())
             .map(|row| row.commit())
@@ -1560,7 +1560,7 @@ impl Probe {
         ensure!(
             old.frames
                 .iter()
-                .filter_map(|frame| frame.realms.as_ref())
+                .filter_map(|frame| frame.realms_page.as_ref())
                 .filter_map(|realms| realms.entries.get(realm.as_str()))
                 .flat_map(|entry| entry.streams.iter().flatten())
                 .any(|window| window.stream_ref == commit.stream_ref
@@ -1589,7 +1589,7 @@ impl Probe {
             incremental
                 .frames
                 .iter()
-                .filter_map(|f| f.realms.as_ref())
+                .filter_map(|f| f.realms_page.as_ref())
                 .filter_map(|r| r.entries.get(realm.as_str()))
                 .flat_map(|e| e.committed_events.iter().flatten())
                 .any(|row| row.commit().commit_id == commit.commit_id
@@ -1631,7 +1631,7 @@ impl Probe {
         );
         let mut completion = old;
         completion.frames.retain(|frame| {
-            frame.realms.as_ref().is_some_and(|realms| {
+            frame.realms_page.as_ref().is_some_and(|realms| {
                 realms
                     .entries
                     .get(realm.as_str())
@@ -1640,7 +1640,7 @@ impl Probe {
         });
         for frame in &mut completion.frames {
             let realms = frame
-                .realms
+                .realms_page
                 .as_mut()
                 .context("held baseline Realm container")?;
             realms.entries.retain(|id, _| id == realm.as_str());
@@ -1832,7 +1832,7 @@ impl Probe {
                 && batches[0]
                     .frames
                     .iter()
-                    .flat_map(|frame| frame.realms.iter())
+                    .flat_map(|frame| frame.realms_page.iter())
                     .flat_map(|realms| realms.entries.values())
                     .flat_map(|entry| entry.committed_events.iter().flatten())
                     .any(|row| row.commit() == &commit),
@@ -2296,7 +2296,7 @@ impl Probe {
         let rows = batches
             .iter()
             .flat_map(|batch| &batch.frames)
-            .flat_map(|frame| frame.realms.iter())
+            .flat_map(|frame| frame.realms_page.iter())
             .flat_map(|realms| realms.entries.values())
             .flat_map(|entry| entry.committed_events.iter().flatten())
             .filter(|row| row.commit().stream_ref == stream)
@@ -2379,7 +2379,7 @@ impl Probe {
             batches
                 .iter()
                 .flat_map(|batch| &batch.frames)
-                .flat_map(|frame| frame.realms.iter())
+                .flat_map(|frame| frame.realms_page.iter())
                 .flat_map(|realms| realms.entries.values())
                 .flat_map(|entry| entry.committed_events.iter().flatten())
                 .any(|row| row.commit() == &commit && row.reducer_input() == Some(&strand)),
@@ -2719,7 +2719,7 @@ impl Probe {
         let parent_commit = batches
             .iter()
             .flat_map(|batch| &batch.frames)
-            .flat_map(|frame| frame.realms.iter())
+            .flat_map(|frame| frame.realms_page.iter())
             .flat_map(|realms| realms.entries.values())
             .flat_map(|entry| entry.committed_events.iter().flatten())
             .map(|row| row.commit())
@@ -2761,7 +2761,7 @@ impl Probe {
         for window in forged
             .frames
             .iter_mut()
-            .flat_map(|frame| frame.realms.iter_mut())
+            .flat_map(|frame| frame.realms_page.iter_mut())
             .flat_map(|realms| realms.entries.values_mut())
             .flat_map(|entry| entry.streams.iter_mut().flatten())
             .filter(|window| &window.stream_ref == stream)

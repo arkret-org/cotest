@@ -112,7 +112,7 @@ async fn websocket_window(
     };
     frame.validate()?;
     if agent {
-        ensure!(frame.realms.is_none());
+        ensure!(frame.realms_page.is_none());
     }
     let [detail] = frame
         .sidecar_windows
@@ -241,7 +241,7 @@ async fn resume_after_sibling_creation(
                     payload: WebSocketDataPayload::Account(frame),
                 } if channel_id == channel => {
                     frame.validate()?;
-                    ensure!(frame.realms.is_none());
+                    ensure!(frame.realms_page.is_none());
                     for entry in frame.sidecar_windows.iter().flatten() {
                         verify_window_audience(target, station, entry).await?;
                         refreshed = true;
@@ -453,7 +453,11 @@ async fn original(
         .await?;
     ensure!(reopened.head(stream) == Some(head) && reopened.head(pcr).is_none());
 
-    let proof = full.event.producer_proof.as_ref().context("unsigned create")?;
+    let proof = full
+        .event
+        .producer_proof
+        .as_ref()
+        .context("unsigned create")?;
     let keys = signer_query(account, &full)?;
     let result = reader.sdk().signer_keys_query(&keys).await?;
     let [arkret::SignerKeyResolution::HistoricalResolved { key, .. }] =
@@ -697,7 +701,7 @@ pub(super) async fn verify(
     for frame in &batch.frames {
         frame.validate()?;
         ensure!(
-            frame.realms.is_none() && frame.to_device.is_none(),
+            frame.realms_page.is_none() && frame.to_device.is_none(),
             "a private Agent subscription disclosed unrelated Realm or Device data"
         );
         for detail in frame.sidecar_windows.iter().flatten() {

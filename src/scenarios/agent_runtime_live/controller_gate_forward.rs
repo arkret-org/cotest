@@ -867,7 +867,6 @@ pub async fn run_controller_gate_substituted_controller_rejected_at_origin_and_g
     let peer_body = PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(
         PeerAuthorityForwardEventRequestBody {
             session_anchor_at: None,
-            claim_issuer_resolution: None,
             endpoint_auth_bundles: vec![seed_bundle],
             service_resolutions: vec![],
             branch: AuthorityForwardBranch::AuthorityForward,

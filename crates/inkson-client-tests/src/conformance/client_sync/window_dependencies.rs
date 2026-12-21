@@ -24,7 +24,7 @@ impl AccountSubscribeTransport for DependencyReadFaultRail {
         let dependency = batch
             .frames
             .iter()
-            .flat_map(|frame| frame.realms.iter())
+            .flat_map(|frame| frame.realms_page.iter())
             .flat_map(|realms| realms.entries.values())
             .find_map(|entry| {
                 let window = entry
@@ -153,7 +153,7 @@ pub(super) fn assert_issued_dependencies(
     let windows = batches
         .iter()
         .flat_map(|batch| &batch.frames)
-        .flat_map(|frame| frame.realms.iter())
+        .flat_map(|frame| frame.realms_page.iter())
         .flat_map(|realms| realms.entries.values())
         .flat_map(|entry| entry.streams.iter().flatten())
         .filter(|window| &window.stream_ref == stream && window.window_start_basis.is_some())

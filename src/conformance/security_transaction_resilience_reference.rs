@@ -139,7 +139,6 @@ fn steps(kind: &str) -> Result<Vec<String>, String> {
             "upload_new_material",
             "switch_authoritative_pointer",
             "erase_old_material",
-            "local_commit",
         ],
         _ => return Err(format!("unknown transaction kind {kind}")),
     };
@@ -324,11 +323,10 @@ fn validate_fixture(fixture: &SecurityTransactionResilienceFixture) -> Result<()
         "accepted_step_contains_only_acceptor_and_accepted_at",
         "authorization_lease_is_not_issued_or_accepted",
         "backup_envelopes_are_signed_digest_checked_and_match_binding_in_canonical_backup_id_order",
-        "client_attestation_method_resolves_current_device_key_at_same_accepted_pcr_cut",
+        "four_step_erase_confirmation_completes_server_transaction_atomically",
         "conflicting_replay_returns_duplicate_conflict",
-        "continue_accepts_only_a_terminal_ready_client_attestation",
+        "continue_accepts_only_fresh_aa_reapproval_for_paused_irreversible_prefix",
         "coordinator_owned_prefix_is_advanced_only_by_the_durable_worker",
-        "device_attestation_readiness_is_derived_from_canonical_next_step",
         "erase_is_only_worker_executed_and_has_no_public_self_operation",
         "erase_rechecks_live_transaction_active_account_non_revoked_authorizing_device_current_pointer_and_generation",
         "erased_series_never_becomes_active_again",
@@ -382,18 +380,23 @@ const EXPECTED_ROTATION_CASES: &[(&str, usize)] = &[
         "rotation_cases_self_erase_attempt_cannot_drive_worker_step",
         3,
     ),
-    // The coordinator prefix is complete; the client-attested local commit is refused.
-    ("local_commit_method_uses_wrong_device_fragment", 4),
-    ("local_commit_method_key_revoked_at_accepted_pcr_cut", 4),
+    (
+        "rotation_cases_zero_step_expiry_records_rejected_and_forbids_reapproval",
+        0,
+    ),
+    (
+        "rotation_cases_irreversible_prefix_expiry_pauses_and_resumes_with_fresh_aa_reapproval",
+        2,
+    ),
     (
         "rotation_cases_partial_secret_storage_erase_then_restart",
-        5,
+        4,
     ),
     // An unrelated PCR Commit between attempts does not stale the frozen
     // old-backup manifest: the resume reuses the first request bytes.
     (
         "rotation_cases_partial_erase_resumes_after_unrelated_pcr_commit",
-        5,
+        4,
     ),
     // The secret_storage pointer changed between attempts: the resume stops
     // before any further old backup is deleted.
@@ -444,17 +447,19 @@ fn validate_rotation_case(case: &Value, name: &str) -> Result<String, String> {
             case.get("driver").and_then(Value::as_str) == Some("external_client")
                 && expected_label("no_public_operation")
         }
-        "local_commit_method_uses_wrong_device_fragment" => {
-            case.get("verification_method_device_matches_artifact")
-                .and_then(Value::as_bool)
-                == Some(false)
-                && expected_label("reject_without_side_effect")
+        "rotation_cases_zero_step_expiry_records_rejected_and_forbids_reapproval" => {
+            case["accepted_step_count"] == 0
+                && case["window_expired"] == true
+                && case["revoke_proposal_present"] == true
+                && case["expected"]
+                    == serde_json::json!({"revoke_command_outcome":"rejected","terminal_outcome":"expired","reapproval_continue_allowed":false})
         }
-        "local_commit_method_key_revoked_at_accepted_pcr_cut" => {
-            case.get("device_current_at_accepted_pcr_cut")
-                .and_then(Value::as_bool)
-                == Some(false)
-                && expected_label("reject_without_side_effect")
+        "rotation_cases_irreversible_prefix_expiry_pauses_and_resumes_with_fresh_aa_reapproval" => {
+            case["accepted_step_count"] == 2
+                && case["window_expired"] == true
+                && case["reapproval_purpose"] == "security_rotation_continue_irreversible_prefix"
+                && case["expected"]
+                    == serde_json::json!({"preserves_accepted_prefix":true,"writes_terminal_expired":false,"grants_single_new_execution_window":true,"exact_reapproval_replay_no_second_extension":true})
         }
         "rotation_cases_partial_secret_storage_erase_then_restart" => {
             members(case, "authoritative_new_pointers") == ["secret_storage"]
@@ -547,6 +552,12 @@ fn validate_rotation_case(case: &Value, name: &str) -> Result<String, String> {
     // A refusal names its reason; a case with no terminal decision keeps its
     // fixture label, as the recovery cases do.
     Ok(match name {
+        "rotation_cases_zero_step_expiry_records_rejected_and_forbids_reapproval" => {
+            "expired".to_owned()
+        }
+        "rotation_cases_irreversible_prefix_expiry_pauses_and_resumes_with_fresh_aa_reapproval" => {
+            "resumed".to_owned()
+        }
         "rotation_cases_partial_secret_storage_erase_then_restart"
         | "rotation_cases_partial_erase_resumes_after_unrelated_pcr_commit" => {
             "completed".to_owned()
@@ -583,7 +594,7 @@ fn run_rotation_cases(
     let mut projections = Vec::with_capacity(fixture.rotation_cases.len());
     for case in &fixture.rotation_cases {
         let name = case
-            .get("name")
+            .get("case_id")
             .and_then(Value::as_str)
             .ok_or_else(|| "rotation case needs a string name".to_owned())?;
         let accepted = EXPECTED_ROTATION_CASES

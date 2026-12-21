@@ -32,24 +32,26 @@
       }
     },
     {
-      "name": "with_badge_and_unread_count",
-      "payload": {
-        "notification": {
-          "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
-          "wakeup_kind": "message",
-          "badge": 1,
-          "unread_count": 3
-        }
-      }
-    },
-    {
-      "name": "with_counts_object",
+      "name": "bounded_increment",
       "payload": {
         "notification": {
           "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
           "wakeup_kind": "message",
           "counts": {
-            "unread": 4
+            "unread_increment_count": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "bucketed_missed_calls",
+      "payload": {
+        "notification": {
+          "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
+          "wakeup_kind": "message",
+          "counts": {
+            "badge": true,
+            "missed_call": "2-5"
           }
         }
       }
@@ -388,7 +390,7 @@
     },
     {
       "name": "rejects_oversized_unread_count",
-      "expected_reason_code": "invalid_field_value",
+      "expected_reason_code": "forbidden_field",
       "expected_field_path": "unread_count",
       "payload": {
         "notification": {
@@ -400,7 +402,7 @@
     },
     {
       "name": "rejects_negative_unread_count",
-      "expected_reason_code": "invalid_field_value",
+      "expected_reason_code": "forbidden_field",
       "expected_field_path": "unread_count",
       "payload": {
         "notification": {
@@ -523,6 +525,33 @@
           "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8"
         }
       }
+    },
+    {
+      "name": "with_badge_and_unread_count",
+      "payload": {
+        "notification": {
+          "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
+          "wakeup_kind": "message",
+          "badge": 1,
+          "unread_count": 3
+        }
+      },
+      "expected_reason_code": "forbidden_field",
+      "expected_field_path": "badge"
+    },
+    {
+      "name": "with_counts_object",
+      "payload": {
+        "notification": {
+          "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
+          "wakeup_kind": "message",
+          "counts": {
+            "unread": 4
+          }
+        }
+      },
+      "expected_reason_code": "invalid_field_value",
+      "expected_field_path": "counts"
     }
   ]
 }

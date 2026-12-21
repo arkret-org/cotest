@@ -463,7 +463,7 @@ enum NativeWriterWaitTarget<'a> {
     },
     ConsumeFinalization {
         source_id: &'a str,
-        claim_request_id: &'a str,
+        claim_request_token: &'a str,
         actor_id: &'a ActorId,
         public_key: &'a [u8; 32],
         lock_key: i64,
@@ -545,7 +545,7 @@ where
     }
     if let NativeWriterWaitTarget::ConsumeFinalization {
         source_id,
-        claim_request_id,
+        claim_request_token,
         lock_key,
         ..
     } = target
@@ -554,8 +554,8 @@ where
         // the actual production writer has verified the initial current cut,
         // signed the real receipt and updated this exact claim's state.
         holder.batch_execute(&format!(
-            "CREATE FUNCTION test_native_consume_finalization_wait() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.source_id=TG_ARGV[0] AND NEW.claim_request_id=TG_ARGV[1] AND NEW.state='consumed' THEN PERFORM pg_advisory_xact_lock(TG_ARGV[2]::bigint); END IF; RETURN NEW; END $$; CREATE TRIGGER test_native_consume_finalization_wait AFTER UPDATE OF state ON peer_keypackage_claims FOR EACH ROW EXECUTE FUNCTION test_native_consume_finalization_wait('{}','{}','{}');",
-            source_id.replace('\'', "''"), claim_request_id.replace('\'', "''"), lock_key,
+            "CREATE FUNCTION test_native_consume_finalization_wait() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.source_id=TG_ARGV[0] AND NEW.claim_request_token=TG_ARGV[1] AND NEW.state='consumed' THEN PERFORM pg_advisory_xact_lock(TG_ARGV[2]::bigint); END IF; RETURN NEW; END $$; CREATE TRIGGER test_native_consume_finalization_wait AFTER UPDATE OF state ON peer_keypackage_claims FOR EACH ROW EXECUTE FUNCTION test_native_consume_finalization_wait('{}','{}','{}');",
+            source_id.replace('\'', "''"), claim_request_token.replace('\'', "''"), lock_key,
         )).await.unwrap();
     }
     holder.batch_execute("BEGIN").await.unwrap();
@@ -755,7 +755,7 @@ async fn realm_device_claim_writer_wait_crosses_deadline(
     original: &KeyPackagesClaimRequestBody,
 ) {
     let mut command = original.clone();
-    command.claim_request_id =
+    command.claim_request_token =
         arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(rand::random::<
             [u8; 32],
         >()))
@@ -826,7 +826,7 @@ async fn realm_device_claim_writer_wait_crosses_deadline(
             .mls_key_packages()
             .realm_claim_source(
                 command.service_binding.source_id.as_str(),
-                command.claim_request_id.as_str()
+                command.claim_request_token.as_str()
             )
             .await
             .unwrap()
@@ -1078,7 +1078,7 @@ async fn realm_device_prepared_claim_guard_crosses_actual_deadline(
         .test_persistence()
         .mls_key_packages()
         .peer_claim_original(
-            outcome.claim_request_id.as_str(),
+            outcome.claim_request_token.as_str(),
             outcome.claim_receipt.request_digest.as_str(),
         )
         .await
@@ -1198,7 +1198,7 @@ async fn realm_device_owned_query_prepared_guard_crosses_deadline(
         leaf_allocation: None,
         mls_join_admission_receipt: None,
         target_membership_commit_id: None,
-        claim_request_id: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+        claim_request_token: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
             rand::random::<[u8; 32]>(),
         ))
         .unwrap(),
@@ -1871,7 +1871,7 @@ async fn realm_device_consume_writer_wait_crosses_device_expiry_at(
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
         )
         .unwrap(),
-        claim_request_id: claim.claim_request_id.clone(),
+        claim_request_token: claim.claim_request_token.clone(),
         keypackage_ref: arkret_wire::NonEmptyString::new(claim.claims[0].keypackage_ref.clone())
             .unwrap(),
         recipient: RecipientMlsDurableSigner::RealmDevice {
@@ -1950,7 +1950,7 @@ async fn realm_device_consume_writer_wait_crosses_device_expiry_at(
                 NativeConsumeExpiryBoundary::Finalization => {
                     NativeWriterWaitTarget::ConsumeFinalization {
                         source_id: claim.claim_receipt.source_id.as_str(),
-                        claim_request_id: claim.claim_request_id.as_str(),
+                        claim_request_token: claim.claim_request_token.as_str(),
                         actor_id: &recipient_authority.actor_id,
                         public_key: &recipient_authority.public_key,
                         lock_key: rand::random::<i64>(),
@@ -2003,7 +2003,7 @@ async fn realm_device_consume_writer_wait_crosses_device_expiry_at(
         .mls_key_packages()
         .get_peer_claim(
             claim.claim_receipt.source_id.as_str(),
-            claim.claim_request_id.as_str(),
+            claim.claim_request_token.as_str(),
         )
         .await
         .unwrap()

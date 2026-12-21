@@ -111,7 +111,7 @@ fn unlock_request(
         schema: AccountKeyBackupUnlockProof::SCHEMA.into(),
         content_history: None,
         authority: KeyBackupUnlockAuthority::CurrentDevice {
-            challenge_id: challenge.challenge_id.clone(),
+            challenge_token: challenge.challenge_token.clone(),
         },
         account_id: challenge.account_id.clone(),
         requesting_device_id: challenge.requesting_device_id.clone(),
@@ -148,7 +148,7 @@ fn delete_request(
 ) -> Result<KeysBackupsDeleteRequestBody> {
     let mut request = template.clone();
     request.request_id = challenge.request_id.clone();
-    request.challenge_id = challenge.challenge_id.clone();
+    request.challenge_token = challenge.challenge_token.clone();
     let HighRiskAuthorityProof::RecoveryUnlock(authority) = &mut request.proof else {
         anyhow::bail!("native combination requires the separately verified recovery factor");
     };
@@ -411,7 +411,7 @@ pub(super) async fn run(
     let unlock_path = format!("{base}/unlock");
     let before = unlock_footprint(
         &database,
-        challenge.challenge_id.as_str(),
+        challenge.challenge_token.as_str(),
         active.backup_id.as_str(),
     )
     .await?;
@@ -419,7 +419,7 @@ pub(super) async fn run(
     let lock = ChallengeLock::hold(
         &database,
         "SELECT authority_id FROM key_backup_unlock_authorities WHERE authority_id=$1 FOR UPDATE",
-        challenge.challenge_id.as_str(),
+        challenge.challenge_token.as_str(),
     )?;
     let requests = [
         client.post(&unlock_path).canonical_json(&unlock)?.build()?,
@@ -443,7 +443,7 @@ pub(super) async fn run(
     }
     let accepted = unlock_footprint(
         &database,
-        challenge.challenge_id.as_str(),
+        challenge.challenge_token.as_str(),
         active.backup_id.as_str(),
     )
     .await?;
@@ -513,7 +513,7 @@ pub(super) async fn run(
     }
     let replayed = unlock_footprint(
         &database,
-        challenge.challenge_id.as_str(),
+        challenge.challenge_token.as_str(),
         active.backup_id.as_str(),
     )
     .await?;
@@ -574,14 +574,14 @@ pub(super) async fn run(
     let before = delete_footprint(
         &database,
         inactive.backup_id.as_str(),
-        challenge.challenge_id.as_str(),
+        challenge.challenge_token.as_str(),
         &key,
     )
     .await?;
     let lock = ChallengeLock::hold(
         &database,
-        "SELECT challenge_id FROM key_backup_delete_challenges WHERE challenge_id=$1 FOR UPDATE",
-        challenge.challenge_id.as_str(),
+        "SELECT challenge_token FROM key_backup_delete_challenges WHERE challenge_token=$1 FOR UPDATE",
+        challenge.challenge_token.as_str(),
     )?;
     let requests = [
         client.post(&delete_path).canonical_json(&delete)?.build()?,
@@ -610,7 +610,7 @@ pub(super) async fn run(
     let accepted = delete_footprint(
         &database,
         inactive.backup_id.as_str(),
-        challenge.challenge_id.as_str(),
+        challenge.challenge_token.as_str(),
         &key,
     )
     .await?;
@@ -669,7 +669,7 @@ pub(super) async fn run(
     let replayed = delete_footprint(
         &database,
         inactive.backup_id.as_str(),
-        challenge.challenge_id.as_str(),
+        challenge.challenge_token.as_str(),
         &key,
     )
     .await?;

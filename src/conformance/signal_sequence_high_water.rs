@@ -62,7 +62,7 @@ fn validate_allocator_cases(allocator: &Value) -> Result<()> {
         .as_array()
         .ok_or_else(|| anyhow!("Signal allocator reservation_cases missing"))?;
     for case in cases {
-        match case["case_id"].as_str() {
+        match case["name"].as_str() {
             Some("restart_after_partial_block_burns_tail") => {
                 let blocks = case["reserved_blocks"]
                     .as_array()

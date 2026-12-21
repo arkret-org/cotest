@@ -617,7 +617,7 @@ fn claim_request_with_lifetime(
         leaf_allocation: None,
         mls_join_admission_receipt: None,
         target_membership_commit_id: None,
-        claim_request_id: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+        claim_request_token: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
             rand::random::<[u8; 32]>(),
         ))
         .unwrap(),
@@ -1677,7 +1677,7 @@ async fn claim_remote_with_lifetime(
             .mls_key_packages()
             .realm_claim_source(
                 command.service_binding.source_id.as_str(),
-                command.claim_request_id.as_str(),
+                command.claim_request_token.as_str(),
             )
             .await
             .unwrap();
@@ -1691,7 +1691,7 @@ async fn claim_remote_with_lifetime(
             .mls_key_packages()
             .get_peer_claim(
                 command.service_binding.source_id.as_str(),
-                command.claim_request_id.as_str(),
+                command.claim_request_token.as_str(),
             )
             .await
             .unwrap();
@@ -1724,7 +1724,7 @@ async fn claim_remote_with_lifetime(
         .mls_key_packages()
         .realm_claim_source(
             command.service_binding.source_id.as_str(),
-            command.claim_request_id.as_str(),
+            command.claim_request_token.as_str(),
         )
         .await
         .unwrap()
@@ -1910,7 +1910,7 @@ async fn account_request(
     if let Some(body) = body {
         if operation == ServiceOperationId::SelfKeysKeypackagesCommandClaimV1 {
             let claim: KeyPackagesClaimRequestBody = serde_json::from_value(body.clone()).unwrap();
-            request = request.header("idempotency-key", claim.claim_request_id.as_str());
+            request = request.header("idempotency-key", claim.claim_request_token.as_str());
         }
         let (bytes, key) = super::submission_http_parts(operation.as_str(), &body, None);
         if let Some(key) = key {
@@ -2071,7 +2071,7 @@ async fn receive_and_consume(
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
         )
         .unwrap(),
-        claim_request_id: claim.claim_request_id.clone(),
+        claim_request_token: claim.claim_request_token.clone(),
         keypackage_ref: arkret_wire::NonEmptyString::new(claim.claims[0].keypackage_ref.clone())
             .unwrap(),
         recipient: RecipientMlsDurableSigner::Device {
@@ -2371,7 +2371,7 @@ async fn human_adds_runtime_to_group_in_authority(
         leaf_allocation: None,
         mls_join_admission_receipt: None,
         target_membership_commit_id: None,
-        claim_request_id: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+        claim_request_token: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
             rand::random::<[u8; 32]>(),
         ))
         .unwrap(),
@@ -2443,7 +2443,7 @@ async fn human_adds_runtime_to_group_in_authority(
             .mls_key_packages()
             .get_peer_claim(
                 claim.service_binding.source_id.as_str(),
-                claim.claim_request_id.as_str(),
+                claim.claim_request_token.as_str(),
             )
             .await
             .expect("failed claim's real ledger can be inspected");

@@ -398,6 +398,13 @@ export function renderModule() {
     const body = renderType(node, file, "");
     return `/** \`${source}\` — closed object schema. */\nexport type ${typeName} = ${body};\n`;
   });
+  const grantActions = loadSchema("capability-grant.schema.json").properties.actions.items.enum;
+  blocks.push(`const grantable = new Set<string>(${JSON.stringify(grantActions)});
+export function requireGrantAction(action: string): CapabilityGrantObject["actions"][number] {
+  if (!grantable.has(action)) throw new Error("Action cannot be granted: " + action);
+  return action as CapabilityGrantObject["actions"][number];
+}
+`);
   return `${HEADER}\n${blocks.join("\n")}`;
 }
 

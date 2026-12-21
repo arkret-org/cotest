@@ -380,7 +380,7 @@ async fn claim_allocated_leaf(
                 // C fences a new participant-signed identity against its verified H receipt.
                 tokio::time::sleep(Duration::from_secs(60)).await;
                 getrandom::fill(&mut request_id)?;
-                request.claim_request_id =
+                request.claim_request_token =
                     Base64UrlString::new(arkret_canonical::base64url_encode(request_id))
                         .map_err(anyhow::Error::msg)?;
                 crate::scenarios::mls_lifecycle_live::sign_device_claim(requester, &mut request)?;
@@ -649,7 +649,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
         .validate_for_request(&request)
         .map_err(anyhow::Error::msg)?;
     ensure!(
-        original.claim_request_id == request.claim_request_id
+        original.claim_request_token == request.claim_request_token
             && original.claims.len() == 1
             && original.claims[0].actor_id == bob.actor
     );
@@ -674,7 +674,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
             &source.station,
             PEER_CLAIM,
             &request,
-            request.claim_request_id.as_str(),
+            request.claim_request_token.as_str(),
         )
         .await?;
         ensure!(
@@ -686,7 +686,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
         // The command deadline prevents a fresh allocation. This admitted claim has
         // no consume, revocation or authoritative closure to produce a terminal receipt.
         ensure!(
-            view.claim_request_id == request.claim_request_id
+            view.claim_request_token == request.claim_request_token
                 && view.state == PeerKeyPackagesClaimQueryState::Claimed
                 && serde_json::to_value(&view.claim_outcome)? == serde_json::to_value(&original)?
                 && view.terminal_receipt.is_none(),
@@ -694,7 +694,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
         );
         let full_view = serde_json::to_value(&view)?;
         let query = PeerKeyPackagesClaimQueryRequestBody {
-            claim_request_id: request.claim_request_id.clone(),
+            claim_request_token: request.claim_request_token.clone(),
             request_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&request)?)?,
         };
         let (status, bytes) = target
@@ -716,7 +716,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
             .context("destination peer claim ledger")?;
         let mut matching = rows.iter().filter(|row| {
             row["source_id"] == source.station.service_id().as_str()
-                && row["claim_request_id"] == request.claim_request_id.as_str()
+                && row["claim_request_token"] == request.claim_request_token.as_str()
         });
         let row = matching.next().context("missing destination claim")?;
         ensure!(
@@ -749,7 +749,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
                 &source.station,
                 PEER_CLAIM,
                 &request,
-                request.claim_request_id.as_str(),
+                request.claim_request_token.as_str(),
             )
             .await?;
             ensure!(
@@ -776,7 +776,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
                     &source.station,
                     PEER_CLAIM,
                     &conflict,
-                    conflict.claim_request_id.as_str(),
+                    conflict.claim_request_token.as_str(),
                 )
                 .await?
             } else {
@@ -1012,7 +1012,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
         )
         .map_err(anyhow::Error::msg)?,
-        claim_request_id: carol_claim.claim_request_id.clone(),
+        claim_request_token: carol_claim.claim_request_token.clone(),
         keypackage_ref: arkret_wire::NonEmptyString::new(claim.keypackage_ref.clone())
             .map_err(anyhow::Error::msg)?,
         recipient: arkret_models_crypto::RecipientMlsDurableSigner::Device {
@@ -1522,7 +1522,7 @@ async fn peer_post(
     source: &ArkretServer,
     path: &str,
     body: &impl serde::Serialize,
-    claim_request_id: &str,
+    claim_request_token: &str,
 ) -> Result<(StatusCode, Vec<u8>)> {
     receiver
         .signed_peer_post_with_idempotency_key(
@@ -1530,7 +1530,7 @@ async fn peer_post(
             path,
             &arkret_canonical::canonical_json_bytes(body)?,
             receiver.service_id(),
-            Some(claim_request_id),
+            Some(claim_request_token),
         )
         .await
 }
@@ -1638,8 +1638,14 @@ async fn peer_claim_at_destination(
     for (name, body) in malformed {
         let before =
             super::mls_lifecycle_live::upload_durable_cut(destination_database_url).await?;
-        let (status, bytes) =
-            peer_post(y, x, PEER_CLAIM, &body, request.claim_request_id.as_str()).await?;
+        let (status, bytes) = peer_post(
+            y,
+            x,
+            PEER_CLAIM,
+            &body,
+            request.claim_request_token.as_str(),
+        )
+        .await?;
         ensure!(
             status == StatusCode::UNPROCESSABLE_ENTITY
                 && problem_type(&bytes)? == "schema_violation",
@@ -1655,8 +1661,14 @@ async fn peer_claim_at_destination(
 
     // Y: the exact peer command replays its stored outcome, and the query
     // under the exact digest answers the same view.
-    let (status, replayed) =
-        peer_post(y, x, PEER_CLAIM, request, request.claim_request_id.as_str()).await?;
+    let (status, replayed) = peer_post(
+        y,
+        x,
+        PEER_CLAIM,
+        request,
+        request.claim_request_token.as_str(),
+    )
+    .await?;
     ensure!(
         status == StatusCode::OK,
         "Y refused the exact peer replay: {status} {}",
@@ -1674,10 +1686,10 @@ async fn peer_claim_at_destination(
         x,
         PEER_CLAIM_QUERY,
         &PeerKeyPackagesClaimQueryRequestBody {
-            claim_request_id: request.claim_request_id.clone(),
+            claim_request_token: request.claim_request_token.clone(),
             request_digest: digest,
         },
-        request.claim_request_id.as_str(),
+        request.claim_request_token.as_str(),
     )
     .await?;
     ensure!(
@@ -1697,7 +1709,7 @@ async fn peer_claim_at_destination(
     altered.expires_at -= ChronoDuration::from_secs(1);
     super::mls_lifecycle_live::sign_device_claim(requester, &mut altered)?;
     ensure!(
-        altered.claim_request_id == request.claim_request_id
+        altered.claim_request_token == request.claim_request_token
             && arkret_canonical::canonical_json_bytes(&altered)?
                 != arkret_canonical::canonical_json_bytes(request)?,
         "the altered claim does not reuse the identity with another body"
@@ -1711,7 +1723,7 @@ async fn peer_claim_at_destination(
                 x,
                 PEER_CLAIM,
                 &altered,
-                altered.claim_request_id.as_str(),
+                altered.claim_request_token.as_str(),
             )
             .await?,
         ),
@@ -1760,7 +1772,7 @@ async fn peer_claim_at_destination(
             x,
             PEER_CLAIM,
             &failing,
-            failing.claim_request_id.as_str(),
+            failing.claim_request_token.as_str(),
         )
         .await?;
         shapes.push(failure_shape(status, &body)?);

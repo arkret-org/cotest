@@ -786,7 +786,7 @@ impl JoinObserver for PendingPayload<'_> {
                 let mut entropy = [0u8; 16];
                 getrandom::fill(&mut entropy)
                     .map_err(|error| anyhow::anyhow!("claim entropy: {error}"))?;
-                candidate["claim_request_id"] = json!(URL_SAFE_NO_PAD.encode(entropy));
+                candidate["claim_request_token"] = json!(URL_SAFE_NO_PAD.encode(entropy));
                 candidate["target_keypackage_ref"] = json!(package.keypackage_ref);
                 let mut claim: arkret_models_crypto::KeyPackagesClaimRequestBody =
                     serde_json::from_value(candidate)?;
@@ -1210,7 +1210,7 @@ pub async fn run_agent_membership_discovery() -> Result<()> {
         .account_subscribe_batch(&resume(before.cursor.clone()))
         .await?;
     for batch in [&cold, &delta] {
-        ensure!(batch.frames.iter().all(|f| f.realms.is_none()
+        ensure!(batch.frames.iter().all(|f| f.realms_page.is_none()
             && f.account_data.is_none()
             && f.device_lists.is_none()
             && f.to_device.is_none()
@@ -1315,8 +1315,8 @@ async fn verify_queued_history_loss(
         tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
             let row = db.query_one("SELECT
-                (SELECT snapshot_json FROM realm_state_snapshots s JOIN realm_state_snapshot_issuances i USING(snapshot_id)
-                 WHERE s.realm_id=$1 AND snapshot_json->>'purpose'='stream_history'
+                (SELECT jsonb_build_object('manifest',snapshot_json,'pages',(SELECT jsonb_agg(p.entries ORDER BY p.page_index) FROM realm_state_snapshot_pages p WHERE p.snapshot_id=s.snapshot_id)) FROM realm_state_snapshots s JOIN realm_state_snapshot_issuances i USING(snapshot_id)
+                 WHERE s.realm_id=$1 AND snapshot_json->>'snapshot_kind'='stream_history'
                  AND snapshot_json->'history_basis'->'account_id'=$2 AND snapshot_json->'history_basis'->'stream_ref'=$3
                  ORDER BY i.issued_at DESC,s.snapshot_id LIMIT 1),
                 jsonb_build_object('head',(SELECT commit_id FROM stream_commits WHERE realm_id=$1 AND stream_ref=$3 ORDER BY stream_position DESC LIMIT 1),
@@ -1325,7 +1325,7 @@ async fn verify_queued_history_loss(
                   WHERE a.realm_id=$1 AND c.stream_ref=$3))",
                 &[&realm,&member,&stream])?;
             Ok((
-                serde_json::from_value::<arkret_wire::RealmStateSnapshot>(row.try_get(0)?)?,
+                arkret_wire::stored_snapshot::deserialize(row.try_get::<_, serde_json::Value>(0)?)?,
                 row.try_get::<_, serde_json::Value>(1)?,
             ))
         })
@@ -1428,6 +1428,9 @@ async fn verify_queued_history_loss(
     ensure!(after_rejoin.0 == original.0);
     let bootstrap =
         arkret_models_kernel::governance::realm_join_intake::PeerRealmJoinBootstrapRequestBody {
+            cursor: None,
+            snapshot_id: None,
+            governance_generation: None,
             request_id: RequestId::new_v7_at(
                 arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64,
             ),
@@ -1561,7 +1564,7 @@ pub(super) async fn recover_on_new_device(
     let mut proof = AccountKeyBackupUnlockProof {
         schema: AccountKeyBackupUnlockProof::SCHEMA.into(),
         authority: KeyBackupUnlockAuthority::CurrentDevice {
-            challenge_id: challenge.challenge_id.clone(),
+            challenge_token: challenge.challenge_token.clone(),
         },
         account_id: challenge.account_id.clone(),
         requesting_device_id: principal.device_id.clone(),

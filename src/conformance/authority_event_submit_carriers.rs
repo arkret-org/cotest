@@ -382,7 +382,14 @@ fn assert_membership_compensation_carriers(approved: &Value) -> Result<usize> {
     schema_valid(PEER_REQUEST, &peer_request)?;
     assert_roundtrip::<PeerAuthoritySubmitRequestBody>(&peer_request)?;
 
-    for path in ["join_commit_id", "signature"] {
+    for path in [
+        "join_commit_id",
+        "checked_at",
+        "group_state_event_id",
+        "admitted_add_count",
+        "active_leaf_count",
+        "governance_generation",
+    ] {
         let mut missing = self_request.clone();
         missing["membership_compensation_evidence"]["mls_join_timeout_compensation"]
             .as_object_mut()
@@ -538,15 +545,12 @@ fn founding_evidence() -> Value {
 fn compensation_evidence() -> Value {
     json!({
         "mls_join_timeout_compensation": {
-            "realm_id": REALM_ID,
             "join_commit_id": COMMIT_ID,
-            "allocated_leaf_index": 1,
-            "keypackage_ref": format!("sha256:{}", "5".repeat(64)),
-            "claim_id": "ak:keypackage_claim:0199fabc-1234-7abc-8abc-1234567890ab",
-            "remove_proposal_or_commit_digest": format!("sha256:{}", "6".repeat(64)),
-            "expires_at": "2026-09-20T00:10:00.000Z",
-            "verification_method": "did:web:station.example#authority",
-            "signature": "A".repeat(86)
+            "governance_generation": "0",
+            "group_state_event_id": EVENT_ID,
+            "checked_at": "2026-09-20T00:10:00.000Z",
+            "admitted_add_count": 0,
+            "active_leaf_count": 0
         }
     })
 }

@@ -69,18 +69,16 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
         .await?;
     let original = direct.directory().clone();
     let sign = |mut value: ProviderDirectory| -> Result<ProviderDirectory> {
-        value.proof.0.payload_digest = Some(value.payload_digest()?);
-        let detached = arkret_signatures::sign_ed25519_detached_jws(
-            &server.federation_signing_key()?,
-            &value.proof_binding_bytes()?,
-        )?;
-        value.proof.0.jws = None;
-        value.proof.0.signature = Some(
-            detached
-                .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
-                .unwrap_or(&detached)
-                .to_owned(),
-        );
+        use ed25519_dalek::Signer as _;
+        value.proof.payload_digest = value.payload_digest()?;
+        value.proof.signature =
+            arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+                server
+                    .federation_signing_key()?
+                    .sign(&value.proof_binding_bytes()?)
+                    .to_bytes(),
+            ))
+            .map_err(anyhow::Error::msg)?;
         Ok(value)
     };
     let refuse = |value: ProviderDirectory| -> Result<()> {
@@ -98,28 +96,25 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
         Ok(())
     };
     let mut value = original.clone();
-    value.proof.0.jws = None;
-    value.proof.0.signature = Some("A".repeat(86));
+    value.proof.signature =
+        arkret_wire::Base64UrlString::new("A".repeat(86)).map_err(anyhow::Error::msg)?;
     refuse(value)?;
     let mut value = original.clone();
-    let detached = arkret_signatures::sign_ed25519_detached_jws(
-        &server.federation_signing_key()?,
-        &value.unsigned_projection_bytes()?,
-    )?;
-    value.proof.0.jws = None;
-    value.proof.0.signature = Some(
-        detached
-            .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
-            .unwrap_or(&detached)
-            .to_owned(),
-    );
+    use ed25519_dalek::Signer as _;
+    value.proof.signature = arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+        server
+            .federation_signing_key()?
+            .sign(&value.unsigned_projection_bytes()?)
+            .to_bytes(),
+    ))
+    .map_err(anyhow::Error::msg)?;
     refuse(value)?;
     let mut value = original.clone();
-    value.proof.0.created_at += jiff::SignedDuration::from_secs(1);
+    value.proof.created_at += jiff::SignedDuration::from_secs(1);
     refuse(value)?;
     for seconds in [-301, 60] {
         let mut value = original.clone();
-        value.proof.0.created_at =
+        value.proof.created_at =
             arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(seconds);
         refuse(sign(value)?)?;
     }

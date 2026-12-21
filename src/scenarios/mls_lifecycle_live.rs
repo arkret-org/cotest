@@ -10,9 +10,9 @@
 //!   entry naming a suite other than the one its bytes declare is refused with `param_invalid` and
 //!   the batch stores nothing.
 //! * Alice's self claim linearizes the `published -> claimed` CAS with its ledger: the exact replay
-//!   returns the byte-identical outcome, the same `claim_request_id` with another canonical digest
-//!   is `duplicate_conflict` and claims nothing, and a genuinely new attempt under a new id still
-//!   finds Bob's other package.
+//!   returns the byte-identical outcome, the same `claim_request_token` with another canonical
+//!   digest is `duplicate_conflict` and claims nothing, and a genuinely new attempt under a new id
+//!   still finds Bob's other package.
 //! * Alice activates the scope with `ak.mls.genesis`, then adds Bob with one inline Add
 //!   `ak.mls.commit` whose Welcome names the claim; Bob reads the Welcome from his own recipient
 //!   queue, joins from it against the accepted Commit and decrypts Alice's next message. Plaintext
@@ -846,13 +846,13 @@ async fn run_lifecycle(
     let (status, conflict_bytes) = post_claim(&alice.client, &conflicting).await?;
     ensure!(
         status == StatusCode::CONFLICT && problem_type(&conflict_bytes)? == "duplicate_conflict",
-        "reusing claim_request_id with another digest was not duplicate_conflict: {status} {}",
+        "reusing claim_request_token with another digest was not duplicate_conflict: {status} {}",
         String::from_utf8_lossy(&conflict_bytes)
     );
     // A different request ID cannot spend this member's first-leaf slot again.
     let inventory = upload_durable_cut(&database_url).await?;
     let mut fresh = first_request.clone();
-    fresh.claim_request_id =
+    fresh.claim_request_token =
         arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode([0x32; 16]))
             .map_err(anyhow::Error::msg)?;
     sign_device_claim(&alice, &mut fresh)?;
@@ -980,7 +980,7 @@ async fn run_lifecycle(
                 arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
             )
             .map_err(anyhow::Error::msg)?,
-            claim_request_id: first_request.claim_request_id.clone(),
+            claim_request_token: first_request.claim_request_token.clone(),
             keypackage_ref: arkret_wire::NonEmptyString::new(claim.keypackage_ref.clone())
                 .map_err(anyhow::Error::msg)?,
             recipient: arkret_models_crypto::RecipientMlsDurableSigner::Device {
@@ -1507,7 +1507,7 @@ async fn expired_claim_recovery_matrix(
                 .as_array()
                 .context("ledger snapshot")?
                 .iter()
-                .find(|row| row["claim_request_id"] == request.claim_request_id.as_str())
+                .find(|row| row["claim_request_token"] == request.claim_request_token.as_str())
                 .context("original durable ledger")?;
             ensure!(
                 row["state"] == expected_state,
@@ -1571,7 +1571,7 @@ async fn expired_claim_recovery_matrix(
             "claim_failed",
         ));
         let mut request = consumed_request.clone();
-        request.claim_request_id = arkret_wire::Base64UrlString::new(
+        request.claim_request_token = arkret_wire::Base64UrlString::new(
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([0x79; 16]),
         )
         .map_err(anyhow::Error::msg)?;
@@ -1722,7 +1722,7 @@ fn claim_request(
     target: &Member,
     realm_id: &RealmId,
     mls_group_id: &str,
-    claim_request_id: [u8; 16],
+    claim_request_token: [u8; 16],
     lifetime: jiff::SignedDuration,
 ) -> Result<KeyPackagesClaimRequestBody> {
     claim_request_between(
@@ -1732,7 +1732,7 @@ fn claim_request(
         target,
         realm_id,
         mls_group_id,
-        claim_request_id,
+        claim_request_token,
         lifetime,
     )
 }
@@ -1747,7 +1747,7 @@ pub fn claim_request_between(
     target: &Member,
     realm_id: &RealmId,
     mls_group_id: &str,
-    claim_request_id: [u8; 16],
+    claim_request_token: [u8; 16],
     lifetime: jiff::SignedDuration,
 ) -> Result<KeyPackagesClaimRequestBody> {
     claim_request_to(
@@ -1757,7 +1757,7 @@ pub fn claim_request_between(
         (&target.account, &target.device),
         realm_id,
         mls_group_id,
-        claim_request_id,
+        claim_request_token,
         lifetime,
     )
 }
@@ -1772,7 +1772,7 @@ pub fn claim_request_to(
     (target_account, target_device): (&AccountId, &DeviceId),
     realm_id: &RealmId,
     mls_group_id: &str,
-    claim_request_id: [u8; 16],
+    claim_request_token: [u8; 16],
     lifetime: jiff::SignedDuration,
 ) -> Result<KeyPackagesClaimRequestBody> {
     claim_request_to_in_scope(
@@ -1784,7 +1784,7 @@ pub fn claim_request_to(
             realm_id: realm_id.clone(),
         },
         mls_group_id,
-        claim_request_id,
+        claim_request_token,
         lifetime,
     )
 }
@@ -1796,7 +1796,7 @@ pub fn claim_request_between_scoped(
     destination: &ArkretServer,
     target: &Member,
     scope: &ScopeRef,
-    claim_request_id: [u8; 16],
+    claim_request_token: [u8; 16],
     lifetime: jiff::SignedDuration,
 ) -> Result<KeyPackagesClaimRequestBody> {
     claim_request_to_in_scope(
@@ -1806,7 +1806,7 @@ pub fn claim_request_between_scoped(
         (&target.account, &target.device),
         scope,
         &scope.canonical_mls_group_id()?,
-        claim_request_id,
+        claim_request_token,
         lifetime,
     )
 }
@@ -1819,14 +1819,14 @@ fn claim_request_to_in_scope(
     (target_account, target_device): (&AccountId, &DeviceId),
     scope: &ScopeRef,
     mls_group_id: &str,
-    claim_request_id: [u8; 16],
+    claim_request_token: [u8; 16],
     lifetime: jiff::SignedDuration,
 ) -> Result<KeyPackagesClaimRequestBody> {
     let signed_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut body: KeyPackagesClaimRequestBody = serde_json::from_value(json!({
-        "claim_request_id": base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .encode(claim_request_id),
+        "claim_request_token": base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(claim_request_token),
         "target_account_id": target_account,
         "target_device_ids": [target_device],
         "requester_account_id": requester.account,
@@ -1877,7 +1877,7 @@ pub(crate) fn sign_device_claim(
     Ok(())
 }
 
-/// POST one claim with `Idempotency-Key = claim_request_id` and return the
+/// POST one claim with `Idempotency-Key = claim_request_token` and return the
 /// raw response body.
 pub async fn post_claim(
     client: &TestActorClient,
@@ -1885,7 +1885,7 @@ pub async fn post_claim(
 ) -> Result<(StatusCode, Vec<u8>)> {
     let response = client
         .post("/_arkret/self/keys/keypackages/claim")
-        .header("idempotency-key", body.claim_request_id.as_str())
+        .header("idempotency-key", body.claim_request_token.as_str())
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(arkret_canonical::canonical_json_bytes(body)?)
         .send()
@@ -2098,14 +2098,14 @@ pub fn canonical(value: Value) -> Result<Value> {
 pub fn commit_payload_with_public_material(
     group: &ArkretMlsGroup,
     base_group_state_ref: EventId,
-    covers_key_access_revision: u64,
+    covered_key_access_revision: u64,
     commit: &arkret_models_crypto::MlsCommitEnvelope,
     binding: MlsGovernanceBindingPayload,
 ) -> Result<(MlsCommitPayload, arkret_wire::MlsGroupStateMaterial)> {
     let (info, tree) = group.pending_public_group_state_bytes(commit, &binding)?;
     let payload = MlsCommitPayload::new(
         base_group_state_ref,
-        covers_key_access_revision,
+        covered_key_access_revision,
         commit,
         binding,
         arkret_wire::BlobRef::from_bytes(&info),

@@ -453,7 +453,7 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
     let artifact = json!({"schema":"ak.schema.call_recording_artifact.v1","scope_ref":{"kind":"realm","realm_id":factory.fixture.realm},"call_id":call,
         "recording_id":"segment-1","recording_start_event_id":start.event_id,"blob_ref":blob_ref,"size_bytes":ciphertext.len(),
         "duration_ms":10,"media_type":"audio/ogg","encryption":{"encryption_algorithm":"mls_exporter_aead_xchacha20poly1305_stream",
-            "exporter_label":"ak.rtc-recording-key/v1","context":{"scope_ref":{"kind":"realm","realm_id":factory.fixture.realm},"call_id":call,"recording_id":"segment-1",
+            "exporter_label":"ak.rtc-recording-key-v1","context":{"scope_ref":{"kind":"realm","realm_id":factory.fixture.realm},"call_id":call,"recording_id":"segment-1",
                 "focus_id":"capture-focus","media_service_id":package.service_id,"recording_start_event_id":start.event_id},
             "key_ref":recording_key_ref,"nonce_prefix":arkret_canonical::base64url_encode([0x53;19]),"segment_bytes":1024},
         "retention":retention,"produced_by":{"kind":"media_service","service_id":package.service_id},"recording_initiator_capability_grant_id":initiator,

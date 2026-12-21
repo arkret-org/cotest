@@ -228,7 +228,7 @@ async fn fixed_station_footprint(
 ) -> Result<Value> {
     let database = database.to_owned();
     let realm = realm.to_string();
-    let claim_request_id = claim_request.claim_request_id.to_string();
+    let claim_request_token = claim_request.claim_request_token.to_string();
     let source_id = claim_request.service_binding.source_id.to_string();
     let destination_id = claim_request.service_binding.destination_id.to_string();
     let event_id = event_id.to_string();
@@ -247,16 +247,16 @@ async fn fixed_station_footprint(
                  'accepted_commit_json',f.accepted_commit_json)\
                  ORDER BY f.event_pk),'[]'::jsonb) FROM authority_forward_attempts f \
                  JOIN canonical_events e ON e.pk=f.event_pk WHERE e.envelope->>'event_id'=$3),\
-             'claims',(SELECT COALESCE(jsonb_agg(to_jsonb(c) ORDER BY source_id,claim_request_id),'[]'::jsonb) FROM peer_keypackage_claims c WHERE source_id=$4 AND claim_request_id=$2),\
-             'claim_sources',(SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY source_id,claim_request_id),'[]'::jsonb) FROM keypackage_claim_sources s WHERE source_id=$4 AND claim_request_id=$2),\
-             'realm_claim_sources',(SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY source_id,claim_request_id),'[]'::jsonb) FROM realm_keypackage_claim_sources s WHERE source_id=$4 AND claim_request_id=$2),\
-             'claim_attempts',(SELECT COALESCE(jsonb_agg(to_jsonb(a) ORDER BY source_id,claim_request_id),'[]'::jsonb) FROM keypackage_claim_attempts a WHERE source_id=$4 AND claim_request_id=$2),\
-             'welcome_bindings',(SELECT COALESCE(jsonb_agg(to_jsonb(w) ORDER BY claim_id),'[]'::jsonb) FROM keypackage_claim_welcome_bindings w WHERE source_id=$4 AND claim_request_id=$2),\
+             'claims',(SELECT COALESCE(jsonb_agg(to_jsonb(c) ORDER BY source_id,claim_request_token),'[]'::jsonb) FROM peer_keypackage_claims c WHERE source_id=$4 AND claim_request_token=$2),\
+             'claim_sources',(SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY source_id,claim_request_token),'[]'::jsonb) FROM keypackage_claim_sources s WHERE source_id=$4 AND claim_request_token=$2),\
+             'realm_claim_sources',(SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY source_id,claim_request_token),'[]'::jsonb) FROM realm_keypackage_claim_sources s WHERE source_id=$4 AND claim_request_token=$2),\
+             'claim_attempts',(SELECT COALESCE(jsonb_agg(to_jsonb(a) ORDER BY source_id,claim_request_token),'[]'::jsonb) FROM keypackage_claim_attempts a WHERE source_id=$4 AND claim_request_token=$2),\
+             'welcome_bindings',(SELECT COALESCE(jsonb_agg(to_jsonb(w) ORDER BY claim_id),'[]'::jsonb) FROM keypackage_claim_welcome_bindings w WHERE source_id=$4 AND claim_request_token=$2),\
              'claim_relay',(SELECT COALESCE(jsonb_agg(jsonb_build_object(\
                  'id',o.id,'peer_id',o.peer_id,'endpoint',o.endpoint,'idempotency_key',o.idempotency_key,'payload',o.payload_json::jsonb) ORDER BY o.id),'[]'::jsonb)\
                  FROM federation_outbox o WHERE peer_id=$5 AND endpoint='/_arkret/peer/keys/keypackages/claim' AND idempotency_key=$2),\
-             'packages',(SELECT COALESCE(jsonb_agg(to_jsonb(k) ORDER BY id),'[]'::jsonb) FROM mls_key_packages k WHERE id IN (SELECT keypackage_id FROM peer_keypackage_claims WHERE source_id=$4 AND claim_request_id=$2)))",
-            &[&realm, &claim_request_id, &event_id, &source_id, &destination_id],
+             'packages',(SELECT COALESCE(jsonb_agg(to_jsonb(k) ORDER BY id),'[]'::jsonb) FROM mls_key_packages k WHERE id IN (SELECT keypackage_id FROM peer_keypackage_claims WHERE source_id=$4 AND claim_request_token=$2)))",
+            &[&realm, &claim_request_token, &event_id, &source_id, &destination_id],
         )?.get(0))
     }).await?
 }
@@ -968,7 +968,7 @@ pub(crate) fn signed_member_consume(
                 arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
             )
             .map_err(anyhow::Error::msg)?,
-            claim_request_id: request_id.clone(),
+            claim_request_token: request_id.clone(),
             keypackage_ref: arkret_wire::NonEmptyString::new(claim.keypackage_ref.clone())
                 .map_err(anyhow::Error::msg)?,
             recipient: arkret_models_crypto::RecipientMlsDurableSigner::Device {
@@ -1216,7 +1216,15 @@ pub(crate) async fn bind_recovery_direct(
         .send()
         .await?
         .error_for_status()?;
-    consume_member_welcome(peer, &request.claim_request_id, item, &welcome, &scope, 1).await?;
+    consume_member_welcome(
+        peer,
+        &request.claim_request_token,
+        item,
+        &welcome,
+        &scope,
+        1,
+    )
+    .await?;
     let (coordinates, basis) = tokio::time::timeout(Duration::from_secs(120), async {
         loop {
             if let Ok(DirectConversationResolveResponseBody::Provisional {
@@ -2270,7 +2278,7 @@ async fn run(
 
     consume_member_welcome(
         &bob,
-        &claim_request.claim_request_id,
+        &claim_request.claim_request_token,
         &claim,
         &welcome,
         &scope,

@@ -164,7 +164,7 @@ pub(super) async fn run(
         );
     }
     let mut provider_only = native.clone();
-    provider_only.claim_request_id =
+    provider_only.claim_request_token =
         arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode([221_u8; 16]))
             .map_err(anyhow::Error::msg)?;
     let input = arkret_models_crypto::keypackage_claim_authorization_signing_bytes(

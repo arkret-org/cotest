@@ -11,7 +11,6 @@
 // opaque state blobs between those steps and the Station. The order follows
 // `cotest/src/scenarios/mls_lifecycle_live.rs`.
 
-import { escrowAtGovernor } from "../station-runtime";
 import { snapshotBody } from "../snapshot-url";
 import { createHash, createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
 import { expect, type APIRequestContext } from "@playwright/test";
@@ -104,7 +103,7 @@ export async function prepareFixtureMlsMembership(request: APIRequestContext, ev
   const issue = (body: unknown) => request.post(issueUrl, { headers: { ...authHeaders(owner.token, "POST", issueUrl), "content-type": "application/json" }, data: canonicalJson(body) });
   const claimRequestId = randomBytes(16).toString("base64url");
   const commitment = cotestWire<Record<string, any>>("mls-join-commitment", { reservation, signing_seed_b64url: deviceSigner(owner).signingSeedB64url });
-  const issued = await expectJsonOk<Record<string, any>>(await issue({ event, reservation, commitment, claim_request_id: claimRequestId }), "issue one-use private membership receipt");
+  const issued = await expectJsonOk<Record<string, any>>(await issue({ event, reservation, commitment, claim_request_token: claimRequestId }), "issue one-use private membership receipt");
   if (!issued.admission_receipt) throw new Error("the issuing Station returned no signed receipt");
   const issuerUrl = `${colandBaseUrl(owner.server)}/_arkret/open/services/${encodeURIComponent(colandServiceId(owner.server))}/resolution`;
   const issuer = await expectJsonOk<Record<string, any>>(await request.get(issuerUrl), "resolve actual receipt issuer");
@@ -398,7 +397,7 @@ export async function addRealmMlsMemberApi(
   if (opts.membershipCommitId && !admission && !allocationBase) {
     throw new Error(`Realm ${realmId} has no accepted Genesis for first-leaf authorization`);
   }
-  const claimBody = cotestWire<{ claim_request_id: string }>(
+  const claimBody = cotestWire<{ claim_request_token: string }>(
     "mls-keypackage-claim-request",
     {
       requester: {
@@ -414,7 +413,7 @@ export async function addRealmMlsMemberApi(
       ...(opts.scopeRef ? { scope_ref: opts.scopeRef } : {}),
       source_id: colandServiceId(owner.server),
       destination_id: colandServiceId(member.server),
-      claim_request_id: admission?.claimRequestId ?? randomBytes(16).toString("base64url"),
+      claim_request_token: admission?.claimRequestId ?? randomBytes(16).toString("base64url"),
       lifetime_seconds: CLAIM_LIFETIME_SECONDS,
       ...(admission ? { mls_join_admission_receipt: admission.receipt, target_membership_commit_id: admission.membershipCommitId } : {}),
       ...(opts.membershipCommitId && !admission ? {
@@ -438,7 +437,7 @@ export async function addRealmMlsMemberApi(
       headers: {
         ...authHeaders(owner.token, "POST", claimUrl),
         "content-type": "application/json",
-        "idempotency-key": claimBody.claim_request_id,
+        "idempotency-key": claimBody.claim_request_token,
       },
       data: canonicalJson(claimBody),
     }),
@@ -481,20 +480,6 @@ export async function addRealmMlsMemberApi(
     if (original.commit.commit_id !== admission.membershipCommitId) {
       throw new Error("The signed claim must match the accepted membership Commit");
     }
-    const homeUrl = `${colandBaseUrl(member.server)}/_arkret/open/services/${encodeURIComponent(colandServiceId(member.server))}/resolution`;
-    const home = await expectJsonOk<Record<string, unknown>>(await request.get(homeUrl), "resolve actual claim issuer");
-    const delivery = cotestWire<Record<string, unknown>>("mls-join-escrow", {
-      candidate: {
-        event: admission.event, receipt: admission.receipt, issuer: admission.issuer, home,
-        join_commit_id: admission.membershipCommitId, outcome: claimed,
-        material: {
-          group_info_base64url: added.group_info_b64url,
-          ratchet_tree_base64url: added.ratchet_tree_b64url,
-        },
-      },
-      signing_seed_b64url: memberSigner.signingSeedB64url,
-    });
-    await escrowAtGovernor(original.commit, canonicalJson(delivery));
   }
   const commitEvent = signedEventEnvelope({
     actorId: owner.id,

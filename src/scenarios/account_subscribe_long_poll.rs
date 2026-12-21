@@ -102,10 +102,10 @@ pub async fn account_subscribe_omits_quiet_realm_at_unchanged_cursor() -> Result
         fetch_account_subscribe_frames(&alice, &format!("catchup=true&{filter}")).await?;
     let baseline = baseline_frames
         .iter()
-        .find(|frame| frame["realms"][&realm_id].is_object())
+        .find(|frame| frame["realms_page"][&realm_id].is_object())
         .ok_or_else(|| anyhow!("selected Realm detail baseline is missing: {baseline_frames:?}"))?;
     assert!(
-        baseline["realms"][&realm_id].is_object(),
+        baseline["realms_page"][&realm_id].is_object(),
         "selected Realm detail baseline is missing: {baseline}"
     );
     let detail_cursor = completed_cursor(&baseline_frames)?;
@@ -136,7 +136,7 @@ pub async fn account_subscribe_omits_quiet_realm_at_unchanged_cursor() -> Result
         })?;
     assert!(
         quiet_frames.iter().all(|frame| {
-            frame["realms"][&realm_id].is_null()
+            frame["realms_page"][&realm_id].is_null()
                 && frame["realm_list_changes"]["upserts"]
                     .as_array()
                     .is_none_or(Vec::is_empty)
@@ -218,7 +218,7 @@ pub async fn account_subscribe_long_poll_wakes_on_visible_event() -> Result<()> 
         fetch_account_subscribe_frames(&alice, &format!("catchup=true&{filter}")).await?;
     let baseline_realm = baseline_frames
         .iter()
-        .find_map(|frame| frame["realms"][&realm_id].as_object())
+        .find_map(|frame| frame["realms_page"][&realm_id].as_object())
         .cloned();
     assert!(
         baseline_realm.is_some(),
@@ -264,7 +264,7 @@ pub async fn account_subscribe_long_poll_wakes_on_visible_event() -> Result<()> 
         wake_elapsed < Duration::from_secs(3),
         "broadcast should wake long-poll well before its deadline (got {wake_elapsed:?})"
     );
-    let committed_events = woken["realms"][&realm_id]["committed_events"]
+    let committed_events = woken["realms_page"][&realm_id]["committed_events"]
         .as_array()
         .ok_or_else(|| anyhow!("woken delta missing Realm committed Events: {woken}"))?;
     assert!(
@@ -366,7 +366,7 @@ pub async fn invited_members_exchange_post_join_messages_over_account_subscribe(
                     .await?;
             if frames
                 .iter()
-                .any(|frame| frame["realms"][&realm_id].is_object())
+                .any(|frame| frame["realms_page"][&realm_id].is_object())
             {
                 Ok(frames)
             } else {
@@ -595,7 +595,7 @@ fn committed_event_ids(frames: &[Value], realm_id: &str) -> Vec<String> {
     frames
         .iter()
         .flat_map(|frame| {
-            frame["realms"][realm_id]["committed_events"]
+            frame["realms_page"][realm_id]["committed_events"]
                 .as_array()
                 .into_iter()
                 .flatten()

@@ -1313,13 +1313,37 @@ fn verify_mls_atomic_submission(fixture: &Value) -> Result<()> {
         "a Welcome must live in the Commit's own effective scope"
     );
 
-    let mut wrong_context = submission.clone();
-    wrong_context.welcomes[1].producer_proof =
-        authority_signature(DetachedSignatureContext::StreamCommit, PRODUCER_DID)?;
-    ensure!(
-        wrong_context.validate().is_err(),
-        "a Welcome delivery needs its own producer signature context"
-    );
+    // Context is derived from the host and never carried by the proof.
+    // Use the same body, key, time and method in both transcripts.
+    {
+        use arkret_signatures::detached_object::{
+            detached_object_signed_digest, detached_object_signing_bytes,
+        };
+        use ed25519_dalek::{Signer, SigningKey};
+        let welcome = &submission.welcomes[1];
+        let proof = &welcome.producer_proof;
+        let unsigned = arkret_canonical::canonical::unsigned_value(welcome, &["producer_proof"])?;
+        let digest = detached_object_signed_digest(&unsigned)?;
+        let bytes = |ctx| {
+            detached_object_signing_bytes(
+                ctx,
+                &proof.verification_method,
+                &digest,
+                proof.created_at,
+            )
+        };
+        let right = bytes(DetachedSignatureContext::MlsWelcomeDelivery)?;
+        let wrong = bytes(DetachedSignatureContext::StreamCommit)?;
+        let key = SigningKey::from_bytes(&[32; 32]);
+        key.verifying_key()
+            .verify_strict(&right, &key.sign(&right))?;
+        ensure!(
+            key.verifying_key()
+                .verify_strict(&right, &key.sign(&wrong))
+                .is_err(),
+            "Welcome signature crossed domains"
+        );
+    }
 
     verify_invalid_welcome_writes_nothing(other_realm_stream, &submission, &rebound)?;
     verify_welcome_carries_no_recipient_ack(&welcomes[0])?;

@@ -1,3 +1,4 @@
+import { requireGrantAction } from "../../helpers/generated/spec-wire-objects";
 import { uint64Value } from "../../helpers/uint64-decimal";
 import { expect, type APIRequestContext } from "../../helpers/arkret-test";
 import { colandBaseUrl, colandServiceId } from "../../helpers/env";
@@ -12,7 +13,7 @@ export function capabilityGrantRefForAction(
   action: string,
 ): string {
   const grantRef = registration.capability_grants.find((grant) =>
-    grant.actions.includes(action),
+    grant.actions.includes(requireGrantAction(action)),
   )?.grant_ref;
   expect(grantRef, `capability grant for ${action}`).toMatch(/^ak:grant:/);
   return grantRef!;
@@ -34,7 +35,7 @@ export async function grantManagedActorActions(request: APIRequestContext, token
   const parentIds = [...new Set(actions.map(action=> {
     const parent=(history.events as Array<Record<string,unknown>>).find(event=> {
       const grant=(event.payload as {grant?:CapabilityGrantObject})?.grant;
-      return event.kind==="ak.capability.grant" && grant && canonicalJson(grant.subject)===canonicalJson(service) && grant.actions.includes(action);
+      return event.kind==="ak.capability.grant" && grant && canonicalJson(grant.subject)===canonicalJson(service) && grant.actions.includes(requireGrantAction(action));
     });
     if(!parent) throw new Error(`Missing Service parent grant for ${action}`);
     return retypeEventDerivedId(String(parent.event_id), "grant");
@@ -74,7 +75,7 @@ export async function grantManagedActorActions(request: APIRequestContext, token
   const expiries=parents.flatMap(parent=> ((parent.payload as {grant:CapabilityGrantObject}).grant.constraints ?? []).flatMap(c=>c.constraint_kind==="temporal" && "expires_at" in c && typeof c.expires_at==="string" ? [c.expires_at] : []));
   const createdAt=canonicalTimestamp();
   const grant: Pick<CapabilityGrantObject,"schema"|"realm_id"|"issuer_actor_id"|"subject"|"actions"|"resources"|"constraints"|"issued_at"|"issuer_authority_refs">={
-    schema:"ak.schema.capability.v1",realm_id:realmId,issuer_actor_id:service,subject:actorId,actions,resources:[effectiveScope],issued_at:createdAt,
+    schema:"ak.schema.capability.v1",realm_id:realmId,issuer_actor_id:service,subject:actorId,actions:actions.map(requireGrantAction),resources:[effectiveScope],issued_at:createdAt,
     issuer_authority_refs:[...new Set(parents.map(event=>retypeEventDerivedId(String(event.event_id),"grant")))].map(grant_id=>({kind:"grant" as const,grant_id})),
     constraints:[
       {constraint_kind:"authority_control",effect:"allow",max_authority_depth:0,authority_regrant_allowed:false},

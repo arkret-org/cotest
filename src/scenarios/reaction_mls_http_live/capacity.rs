@@ -213,7 +213,14 @@ impl Seed<'_> {
 
     fn key(&self, index: usize) -> Result<String> {
         let (at, emoji) = self.coordinates(index)?;
-        tag(&self.group, self.group.scope(), self.target, at, emoji)
+        tag(
+            &self.member.actor,
+            &self.group,
+            self.group.scope(),
+            self.target,
+            at,
+            emoji,
+        )
     }
 
     async fn prepare(
@@ -294,6 +301,30 @@ impl Seed<'_> {
 /// Populate the same signed snapshot with independently accepted ordinary
 /// Space metadata. The capacity boundary covers every current row, and a
 /// mixed real snapshot avoids quadratic reaction-only setup for this test.
+fn projected_bytes(
+    snapshot: &arkret_wire::RealmStateSnapshot,
+    only_reactions: bool,
+) -> Result<usize> {
+    let mut total = 0;
+    for row in &snapshot.current_state_entries {
+        if only_reactions
+            && !matches!(
+                row,
+                arkret_wire::CurrentState::Value {
+                    selector: arkret_wire::CurrentSelector::MessageReactions { .. },
+                    ..
+                }
+            )
+        {
+            continue;
+        }
+        total +=
+            arkret_canonical::canonical_json_bytes(&row.compact_for_realm(&snapshot.realm_id)?)?
+                .len();
+    }
+    Ok(total)
+}
+
 async fn fill_ordinary_current(member: &Member, realm: &RealmId) -> Result<()> {
     const RESERVED_REACTION_BYTES: usize = 768 * 1024;
     const METADATA_CHUNK: usize = 256 * 1024;
@@ -301,7 +332,7 @@ async fn fill_ordinary_current(member: &Member, realm: &RealmId) -> Result<()> {
     let mut index = 0;
     loop {
         let held = snapshot(member, realm).await?;
-        let before = arkret_canonical::canonical_json_bytes(&held)?.len();
+        let before = projected_bytes(&held, false)?;
         if before + 4096 >= target {
             ensure!(
                 before <= target + 4096,
@@ -321,7 +352,7 @@ async fn fill_ordinary_current(member: &Member, realm: &RealmId) -> Result<()> {
         sign_now(member, &mut event)?;
         submit(member, &event).await?;
         let next = snapshot(member, realm).await?;
-        let after = arkret_canonical::canonical_json_bytes(&next)?.len();
+        let after = projected_bytes(&next, false)?;
         ensure!(
             after >= before + size,
             "accepted Space metadata is missing from the native signed Snapshot"
@@ -416,8 +447,8 @@ pub(super) async fn run() -> Result<()> {
     // All subsequent entries have this same Actor/stream and fixed-width
     // 43-byte tags and suite tokens. Their positive source positions only
     // grow in digit width. Thus b+one comma is a lower bound, not a fake row.
-    let initial_bytes = arkret_canonical::canonical_json_bytes(&initial)?.len();
-    let remaining = coland_storage::MAX_INLINE_REALM_STATE_SNAPSHOT_BYTES
+    let initial_bytes = projected_bytes(&initial, true)?;
+    let remaining = 1_048_576usize
         .checked_sub(initial_bytes)
         .context("initial Snapshot exceeds its registered capacity")?;
     let max_keys = remaining / (entry_bytes + 1) + 3;
@@ -486,7 +517,7 @@ pub(super) async fn run() -> Result<()> {
             Err(error) => {
                 ensure!(
                     error.conflict_code()
-                        == Some(coland_storage::ConflictCode::SnapshotCapacityExceeded),
+                        == Some(coland_storage::ConflictCode::StateEntryLimitExceeded),
                     "unexpected native fill refusal: {error}"
                 );
                 ensure!(
@@ -512,7 +543,7 @@ pub(super) async fn run() -> Result<()> {
             Err(error) => {
                 ensure!(
                     error.conflict_code()
-                        == Some(coland_storage::ConflictCode::SnapshotCapacityExceeded),
+                        == Some(coland_storage::ConflictCode::StateEntryLimitExceeded),
                     "unexpected final native fill refusal: {error}"
                 );
                 ensure!(
@@ -577,8 +608,10 @@ pub(super) async fn run() -> Result<()> {
         "HTTP returned an oversized complete signed body"
     );
     ensure!(
-        bytes.len() >= coland_storage::MAX_INLINE_REALM_STATE_SNAPSHOT_BYTES - 16 * 1024,
-        "a small/filtered shape cannot prove the near-capacity whole HTTP boundary"
+        projected_bytes(&snapshot, true)? >= 1_048_576 - 16 * 1024
+            && projected_bytes(&snapshot, false)? > 8 * 1024 * 1024
+            && snapshot.compact_pages()?.len() >= 3,
+        "expected a near-full Reaction row and a multi-page state larger than 8 MiB"
     );
     let source = member
         .client
@@ -599,7 +632,7 @@ pub(super) async fn run() -> Result<()> {
     );
     source.check_session()?;
     println!(
-        "reaction HTTP composition passed: {active} storage-admitted keys, {} whole signed bytes, native over-budget rollback and {} HTTP-visible active keys; seed Events were not per-Event HTTP submissions",
+        "reaction HTTP composition passed: {active} storage-admitted keys, {} signed manifest bytes, native over-budget rollback and {} HTTP-visible active keys; seed Events were not per-Event HTTP submissions",
         bytes.len(),
         active - 2
     );

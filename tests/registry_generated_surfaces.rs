@@ -256,12 +256,12 @@ fn account_data_patterns_match_dynamic_keys() {
         "key_pattern",
     );
     assert_eq!(
-        account_data_pattern("ak.reminders.v1:0190example")
+        account_data_pattern("ak.reminder.0190example")
             .expect("dynamic reminder key")
             .key_pattern,
-        "ak.reminders.v1:<id>"
+        "ak.reminder.<id>"
     );
-    assert!(account_data_pattern("ak.reminders.v1:").is_none());
+    assert!(account_data_pattern("ak.reminder.").is_none());
     assert!(account_data_pattern("vendor.account.data").is_none());
 }
 

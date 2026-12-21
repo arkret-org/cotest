@@ -68,6 +68,7 @@ struct DirectConversationVectors {
     resolve_response: Value,
     #[serde(rename = "binding_event_id")]
     binding_event_ref: String,
+    binding_scope: arkret_wire::ScopeRef,
     binding_payload: Value,
     contact_view: Value,
     derived_strand_selection: DerivedStrandSelection,
@@ -247,9 +248,13 @@ fn validate_direct_conversation_founder_derivation() -> Result<()> {
     if direct_conversation_founder([bob.clone(), alice.clone()], &normal)? != bob {
         bail!("founder derivation is not order independent");
     }
-    // The non-founder may never author the founding unit, no matter how long it waits.
-    if direct_conversation_may_found(&alice, [alice.clone(), bob.clone()], &normal)? {
-        bail!("the request author must not be able to found the conversation");
+    // Preferred founder and authorised candidates are independent.
+    for candidate in [&alice, &bob, &carol] {
+        if direct_conversation_may_found(candidate, [alice.clone(), bob.clone()], &normal)?
+            != (candidate != &carol)
+        {
+            bail!("normal founding must stay within the pair");
+        }
     }
 
     // Glare: no responder exists, so the requests[0] request author founds.
@@ -265,7 +270,9 @@ fn validate_direct_conversation_founder_derivation() -> Result<()> {
     let agent = DirectConversationFoundingAuthority::ControllerOwnedAgent {
         controller_actor_id: alice.clone(),
     };
-    if direct_conversation_founder([bob.clone(), alice.clone()], &agent)? != alice {
+    if direct_conversation_founder([bob.clone(), alice.clone()], &agent)? != alice
+        || direct_conversation_may_found(&bob, [alice.clone(), bob.clone()], &agent)?
+    {
         bail!("controller-owned-Agent founder must be the controller");
     }
 
@@ -577,7 +584,7 @@ fn validate_resolver_uses_binding_main_strand(vectors: &DirectConversationVector
     let response_realm_id = required_str(response_coordinates, "realm_id")?;
     let response_main_strand_id = required_str(response_coordinates, "main_strand_id")?;
     let response_binding_ref = required_str(response_coordinates, "binding_event_id")?;
-    let binding_realm_id = required_str(&vectors.binding_payload, "realm_id")?;
+    let binding_realm_id = vectors.binding_scope.require_realm_id()?.as_str();
     let binding_main_strand_id = required_str(&vectors.binding_payload, "main_strand_id")?;
 
     if response_realm_id != binding_realm_id {

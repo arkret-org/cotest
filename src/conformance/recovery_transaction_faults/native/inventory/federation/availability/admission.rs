@@ -201,6 +201,9 @@ async fn reserve_for(
         issued_at: now,
         expires_at: now + lifetime,
         post_join_claim_max_count: Some(1),
+        timeout_authorization: Some(
+            arkret_wire::MlsTimeoutAuthorization::LeaveIfNoAdmittedAddAndNoActiveLeaf,
+        ),
         signature: KeyOperationSignature {
             kid: arkret_wire::NonEmptyString::new(target.method.as_str())
                 .map_err(anyhow::Error::msg)?,
@@ -230,8 +233,10 @@ async fn reserve_for(
             event: event.clone(),
             reservation: Box::new(reservation.clone()),
             commitment: Box::new(commitment),
-            claim_request_id: Base64UrlString::new(arkret_canonical::base64url_encode(request_id))
-                .map_err(anyhow::Error::msg)?,
+            claim_request_token: Base64UrlString::new(arkret_canonical::base64url_encode(
+                request_id,
+            ))
+            .map_err(anyhow::Error::msg)?,
         };
         command.validate()?;
         Ok(serde_json::to_value(command)?)
@@ -500,60 +505,24 @@ pub(super) async fn require_former_join_refused_at_origin(
         status.is_client_error() && problem["type"] == "https://arkret.org/problems/claim_failed",
         "signed request with the former J returned {status} {problem}"
     );
-    let request_id = request.claim_request_id.to_string();
+    let request_id = request.claim_request_token.to_string();
     let retained: bool = query(origin.owned_database_url().context("C source database")?, move |db| {
-        Ok(db.query_one("SELECT EXISTS(SELECT 1 FROM ordinary_keypackage_claim_sources WHERE claim_request_id=$1)",
+        Ok(db.query_one("SELECT EXISTS(SELECT 1 FROM ordinary_keypackage_claim_sources WHERE claim_request_token=$1)",
             &[&request_id])?.get(0))
     }).await?;
     ensure!(
         !retained,
         "C stored a fresh intent for the former membership generation"
     );
-    let request_id = request.claim_request_id.to_string();
+    let request_id = request.claim_request_token.to_string();
     let source = request.service_binding.source_id.to_string();
     let allocated: bool = query(station.owned_database_url().context("H claim database")?, move |db| {
-        Ok(db.query_one("SELECT EXISTS(SELECT 1 FROM peer_keypackage_claims WHERE source_id=$1 AND claim_request_id=$2 AND outcome IS NOT NULL)",
+        Ok(db.query_one("SELECT EXISTS(SELECT 1 FROM peer_keypackage_claims WHERE source_id=$1 AND claim_request_token=$2 AND outcome IS NOT NULL)",
             &[&source, &request_id])?.get(0))
     }).await?;
     ensure!(!allocated, "H issued a package for a missing or former J");
     eprintln!("C refused missing J and former J; no source intent or H allocation");
     Ok(())
-}
-
-/// Import the signed original privately at G after H has issued the real claim.
-/// Neither import nor its exact replay can append another membership Event.
-pub(super) async fn escrow(
-    governor: &ArkretServer,
-    claimant: &ArkretServer,
-    author: &Member,
-    a: &Admission,
-    outcome: &KeyPackagesClaimResponseBody,
-    material: &arkret_wire::MlsGroupStateMaterial,
-) -> Result<MlsJoinTimeoutCompensation> {
-    let sdk = author.client.sdk();
-    let r = &a.receipt.reservation;
-    ensure!(a.join.event_ref == a.member_event.event_id && a.member_event.actor_id == author.actor);
-    let input = cotest_test_support::mls_join_admission::PostJoinEscrow {
-        event: a.member_event.clone(),
-        receipt: a.receipt.clone(),
-        issuer: claimant
-            .sdk()?
-            .open_service_resolution(&r.issuer_station_id)
-            .await
-            .context("claimant Station history")?,
-        home: sdk
-            .open_service_resolution(&author.account.station_id)
-            .await?,
-        join_commit_id: a.join.commit_id.clone(),
-        outcome: outcome.clone(),
-        material: material.clone(),
-    };
-    human::ensure_commit_signed_by(&a.join, governor)?;
-    let delivery = input.sign(&author.key)?;
-    claimant.escrow_join(&delivery, &a.join).await?;
-    Ok(*delivery
-        .mls_join_timeout_compensation
-        .context("missing signed escrow")?)
 }
 
 pub(super) async fn claim(
@@ -583,10 +552,10 @@ pub(super) async fn claim(
         let (..) = lifecycle::post_claim(&owner.client, &request).await?;
         let db = station.owned_database_url().context("H database")?;
         loop {
-            let request_id = request.claim_request_id.to_string();
+            let request_id = request.claim_request_token.to_string();
             let join_id = a.join.commit_id.to_string();
             let (attempted,allocated,replicated) = query(db,move |db| {
-                let row = db.query_one("SELECT EXISTS(SELECT 1 FROM keypackage_claim_attempts WHERE claim_request_id=$1),
+                let row = db.query_one("SELECT EXISTS(SELECT 1 FROM keypackage_claim_attempts WHERE claim_request_token=$1),
                     EXISTS(SELECT 1 FROM mls_post_join_allocations WHERE join_commit_id=$2),
                     EXISTS(SELECT 1 FROM mls_join_winning_receipts WHERE join_commit_id=$2)", &[&request_id,&join_id])?;
                 Ok((row.get::<_,bool>(0),row.get::<_,bool>(1),row.get::<_,bool>(2)))
@@ -644,7 +613,7 @@ pub(super) async fn claim(
                     "SELECT
                         (SELECT count(*) FROM mls_post_join_allocations
                          WHERE join_commit_id=$1 AND receipt_digest=$2),
-                        (SELECT count(DISTINCT (p.source_id,p.claim_request_id,c->>'claim_id',c->>'keypackage_ref'))
+                        (SELECT count(DISTINCT (p.source_id,p.claim_request_token,c->>'claim_id',c->>'keypackage_ref'))
                          FROM peer_keypackage_claims p
                          CROSS JOIN LATERAL jsonb_array_elements(p.outcome->'claims') c
                          WHERE c->'actor_id'=$3 AND c->'claim_attestation'->'intended_scope'=$4
@@ -687,14 +656,14 @@ pub(super) async fn claim(
                 getrandom::fill(&mut next_id)?;
                 let next = Base64UrlString::new(arkret_canonical::base64url_encode(next_id))
                     .map_err(anyhow::Error::msg)?;
-                let reserve = json!({"event":a.member_event,"reservation":r,"commitment":a.receipt.commitment,"claim_request_id":next});
+                let reserve = json!({"event":a.member_event,"reservation":r,"commitment":a.receipt.commitment,"claim_request_token":next});
                 let outcome = stage(owner, &reserve).await?;
                 ensure!(
                     outcome == json!({"reservation":r})
                         || outcome == json!({"admission_receipt":a.receipt}),
                     "C changed the accepted reservation while issuing a replacement claim request"
                 );
-                request.claim_request_id = next;
+                request.claim_request_token = next;
                 lifecycle::sign_device_claim(owner, &mut request)?;
                 request.validate_shape()?;
                 backoff = backoff.saturating_mul(2);
@@ -717,10 +686,6 @@ pub(super) async fn author_offline(
     c: &ActualAgentDeployment,
     case: CompensationCase,
 ) -> Result<()> {
-    use arkret_models_kernel::authority_commit::{
-        MembershipCompensationAcceptanceOutcome, MembershipCompensationEvidence,
-        MembershipCompensationUnitKind, MembershipCompensationUnitSubmission,
-    };
     let owner = Member::from_client(g.controller.clone(), g.account.clone())?;
     let home_member = Member::from_client(h.controller.clone(), h.account.clone())?;
     let local_applicant;
@@ -795,25 +760,17 @@ pub(super) async fn author_offline(
             == Some(&a.join.commit_id)
     );
     let (_, _, material) = prepare_add(&executor, target, &mut candidate, &base, record).await?;
-    let compensation = escrow(&g.station, &c.station, target, &a, &claims, &material).await?;
-    let mut reduction_event = executor
-        .client
-        .author_event(
-            realm.as_str(),
-            EventKind::MemberState.as_str(),
-            json!({"realm_id": realm, "member_actor_id": target.actor, "membership": "leave"}),
-        )
-        .await?;
-    reduction_event.actor_id = a.member_event.actor_id.clone();
-    reduction_event.executed_by = Some(executor.actor.clone());
-    reduction_event.authorization_ref = Some(
-        AuthorizationRef::new(AuthoritySourceId::MLS_JOIN_TIMEOUT_COMPENSATION_V1)
-            .map_err(anyhow::Error::msg)?,
+    let query_body = arkret_wire::MlsJoinFinalityRequestBody {
+        admission_id: a.receipt.reservation.admission_id.clone(),
+        join_commit_id: a.join.commit_id.clone(),
+        claim_attestation: record.claim_attestation.clone(),
+    };
+    ensure!(
+        g.station
+            .query_join_terminal(&c.station, &query_body)
+            .await?
+            .is_none()
     );
-    crate::harness::refresh_typed_event_proof_with_signing_seed(
-        &mut reduction_event,
-        executor.key.to_bytes(),
-    )?;
     let receiver_join = if case == CompensationCase::LateReader {
         let admitted = join(
             (&g.station, &c.station),
@@ -836,19 +793,6 @@ pub(super) async fn author_offline(
         &a.join,
         &human::wait_for_committed(&executor.client, &a.member_event.event_id).await?,
     )?;
-    let wait = std::time::Duration::try_from(r.expires_at - arkret_canonical::Timestamp::now())
-        .unwrap_or_default();
-    tokio::time::sleep(wait + std::time::Duration::from_millis(100)).await;
-    let event = reduction_event;
-    let mls_join_timeout_compensation = compensation;
-    let unit = MembershipCompensationUnitSubmission {
-        unit_kind: MembershipCompensationUnitKind::MembershipCompensation,
-        event_submission: EventAdmissionSubmission::new(event.clone()),
-        membership_compensation_evidence: MembershipCompensationEvidence {
-            mls_join_timeout_compensation,
-        },
-    };
-    unit.validate()?;
     let current_governor = if case == CompensationCase::Handoff {
         // The original author never reconnects. Its Station can hold a new governance tenure.
         h.station.start_external_process().await?;
@@ -871,30 +815,42 @@ pub(super) async fn author_offline(
     } else {
         &g.station
     };
-    let mut original = None;
-    for _ in 0..2 {
-        let reply =
-            crate::harness::send_recorded(executor.client.post("/_arkret/self/events").json(&unit))
-                .await?;
-        ensure!(
-            reply.status.is_success(),
-            "external compensation submission returned {}: {}",
-            reply.status,
-            reply
-                .json()?
-                .get("detail")
-                .and_then(Value::as_str)
-                .unwrap_or("no detail")
-        );
-        let accepted: MembershipCompensationAcceptanceOutcome =
-            serde_json::from_value(reply.json()?)?;
-        human::ensure_commit_signed_by(&accepted.commit, current_governor)?;
-        ensure!(accepted.commit.event_ref == event.event_id);
-        if let Some(prior) = &original {
-            ensure!(prior == &accepted.commit);
+    let wait = std::time::Duration::try_from(r.expires_at - arkret_canonical::Timestamp::now())
+        .unwrap_or_default();
+    tokio::time::sleep(wait).await;
+    let cert = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        loop {
+            if let Some(receipt) = current_governor
+                .query_join_terminal(&c.station, &query_body)
+                .await?
+            {
+                break Ok::<_, anyhow::Error>(receipt);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
-        original = Some(accepted.commit);
-    }
+    })
+    .await??;
+    ensure!(
+        current_governor
+            .query_join_terminal(&c.station, &query_body)
+            .await?
+            .as_ref()
+            == Some(&cert)
+    );
+    let winner = cert.winning_terminal_commit_id.to_string();
+    let (event,commit):(arkret_wire::Event,arkret_wire::StreamCommit)=query(current_governor.owned_database_url().context("G database")?,move|db|{
+        let row=db.query_one("SELECT e.envelope::text,c.commit_json::text FROM stream_commits c JOIN canonical_events e ON c.event_pk=e.pk WHERE c.commit_id=$1",&[&winner])?;
+        Ok((serde_json::from_str(row.get::<_,&str>(0))?,serde_json::from_str(row.get::<_,&str>(1))?))
+    }).await?;
+    human::ensure_commit_signed_by(&commit, current_governor)?;
+    ensure!(
+        event.executed_by
+            == Some(arkret_wire::ActorId::service(
+                current_governor.service_id().clone()
+            ))
+    );
+    ensure!(event.actor_id == target.actor && event.payload["membership"] == "leave");
+    let original = Some(commit);
     ensure!(
         occurrences(
             current_governor
@@ -905,10 +861,6 @@ pub(super) async fn author_offline(
         .await?
             == (1, 1)
     );
-    let cert = current_governor
-        .join_terminal_receipt(&realm, &r.admission_id, &a.join.commit_id)
-        .await?
-        .context("missing governor terminal receipt")?;
     let history: arkret_models_identity::AuthenticatedServiceResolution = serde_json::from_value(
         crate::harness::expect_json(
             current_governor.http().get(current_governor.url(&format!(
@@ -999,34 +951,12 @@ pub(super) async fn author_offline(
     .await?;
     let full = verified.full()?;
     ensure!(full.event == event && &full.commit == received);
-    let mut second = unit.clone();
-    let next = &mut second.event_submission.event;
-    next.created_at =
-        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-    crate::harness::refresh_typed_event_proof_with_signing_seed(next, executor.key.to_bytes())?;
-    let second_id = next.event_id.clone();
-    ensure!(second_id != event.event_id);
-    second.validate()?;
-    let refused =
-        crate::harness::send_recorded(executor.client.post("/_arkret/self/events").json(&second))
-            .await?;
-    let problem: arkret_wire::Problem = serde_json::from_value(refused.json()?)?;
     ensure!(
-        refused.status.is_client_error()
-            && problem.error_code() == Some(arkret_wire::ErrorCode::MembershipCompensationConflict),
-        "the spent delegation returned {} {}",
-        refused.status,
-        problem.problem_type
-    );
-    no_governing_event(
         current_governor
-            .owned_database_url()
-            .context("current governor database")?,
-        &second_id,
-    )
-    .await?;
-    eprintln!(
-        "C certified only after expiry; the designated external device recovered its original and G accepted its one reduction without the original author"
+            .query_join_terminal(&c.station, &query_body)
+            .await?
+            .as_ref()
+            == Some(&cert)
     );
     Ok(())
 }

@@ -347,17 +347,21 @@ pub async fn since_join_current_reaction_survives_a_new_message_revision() -> Re
         .context("revised current Snapshot absent")?;
     require_floor(visible, &join_commit)?;
     let visible_snapshot_id = visible.snapshot_id.clone();
-    let (body_revision, body) =
-        row(visible, &message_selector).context("post-join current body absent")?;
     ensure!(
-        body_revision.commit_id == revision_commit.commit_id
-            && body_revision.stream_position == revision_commit.stream_position
-            && body == &serde_json::to_value(&revised.payload)?,
-        "current Message body does not come from the actual accepted revision"
+        row(visible, &message_selector).is_none(),
+        "page leaked a Message revision"
     );
+    let request = serde_json::from_value(json!({"stream_ref":stream,"selector":message_selector}))?;
+    let exact = bob
+        .sdk()
+        .exact_current_state(&request, visible.governance_generation)
+        .await?;
+    let exact = serde_json::to_value(exact)?;
     ensure!(
-        body["content"]["body"] == REVISED_BODY,
-        "current body contains the wrong plaintext revision"
+        exact["carrier_event_ref"]
+            == serde_json::to_value(committed_ref(&revised, &revision_commit))?
+            && exact["current_state"]["value"] == serde_json::to_value(&revised.payload)?,
+        "exact read must identify the accepted post-join carrier"
     );
     let (reaction_revision, value) = row(visible, &reaction_selector)
         .context("active pre-join Reaction current absent after target becomes visible")?;

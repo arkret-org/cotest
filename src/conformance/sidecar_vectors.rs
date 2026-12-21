@@ -190,10 +190,26 @@ fn validate_registry() -> Result<()> {
         })
         .collect::<Vec<_>>();
     ensure!(
-        registered.len() == ALL_SIDECAR_VECTOR_IDS.len() + 1 && ALL_SIDECAR_VECTOR_IDS.len() == 17,
+        registered.iter().any(
+            |row| row["vector_id"] == "ak.vector.sidecar.media_authority.v1"
+                && row["status"] == "active"
+        ) && registered.len() == ALL_SIDECAR_VECTOR_IDS.len() + 2
+            && ALL_SIDECAR_VECTOR_IDS.len() == 17,
         "Sidecar vector set drifted"
     );
     for id in ALL_SIDECAR_VECTOR_IDS {
+        if matches!(
+            *id,
+            VECTOR_ID_SIDECAR_EXISTENCE_PRIVACY | VECTOR_ID_SIDECAR_REVOKE_FAIL_CLOSED
+        ) {
+            ensure!(registered.iter().any(|row| row["vector_id"] == *id
+                && row["status"] == "active"
+                && row["source_refs"].as_array().is_some_and(|refs| {
+                    refs.iter()
+                        .any(|v| v == "spec/v1/artifacts/fixtures/sidecar-access-fixture.json")
+                })));
+            continue;
+        }
         ensure!(
             registered.iter().any(|entry| entry["vector_id"] == *id
                 && entry["status"] == "reserved"
@@ -212,6 +228,76 @@ fn validate_registry() -> Result<()> {
         "active Sidecar view-state vector lost its schema fixture"
     );
     Ok(())
+}
+
+pub(super) fn run_access() -> Result<super::SuiteExecutionResult> {
+    const FILE: &str = "sidecar-access-fixture.json";
+    let fixture = super::load_fixture_value(FILE)?;
+    let mut cases = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
+    for case in fixture["cases"]
+        .as_array()
+        .ok_or_else(|| anyhow!("missing cases"))?
+    {
+        let id = case["case_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("missing case id"))?;
+        ensure!(ids.insert(id));
+        let input = &case["input"];
+        let actual = match case["vector_id"].as_str() {
+            Some(VECTOR_ID_SIDECAR_EXISTENCE_PRIVACY) => {
+                ensure!(input["caller"] == "outsider");
+                let clean = [
+                    "account_event",
+                    "relation",
+                    "directory_realm",
+                    "directory_controller",
+                    "notification",
+                    "source_commit",
+                ]
+                .iter()
+                .all(|k| input["observed"][*k] == 0);
+                json!({"conformant":clean})
+            }
+            Some(VECTOR_ID_SIDECAR_REVOKE_FAIL_CLOSED) => {
+                let active = input["accepted"] == "active";
+                json!({"delivery":active,"execution":active,"write":active,"exchange_open":input["exchange_open"]})
+            }
+            Some("ak.vector.sidecar.media_authority.v1") => {
+                let n = |key: &str| {
+                    input[key]
+                        .as_u64()
+                        .ok_or_else(|| anyhow!("{id} missing {key}"))
+                };
+                let deadline = n("evaluated_ms")?
+                    .checked_add(60_000)
+                    .ok_or_else(|| anyhow!("deadline overflow"))?
+                    .min(n("expires_ms")?)
+                    .min(n("session_end_ms")?)
+                    .min(n("key_end_ms")?);
+                let live = input["clock_known"] == true
+                    && input["effective"] == true
+                    && n("current_generation")? == n("admitted_generation")?
+                    && n("issued_ms")? <= n("now_ms")?
+                    && n("now_ms")?
+                        .checked_add(n("uncertainty_ms")?)
+                        .is_some_and(|now| now < deadline);
+                json!({"media":live,"renew":live,"synthetic_leave":false})
+            }
+            _ => return Err(anyhow!("unexpected sidecar access vector {id}")),
+        };
+        ensure!(actual == case["expected"], "{id} produced {actual}");
+        cases.push(super::CaseExecutionResult {
+            case_id: id.to_owned(),
+            assertions: 1,
+        });
+    }
+    ensure!(cases.len() == 26);
+    Ok(super::SuiteExecutionResult {
+        entrypoint: "ak.suite.sidecar.access.v1",
+        fixture: FILE,
+        cases,
+    })
 }
 
 fn run_sidecar_view_state_fixture() -> Result<()> {
@@ -551,6 +637,7 @@ pub fn run_sidecar_accepted_request_identity_vector() -> Result<()> {
 pub fn run_sidecar_vector_suite() -> Result<()> {
     validate_registry()?;
     run_sidecar_view_state_fixture()?;
+    run_access()?;
     for (name, run) in [
         (
             VECTOR_ID_SIDECAR_MLS_BOOTSTRAP_BINDING,

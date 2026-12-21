@@ -33,8 +33,8 @@ use arkret_signatures::websocket_auth::{
 use arkret_wire::WebOrigin;
 use arkret_wire::websocket_binding::{
     WEBSOCKET_AUTH_REPLAY_CONTEXT, WEBSOCKET_AUTHENTICATION_DEADLINE_MS,
-    WEBSOCKET_HARD_MAX_FRAME_BYTES, WEBSOCKET_REPLAY_LEDGER_RETENTION_SECONDS,
-    WebSocketChallengeRecord, WebSocketCloseCode, WebSocketDpopProof, WebSocketOperationId,
+    WEBSOCKET_HARD_MAX_FRAME_BYTES, WebSocketChallengeRecord, WebSocketCloseCode,
+    WebSocketDpopProof, WebSocketOperationId,
 };
 use ed25519_dalek::SigningKey;
 use serde::Deserialize;
@@ -146,7 +146,6 @@ struct FixtureLimits {
     fixture_advertised_max_frame_bytes: u32,
     max_channel_count: u32,
     authentication_deadline_ms: u64,
-    replay_ledger_retention_seconds: u64,
 }
 
 fn validate_metadata(fixture: &WebSocketBindingFixture) -> Result<FixtureLimits> {
@@ -169,9 +168,6 @@ fn validate_metadata(fixture: &WebSocketBindingFixture) -> Result<FixtureLimits>
     }
     if limits.authentication_deadline_ms != WEBSOCKET_AUTHENTICATION_DEADLINE_MS {
         bail!("{FIXTURE} authentication_deadline_ms drifted from the SDK deadline");
-    }
-    if limits.replay_ledger_retention_seconds != WEBSOCKET_REPLAY_LEDGER_RETENTION_SECONDS {
-        bail!("{FIXTURE} replay_ledger_retention_seconds drifted from the SDK retention");
     }
     Ok(limits)
 }
@@ -417,10 +413,6 @@ fn select_descriptor(instance: &Value) -> Option<TransportBinding> {
 #[derive(Clone, Debug, Deserialize)]
 struct DpopKat {
     proof_schema_ref: String,
-    /// Namespace of the DPoP replay ledger key. It is a replay-cache namespace,
-    /// not a registered proof context: the WebSocket DPoP proof is a compact
-    /// JWS over its own claims, not an `ak.*-proof-v1` binding transcript.
-    replay_cache_namespace: String,
     base_url: String,
     origin: String,
     connection_id: String,
@@ -440,7 +432,6 @@ struct DpopKat {
     signature_base64url: String,
     compact_jws: String,
     challenge_state: ChallengeState,
-    expected_replay_ledger_key: Vec<String>,
     expected: String,
 }
 
@@ -505,14 +496,11 @@ fn run_dpop_kat<'a>(fixture: &'a WebSocketBindingFixture, env: &SchemaEnv) -> Re
     if kat.expected != "accepted" {
         bail!("{FIXTURE} dpop_kat must be the accepted known answer");
     }
-    if kat.replay_cache_namespace != WEBSOCKET_AUTH_REPLAY_CONTEXT {
-        bail!("{FIXTURE} dpop_kat replay_cache_namespace drifted from the SDK replay namespace");
-    }
-    if arkret_wire::ProofContextId::from_wire(&kat.replay_cache_namespace).is_some() {
+    if arkret_wire::ProofContextId::from_wire(WEBSOCKET_AUTH_REPLAY_CONTEXT).is_some() {
         bail!(
             "{FIXTURE} dpop_kat replay namespace `{}` is a registered proof context; the replay \
              ledger namespace must not be confusable with a proof binding context",
-            kat.replay_cache_namespace
+            WEBSOCKET_AUTH_REPLAY_CONTEXT
         );
     }
     if kat.challenge_state.key != [kat.connection_id.clone(), kat.nonce.clone()] {
@@ -606,7 +594,15 @@ fn run_dpop_kat<'a>(fixture: &'a WebSocketBindingFixture, env: &SchemaEnv) -> Re
     let challenge = kat.challenge();
     let verified = verify_websocket_auth_proof(&kat.verification(&kat.compact_jws, &challenge))
         .map_err(|error| anyhow!("dpop_kat must verify against its challenge: {error}"))?;
-    if verified.replay_ledger_key.as_triple().as_slice() != kat.expected_replay_ledger_key {
+    if verified.replay_ledger_key.as_triple().as_slice()
+        != [
+            kat.cnf_jkt.as_str(),
+            kat.decoded["claims"]["jti"]
+                .as_str()
+                .ok_or_else(|| anyhow!("missing KAT jti"))?,
+            WEBSOCKET_AUTH_REPLAY_CONTEXT,
+        ]
+    {
         bail!("dpop_kat replay ledger key drifted from the fixture");
     }
     Ok(kat)
@@ -804,8 +800,8 @@ fn run_frame_schema_cases<'a>(
     env: &SchemaEnv,
 ) -> Result<&'a [FrameSchemaCase]> {
     let frames = fixture.frame_schema_cases.as_slice();
-    if frames.len() != 22 {
-        bail!("{FIXTURE} must execute all twenty-two frame schema cases");
+    if frames.len() != 23 {
+        bail!("{FIXTURE} must execute all twenty-three frame schema cases");
     }
     // The fixture advertises 2048; the schema cases are validated at the hard
     // ceiling so an over-2048 positive case is a schema question, not a byte
@@ -1454,7 +1450,7 @@ fn run_reauth_trace(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> Result<
             now,
         })
         .map_err(|error| anyhow!("a fresh reauth must succeed: {error}"))?;
-        if verified.replay_ledger_key.jti == kat.expected_replay_ledger_key[1] {
+        if verified.replay_ledger_key.jti == kat.decoded["claims"]["jti"] {
             bail!("the refreshed proof must mint a new replay ledger key");
         }
         if case.expected.as_deref() != Some("channels_continue") {

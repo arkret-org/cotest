@@ -713,7 +713,7 @@ fn recording_context(label: &str, value: &Value) -> Result<Vec<u8>> {
 pub fn run_recording_exporter_label_vector() -> Result<()> {
     use arkret_models_collaboration::events_payloads::call::CallRecordingEncryptionContext;
     let label = ExporterLabelId::RTC_RECORDING_KEY_V1;
-    anyhow::ensure!(label == "ak.rtc-recording-key/v1");
+    anyhow::ensure!(label == "ak.rtc-recording-key-v1");
     let token = serde_json::to_value(participant_binding_test_material()?)?;
     let base = json!({
         "scope_ref":token["scope_ref"],

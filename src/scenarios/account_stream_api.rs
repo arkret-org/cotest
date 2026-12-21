@@ -78,7 +78,7 @@ fn buckets(frames: &[AccountSubscribeFrame]) -> Result<Vec<(String, Value)>> {
         .iter()
         .filter(|f| f.kind == AccountSubscribeFrameKind::Delta)
     {
-        if let Some(realms) = &frame.realms {
+        if let Some(realms) = &frame.realms_page {
             for (id, bucket) in serde_json::to_value(realms)?
                 .as_object()
                 .context("Realm buckets")?

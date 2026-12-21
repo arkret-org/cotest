@@ -202,7 +202,7 @@ async fn prepare_invitation_with_plaintext(
         envelope_digest: canonical_request_digest(&envelope)?,
         expires_at: envelope.expires_at,
         proof: CallInvitationProof {
-            verification_method: context.caller.method.to_string(),
+            verification_method: context.caller.method.clone(),
             signature: String::new(),
         },
     };
@@ -1419,8 +1419,7 @@ async fn relation_mutations(
             }
             4 => invited.invitation.media.audio = false,
             5 => {
-                invited.invitation.proof.verification_method =
-                    context.denied_holder.method.to_string()
+                invited.invitation.proof.verification_method = context.denied_holder.method.clone()
             }
             6 => {
                 invited.invitation.envelope_digest =

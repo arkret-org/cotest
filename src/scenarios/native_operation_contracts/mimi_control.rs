@@ -360,23 +360,16 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
     let directory: arkret_models_collaboration::objects::interop::ProviderDirectory =
         serde_json::from_value(evidence["directory"].clone())?;
     directory.validate()?;
-    let proof = &directory.proof.0;
+    let proof = &directory.proof;
     ensure!(
-        proof.payload_digest.as_ref() == Some(&directory.payload_digest()?),
+        proof.payload_digest == directory.payload_digest()?,
         "provider directory changed its signed original"
     );
     let key = native_station_key(observations, &proof.verification_method, proof.created_at)?;
-    // The directory registry binds Ed25519 directly to the JCS object.
-    ensure!(
-        proof.jws.is_none(),
-        "unexpected JWS in Ed25519 provider directory"
-    );
+    // The closed directory proof requires one raw Ed25519 signature.
     arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
         &directory.proof_binding_bytes()?,
-        proof
-            .signature
-            .as_deref()
-            .context("missing provider directory signature")?,
+        proof.signature.as_str(),
         &key,
     )?;
     for exchange in &observations.exchanges {

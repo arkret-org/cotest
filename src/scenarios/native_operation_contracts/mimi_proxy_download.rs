@@ -398,19 +398,16 @@ fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Resul
     for field in ["empty_directory", "directory", "cold_directory"] {
         let source: ProviderDirectory = serde_json::from_value(evidence[field].clone())?;
         source.validate()?;
-        let proof = &source.proof.0;
+        let proof = &source.proof;
         ensure!(
-            proof.payload_digest.as_ref() == Some(&source.payload_digest()?),
+            proof.payload_digest == source.payload_digest()?,
             "directory capability projection changed"
         );
         let key = native_station_key(observations, &proof.verification_method, proof.created_at)?;
-        ensure!(proof.jws.is_none(), "unexpected directory JWS");
+
         arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
             &source.proof_binding_bytes()?,
-            proof
-                .signature
-                .as_deref()
-                .context("directory signature missing")?,
+            proof.signature.as_str(),
             &key,
         )?;
     }

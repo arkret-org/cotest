@@ -539,6 +539,7 @@ pub fn run_agent_controller_lifecycle_vector() -> Result<()> {
         if !op.starts_with("ak.agent.")
             && !op.starts_with("ak.gate.account.")
             && !op.starts_with("ak.self.agent.")
+            && op != arkret_wire::ServiceOperationId::SELF_SIDECAR_COMMAND_ENSURE_V1
         {
             bail!("agent op id `{op}` lost canonical namespace");
         }
@@ -1162,7 +1163,12 @@ fn session_content_decision(case: &Value, read_actions: &[Value]) -> &'static st
                     Some("direct") => path["kind"] == "direct_participant",
                     Some("sidecar") => {
                         yes("desired")
-                            && if read {
+                            && if case["action"] == "ak.sidecar.endpoint.confirm" {
+                                path["kind"] == "sidecar_endpoint_confirmation"
+                                    && yes("plaintext")
+                                    && yes("accepted_lineage")
+                                    && matches!(phase, "issue" | "refresh" | "bootstrap")
+                            } else if read {
                                 path["kind"] == "sidecar_read"
                             } else {
                                 path["kind"] == "sidecar_private_reply"
@@ -1177,6 +1183,13 @@ fn session_content_decision(case: &Value, read_actions: &[Value]) -> &'static st
                 }
         })
     });
+    if phase == "bootstrap" && case["action"] == "ak.sidecar.endpoint.confirm" {
+        return if path && case["resource_profile"] == "sidecar" && yes("exact_endpoint") {
+            "allow"
+        } else {
+            "deny"
+        };
+    }
     if !path
         || (case["resource_profile"] == "sidecar" && !yes("exact_endpoint"))
         || (["bootstrap", "future_material"].contains(&phase)
@@ -1192,7 +1205,9 @@ fn session_content_decision(case: &Value, read_actions: &[Value]) -> &'static st
                 "approval_allows",
             ]))
         || (phase == "payload"
-            && (!yes("mls_ready") || (case["resource_profile"] == "sidecar" && !yes("effective"))))
+            && ((!yes("mls_ready")
+                && !(case["resource_profile"] == "sidecar" && yes("plaintext")))
+                || (case["resource_profile"] == "sidecar" && !yes("effective"))))
     {
         "deny"
     } else {

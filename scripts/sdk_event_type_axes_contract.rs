@@ -3,12 +3,11 @@ use arkret::signatures::{
     Ed25519DetachedJwsSigner, PublicKeyMaterial, SignEventOptions, sign_event,
 };
 use arkret::*;
-
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 
-fn now() -> arkret_canonical::Timestamp {
-    arkret_canonical::Timestamp::from_utc_calendar(2026, 9, 19, 0, 0, 0).unwrap()
+fn now() -> arkret::canonical::Timestamp {
+    arkret::canonical::Timestamp::from_utc_calendar(2026, 9, 19, 0, 0, 0).unwrap()
 }
 fn key() -> SigningKey {
     SigningKey::from_bytes(&[137; 32])
@@ -59,13 +58,13 @@ fn encrypted() -> MlsEncryptedPayload<ContentBlock> {
     MlsEncryptedPayload::new(
         serde_json::from_value(json!({
             "version":"1.0", "content_type":"application/vnd.arkret.message+json",
-            "encryption_scheme":EncryptedPayloadScheme::EpochContentAead,
+            "encryption_profile":EncryptedPayloadScheme::EpochContentAead,
             "encryption_context":{
-                "epoch":"1","group_state_ref":id(143),"content_key_salt":"A".repeat(43),
+                "epoch":"1","group_state_event_id":id(143),"content_key_salt":"A".repeat(43),
                 "root_ref":root,"key_commitment":format!("sha256:{}", "2".repeat(64)),
                 "protection":{
                     "root_refs":[root],"blob_refs":[],
-                    "backup_refs":["ak:backup:01904100-0000-7000-8000-000000000001"]
+                    "backup_ids":["ak:backup:01904100-0000-7000-8000-000000000001"]
                 }
             },
             "ciphertext":"c2RrMDIzLW9wYXF1ZS1jb250ZW50"
@@ -110,12 +109,9 @@ fn verified(wire: Event) -> VerifiedSubmission<EventAdmissionSubmission> {
 fn station_method() -> DidUrl {
     DidUrl::new("did:web:sdk-station.arkret.org#realm-authority".to_owned()).unwrap()
 }
-fn placeholder(context: DetachedSignatureContext) -> DetachedObjectSignature {
+fn placeholder(_context: DetachedSignatureContext) -> DetachedObjectSignature {
     DetachedObjectSignature {
-        context,
-        signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
         verification_method: station_method(),
-        signed_digest: Hash::new(format!("sha256:{}", "0".repeat(64))).unwrap(),
         created_at: now(),
         signature: Base64UrlString::new("A".repeat(86)).unwrap(),
     }
@@ -137,7 +133,7 @@ fn verified_commit() -> (StreamCommit, VerifiedStreamCommit) {
     let payload: RealmCreatePayload = serde_json::from_value(json!({"object":{
         "schema":"ak.schema.realm_genesis.v1", "purpose":"collaboration", "genesis_salt":"A".repeat(43),
         "trust_domain":"ak:trust_domain:arkret.org", "security_class":"standard", "governance_station_id":station(),
-        "initial_encryption_backup_strategy":"ak.encryption_backup.epoch_content_roots.v1",
+        "initial_encryption_backup_policy":"ak.encryption_backup.epoch_content_roots.v1",
         "initial_join_rule":"invite", "initial_history_access":"since_join", "initial_discoverability":"invite_only"
     }})).unwrap();
     let mut genesis =
@@ -154,7 +150,7 @@ fn verified_commit() -> (StreamCommit, VerifiedStreamCommit) {
     VerifiedProducerEvent::verify(genesis.event().clone(), &context()).unwrap();
     let event = genesis.into_event();
     let stream = StreamRef::Realm {
-        realm_id: event.realm_id.clone(),
+        realm_id: event.require_realm_id().unwrap().clone(),
     };
     let mut commit = StreamCommit {
         commit_id: StreamCommitId::from_digest([0; 32]),
@@ -180,7 +176,7 @@ fn verified_commit() -> (StreamCommit, VerifiedStreamCommit) {
     };
     let nonce = Base64UrlString::new("AAAAAAAAAAAAAAAAAAAAAA".to_owned()).unwrap();
     let mut assertion = RealmAuthorityCurrentAssertion {
-        realm_id: event.realm_id.clone(),
+        realm_id: event.require_realm_id().unwrap().clone(),
         current_generation: 0,
         current_service_id: station(),
         last_handoff_ref: None,
@@ -209,16 +205,12 @@ fn verified_commit() -> (StreamCommit, VerifiedStreamCommit) {
     )
     .unwrap();
     let bundle = RealmAuthorityBundle {
-        realm_id: event.realm_id.clone(),
+        realm_id: event.require_realm_id().unwrap().clone(),
         genesis_event: event,
         genesis_commit: commit.clone(),
         producer_signer_fact: None,
         authority_transitions: vec![],
-        current_generation: 0,
-        current_service_id: station(),
         current_route_record: route.clone(),
-        realm_stream_head: head,
-        bundle_issued_at: now(),
         current_assertion: assertion,
     };
     let keys = arkret::identity::RealmAuthorityKeyMap::new().with_key(
@@ -257,7 +249,9 @@ fn assert_event(wire: Event) {
 // Positive API control: the peer first-admission endpoint exists and accepts verification.
 async fn verified_peer_authority(
     client: &Client,
-    request: &VerifiedSubmission<PeerAuthoritySubmitRequestBody>,
+    request: &VerifiedSubmission<
+        arkret::models::collaboration::authority_commit::PeerAuthoritySubmitRequestBody,
+    >,
 ) {
     let _ = client
         .submit_to_peer_authority(request, &ClientRequestOptions::default())
@@ -295,7 +289,7 @@ fn assert_deferred_batch() {
                 .unwrap(),
             operation: "ak.self.events.command.submit.v1".to_owned(),
             action: CapabilityActionId::MessageCreate,
-            realm_id: event.realm_id.clone(),
+            realm_id: event.require_realm_id().unwrap().clone(),
             initiating_actor_id: event.actor_id.clone(),
             approver_did: Did::new("did:web:sdk.arkret.org").unwrap(),
             approved_at: now(),

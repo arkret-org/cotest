@@ -207,7 +207,7 @@ struct ClaimRequestInput {
     scope_ref: Option<ScopeRef>,
     source_id: DidCoreId,
     destination_id: DidCoreId,
-    claim_request_id: String,
+    claim_request_token: String,
     lifetime_seconds: i64,
     #[serde(default)]
     leaf_allocation: Option<ClaimLeafAllocationInput>,
@@ -238,7 +238,7 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let requester = &input.requester;
     let mut body: KeyPackagesClaimRequestBody = serde_json::from_value(json!({
-        "claim_request_id": input.claim_request_id,
+        "claim_request_token": input.claim_request_token,
         "target_account_id": input.target_account_id,
         "target_device_ids": [input.target_device_id],
         "requester_account_id": requester.account_id,
@@ -878,7 +878,7 @@ mod scope_tests {
             "realm_id": realm(), "scope_ref": scope(),
             "source_id": "ak:did_core:web:station.example",
             "destination_id": "ak:did_core:web:station.example",
-            "claim_request_id": encode_b64(&[4; 16]), "lifetime_seconds": 240,
+            "claim_request_token": encode_b64(&[4; 16]), "lifetime_seconds": 240,
         });
         let request: KeyPackagesClaimRequestBody =
             serde_json::from_value(mls_keypackage_claim_request(input.clone()).unwrap()).unwrap();

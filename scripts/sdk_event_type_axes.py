@@ -29,7 +29,7 @@ def check_artifact(manifest):
             raise ValueError(f"artifact bytes changed: {item['path']}")
     if not {"client", "mls", "signer"}.issubset(manifest["sdk"]["features"]):
         raise ValueError("SDK artifact omits a required actual API feature")
-    if set(manifest["externs"]) != {"arkret", "chrono", "serde", "serde_json", "ed25519_dalek"}:
+    if set(manifest["externs"]) != {"arkret", "jiff", "serde", "serde_json", "ed25519_dalek"}:
         raise ValueError("explicit same-build extern inventory is incomplete")
     known = {str(Path(item["path"]).resolve()) for item in [manifest["sdk"], *manifest["dependencies"]]}
     if not all(str(Path(path).resolve()) in known for path in manifest["externs"].values()):

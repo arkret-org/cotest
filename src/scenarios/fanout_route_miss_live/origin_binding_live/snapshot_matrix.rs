@@ -117,6 +117,9 @@ async fn run_matrix() -> Result<()> {
     }).context("original accepted opening membership")?;
     let history_request =
         arkret_models_kernel::governance::realm_join_intake::PeerRealmJoinBootstrapRequestBody {
+            cursor: None,
+            snapshot_id: None,
+            governance_generation: None,
             request_id: arkret_wire::RequestId::new(
                 "ak:request:01904100-0000-7000-8000-0000000000b1",
             )

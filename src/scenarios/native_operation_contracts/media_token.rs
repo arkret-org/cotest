@@ -151,7 +151,7 @@ pub(super) async fn exercise(
         envelope_digest: call_invitation_envelope_digest(&envelope)?,
         expires_at: envelope.expires_at,
         proof: CallInvitationProof {
-            verification_method: inviter.method.to_string(),
+            verification_method: inviter.method.clone(),
             signature: String::new(),
         },
     };

@@ -1,3 +1,4 @@
+import { requireGrantAction } from "./generated/spec-wire-objects";
 import { snapshotBody } from "./snapshot-url";
 import {
   createHash,
@@ -1026,7 +1027,7 @@ export async function grantServiceCapabilityApi(
     realm_id: args.realmId,
     issuer_actor_id: accountActorId(args.ownerId, args.server),
     subject: serviceActorId(args.subjectServiceId),
-    actions: [action],
+    actions: [requireGrantAction(action)],
     resources: [{ kind: "realm", realm_id: args.realmId }],
     issued_at: issuedAt,
     issuer_authority_refs: [
@@ -1117,7 +1118,7 @@ export function buildCapabilityGrantEnvelope(args: CapabilityGrantEventArgs): {
     realm_id: args.realmId,
     issuer_actor_id: accountActorId(args.ownerId, args.server),
     subject: accountActorId(args.subjectId, args.subjectServer ?? args.server, args.subjectStationId),
-    actions: args.actions,
+    actions: args.actions.map(requireGrantAction),
     resources: [{ kind: "realm", realm_id: args.realmId }],
     issued_at: issuedAt,
     ...(constraints.length > 0 ? { constraints } : {}),

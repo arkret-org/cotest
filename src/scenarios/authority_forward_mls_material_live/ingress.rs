@@ -19,7 +19,6 @@ impl Scene {
         material: Option<MlsGroupStateMaterial>,
     ) -> Result<Value> {
         let request = PeerAuthorityForwardEventRequestBody {
-            claim_issuer_resolution: None,
             session_anchor_at: None,
             endpoint_auth_bundles: vec![],
             service_resolutions: vec![],

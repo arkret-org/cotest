@@ -25,7 +25,7 @@ fn claim_request(
     let mut claim_entropy = [0_u8; 16];
     getrandom::fill(&mut claim_entropy)
         .map_err(|error| anyhow::anyhow!("terminal claim entropy: {error}"))?;
-    request.claim_request_id =
+    request.claim_request_token =
         arkret_wire::Base64UrlString::new(URL_SAFE_NO_PAD.encode(claim_entropy))
             .map_err(anyhow::Error::msg)?;
     request.target_keypackage_ref = Some(serde_json::from_value(serde_json::to_value(target)?)?);
@@ -227,7 +227,10 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
             material
                 .controller
                 .post("/_arkret/self/keys/keypackages/claim")
-                .header("idempotency-key", control_claim.claim_request_id.as_str())
+                .header(
+                    "idempotency-key",
+                    control_claim.claim_request_token.as_str(),
+                )
                 .header("Content-Type", "application/json")
                 .body(arkret_canonical::canonical_json_bytes(&control_claim)?),
             StatusCode::OK,
@@ -344,9 +347,15 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
     let response = material
         .controller
         .post("/_arkret/self/keys/keypackages/claim")
-        .header("idempotency-key", terminal_claim.claim_request_id.as_str())
+        .header(
+            "idempotency-key",
+            terminal_claim.claim_request_token.as_str(),
+        )
         .header("Content-Type", "application/json")
-        .header("Idempotency-Key", terminal_claim.claim_request_id.as_str())
+        .header(
+            "Idempotency-Key",
+            terminal_claim.claim_request_token.as_str(),
+        )
         .body(arkret_canonical::canonical_json_bytes(&terminal_claim)?)
         .send()
         .await?;

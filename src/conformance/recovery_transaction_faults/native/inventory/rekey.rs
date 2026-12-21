@@ -50,7 +50,7 @@ pub(super) fn successor(
     Ok(arkret_wire::MlsGroupValue {
         current_mls_commit_event_ref: accepted.event.event_id.clone(),
         epoch: payload.next_epoch(),
-        covered_key_access_revision: payload.covers_key_access_revision(),
+        covered_key_access_revision: payload.covered_key_access_revision(),
         public_tree_ref: payload.ratchet_tree_ref().clone(),
         ..current.clone()
     })

@@ -427,7 +427,7 @@ enum LedgerAnswer {
 }
 
 /// One target authority: a single-use pool and the `(source_id,
-/// claim_request_id)` ledger whose CAS, digest and serialized outcome commit
+/// claim_request_token)` ledger whose CAS, digest and serialized outcome commit
 /// together.
 #[derive(Default)]
 struct ClaimLedger {
@@ -465,7 +465,7 @@ impl ClaimLedger {
         };
         let selected = self.published[position].clone();
         let outcome = arkret_canonical::canonical_json_bytes(&json!({
-            "claim_request_id": request_id,
+            "claim_request_token": request_id,
             "keypackage_ref": selected,
         }))?;
         self.claimed.insert(selected.clone());
@@ -485,9 +485,9 @@ impl ClaimLedger {
 
 fn peer_claim_atomic_idempotency_case(case: &Value, tally: &mut Tally) -> Result<()> {
     let source = required_str(case, "source_id")?;
-    let request_id = required_str(case, "claim_request_id")?;
+    let request_id = required_str(case, "claim_request_token")?;
     tally.check(required_str(case, "idempotency_key")? == request_id, || {
-        "Idempotency-Key is not the claim_request_id".to_owned()
+        "Idempotency-Key is not the claim_request_token".to_owned()
     })?;
     let digest = required_str(case, "request_digest")?;
     let conflicting = required_str(case, "conflicting_request_digest")?;
@@ -507,7 +507,7 @@ fn peer_claim_atomic_idempotency_case(case: &Value, tally: &mut Tally) -> Result
                     "first claim did not CAS once".to_owned()
                 })?;
             }
-            "query_original_claim_request_id_and_digest" => {
+            "query_original_claim_request_token_and_digest" => {
                 let (selected, outcome) = ledger
                     .query(source, request_id, digest)
                     .context("the uncertain caller's query found no claim")?;
@@ -535,7 +535,7 @@ fn peer_claim_atomic_idempotency_case(case: &Value, tally: &mut Tally) -> Result
                     "exact replay performed a second CAS".to_owned()
                 })?;
             }
-            "reuse_claim_request_id_with_conflicting_digest" => {
+            "reuse_claim_request_token_with_conflicting_digest" => {
                 let answer = ledger.claim(source, request_id, conflicting)?;
                 tally.check(
                     answer == LedgerAnswer::DuplicateConflict
@@ -547,10 +547,10 @@ fn peer_claim_atomic_idempotency_case(case: &Value, tally: &mut Tally) -> Result
                     || "conflicting reuse claimed a second KeyPackage".to_owned(),
                 )?;
             }
-            "new_attempt_uses_new_claim_request_id" => {
+            "new_attempt_uses_new_claim_request_token" => {
                 let fresh = "AAAAAAAAAAAAAAAAAAAAAg";
                 tally.check(ledger.query(source, fresh, digest).is_none(), || {
-                    "a new claim_request_id resolved to the old ledger row".to_owned()
+                    "a new claim_request_token resolved to the old ledger row".to_owned()
                 })?;
                 let answer = ledger.claim(source, fresh, conflicting)?;
                 tally.check(matches!(answer, LedgerAnswer::Claimed(_)), || {
@@ -564,7 +564,7 @@ fn peer_claim_atomic_idempotency_case(case: &Value, tally: &mut Tally) -> Result
         expected_u64(case, "published_to_claimed_cas_count")? == 1,
         || "CAS count expectation drifted".to_owned(),
     )?;
-    // The receipt binds the ledger's claim_request_id; the outcome cannot
+    // The receipt binds the ledger's claim_request_token; the outcome cannot
     // carry a different one.
     let outcome = claim_outcome_value(
         claim_record_value(ClaimRecordInput {
@@ -584,10 +584,10 @@ fn peer_claim_atomic_idempotency_case(case: &Value, tally: &mut Tally) -> Result
         "the canonical claim outcome is not shape-valid".to_owned()
     })?;
     let mut rebound = outcome;
-    rebound["claim_receipt"]["claim_request_id"] = json!("AAAAAAAAAAAAAAAAAAAAAw");
+    rebound["claim_receipt"]["claim_request_token"] = json!("AAAAAAAAAAAAAAAAAAAAAw");
     let rebound: KeyPackagesClaimResponseBody = serde_json::from_value(rebound)?;
     tally.check(rebound.validate_shape().is_err(), || {
-        "a receipt naming another claim_request_id was accepted".to_owned()
+        "a receipt naming another claim_request_token was accepted".to_owned()
     })?;
     Ok(())
 }
@@ -600,9 +600,9 @@ fn self_claim_conflict_ledger(case: &Value, tally: &mut Tally) -> Result<()> {
         .and_then(Value::as_str)
         .context("self claim object identity omits source_id")?;
     let request_id = case
-        .pointer("/object_identity/claim_request_id")
+        .pointer("/object_identity/claim_request_token")
         .and_then(Value::as_str)
-        .context("self claim object identity omits claim_request_id")?;
+        .context("self claim object identity omits claim_request_token")?;
     let mut ledger = ClaimLedger::with_pool(&[
         "sha256:1111111111111111111111111111111111111111111111111111111111111111",
         "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -618,7 +618,7 @@ fn self_claim_conflict_ledger(case: &Value, tally: &mut Tally) -> Result<()> {
                     || "the self claim did not commit".to_owned(),
                 )?;
             }
-            "retry_same_source_service_claim_request_id_and_request_digest" => {
+            "retry_same_source_service_claim_request_token_and_request_digest" => {
                 tally.check(
                     matches!(
                         ledger.claim(source, request_id, "sha256:aa")?,
@@ -627,7 +627,7 @@ fn self_claim_conflict_ledger(case: &Value, tally: &mut Tally) -> Result<()> {
                     || "the self claim retry did not replay".to_owned(),
                 )?;
             }
-            "reuse_source_service_claim_request_id_with_conflicting_request_digest" => {
+            "reuse_source_service_claim_request_token_with_conflicting_request_digest" => {
                 let reads_before = ledger.inventory_reads;
                 let answer = ledger.claim(source, request_id, "sha256:bb")?;
                 tally.check(answer == LedgerAnswer::DuplicateConflict, || {
@@ -673,7 +673,7 @@ fn peer_claim_double_authorization_privacy_case(case: &Value, tally: &mut Tally)
                 last_resort_allowed: Option<bool>|
      -> Result<arkret_models_crypto::KeyPackagesClaimRequestBody> {
         let mut value = json!({
-            "claim_request_id": "AAAAAAAAAAAAAAAAAAAAAQ",
+            "claim_request_token": "AAAAAAAAAAAAAAAAAAAAAQ",
             "target_account_id": case["target_account_id"],
             "target_device_ids": ["ak:device:0196419b-0000-7000-8000-000000000002"],
             "requester_account_id": case["requester_account_id"],
@@ -961,12 +961,12 @@ fn peer_claim_response_verification_case(case: &Value, tally: &mut Tally) -> Res
     let record = case
         .get("keypackage_claim_record")
         .context("case omits keypackage_claim_record")?;
-    let request_id = required_str(case, "claim_request_id")?;
+    let request_id = required_str(case, "claim_request_token")?;
     tally.check(
-        case.pointer("/claim_receipt/claim_request_id")
+        case.pointer("/claim_receipt/claim_request_token")
             .and_then(Value::as_str)
             == Some(request_id),
-        || "the receipt does not name the request's claim_request_id".to_owned(),
+        || "the receipt does not name the request's claim_request_token".to_owned(),
     )?;
     let destination = SigningKey::from_bytes(&[0x41; 32]);
     let claim_bytes = arkret_canonical::canonical_json_bytes(record)?;
@@ -1027,12 +1027,12 @@ fn peer_claim_response_verification_case(case: &Value, tally: &mut Tally) -> Res
             "claim_receipt_signed_over_a_reserialization_of_the_claim_bytes" => {
                 receipt_over = serde_json::to_vec_pretty(record)?;
             }
-            "claim_receipt_claim_request_id_differs_from_the_request" => {
+            "claim_receipt_claim_request_token_differs_from_the_request" => {
                 tally.check(
-                    json!("AAAAAAAAAAAAAAAAAAAAAg") != case["claim_receipt"]["claim_request_id"],
+                    json!("AAAAAAAAAAAAAAAAAAAAAg") != case["claim_receipt"]["claim_request_token"],
                     || "the mutated receipt id equals the request".to_owned(),
                 )?;
-                receipt_over = b"another claim_request_id".to_vec();
+                receipt_over = b"another claim_request_token".to_vec();
             }
             "keypackage_signature_valid_but_selector_mismatched" => {
                 mutated["target_device_id"] =
@@ -1053,7 +1053,7 @@ fn peer_claim_response_verification_case(case: &Value, tally: &mut Tally) -> Res
             )?
             && !expected_bool(
                 case,
-                "external_verifier_replays_pcr_genesis_or_realmcommits",
+                "external_verifier_replays_pcr_genesis_or_streamcommits",
             )?,
         || "response-verification expectations drifted".to_owned(),
     )?;
@@ -1157,7 +1157,7 @@ fn welcome_add_commit_and_claim_record_binding_case(case: &Value, tally: &mut Ta
         "recipient_device_id": recipient.device,
         "keypackage_ref": claimed.keypackage_ref,
         "device_authorization_event_id": case["claim_record"]["device_authorization_event_id"],
-        "active_model_generation_ref": case["claim_record"]["active_model_generation_ref"],
+        "active_device_generation": case["claim_record"]["active_device_generation"],
     });
     let five_way = |delivery: &MlsWelcomeDelivery, record: &Value, verified: bool| {
         verified
@@ -1168,7 +1168,7 @@ fn welcome_add_commit_and_claim_record_binding_case(case: &Value, tally: &mut Ta
             && matches!(&delivery.recipient_endpoint, arkret_wire::EndpointId::Device { device_id }
                 if Some(device_id.as_str()) == record["recipient_device_id"].as_str())
             && record["keypackage_ref"].as_str() == Some(claimed.keypackage_ref.as_str())
-            && record["active_model_generation_ref"].as_u64().is_some()
+            && record["active_device_generation"].as_u64().is_some()
     };
     tally.check(five_way(&delivery, &claim_record, true), || {
         "the honest delivery does not resolve against its claim record".to_owned()
@@ -1211,7 +1211,7 @@ fn welcome_add_commit_and_claim_record_binding_case(case: &Value, tally: &mut Ta
             }
             "binding_authorization_event_is_superseded_by_a_later_generation" => {
                 let mut record = claim_record.clone();
-                record["active_model_generation_ref"] = Value::Null;
+                record["active_device_generation"] = Value::Null;
                 !five_way(&delivery, &record, true)
             }
             "bindings_satisfied_only_by_an_unverified_local_cache_entry" => {
@@ -1278,8 +1278,8 @@ fn welcome_consume_ordering_case(case: &Value, tally: &mut Tally) -> Result<()> 
                 arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
             )
             .map_err(|error| anyhow!(error))?,
-            claim_request_id: arkret_wire::Base64UrlString::new(
-                required_str(case, "claim_request_id")?.to_owned(),
+            claim_request_token: arkret_wire::Base64UrlString::new(
+                required_str(case, "claim_request_token")?.to_owned(),
             )
             .map_err(|error| anyhow!(error))?,
             keypackage_ref: arkret_wire::NonEmptyString::new(

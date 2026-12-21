@@ -75,12 +75,12 @@ fn productivity_registry_entries_are_present_and_exact() {
         .filter_map(|entry| entry["key_pattern"].as_str())
         .collect();
     for expected in [
-        "ak.reminders.v1:<id>",
-        "ak.scheduled_send.v1:<scheduled_send_id>",
-        "ak.snooze.v1:<target_key>",
-        "ak.saved.v1:<collection_key>:<target_key>",
-        "ak.draft.v1:<kind>:<target_key>:<slot_key>",
-        "ak.search.index_manifest.v1:<scope_key>",
+        "ak.reminder.<id>",
+        "ak.scheduled_send.<scheduled_send_id>",
+        "ak.snooze.<target_key>",
+        "ak.saved_item.<collection_key>.<target_key>",
+        "ak.draft.<kind>.<target_key>.<slot_key>",
+        "ak.search.index_manifest.<scope_key>",
     ] {
         assert!(
             key_patterns.contains(expected),
@@ -101,10 +101,10 @@ fn productivity_payload_validator_accepts_current_fields_and_rejects_drafts() {
         .validate_payload(
             arkret_wire::event_kind_str::RSVP_SET,
             &json!({
-                "event_ref": "ak:strand:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+                "event_strand_id": "ak:strand:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
                 "occurrence": null,
                 "entry": {
-                    "schedule_basis_refs": [BASIS],
+                    "schedule_basis_event_ids": [BASIS],
                     "response": {"status": "accepted"}
                 }
             }),
@@ -115,10 +115,10 @@ fn productivity_payload_validator_accepts_current_fields_and_rejects_drafts() {
             .validate_payload(
                 arkret_wire::event_kind_str::RSVP_SET,
                 &json!({
-                    "event_ref": "ak:strand:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+                    "event_strand_id": "ak:strand:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
                     "occurrence": null,
                     "entry": {
-                        "schedule_basis_refs": [BASIS],
+                        "schedule_basis_event_ids": [BASIS],
                         "response": {"status": "yes"}
                     }
                 }),
@@ -131,7 +131,7 @@ fn productivity_payload_validator_accepts_current_fields_and_rejects_drafts() {
             .validate_payload(
                 arkret_wire::event_kind_str::RSVP_SET,
                 &json!({
-                    "event_ref": "ak:strand:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+                    "event_strand_id": "ak:strand:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
                     "occurrence": null,
                     "status": "accepted"
                 }),
@@ -144,9 +144,9 @@ fn productivity_payload_validator_accepts_current_fields_and_rejects_drafts() {
             .validate_payload(
                 arkret_wire::event_kind_str::RSVP_SET,
                 &json!({
-                    "event_ref": "ak:strand:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+                    "event_strand_id": "ak:strand:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
                     "occurrence": null,
-                    "entry": {"schedule_basis_refs": [BASIS]}
+                    "entry": {"schedule_basis_event_ids": [BASIS]}
                 }),
             )
             .is_err(),
@@ -172,9 +172,9 @@ fn productivity_payload_validator_accepts_current_fields_and_rejects_drafts() {
         .validate_payload(
             arkret_wire::event_kind_str::REALM_SEARCH_POLICY,
             &json!({
-                "enabled_profile_refs": ["ak.profile.search.blind_index.v1"],
+                "enabled_profile_refs": ["ak.profile.search.client_index.v1"],
                 "allowed_service_ids": ["ak:did_core:web:search.example"],
-                "data_classes": ["encrypted_index", "blind_tokens"],
+                "data_classes": ["encrypted_index"],
                 "index_retention_ms": 86400000,
                 "revocation_behavior": "fail_closed"
             }),
@@ -210,7 +210,7 @@ fn private_account_data_keys_do_not_leak_raw_refs() {
     validate_private_account_data_key(&scheduled_send_key).unwrap();
     assert_eq!(
         scheduled_send_key,
-        format!("ak.scheduled_send.v1:{}", scheduled_send_id.as_str()),
+        format!("ak.scheduled_send.{}", scheduled_send_id.as_str()),
         "scheduled-send key must use its producer-allocated plan identity"
     );
 
@@ -232,7 +232,7 @@ fn private_account_data_keys_do_not_leak_raw_refs() {
 
     assert!(
         validate_private_account_data_key(
-            "ak.draft.v1:message:ak:message:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19:main"
+            "ak.draft.message:ak:message:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19:main"
         )
         .is_err(),
         "raw typed refs in private account-data keys must be rejected"

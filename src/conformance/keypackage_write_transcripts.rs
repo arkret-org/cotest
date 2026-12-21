@@ -51,6 +51,46 @@ pub fn run_keypackage_write_transcripts_suite() -> Result<SuiteExecutionResult> 
     let mut results = Vec::new();
     for case in value_array(required_field(&fixture, "cases")?, "cases")? {
         let name = required_str(case, "case_id")?;
+        if matches!(
+            name,
+            "upload_batch_required_fields" | "upload_batch_agent_runtime" | "revoke_with_reason"
+        ) {
+            let request = required_field(case, "unsigned_request")?.clone();
+            let mut stale = request.clone();
+            stale["endpoint_signature"] = serde_json::json!({"verification_method":"did:web:station.example#station","signature":"AQID"});
+            let (role, roundtrip, refused) = if name == "revoke_with_reason" {
+                use arkret_models_crypto::KeyPackagesRevokeRequestBody as Body;
+                (
+                    "endpoint",
+                    serde_json::to_value(serde_json::from_value::<Body>(request.clone())?)?,
+                    serde_json::from_value::<Body>(stale).is_err(),
+                )
+            } else {
+                use arkret_models_crypto::KeyPackagesUploadRequestBody as Body;
+                let role = if request.get("agent_verification_method").is_some() {
+                    "agent_runtime"
+                } else {
+                    "human_device"
+                };
+                (
+                    role,
+                    serde_json::to_value(serde_json::from_value::<Body>(request.clone())?)?,
+                    serde_json::from_value::<Body>(stale).is_err(),
+                )
+            };
+            ensure!(
+                required_str(case, "signer_role")? == role
+                    && roundtrip == request
+                    && refused
+                    && case.get("signature").is_none(),
+                "invalid closed request or retired batch proof"
+            );
+            results.push(CaseExecutionResult {
+                case_id: name.to_owned(),
+                assertions: 4,
+            });
+            continue;
+        }
         let domain = required_str(case, "domain")?;
         ensure!(domain.ends_with('\n'), "{name}: domain must end in one LF");
         ensure!(

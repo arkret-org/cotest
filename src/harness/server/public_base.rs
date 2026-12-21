@@ -4,48 +4,28 @@ use anyhow::ensure;
 use super::*;
 
 impl ArkretServer {
-    /// Run H's private operator import, without sending author material through
-    /// the public membership submission route. An exact retry must return J.
-    pub async fn escrow_join(
+    pub(crate) async fn query_join_terminal(
         &self,
-        original: &arkret_wire::EventAdmissionSubmission,
-        join: &arkret_wire::StreamCommit,
-    ) -> Result<()> {
-        original.validate()?;
-        let claim = original
-            .post_join_claim_attestation
-            .as_deref()
-            .context("missing post-join claim")?;
-        ensure!(
-            &claim.source_station_id == self.service_id()
-                && claim.target_membership_commit_id.as_ref() == Some(&join.commit_id)
-                && original.event.event_id == join.event_ref,
-            "wrong private escrow source or membership"
-        );
-        let file = tempfile::NamedTempFile::new()?;
-        serde_json::to_writer(file.as_file(), original)?;
-        for _ in 0..2 {
-            let mut cmd = self.retained_operator_command()?;
-            cmd.args(["mls-join", "escrow"]).arg(file.path());
-            let output = tokio::task::spawn_blocking(move || cmd.output()).await??;
-            ensure!(
-                output.status.success(),
-                "H failed to escrow original: {} {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr)
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-            );
-            let stored: arkret_wire::StreamCommit = serde_json::from_str(
-                std::str::from_utf8(&output.stdout)?
-                    .lines()
-                    .last()
-                    .context("missing escrow result")?,
-            )?;
-            ensure!(&stored == join, "escrow changed original commit");
-        }
-        Ok(())
+        source: &ArkretServer,
+        query: &arkret_wire::MlsJoinFinalityRequestBody,
+    ) -> Result<Option<arkret_wire::MlsJoinClaimTerminalReceipt>> {
+        let (status, bytes) = self
+            .signed_peer_post(
+                source,
+                "/_arkret/peer/mls/join-finality/resolve",
+                &arkret_canonical::canonical_json_bytes(query)?,
+                self.service_id(),
+            )
+            .await?;
+        ensure!(status.is_success(), "join finality query returned {status}");
+        let result: arkret_wire::MlsJoinFinalityResponseBody = serde_json::from_slice(&bytes)?;
+        result.validate_for_request(query)?;
+        Ok(match result {
+            arkret_wire::MlsJoinFinalityResponseBody::Terminal { terminal_receipt } => {
+                Some(*terminal_receipt)
+            }
+            arkret_wire::MlsJoinFinalityResponseBody::Pending { .. } => None,
+        })
     }
 
     pub(crate) async fn join_terminal_receipt(

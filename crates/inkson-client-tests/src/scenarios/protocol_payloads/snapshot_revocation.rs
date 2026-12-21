@@ -141,7 +141,7 @@ impl AccountSubscribeTransport for RevokeAfterIssuance {
             batch
                 .frames
                 .iter()
-                .flat_map(|frame| frame.realms.iter())
+                .flat_map(|frame| frame.realms_page.iter())
                 .flat_map(|realms| realms.entries.values())
                 .flat_map(|entry| entry.streams.iter().flatten())
                 .find(|window| &window.stream_ref == stream)

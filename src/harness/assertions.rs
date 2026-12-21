@@ -60,7 +60,7 @@ pub async fn expect_account_subscribe_realm_delta(
 ) -> Result<Value> {
     expect_account_subscribe_delta_matching(builder, status, |delta| {
         delta
-            .get("realms")
+            .get("realms_page")
             .and_then(Value::as_object)
             .is_some_and(|realms| !realms.is_empty())
     })

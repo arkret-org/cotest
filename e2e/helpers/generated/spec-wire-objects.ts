@@ -1760,7 +1760,7 @@ export type AppletAuthorityMaterialResponseBody = {
           "required_claims": unknown[];
           [key: string]: unknown;
         };
-        "actions": string[];
+        "actions": Array<"ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.deactivate" | "ak.agent.join" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.pause" | "ak.agent.provision_identity" | "ak.agent.publish" | "ak.agent.replace_participation" | "ak.agent.resume" | "ak.applet.bot.provision" | "ak.applet.bridge_error" | "ak.applet.configure" | "ak.applet.join" | "ak.applet.publish" | "ak.audit.accessed" | "ak.call.join" | "ak.call.moderate" | "ak.call.record" | "ak.call.screen_share" | "ak.call.signal.send" | "ak.call.transcribe" | "ak.capability.grant" | "ak.capability.revoke" | "ak.contact.scope.update" | "ak.event.read" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.member.leave.own" | "ak.member.rejoin.own" | "ak.message.create" | "ak.message.mention.broadcast" | "ak.message.redact" | "ak.message.redact.own" | "ak.message.revise" | "ak.message.revise.own" | "ak.message.stream.send" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.object.archive" | "ak.object.read" | "ak.object.read_content" | "ak.object.read_history" | "ak.object.read_metadata" | "ak.object.restore" | "ak.object.stage.set" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.manage" | "ak.policy.set" | "ak.poll.close" | "ak.reaction.add" | "ak.reaction.remove" | "ak.reaction.remove.others" | "ak.read_cursor.advance" | "ak.realm.actor.audit" | "ak.realm.actor.manage" | "ak.realm.actor.manager.change" | "ak.realm.admin" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.create" | "ak.realm.default_strand.set" | "ak.realm.discover" | "ak.realm.freeze" | "ak.realm.ghost.audit" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.resolve" | "ak.realm.ghost.status.set" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.member_origin.read" | "ak.realm.notification.audit" | "ak.realm.owner" | "ak.realm.plaintext_visible_services" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.search_policy" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.receipt.broadcast" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.ensure" | "ak.sidecar.exchange.control" | "ak.sidecar.write" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.read" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set" | "ak.typing.broadcast">;
         "resources": Array<{
           "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "read_cursor" | "blob" | "*" | "realm_actor" | "realm_ghost";
           "realm_id"?: string;
@@ -2550,6 +2550,663 @@ export type AppletAuthorityMaterialResponseBody = {
       };
     } | {
       "selector": {
+        "kind": "message_revision";
+        "message_id": string;
+      };
+      "revision": {
+        "commit_id": string;
+        "stream_position": number;
+      };
+      "value": {
+        "strand_id": string;
+        "track_name": "discussion";
+        "content"?: {
+          "kind": string;
+          "body": string;
+          "format"?: "plain" | "markdown" | "prosemirror_json";
+          "formatted_body"?: string | Record<string, unknown>;
+          "parts"?: Array<{
+            "kind": string;
+            "body": string;
+            "format"?: "plain" | "markdown" | "prosemirror_json";
+            "formatted_body"?: string | Record<string, unknown>;
+            "parts"?: Array<{
+              "kind": string;
+              "body": string;
+              "format"?: "plain" | "markdown" | "prosemirror_json";
+              "formatted_body"?: string | Record<string, unknown>;
+              "parts"?: Array<{
+                "kind": string;
+                "body": string;
+                "format"?: "plain" | "markdown" | "prosemirror_json";
+                "formatted_body"?: string | Record<string, unknown>;
+                "parts"?: Array<{
+                  "kind": string;
+                  "body": string;
+                  "format"?: "plain" | "markdown" | "prosemirror_json";
+                  "formatted_body"?: string | Record<string, unknown>;
+                  "parts"?: Array<{
+                    "kind": string;
+                    "body": string;
+                    "format"?: "plain" | "markdown" | "prosemirror_json";
+                    "formatted_body"?: string | Record<string, unknown>;
+                    "parts"?: Array<{
+                      "kind": unknown;
+                      "body": unknown;
+                      "format"?: unknown;
+                      "formatted_body"?: unknown;
+                      "parts"?: unknown;
+                      "mentions"?: unknown;
+                      "audience_mentions"?: unknown;
+                      "attachments"?: unknown;
+                      "reply_context"?: unknown;
+                      [key: string]: unknown;
+                    }>;
+                    "mentions"?: unknown[];
+                    "audience_mentions"?: unknown[];
+                    "attachments"?: Array<Record<string, unknown>>;
+                    "reply_context"?: {
+                      "message_ref"?: string;
+                      "sender_actor_id"?: unknown;
+                      "excerpt"?: string;
+                      [key: string]: unknown;
+                    };
+                    [key: string]: unknown;
+                  }>;
+                  "mentions"?: unknown[];
+                  "audience_mentions"?: Array<{
+                    "kind": "audience_mention";
+                    "audience": "effective_scope_members" | "strand_participants" | "strand_watchers" | "strand_engaged" | "assigned_actors";
+                    "mention_text_original"?: string;
+                    "resolved_at"?: unknown;
+                  }>;
+                  "attachments"?: Array<Record<string, unknown>>;
+                  "reply_context"?: {
+                    "message_ref"?: string;
+                    "sender_actor_id"?: {
+                      "kind": "account";
+                      "account_id": {
+                        "principal_id": unknown;
+                        "station_id": unknown;
+                      };
+                    } | {
+                      "kind": "service";
+                      "service_id": string;
+                    } | {
+                      "kind": "realm";
+                      "realm_actor_id": {
+                        "realm_id": unknown;
+                        "principal_id": unknown;
+                      };
+                    } | {
+                      "kind": "ghost";
+                      "realm_ghost_id": {
+                        "realm_id": unknown;
+                        "ghost_id": unknown;
+                      };
+                    };
+                    "excerpt"?: string;
+                    [key: string]: unknown;
+                  };
+                  [key: string]: unknown;
+                }>;
+                "mentions"?: unknown[];
+                "audience_mentions"?: Array<{
+                  "kind": "audience_mention";
+                  "audience": "effective_scope_members" | "strand_participants" | "strand_watchers" | "strand_engaged" | "assigned_actors";
+                  "mention_text_original"?: string;
+                  "resolved_at"?: string;
+                }>;
+                "attachments"?: Array<Record<string, unknown>>;
+                "reply_context"?: {
+                  "message_ref"?: string;
+                  "sender_actor_id"?: {
+                    "kind": "account";
+                    "account_id": {
+                      "principal_id": string;
+                      "station_id": string;
+                    };
+                  } | {
+                    "kind": "service";
+                    "service_id": string;
+                  } | {
+                    "kind": "realm";
+                    "realm_actor_id": {
+                      "realm_id": string;
+                      "principal_id": string;
+                    };
+                  } | {
+                    "kind": "ghost";
+                    "realm_ghost_id": {
+                      "realm_id": string;
+                      "ghost_id": string;
+                    };
+                  };
+                  "excerpt"?: string;
+                  [key: string]: unknown;
+                };
+                [key: string]: unknown;
+              }>;
+              "mentions"?: unknown[];
+              "audience_mentions"?: Array<{
+                "kind": "audience_mention";
+                "audience": "effective_scope_members" | "strand_participants" | "strand_watchers" | "strand_engaged" | "assigned_actors";
+                "mention_text_original"?: string;
+                "resolved_at"?: string;
+              }>;
+              "attachments"?: Array<Record<string, unknown>>;
+              "reply_context"?: {
+                "message_ref"?: string;
+                "sender_actor_id"?: {
+                  "kind": "account";
+                  "account_id": {
+                    "principal_id": string;
+                    "station_id": string;
+                  };
+                } | {
+                  "kind": "service";
+                  "service_id": string;
+                } | {
+                  "kind": "realm";
+                  "realm_actor_id": {
+                    "realm_id": string;
+                    "principal_id": string;
+                  };
+                } | {
+                  "kind": "ghost";
+                  "realm_ghost_id": {
+                    "realm_id": string;
+                    "ghost_id": string;
+                  };
+                };
+                "excerpt"?: string;
+                [key: string]: unknown;
+              };
+              [key: string]: unknown;
+            }>;
+            "mentions"?: unknown[];
+            "audience_mentions"?: Array<{
+              "kind": "audience_mention";
+              "audience": "effective_scope_members" | "strand_participants" | "strand_watchers" | "strand_engaged" | "assigned_actors";
+              "mention_text_original"?: string;
+              "resolved_at"?: string;
+            }>;
+            "attachments"?: Array<Record<string, unknown>>;
+            "reply_context"?: {
+              "message_ref"?: string;
+              "sender_actor_id"?: {
+                "kind": "account";
+                "account_id": {
+                  "principal_id": string;
+                  "station_id": string;
+                };
+              } | {
+                "kind": "service";
+                "service_id": string;
+              } | {
+                "kind": "realm";
+                "realm_actor_id": {
+                  "realm_id": string;
+                  "principal_id": string;
+                };
+              } | {
+                "kind": "ghost";
+                "realm_ghost_id": {
+                  "realm_id": string;
+                  "ghost_id": string;
+                };
+              };
+              "excerpt"?: string;
+              [key: string]: unknown;
+            };
+            [key: string]: unknown;
+          }>;
+          "mentions"?: unknown[];
+          "audience_mentions"?: Array<{
+            "kind": "audience_mention";
+            "audience": "effective_scope_members" | "strand_participants" | "strand_watchers" | "strand_engaged" | "assigned_actors";
+            "mention_text_original"?: string;
+            "resolved_at"?: string;
+          }>;
+          "attachments"?: Array<Record<string, unknown>>;
+          "reply_context"?: {
+            "message_ref"?: string;
+            "sender_actor_id"?: {
+              "kind": "account";
+              "account_id": {
+                "principal_id": string;
+                "station_id": string;
+              };
+            } | {
+              "kind": "service";
+              "service_id": string;
+            } | {
+              "kind": "realm";
+              "realm_actor_id": {
+                "realm_id": string;
+                "principal_id": string;
+              };
+            } | {
+              "kind": "ghost";
+              "realm_ghost_id": {
+                "realm_id": string;
+                "ghost_id": string;
+              };
+            };
+            "excerpt"?: string;
+            [key: string]: unknown;
+          };
+          [key: string]: unknown;
+        };
+        "encrypted_content"?: {
+          "version": "1.0";
+          "content_type": string;
+          "encryption_profile": "ak.encryption.epoch_content_aead.v1";
+          "encryption_context": {
+            "epoch": string;
+            "group_state_event_id": string;
+            "routing_context"?: {
+              "target_ref": string;
+              "routing_tag": string;
+            };
+            "content_key_salt": string;
+            "root_ref": string;
+            "key_commitment": string;
+            "protection": {
+              "root_refs": string[];
+              "blob_refs": string[];
+              "backup_ids": string[];
+            };
+          };
+          "ciphertext": string;
+        } & {
+          "content_type"?: "application/vnd.arkret.message+json";
+          [key: string]: unknown;
+        };
+        "metadata"?: {
+          "fields"?: Record<string, unknown>;
+          "sidecar_exchange_binding"?: {
+            "schema": "ak.schema.sidecar_event_exchange_binding.v1";
+            "exchange_id": string;
+            "role": "request" | "user_facing_response" | "internal";
+            "request_event_id"?: string;
+            "exchange_completed"?: true;
+            "coordinator_assignment_event_id"?: string;
+            "request_context"?: {
+              "source_track_ref"?: {
+                "realm_id": string;
+                "strand_id": string;
+                "track_name": string;
+              };
+              "source_hlc": string;
+              "client_order_key": string;
+              "addressed_agent_ids": string[];
+              "coordinator_agent_id"?: string;
+              "source_event_id"?: string;
+            };
+          };
+          "sidecar_exchange_ref"?: {
+            "request_event_id": string;
+          };
+          [key: string]: unknown;
+        };
+        "encrypted_metadata"?: {
+          "version": "1.0";
+          "content_type": string;
+          "encryption_profile": "ak.encryption.epoch_content_aead.v1";
+          "encryption_context": {
+            "epoch": string;
+            "group_state_event_id": string;
+            "routing_context"?: {
+              "target_ref": string;
+              "routing_tag": string;
+            };
+            "content_key_salt": string;
+            "root_ref": string;
+            "key_commitment": string;
+            "protection": {
+              "root_refs": string[];
+              "blob_refs": string[];
+              "backup_ids": string[];
+            };
+          };
+          "ciphertext": string;
+        } & {
+          "content_type"?: "application/vnd.arkret.message-metadata+json";
+          [key: string]: unknown;
+        };
+        "blob_refs"?: string[];
+        "reply_to_id"?: string;
+        "poll_response_heads"?: Array<{
+          "poll_event_id": string;
+          "response_event_id": string;
+        }>;
+        "participant_authority_digest"?: string;
+        "audience_revision"?: string;
+      } | {
+        "message_id": string;
+        "track_name"?: "discussion";
+        "content"?: {
+          "kind": string;
+          "body": string;
+          "format"?: "plain" | "markdown" | "prosemirror_json";
+          "formatted_body"?: string | Record<string, unknown>;
+          "parts"?: Array<{
+            "kind": string;
+            "body": string;
+            "format"?: "plain" | "markdown" | "prosemirror_json";
+            "formatted_body"?: string | Record<string, unknown>;
+            "parts"?: Array<{
+              "kind": string;
+              "body": string;
+              "format"?: "plain" | "markdown" | "prosemirror_json";
+              "formatted_body"?: string | Record<string, unknown>;
+              "parts"?: Array<{
+                "kind": string;
+                "body": string;
+                "format"?: "plain" | "markdown" | "prosemirror_json";
+                "formatted_body"?: string | Record<string, unknown>;
+                "parts"?: Array<{
+                  "kind": string;
+                  "body": string;
+                  "format"?: "plain" | "markdown" | "prosemirror_json";
+                  "formatted_body"?: string | Record<string, unknown>;
+                  "parts"?: Array<{
+                    "kind": string;
+                    "body": string;
+                    "format"?: "plain" | "markdown" | "prosemirror_json";
+                    "formatted_body"?: string | Record<string, unknown>;
+                    "parts"?: Array<{
+                      "kind": unknown;
+                      "body": unknown;
+                      "format"?: unknown;
+                      "formatted_body"?: unknown;
+                      "parts"?: unknown;
+                      "mentions"?: unknown;
+                      "audience_mentions"?: unknown;
+                      "attachments"?: unknown;
+                      "reply_context"?: unknown;
+                      [key: string]: unknown;
+                    }>;
+                    "mentions"?: unknown[];
+                    "audience_mentions"?: unknown[];
+                    "attachments"?: Array<Record<string, unknown>>;
+                    "reply_context"?: {
+                      "message_ref"?: string;
+                      "sender_actor_id"?: unknown;
+                      "excerpt"?: string;
+                      [key: string]: unknown;
+                    };
+                    [key: string]: unknown;
+                  }>;
+                  "mentions"?: unknown[];
+                  "audience_mentions"?: Array<{
+                    "kind": "audience_mention";
+                    "audience": "effective_scope_members" | "strand_participants" | "strand_watchers" | "strand_engaged" | "assigned_actors";
+                    "mention_text_original"?: string;
+                    "resolved_at"?: unknown;
+                  }>;
+                  "attachments"?: Array<Record<string, unknown>>;
+                  "reply_context"?: {
+                    "message_ref"?: string;
+                    "sender_actor_id"?: {
+                      "kind": "account";
+                      "account_id": {
+                        "principal_id": unknown;
+                        "station_id": unknown;
+                      };
+                    } | {
+                      "kind": "service";
+                      "service_id": string;
+                    } | {
+                      "kind": "realm";
+                      "realm_actor_id": {
+                        "realm_id": unknown;
+                        "principal_id": unknown;
+                      };
+                    } | {
+                      "kind": "ghost";
+                      "realm_ghost_id": {
+                        "realm_id": unknown;
+                        "ghost_id": unknown;
+                      };
+                    };
+                    "excerpt"?: string;
+                    [key: string]: unknown;
+                  };
+                  [key: string]: unknown;
+                }>;
+                "mentions"?: unknown[];
+                "audience_mentions"?: Array<{
+                  "kind": "audience_mention";
+                  "audience": "effective_scope_members" | "strand_participants" | "strand_watchers" | "strand_engaged" | "assigned_actors";
+                  "mention_text_original"?: string;
+                  "resolved_at"?: string;
+                }>;
+                "attachments"?: Array<Record<string, unknown>>;
+                "reply_context"?: {
+                  "message_ref"?: string;
+                  "sender_actor_id"?: {
+                    "kind": "account";
+                    "account_id": {
+                      "principal_id": string;
+                      "station_id": string;
+                    };
+                  } | {
+                    "kind": "service";
+                    "service_id": string;
+                  } | {
+                    "kind": "realm";
+                    "realm_actor_id": {
+                      "realm_id": string;
+                      "principal_id": string;
+                    };
+                  } | {
+                    "kind": "ghost";
+                    "realm_ghost_id": {
+                      "realm_id": string;
+                      "ghost_id": string;
+                    };
+                  };
+                  "excerpt"?: string;
+                  [key: string]: unknown;
+                };
+                [key: string]: unknown;
+              }>;
+              "mentions"?: unknown[];
+              "audience_mentions"?: Array<{
+                "kind": "audience_mention";
+                "audience": "effective_scope_members" | "strand_participants" | "strand_watchers" | "strand_engaged" | "assigned_actors";
+                "mention_text_original"?: string;
+                "resolved_at"?: string;
+              }>;
+              "attachments"?: Array<Record<string, unknown>>;
+              "reply_context"?: {
+                "message_ref"?: string;
+                "sender_actor_id"?: {
+                  "kind": "account";
+                  "account_id": {
+                    "principal_id": string;
+                    "station_id": string;
+                  };
+                } | {
+                  "kind": "service";
+                  "service_id": string;
+                } | {
+                  "kind": "realm";
+                  "realm_actor_id": {
+                    "realm_id": string;
+                    "principal_id": string;
+                  };
+                } | {
+                  "kind": "ghost";
+                  "realm_ghost_id": {
+                    "realm_id": string;
+                    "ghost_id": string;
+                  };
+                };
+                "excerpt"?: string;
+                [key: string]: unknown;
+              };
+              [key: string]: unknown;
+            }>;
+            "mentions"?: unknown[];
+            "audience_mentions"?: Array<{
+              "kind": "audience_mention";
+              "audience": "effective_scope_members" | "strand_participants" | "strand_watchers" | "strand_engaged" | "assigned_actors";
+              "mention_text_original"?: string;
+              "resolved_at"?: string;
+            }>;
+            "attachments"?: Array<Record<string, unknown>>;
+            "reply_context"?: {
+              "message_ref"?: string;
+              "sender_actor_id"?: {
+                "kind": "account";
+                "account_id": {
+                  "principal_id": string;
+                  "station_id": string;
+                };
+              } | {
+                "kind": "service";
+                "service_id": string;
+              } | {
+                "kind": "realm";
+                "realm_actor_id": {
+                  "realm_id": string;
+                  "principal_id": string;
+                };
+              } | {
+                "kind": "ghost";
+                "realm_ghost_id": {
+                  "realm_id": string;
+                  "ghost_id": string;
+                };
+              };
+              "excerpt"?: string;
+              [key: string]: unknown;
+            };
+            [key: string]: unknown;
+          }>;
+          "mentions"?: unknown[];
+          "audience_mentions"?: Array<{
+            "kind": "audience_mention";
+            "audience": "effective_scope_members" | "strand_participants" | "strand_watchers" | "strand_engaged" | "assigned_actors";
+            "mention_text_original"?: string;
+            "resolved_at"?: string;
+          }>;
+          "attachments"?: Array<Record<string, unknown>>;
+          "reply_context"?: {
+            "message_ref"?: string;
+            "sender_actor_id"?: {
+              "kind": "account";
+              "account_id": {
+                "principal_id": string;
+                "station_id": string;
+              };
+            } | {
+              "kind": "service";
+              "service_id": string;
+            } | {
+              "kind": "realm";
+              "realm_actor_id": {
+                "realm_id": string;
+                "principal_id": string;
+              };
+            } | {
+              "kind": "ghost";
+              "realm_ghost_id": {
+                "realm_id": string;
+                "ghost_id": string;
+              };
+            };
+            "excerpt"?: string;
+            [key: string]: unknown;
+          };
+          [key: string]: unknown;
+        };
+        "encrypted_content"?: {
+          "version": "1.0";
+          "content_type": string;
+          "encryption_profile": "ak.encryption.epoch_content_aead.v1";
+          "encryption_context": {
+            "epoch": string;
+            "group_state_event_id": string;
+            "routing_context"?: {
+              "target_ref": string;
+              "routing_tag": string;
+            };
+            "content_key_salt": string;
+            "root_ref": string;
+            "key_commitment": string;
+            "protection": {
+              "root_refs": string[];
+              "blob_refs": string[];
+              "backup_ids": string[];
+            };
+          };
+          "ciphertext": string;
+        } & {
+          "content_type"?: "application/vnd.arkret.message+json";
+          [key: string]: unknown;
+        };
+        "metadata"?: {
+          "fields"?: Record<string, unknown>;
+          "sidecar_exchange_binding"?: {
+            "schema": "ak.schema.sidecar_event_exchange_binding.v1";
+            "exchange_id": string;
+            "role": "request" | "user_facing_response" | "internal";
+            "request_event_id"?: string;
+            "exchange_completed"?: true;
+            "coordinator_assignment_event_id"?: string;
+            "request_context"?: {
+              "source_track_ref"?: {
+                "realm_id": string;
+                "strand_id": string;
+                "track_name": string;
+              };
+              "source_hlc": string;
+              "client_order_key": string;
+              "addressed_agent_ids": string[];
+              "coordinator_agent_id"?: string;
+              "source_event_id"?: string;
+            };
+          };
+          "sidecar_exchange_ref"?: {
+            "request_event_id": string;
+          };
+          [key: string]: unknown;
+        };
+        "encrypted_metadata"?: {
+          "version": "1.0";
+          "content_type": string;
+          "encryption_profile": "ak.encryption.epoch_content_aead.v1";
+          "encryption_context": {
+            "epoch": string;
+            "group_state_event_id": string;
+            "routing_context"?: {
+              "target_ref": string;
+              "routing_tag": string;
+            };
+            "content_key_salt": string;
+            "root_ref": string;
+            "key_commitment": string;
+            "protection": {
+              "root_refs": string[];
+              "blob_refs": string[];
+              "backup_ids": string[];
+            };
+          };
+          "ciphertext": string;
+        } & {
+          "content_type"?: "application/vnd.arkret.message-metadata+json";
+          [key: string]: unknown;
+        };
+        "reason"?: string;
+        "participant_authority_digest"?: string;
+        "audience_revision"?: string;
+      };
+    } | {
+      "selector": {
         "kind": "sidecar";
         "realm_id": string;
       };
@@ -2705,6 +3362,18 @@ export type AppletAuthorityMaterialResponseBody = {
           "ghost_id": string;
         };
       };
+    };
+    "carrier_event_ref"?: {
+      "event_id": string;
+      "commit_id": string;
+      "stream_ref": {
+        "kind": "realm";
+        "realm_id": string;
+      } | {
+        "kind": "realm_control";
+        "realm_id": string;
+      };
+      "stream_position": number;
     };
   }>;
   "current_binding": {
@@ -5195,11 +5864,11 @@ export type SidecarView = {
 /** `sidecar-exchange-projection.schema.json` — closed object schema. */
 export type SidecarExchangeProjection = {
   "schema": "ak.schema.sidecar_exchange_projection.v1";
+  "realm_id": string;
   "controller_account_id": {
     "principal_id": string;
     "station_id": string;
   };
-  "realm_id": string;
   "exchange_id": string;
   "source_track_ref"?: {
     "realm_id": string;
@@ -5323,7 +5992,7 @@ export type MembershipPayload = {
     };
     "policy_digest": string;
     "challenge_kind"?: "captcha" | "pow" | "attested_human" | "idp_oidc";
-    "challenge_id"?: string;
+    "challenge_token"?: string;
     "issuer_id"?: string;
     "claims"?: string[];
     "created_at": string;
@@ -5601,7 +6270,7 @@ export type CapabilityGrantObject = {
     "required_claims": unknown[];
     [key: string]: unknown;
   };
-  "actions": string[];
+  "actions": Array<"ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.deactivate" | "ak.agent.join" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.pause" | "ak.agent.provision_identity" | "ak.agent.publish" | "ak.agent.replace_participation" | "ak.agent.resume" | "ak.applet.bot.provision" | "ak.applet.bridge_error" | "ak.applet.configure" | "ak.applet.join" | "ak.applet.publish" | "ak.audit.accessed" | "ak.call.join" | "ak.call.moderate" | "ak.call.record" | "ak.call.screen_share" | "ak.call.signal.send" | "ak.call.transcribe" | "ak.capability.grant" | "ak.capability.revoke" | "ak.contact.scope.update" | "ak.event.read" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.member.leave.own" | "ak.member.rejoin.own" | "ak.message.create" | "ak.message.mention.broadcast" | "ak.message.redact" | "ak.message.redact.own" | "ak.message.revise" | "ak.message.revise.own" | "ak.message.stream.send" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.object.archive" | "ak.object.read" | "ak.object.read_content" | "ak.object.read_history" | "ak.object.read_metadata" | "ak.object.restore" | "ak.object.stage.set" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.manage" | "ak.policy.set" | "ak.poll.close" | "ak.reaction.add" | "ak.reaction.remove" | "ak.reaction.remove.others" | "ak.read_cursor.advance" | "ak.realm.actor.audit" | "ak.realm.actor.manage" | "ak.realm.actor.manager.change" | "ak.realm.admin" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.create" | "ak.realm.default_strand.set" | "ak.realm.discover" | "ak.realm.freeze" | "ak.realm.ghost.audit" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.resolve" | "ak.realm.ghost.status.set" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.member_origin.read" | "ak.realm.notification.audit" | "ak.realm.owner" | "ak.realm.plaintext_visible_services" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.search_policy" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.receipt.broadcast" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.ensure" | "ak.sidecar.exchange.control" | "ak.sidecar.write" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.read" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set" | "ak.typing.broadcast">;
   "resources": Array<{
     "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "read_cursor" | "blob" | "*" | "realm_actor" | "realm_ghost";
     "realm_id"?: string;
@@ -5906,7 +6575,7 @@ export type CapabilityGrantPayload = {
       "required_claims": unknown[];
       [key: string]: unknown;
     };
-    "actions": string[];
+    "actions": Array<"ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.deactivate" | "ak.agent.join" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.pause" | "ak.agent.provision_identity" | "ak.agent.publish" | "ak.agent.replace_participation" | "ak.agent.resume" | "ak.applet.bot.provision" | "ak.applet.bridge_error" | "ak.applet.configure" | "ak.applet.join" | "ak.applet.publish" | "ak.audit.accessed" | "ak.call.join" | "ak.call.moderate" | "ak.call.record" | "ak.call.screen_share" | "ak.call.signal.send" | "ak.call.transcribe" | "ak.capability.grant" | "ak.capability.revoke" | "ak.contact.scope.update" | "ak.event.read" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.member.leave.own" | "ak.member.rejoin.own" | "ak.message.create" | "ak.message.mention.broadcast" | "ak.message.redact" | "ak.message.redact.own" | "ak.message.revise" | "ak.message.revise.own" | "ak.message.stream.send" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.object.archive" | "ak.object.read" | "ak.object.read_content" | "ak.object.read_history" | "ak.object.read_metadata" | "ak.object.restore" | "ak.object.stage.set" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.manage" | "ak.policy.set" | "ak.poll.close" | "ak.reaction.add" | "ak.reaction.remove" | "ak.reaction.remove.others" | "ak.read_cursor.advance" | "ak.realm.actor.audit" | "ak.realm.actor.manage" | "ak.realm.actor.manager.change" | "ak.realm.admin" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.create" | "ak.realm.default_strand.set" | "ak.realm.discover" | "ak.realm.freeze" | "ak.realm.ghost.audit" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.resolve" | "ak.realm.ghost.status.set" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.member_origin.read" | "ak.realm.notification.audit" | "ak.realm.owner" | "ak.realm.plaintext_visible_services" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.search_policy" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.receipt.broadcast" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.ensure" | "ak.sidecar.exchange.control" | "ak.sidecar.write" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.read" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set" | "ak.typing.broadcast">;
     "resources": Array<{
       "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "read_cursor" | "blob" | "*" | "realm_actor" | "realm_ghost";
       "realm_id"?: string;
@@ -6234,7 +6903,7 @@ export type InviteDeliveryRequestBody = {
         };
         "stream_position": number;
       };
-      "revision": {
+      "revision_anchor": {
         "commit_id": string;
         "stream_position": number;
       };
@@ -7672,6 +8341,7 @@ export type EventAdmissionSubmission = {
       "issued_at": string;
       "expires_at": string;
       "post_join_claim_max_count"?: 1;
+      "timeout_authorization"?: "leave_if_no_admitted_add_and_no_active_leaf";
       "signature": {
         "verification_method": string;
         "signature": string;
@@ -7682,7 +8352,7 @@ export type EventAdmissionSubmission = {
       "claim_attestation"?: {
         "issuer_station_id": string;
         "source_station_id": string;
-        "claim_request_id": string;
+        "claim_request_token": string;
         "request_digest": string;
         "claim_id": string;
         "intended_scope": {
@@ -7775,100 +8445,6 @@ export type EventAdmissionSubmission = {
         "signature": string;
       };
     };
-  };
-  "post_join_claim_attestation"?: {
-    "issuer_station_id": string;
-    "source_station_id": string;
-    "claim_request_id": string;
-    "request_digest": string;
-    "claim_id": string;
-    "intended_scope": {
-      "kind": "realm";
-      "realm_id": string;
-    } | {
-      "kind": "call";
-      "parent_scope": {
-        "kind": "realm";
-        "realm_id": string;
-      };
-      "call_id": string;
-    };
-    "mls_group_id": string;
-    "target_membership_commit_id"?: string;
-    "requester_actor_id": {
-      "kind": "account";
-      "account_id": {
-        "principal_id": string;
-        "station_id": string;
-      };
-    } | {
-      "kind": "service";
-      "service_id": string;
-    } | {
-      "kind": "realm";
-      "realm_actor_id": {
-        "realm_id": string;
-        "principal_id": string;
-      };
-    } | {
-      "kind": "ghost";
-      "realm_ghost_id": {
-        "realm_id": string;
-        "ghost_id": string;
-      };
-    };
-    "actor_id": {
-      "kind": "account";
-      "account_id": {
-        "principal_id": string;
-        "station_id": string;
-      };
-    } | {
-      "kind": "service";
-      "service_id": string;
-    } | {
-      "kind": "realm";
-      "realm_actor_id": {
-        "realm_id": string;
-        "principal_id": string;
-      };
-    } | {
-      "kind": "ghost";
-      "realm_ghost_id": {
-        "realm_id": string;
-        "ghost_id": string;
-      };
-    };
-    "endpoint": {
-      "kind": "device";
-      "device_id": string;
-    } | {
-      "kind": "agent_runtime";
-      "verification_method": string;
-    };
-    "authorization_event_id": string;
-    "keypackage_ref": string;
-    "leaf_signature_key_base64url": string;
-    "claim_authority_ref"?: string;
-    "claimed_at": string;
-    "expires_at": string;
-    "leaf_allocation_digest"?: string;
-    "endpoint_bundle_id"?: string;
-    "signature": {
-      "verification_method": string;
-      "signature": string;
-    };
-  };
-  "mls_join_timeout_compensation"?: {
-    "realm_id": string;
-    "join_commit_id": string;
-    "allocated_leaf_index": number;
-    "keypackage_ref": string;
-    "claim_id": string;
-    "remove_proposal_or_commit_digest": string;
-    "expires_at": string;
-    "verification_method": string;
-    "signature": string;
   };
   "mls_group_state_material"?: {
     "group_info_base64url": string;
@@ -7972,3 +8548,9 @@ export type MlsGroupValue = {
   "covered_key_access_revision": string;
   "public_tree_ref": string;
 };
+
+const grantable = new Set<string>(["ak.agent.action_approve","ak.agent.action_reject","ak.agent.action_request","ak.agent.deactivate","ak.agent.join","ak.agent.key.authorize","ak.agent.key.revoke","ak.agent.pause","ak.agent.provision_identity","ak.agent.publish","ak.agent.replace_participation","ak.agent.resume","ak.applet.bot.provision","ak.applet.bridge_error","ak.applet.configure","ak.applet.join","ak.applet.publish","ak.audit.accessed","ak.call.join","ak.call.moderate","ak.call.record","ak.call.screen_share","ak.call.signal.send","ak.call.transcribe","ak.capability.grant","ak.capability.revoke","ak.contact.scope.update","ak.event.read","ak.invite.cancel","ak.invite.create","ak.invite.revoke","ak.member.leave.own","ak.member.rejoin.own","ak.message.create","ak.message.mention.broadcast","ak.message.redact","ak.message.redact.own","ak.message.revise","ak.message.revise.own","ak.message.stream.send","ak.mls.commit","ak.mls.genesis","ak.mls.history_grant","ak.moderation.decision","ak.moderation.decision.lift","ak.moderation.review.resolve","ak.object.archive","ak.object.read","ak.object.read_content","ak.object.read_history","ak.object.read_metadata","ak.object.restore","ak.object.stage.set","ak.pin.add","ak.pin.remove","ak.pin.reorder","ak.policy.action","ak.policy.manage","ak.policy.set","ak.poll.close","ak.reaction.add","ak.reaction.remove","ak.reaction.remove.others","ak.read_cursor.advance","ak.realm.actor.audit","ak.realm.actor.manage","ak.realm.actor.manager.change","ak.realm.admin","ak.realm.alias","ak.realm.archive","ak.realm.create","ak.realm.default_strand.set","ak.realm.discover","ak.realm.freeze","ak.realm.ghost.audit","ak.realm.ghost.create","ak.realm.ghost.profile.update","ak.realm.ghost.resolve","ak.realm.ghost.status.set","ak.realm.link","ak.realm.media_service","ak.realm.member_origin.read","ak.realm.notification.audit","ak.realm.owner","ak.realm.plaintext_visible_services","ak.realm.preview_policy","ak.realm.profile","ak.realm.search_policy","ak.realm_invite_link.create","ak.realm_invite_link.revoke","ak.receipt.broadcast","ak.relation.create","ak.relation.replace","ak.relation.tombstone","ak.relation.update","ak.rsvp.set","ak.schema.define","ak.sidecar.endpoint.confirm","ak.sidecar.ensure","ak.sidecar.exchange.control","ak.sidecar.write","ak.space.archive","ak.space.create","ak.space.parent","ak.space.rebalance_ranks","ak.space.restore","ak.space.tombstone","ak.space.update","ak.strand.archive","ak.strand.create","ak.strand.move","ak.strand.read","ak.strand.reorder","ak.strand.restore","ak.strand.stage.set","ak.strand.tracks.update","ak.strand.update","ak.strand.watch.set","ak.typing.broadcast"]);
+export function requireGrantAction(action: string): CapabilityGrantObject["actions"][number] {
+  if (!grantable.has(action)) throw new Error("Action cannot be granted: " + action);
+  return action as CapabilityGrantObject["actions"][number];
+}

@@ -478,7 +478,7 @@ fn admission_signed_claim(
         leaf_allocation: None,
         mls_join_admission_receipt: None,
         target_membership_commit_id: None,
-        claim_request_id: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+        claim_request_token: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
             rand::random::<[u8; 32]>(),
         ))
         .unwrap(),
@@ -808,7 +808,7 @@ async fn admission_native_last_resort(
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
         )
         .unwrap(),
-        claim_request_id: claim.claim_request_id.clone(),
+        claim_request_token: claim.claim_request_token.clone(),
         keypackage_ref: arkret_wire::NonEmptyString::new(reference.clone()).unwrap(),
         recipient: RecipientMlsDurableSigner::RealmDevice {
             recipient_actor_id: recipient.actor_id.clone(),

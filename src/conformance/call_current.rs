@@ -55,8 +55,47 @@ fn source(row: &Value) -> Result<(arkret_wire::Event, StreamCommit)> {
         serde_json::from_value(row["commit"].clone())?,
     ))
 }
+// Checkpoints include raw rows for mutation. Only the manifest is signed.
+fn checkpoint_first(mut manifest: Value) -> Result<arkret_wire::SnapshotFirst> {
+    let mut rows = manifest
+        .as_object_mut()
+        .context("checkpoint object")?
+        .remove("current_state_entries")
+        .context("checkpoint entries")?;
+    rows.as_array_mut()
+        .context("checkpoint array")?
+        .sort_by_key(|r| {
+            r["selector"]["kind"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        });
+    let manifest: arkret_wire::SnapshotManifest = serde_json::from_value(manifest)?;
+    let page = arkret_wire::SnapshotPage {
+        snapshot_id: manifest.snapshot_id.clone(),
+        page_index: 0,
+        entries: serde_json::from_value(rows)?,
+        next_cursor: None,
+    };
+    Ok(arkret_wire::SnapshotFirst {
+        manifest,
+        page: Some(page),
+        next_cursor: None,
+    })
+}
+
+fn checked_checkpoint(value: Value) -> Result<RealmStateSnapshot> {
+    Ok(checkpoint_first(value)?.start()?.finish()?)
+}
+
 fn sign_snapshot(snapshot: &mut Value) -> Result<()> {
-    let mut typed: RealmStateSnapshot = serde_json::from_value(snapshot.clone())?;
+    let first = checkpoint_first(snapshot.clone())?;
+    let mut typed = first.manifest;
+    let entries = first.page.context("missing fixture page")?.entries;
+    typed.total_entry_count = entries.len() as u64;
+    typed.page_digests = vec![arkret_wire::Hash::new(arkret_canonical::canonical_sha256(
+        &entries,
+    )?)?];
     let core = arkret_canonical::unsigned_value(&typed, &["snapshot_id", "signature"])?;
     typed.snapshot_id = RealmSnapshotId::from_digest(arkret_canonical::sha256_bytes(
         arkret_canonical::canonical_json_bytes(&core)?,
@@ -69,11 +108,13 @@ fn sign_snapshot(snapshot: &mut Value) -> Result<()> {
         typed.created_at,
         &signing,
     )?;
+    let rows = snapshot["current_state_entries"].take();
     *snapshot = serde_json::to_value(typed)?;
+    snapshot["current_state_entries"] = rows;
     Ok(())
 }
 fn verify_candidate(fixture: &Value, snapshot: &Value) -> Result<RealmStateSnapshot> {
-    let snapshot: RealmStateSnapshot = serde_json::from_value(snapshot.clone())?;
+    let snapshot: RealmStateSnapshot = checked_checkpoint(snapshot.clone())?;
     let governance = key(fixture, "governance_public_key_b64u")?;
     arkret_signatures::detached_object::verify_detached_object_signature(
         &snapshot.signature,
@@ -270,7 +311,7 @@ fn client(bodies: Vec<Value>) -> Result<CurrentCallFixture> {
             }
             let headers = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
             ensure!(headers.contains("authorization: bearer current-fixture"));
-            let body = serde_json::to_vec(&body)?;
+            let body = serde_json::to_vec(&checkpoint_first(body)?)?;
             write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -289,7 +330,7 @@ async fn bound_candidate(
     historical: Option<RealmSnapshotId>,
     floor_commit: arkret_wire::StreamCommitId,
 ) -> Result<bool> {
-    let snapshot: RealmStateSnapshot = serde_json::from_value(candidate.clone())?;
+    let snapshot: RealmStateSnapshot = checked_checkpoint(candidate.clone())?;
     let mut bodies = prior.iter().cloned().collect::<Vec<_>>();
     bodies.push(candidate);
     let (client, control, binding, server) = client(bodies)?;
@@ -733,13 +774,15 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
     // Malformed closed values must reach their real serde/source validators;
     // they cannot be re-signed as a different typed shape by this harness.
     if resign {
-        let Ok(candidate) = serde_json::from_value::<RealmStateSnapshot>(snapshot.clone()) else {
+        if sign_snapshot(&mut snapshot).is_err() {
+            return Ok("reject");
+        }
+        let Ok(candidate) = checked_checkpoint(snapshot.clone()) else {
             return Ok("reject");
         };
         if candidate.validate_purpose().is_err() {
             return Ok("reject");
         }
-        sign_snapshot(&mut snapshot)?;
     }
     if verify_candidate(fixture, &snapshot).is_err() {
         return Ok("reject");

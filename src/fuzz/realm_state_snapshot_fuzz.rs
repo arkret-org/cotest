@@ -42,11 +42,11 @@ fn registry() -> &'static arkret_schema::ProtocolSchemaRegistry {
 pub struct FuzzRealmStateSnapshotInput {
     pub snapshot_id: String,
     pub realm_id: String,
-    pub authority_generation: u64,
+    pub governance_generation: u64,
     pub head_stream_kind: String,
     pub head_position: u64,
     pub head_commit_id: String,
-    pub current_state_entries: ArbValue,
+    pub page_digests: ArbValue,
     pub history_access: String,
     pub floor_position: u64,
     pub created_at: String,
@@ -58,18 +58,20 @@ impl FuzzRealmStateSnapshotInput {
         json!({
             "snapshot_id": self.snapshot_id,
             "realm_id": self.realm_id,
-            "authority_generation": (self.authority_generation).to_string(),
+            "governance_generation": (self.governance_generation).to_string(),
             "visible_stream_heads": [{
                 "stream_ref": stream_ref(&self.head_stream_kind, &self.realm_id),
-                "stream_position": self.head_position,
+                "stream_position": self.head_position.to_string(),
                 "commit_id": self.head_commit_id,
             }],
-            "current_state_entries": self.current_state_entries.0,
+            "page_digests": self.page_digests.0,
+            "total_entry_count": self.head_position.to_string(),
+            "snapshot_kind":"full_recovery",
             "retention_and_history_floor": {
                 "history_access": self.history_access,
                 "stream_floors": [{
                     "stream_ref": stream_ref(&self.head_stream_kind, &self.realm_id),
-                    "oldest_position": self.floor_position,
+                    "oldest_position": self.floor_position.to_string(),
                 }],
             },
             "created_at": self.created_at,
@@ -81,7 +83,7 @@ impl FuzzRealmStateSnapshotInput {
 /// Fuzz the signed typed snapshot envelope.
 pub fn fuzz_realm_state_snapshot(data: &[u8]) -> Result<(), String> {
     catch(|| {
-        let _ = serde_json::from_slice::<arkret_wire::RealmStateSnapshot>(data);
+        let _ = serde_json::from_slice::<arkret_wire::SnapshotManifest>(data);
     })?;
     let mut unstructured = Unstructured::new(data);
     let Ok(input) = FuzzRealmStateSnapshotInput::arbitrary(&mut unstructured) else {
@@ -92,7 +94,7 @@ pub fn fuzz_realm_state_snapshot(data: &[u8]) -> Result<(), String> {
         let _ = registry().validate_value(SchemaId::REALM_STATE_SNAPSHOT_V1, &value);
     })?;
     catch(|| {
-        let _ = serde_json::from_value::<arkret_wire::RealmStateSnapshot>(value.clone());
+        let _ = serde_json::from_value::<arkret_wire::SnapshotManifest>(value.clone());
     })
 }
 

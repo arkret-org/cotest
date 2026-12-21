@@ -216,15 +216,6 @@ async fn run_case(
             ArkretMlsGroup::restore_from_state_record(&peer_group.export_state_record()?)?;
         let (late, delivery, material) =
             prepare_add(&peer, &newcomer, &mut candidate, &base, &claims.claims[0]).await?;
-        admission::escrow(
-            &governor.station,
-            &third.station,
-            &newcomer,
-            &admitted,
-            &claims,
-            &material,
-        )
-        .await?;
         exchange(
             &owner,
             &peer,
@@ -457,7 +448,14 @@ async fn run_case(
         tokio::time::sleep(until_expiry + std::time::Duration::from_millis(100)).await;
         let terminal = governor
             .station
-            .join_terminal_receipt(&realm, &reservation.admission_id, &admitted.join.commit_id)
+            .query_join_terminal(
+                &third.station,
+                &arkret_wire::MlsJoinFinalityRequestBody {
+                    admission_id: reservation.admission_id.clone(),
+                    join_commit_id: admitted.join.commit_id.clone(),
+                    claim_attestation: original_claim.claim_attestation.clone(),
+                },
+            )
             .await?
             .context("G must issue an AdmittedAdd terminal receipt after the winning Add")?;
         let history = governor

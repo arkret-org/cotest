@@ -149,7 +149,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         phase.mark("keypackage_claim", line!());
         let mut claim_request=mls::claim_request_between(&alice,&deployment.station,&deployment.station,&bob,&realm,group_id.as_str(),request_id,jiff::SignedDuration::from_mins(4))?;
         crate::scenarios::cross_station_mls_welcome::authorize_leaf_request(&mut claim_request,&alice,&bob,&base,&joined,None)?;
-        let send_claim=||alice.client.post("/_arkret/self/keys/keypackages/claim").header("Idempotency-Key",claim_request.claim_request_id.as_str()).json(&claim_request);
+        let send_claim=||alice.client.post("/_arkret/self/keys/keypackages/claim").header("Idempotency-Key",claim_request.claim_request_token.as_str()).json(&claim_request);
         let original=expect_json(send_claim(),reqwest::StatusCode::OK).await?;
         ensure!(expect_json(send_claim(),reqwest::StatusCode::OK).await?==original,"claim retry changed the original");
         let claimed:KeyPackagesClaimResponseBody=serde_json::from_value(original.clone())?;
@@ -196,7 +196,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         phase.mark("keypackage_consume", line!());
         let receipt=RecipientMlsDurableReceipt {
             claim_id: claim.claim_id.clone().parse()?,
- domain:NonEmptyString::new(arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1).map_err(anyhow::Error::msg)?,claim_request_id:claim_request.claim_request_id.clone(),keypackage_ref:NonEmptyString::new(claim.keypackage_ref.clone()).map_err(anyhow::Error::msg)?,recipient:RecipientMlsDurableSigner::Device { recipient_account_id:bob.account.clone(),recipient_device_id:bob.device.clone(),device_verification_method:bob.method.clone() },recipient_id:deployment.station.service_id().clone(),effective_scope:arkret_wire::ScopeRef::realm(realm.clone()),mls_epoch:restored.epoch(),welcome_ref:welcome.welcome_id.clone(),welcome_digest:welcome.durable_receipt_digest()?,durable_at:arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),signature:KeyOperationSignature { kid:NonEmptyString::new(bob.method.to_string()).map_err(anyhow::Error::msg)?,signature_algorithm:None,signature:Base64UrlString::new("AA").map_err(anyhow::Error::msg)? } };
+ domain:NonEmptyString::new(arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1).map_err(anyhow::Error::msg)?,claim_request_token:claim_request.claim_request_token.clone(),keypackage_ref:NonEmptyString::new(claim.keypackage_ref.clone()).map_err(anyhow::Error::msg)?,recipient:RecipientMlsDurableSigner::Device { recipient_account_id:bob.account.clone(),recipient_device_id:bob.device.clone(),device_verification_method:bob.method.clone() },recipient_id:deployment.station.service_id().clone(),effective_scope:arkret_wire::ScopeRef::realm(realm.clone()),mls_epoch:restored.epoch(),welcome_ref:welcome.welcome_id.clone(),welcome_digest:welcome.durable_receipt_digest()?,durable_at:arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),signature:KeyOperationSignature { kid:NonEmptyString::new(bob.method.to_string()).map_err(anyhow::Error::msg)?,signature_algorithm:None,signature:Base64UrlString::new("AA").map_err(anyhow::Error::msg)? } };
         let signer=bob.mls_identity().await?;
         let consume=signer.signed_key_packages_consume_request(claim.claim_id.clone().parse()?,signer.sign_recipient_mls_durable_receipt(receipt)?)?;
         let consumed=expect_json(bob.client.post("/_arkret/self/keys/keypackages/consume").json(&consume),reqwest::StatusCode::OK).await?;
@@ -230,7 +230,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         let originals=tokio::task::spawn_blocking(move || -> Result<Value> {
             let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
             let binding:Value=db.query_one("SELECT to_jsonb(b) FROM keypackage_claim_welcome_bindings b WHERE claim_id=$1",&[&claim_id])?.get(0);
-            let ledger:Value=db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_id=$2",&[&binding["source_id"].as_str().context("claim source absent")?,&binding["claim_request_id"].as_str().context("claim request absent")?])?.get(0);
+            let ledger:Value=db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_token=$2",&[&binding["source_id"].as_str().context("claim source absent")?,&binding["claim_request_token"].as_str().context("claim request absent")?])?.get(0);
             let revoked:Value=db.query_one("SELECT to_jsonb(k) FROM mls_key_packages k WHERE keypackage_ref=$1",&[&unused])?.get(0);
             Ok(json!({"welcome_binding":binding,"claim":ledger,"revoked_package":revoked}))
         }).await??;

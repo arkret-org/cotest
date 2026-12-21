@@ -182,7 +182,7 @@ impl AccountSubscribeTransport for HealingRail {
         for basis in batch
             .frames
             .iter()
-            .flat_map(|frame| &frame.realms)
+            .flat_map(|frame| &frame.realms_page)
             .flat_map(|realms| realms.entries.values())
             .flat_map(|entry| entry.streams.iter().flatten())
             .filter(|window| window.stream_ref == stream)

@@ -39,7 +39,6 @@ fn main() -> Result<()> {
         "mls-join-reservation" => mls_join_admission::reservation(input)?,
         "mls-join-commitment" => mls_join_admission::commitment(input)?,
         "mls-join-membership" => mls_join_admission::membership(input)?,
-        "mls-join-escrow" => mls_join_admission::escrow(input)?,
         "mls-genesis" => mls_wire::mls_genesis(input)?,
         "mls-genesis-material" => mls_wire::mls_group_state_material(input)?,
         "mls-keypackage-claim-request" => mls_wire::mls_keypackage_claim_request(input)?,

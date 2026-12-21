@@ -378,7 +378,7 @@ pub(super) async fn native_boundary_response(
         headers.push(("content-type".into(), "application/json".into()));
         headers.push(("content-digest".into(), digest.clone().unwrap()));
         let id = value
-            .get("claim_request_id")
+            .get("claim_request_token")
             .and_then(Value::as_str)
             .map(str::to_owned)
             .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());

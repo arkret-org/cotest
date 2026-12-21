@@ -1164,7 +1164,7 @@ impl World {
                 "base_group_state_event_id": EventId::from_digest(DigestSuite::Sha256, [0x42; 32]),
                 "previous_epoch": "1",
                 "next_epoch": "2",
-                "covers_key_access_revision": "1",
+                "covered_key_access_revision": "1",
                 "commit_base64url": "Y29tbWl0",
             }),
             other => bail!("no fixture payload for {other}"),
@@ -1295,7 +1295,6 @@ fn event_forward_body(
 ) -> Result<Value> {
     Ok(serde_json::to_value(
         PeerAuthorityForwardEventRequestBody {
-            claim_issuer_resolution: None,
             session_anchor_at: None,
             endpoint_auth_bundles: vec![endpoint.clone()],
             service_resolutions: vec![],
@@ -2060,7 +2059,6 @@ fn human_without_evidence(world: &World) -> Result<Value> {
         world.setup.event_created_at,
     )?;
     let body = serde_json::to_value(PeerAuthorityForwardEventRequestBody {
-        claim_issuer_resolution: None,
         session_anchor_at: None,
         endpoint_auth_bundles: vec![],
         service_resolutions: vec![],

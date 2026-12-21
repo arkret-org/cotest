@@ -133,7 +133,7 @@ impl PrivateJoinClient for PrivateAdmission {
             "membership Commit ID reused"
         );
         ensure!(
-            first.claim_request_id != second.claim_request_id,
+            first.claim_request_token != second.claim_request_token,
             "claim request ID reused across joins"
         );
         ensure!(
@@ -341,42 +341,8 @@ async fn admit_member(
                     realm_id: realm.clone()
                 }
     );
-    let candidate = {
-        let device = Device::open(committer)?;
-        Box::pin(host.catch_up_selected_realm_until_complete(realm)).await?;
-        Box::pin(client::stage_join_claim(host, realm)).await?;
-        ensure!(
-            !client::group_members(host, realm)?.contains(&target.actor),
-            "the candidate became active before private escrow"
-        );
-        let candidate = client::export_claim(&device.scope, room, &receipt)?;
-        exchange(dir, "candidate.json", &candidate)?
-    };
-    let delivery = {
-        let device = Device::open(target)?;
-        let delivery = Box::pin(client::sign_compensation(
-            &target.client.sdk(),
-            &device.scope,
-            room,
-            &original,
-            &receipt,
-            &candidate,
-        ))
-        .await?;
-        exchange(dir, "escrow.json", &delivery)?
-    };
-    let imported = serde_json::from_str(&delivery)?;
-    station.escrow_join(&imported, accepted.commit()).await?;
     let device = Device::open(committer)?;
-    let join = exchange(dir, "join.json", &serde_json::to_string(accepted.commit())?)?;
-    Box::pin(client::confirm_escrow(
-        &committer.client.sdk(),
-        &device.scope,
-        room,
-        &delivery,
-        &join,
-    ))
-    .await?;
+    Box::pin(host.catch_up_selected_realm_until_complete(realm)).await?;
     Box::pin(client::admit_joined_members(host, realm)).await?;
     // The ordinary admission already made this request. Read the same signed result
     // twice before the recipient consumes its KeyPackage.
@@ -408,7 +374,7 @@ async fn admit_member(
         .claim_attestation;
     ensure!(
         claim.target_membership_commit_id.as_ref() == Some(&accepted.commit().commit_id)
-            && claim.claim_request_id == first.claim_request_id
+            && claim.claim_request_token == first.claim_request_token
             && claim.actor_id == target.actor,
         "claim does not attest this target and its accepted membership"
     );

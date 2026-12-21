@@ -108,9 +108,6 @@ pub(super) async fn add_with_join(
         anyhow::bail!("ordinary admission did not issue exactly one KeyPackage")
     };
     let (event, welcome, material) = prepare_add(owner, target, group, base, record).await?;
-    if let AdmissionBasis::Reserved(a, g, _) = admission {
-        admission::escrow(g, governor, target, a, &claim, &material).await?;
-    }
     let winner =
         welcome::submit_mls_commit(&material, owner, &event, std::slice::from_ref(&welcome))
             .await?;
@@ -174,7 +171,7 @@ pub(super) async fn add_with_join(
         .error_for_status()?;
     crate::scenarios::direct_conversation_founding_live::consume_member_welcome(
         target,
-        &intent.claim_request_id,
+        &intent.claim_request_token,
         &record,
         &welcome,
         &base.effective_scope,

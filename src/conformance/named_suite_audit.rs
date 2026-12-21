@@ -627,6 +627,10 @@ const RUNNERS: &[(&str, Runner)] = &[
         },
     ),
     (
+        "ak.suite.sidecar.access.v1",
+        Runner::CasesAcross {run:super::sidecar_vectors::run_access,pointers:&["/cases"]},
+    ),
+    (
         STRAND_WATCH_CURRENT_ENTRYPOINT,
         Runner::CasesAcross {
             run: run_strand_watch_current_suite,
@@ -1150,7 +1154,8 @@ pub fn inspect_named_suite_execution_with_clients(
 // remain byte-for-byte significant after JSON parsing.
 fn contract_input(mut doc: Value, pointers: &[&str]) -> Result<Value> {
     for pointer in pointers {
-        let rows = doc.pointer_mut(pointer)
+        let rows = doc
+            .pointer_mut(pointer)
             .and_then(Value::as_array_mut)
             .ok_or_else(|| anyhow!("missing case collection {pointer}"))?;
         for row in rows.iter_mut() {
@@ -1163,7 +1168,11 @@ fn contract_input(mut doc: Value, pointers: &[&str]) -> Result<Value> {
             }
         }
         rows.sort_by_cached_key(|row| {
-            let case = if *pointer == "/rules" { &row["positive"] } else { row };
+            let case = if *pointer == "/rules" {
+                &row["positive"]
+            } else {
+                row
+            };
             case["case_id"].as_str().map(str::to_owned)
         });
     }
@@ -1392,14 +1401,22 @@ mod tests {
                     anyhow::bail!("{id}: missing results");
                 };
                 ensure!(result.fixture == name.as_str() && !result.cases.is_empty());
-                let (_, pointers) = files.iter().find(|(file, _)| *file == name.as_str())
+                let (_, pointers) = files
+                    .iter()
+                    .find(|(file, _)| *file == name.as_str())
                     .context("missing case pointers")?;
                 let mut reordered = doc.clone();
                 for pointer in *pointers {
-                    reordered.pointer_mut(pointer).and_then(Value::as_array_mut)
-                        .context("missing case section")?.reverse();
+                    reordered
+                        .pointer_mut(pointer)
+                        .and_then(Value::as_array_mut)
+                        .context("missing case section")?
+                        .reverse();
                 }
-                ensure!(contract_input(doc.clone(), pointers)? == contract_input(reordered.clone(), pointers)?);
+                ensure!(
+                    contract_input(doc.clone(), pointers)?
+                        == contract_input(reordered.clone(), pointers)?
+                );
                 result.assert_complete_against_cases(&case_sections(&reordered, pointers)?)?;
                 println!("{id} {name} in_tree_contract {}", result.cases.len());
             }
@@ -1474,7 +1491,10 @@ mod tests {
             spec_artifacts_root().join("reports/fixture-digests.json"),
         )?)?;
         let mut declared = BTreeSet::new();
-        for record in digests["files"].as_array().context("missing fixture digests")? {
+        for record in digests["files"]
+            .as_array()
+            .context("missing fixture digests")?
+        {
             let path = record["path"]
                 .as_str()
                 .and_then(|path| path.strip_prefix("spec/v1/artifacts/"))
@@ -1483,7 +1503,7 @@ mod tests {
         }
         ensure!(declared == all.keys().map(String::as_str).collect());
         ensure!(counts.len() == 9 && counts.values().all(|n| *n > 0));
-        ensure!(counts.get("named_suite") == Some(&107));
+        ensure!(counts.get("named_suite") == Some(&108));
         println!(
             "{}",
             serde_json::json!({"inventory":counts,"execution_credit":false})
@@ -1868,7 +1888,7 @@ mod tests {
         else {
             return Err(anyhow!("Strand Watch returned no per-case results"));
         };
-        ensure!(execution.cases.len() == 58);
+        ensure!(execution.cases.len() == 62);
         println!("[named-watch] {execution:#?}");
         Ok(())
     }

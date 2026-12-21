@@ -110,7 +110,7 @@ async fn realm_window(
         super::protocol_payloads::snapshot_head_disclosure::account_detail_frame(client, filter)
             .await?;
     frame
-        .realms
+        .realms_page
         .as_ref()
         .and_then(|realms| realms.entries.get(realm))
         .cloned()
@@ -351,8 +351,11 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
     )
     .await
     .context("Bob's /head")?;
-    let head_snapshot: arkret_wire::RealmStateSnapshot = serde_json::from_value(head_body.clone())
-        .context("Bob's /head is a closed signed Snapshot")?;
+    let head_snapshot: arkret_wire::RealmStateSnapshot =
+        serde_json::from_value::<arkret_wire::SnapshotFirst>(head_body.clone())
+            .context("Bob's /head is a closed signed Snapshot")?
+            .start()?
+            .finish()?;
     head_snapshot.require_full_recovery()?;
     let head_position = realm_head(&alice, &realm_id).await?;
     let realm_stream = StreamRef::Realm {

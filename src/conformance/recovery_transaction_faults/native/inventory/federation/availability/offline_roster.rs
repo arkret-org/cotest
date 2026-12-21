@@ -345,7 +345,7 @@ pub(super) async fn run(
         .context("cold recipient reconstructs leaf attribution from the signed roster")?;
     let consume = crate::scenarios::direct_conversation_founding_live::signed_member_consume(
         &target,
-        &request.claim_request_id,
+        &request.claim_request_token,
         entry,
         &delivery,
         &base.effective_scope,

@@ -23,7 +23,7 @@ for section in ('schema_validation_cases', 'cross_station_cases', 'submit_cas_ca
             assert watch.evaluate_read(watch.case_input(fixture, case)) == case['expected'], case['name']
         elif section == 'submit_cas_cases':
             assert watch.evaluate_cas(case) == case['expected'], case['name']
-        cases.append({'case_id': case['name'], 'assertions': 1})
+        cases.append({'case_id': case['case_id'], 'assertions': 1})
 if len({case['case_id'] for case in cases}) != len(cases):
     raise RuntimeError('Duplicate canonical case IDs')
 print(json.dumps({'cases': cases, 'evidence_kind': 'schema_and_abstract_vectors',
