@@ -94,7 +94,7 @@ impl TestActorClient {
         let directory = self
             .sdk
             .keys_query(&KeysQueryRequestBody {
-                device_keys: vec![QueryAccountDeviceSelector {
+                device_key_selectors: vec![QueryAccountDeviceSelector {
                     account_id: account.clone(),
                     device_ids: vec![device.clone()],
                 }],

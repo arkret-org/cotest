@@ -114,6 +114,10 @@ pub fn run_protocol_time_tolerance_suite() -> Result<SuiteExecutionResult> {
 
 fn accepts(direction: &str, boundary: &str, offset_ms: i64, tolerance: i64) -> Option<bool> {
     match (direction, boundary) {
+        ("symmetric_timestamp", "future" | "past") => {
+            Some(offset_ms.unsigned_abs() <= tolerance.unsigned_abs())
+        }
+        ("past_only", "past") => Some(offset_ms >= -tolerance),
         ("future_only", "future") => Some(offset_ms <= tolerance),
         ("symmetric_not_before_and_expiry", "future_not_before") => Some(offset_ms <= tolerance),
         ("symmetric_not_before_and_expiry", "past_expiry") => Some(offset_ms >= -tolerance),

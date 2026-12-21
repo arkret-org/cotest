@@ -17,12 +17,7 @@ fn proof(server: &ArkretServer, method: &arkret_wire::DidUrl) -> Result<PayloadP
     )?)
 }
 fn sign(bytes: &[u8], key: &ed25519_dalek::SigningKey) -> Result<String> {
-    let detached =
-        arkret_signatures::jws::sign_jws_ed25519(bytes, key).map_err(anyhow::Error::msg)?;
-    Ok(detached
-        .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
-        .unwrap_or(&detached)
-        .to_owned())
+    Ok(arkret_signatures::sign_native_ed25519(key, bytes))
 }
 async fn correlations(url: &str) -> Result<i64> {
     let url = url.to_owned();

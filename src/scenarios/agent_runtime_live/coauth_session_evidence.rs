@@ -719,7 +719,6 @@ pub(super) async fn set_accountability_with_source(
     use arkret_models_kernel::governance::accountability::{
         AccountabilityGrantPayload, AccountabilityScope, AccountabilityScopeKind,
     };
-    use arkret_wire::PayloadSigner as _;
     let principal = controller
         .principal
         .as_ref()
@@ -747,20 +746,10 @@ pub(super) async fn set_accountability_with_source(
     );
     grant.grant_status = status;
     grant.proof.payload_digest = Some(grant.payload_digest()?);
-    let signer = arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
-        principal.device_signing_key.to_bytes(),
-        principal.did.clone(),
-        method.clone(),
-    );
-    let detached = signer
-        .sign_payload(&grant.canonical_proof_binding_bytes()?)?
-        .jws;
-    grant.proof.signature = Some(
-        detached
-            .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
-            .unwrap_or(&detached)
-            .to_owned(),
-    );
+    grant.proof.signature = Some(arkret_signatures::sign_native_ed25519(
+        &principal.device_signing_key,
+        &grant.canonical_proof_binding_bytes()?,
+    ));
     let event = super::sign(
         arkret_event_draft::accountability_grant_intent(
             &grant,

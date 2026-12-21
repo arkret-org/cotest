@@ -497,7 +497,12 @@ impl World {
             None => self.local_station.clone(),
         };
         let account = AccountId::new(signer.principal_id.clone(), station);
-        let created_at = self.station_time - SignedDuration::from_mins(1);
+        let created_at = match variant.get("event_created_at") {
+            Some(value) => {
+                serde_json::from_value(value.clone()).context("invalid Event creation time")?
+            }
+            None => self.station_time - SignedDuration::from_mins(1),
+        };
         let unsigned = arkret_wire::test_support::raw_event_for_actor_at(
             kind,
             ScopeRef::Realm {

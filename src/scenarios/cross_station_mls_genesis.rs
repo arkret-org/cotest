@@ -100,6 +100,7 @@ async fn realm_bound_upload(
 ) -> Result<(StatusCode, Value)> {
     let response = client
         .post("/_arkret/self/blobs/upload")
+        .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
         .multipart(blob_upload_form(bytes, "application/octet-stream")?.text(
             "scope_ref",
             serde_json::json!({"kind":"realm","realm_id":realm_id}).to_string(),

@@ -425,7 +425,6 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         use arkret_models_kernel::governance::accountability::{
             AccountabilityGrantPayload, AccountabilityScope, AccountabilityScopeKind,
         };
-        use arkret_wire::PayloadSigner as _;
         let at =
             arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let mut grant = AccountabilityGrantPayload::new(
@@ -446,20 +445,10 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             },
         );
         grant.proof.payload_digest = Some(grant.payload_digest()?);
-        let signer = arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
-            agent.runtime_key.to_bytes(),
-            agent.agent_did.clone(),
-            agent.verification_method.clone(),
-        );
-        let detached = signer
-            .sign_payload(&grant.canonical_proof_binding_bytes()?)?
-            .jws;
-        grant.proof.signature = Some(
-            detached
-                .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
-                .unwrap_or(&detached)
-                .to_owned(),
-        );
+        grant.proof.signature = Some(arkret_signatures::sign_native_ed25519(
+            &agent.runtime_key,
+            &grant.canonical_proof_binding_bytes()?,
+        ));
         let unsupported = sign(
             arkret_event_draft::TypedEventDraft::<
                 arkret_wire::event_spec::IdentityAccountabilityGrant,

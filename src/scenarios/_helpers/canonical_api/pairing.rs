@@ -112,7 +112,7 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
         .client
         .sdk()
         .keys_query(&serde_json::from_value(
-            json!({"device_keys":[{"account_id":account,"device_ids":[original.device_id]}]}),
+            json!({"device_key_selectors":[{"account_id":account,"device_ids":[original.device_id]}]}),
         )?)
         .await?;
     let key_value = serde_json::to_value(keys)?;

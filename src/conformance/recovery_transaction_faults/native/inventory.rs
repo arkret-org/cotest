@@ -48,7 +48,10 @@ impl Material {
 async fn upload(client: &TestActorClient, bytes: &[u8]) -> Result<Value> {
     let form = crate::scenarios::delivery_media::blob_upload_form(bytes, "image/png")?;
     Ok(expect_json(
-        client.post("/_arkret/self/blobs/upload").multipart(form),
+        client
+            .post("/_arkret/self/blobs/upload")
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
+            .multipart(form),
         reqwest::StatusCode::OK,
     )
     .await?["blob_ref"]
@@ -469,6 +472,7 @@ pub(super) async fn verify(
     let upload = crate::scenarios::delivery_media::blob_upload_form(&body, "application/json")?;
     let collision = client
         .post("/_arkret/self/blobs/upload")
+        .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
         .multipart(upload)
         .send()
         .await?;

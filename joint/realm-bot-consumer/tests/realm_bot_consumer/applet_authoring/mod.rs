@@ -706,12 +706,6 @@ impl Fixture {
         created: i64,
     ) -> (StatusCode, Value) {
         let digest = content_digest_header(&bytes);
-        let scheme = self
-            .state
-            .config()
-            .public_base_url
-            .split_once("://")
-            .map_or("http", |(scheme, _)| scheme);
         let peer_forward =
             operation == arkret_wire::ServiceOperationId::PEER_EVENTS_COMMAND_SUBMIT_V1;
         // A Station forwards the original Service-signed slots. Transport and
@@ -736,24 +730,12 @@ impl Fixture {
         };
 
         let destination_service_id = self.state.service_id().to_owned();
-        let request_url = if peer_forward {
-            format!(
-                "{}{}",
-                self.state.config().public_base_url.trim_end_matches('/'),
-                path
-            )
-        } else {
-            format!("http://server{path}")
-        };
+        let request_url = format!("{}{path}", self.state.config().public_base_url.trim_end_matches('/'));
         let target = url::Url::parse(&request_url).unwrap();
         let authority = &target[url::Position::BeforeHost..url::Position::AfterPort];
         let mut signed_request = SignedRequestParts {
             method: "POST".to_owned(),
-            target_uri: if peer_forward {
-                request_url.clone()
-            } else {
-                format!("{scheme}://server{path}")
-            },
+            target_uri: request_url.clone(),
             authority: authority.to_owned(),
             path: path.to_owned(),
             headers: vec![
@@ -1270,7 +1252,7 @@ async fn admin_domain_request(
     // Explicit directory issuance is a fixture prerequisite. Local
     // producer validation prepares its root without retaining it.
     let query = arkret_models_crypto::KeysQueryRequestBody {
-        device_keys: vec![arkret_models_crypto::QueryAccountDeviceSelector {
+        device_key_selectors: vec![arkret_models_crypto::QueryAccountDeviceSelector {
             account_id: producer.account_id.clone(),
             device_ids: vec![producer.device_id.clone()],
         }],
@@ -2489,17 +2471,11 @@ mod realm_native_fixture {
         let (bytes, key) = submission_http_parts(operation.as_str(), body, None);
         let digest = content_digest_header(&bytes);
         let metadata = metadata.to_header_value().unwrap();
-        let scheme = fixture
-            .state
-            .config()
-            .public_base_url
-            .split_once("://")
-            .unwrap()
-            .0;
+        let target = url::Url::parse(&fixture.state.config().public_base_url).unwrap().join(path).unwrap();
         let mut parts = SignedRequestParts {
             method: "POST".into(),
-            target_uri: format!("{scheme}://server{path}"),
-            authority: "server".into(),
+            target_uri: target.to_string(),
+            authority: target[url::Position::BeforeHost..url::Position::AfterPort].into(),
             path: path.into(),
             headers: vec![
                 ("content-type".into(), "application/json".into()),
@@ -6056,7 +6032,7 @@ mod realm_native_fixture {
             relationship_basis: PeerKeysRelationshipBasis::RealmMembership {
                 realm_id: governor.realm.clone(),
             },
-            device_keys: vec![QueryAccountDeviceSelector {
+            device_key_selectors: vec![QueryAccountDeviceSelector {
                 account_id: account_station.pcr.history.account.clone(),
                 device_ids: vec![account_station.pcr.history.founding_device_id.clone()],
             }],
@@ -8920,7 +8896,7 @@ mod realm_native_fixture {
         )
         .await;
         let retained = guard
-            .commit_native_blob_upload(descriptor.blob_ref(), &original_blob, 0, 0)
+            .commit_native_blob_upload(descriptor.blob_ref(), &original_blob, 0, 0, None)
             .await
             .unwrap();
         assert_eq!(retained, original_blob);
@@ -8937,7 +8913,7 @@ mod realm_native_fixture {
         )
         .await;
         assert!(
-            matches!(guard.commit_native_blob_upload(&rejected_ref, &rejected_blob, 0, 0).await,
+            matches!(guard.commit_native_blob_upload(&rejected_ref, &rejected_blob, 0, 0, None).await,
             Err(PersistenceError::Conflict(reason)) if reason == "blob_quota_exceeded")
         );
         assert!(
@@ -8973,7 +8949,7 @@ mod realm_native_fixture {
             let record = rejected_blob.clone();
             let pending = tokio::spawn(async move {
                 guard
-                    .commit_native_blob_upload(&reference, &record, u64::MAX, u64::MAX)
+                    .commit_native_blob_upload(&reference, &record, u64::MAX, u64::MAX, None)
                     .await
             });
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -9489,7 +9465,14 @@ mod realm_native_fixture {
         *native.managed_router.lock().unwrap() = None;
         drop(edge);
         std::fs::remove_file(path).unwrap();
-        boxed_step(|| private_management_archive(&factory.fixture, true)).await;
+        // The terminal archive exercise owns its fresh import transaction.
+        // Poll it without retaining the bridge journey's large poll frame.
+        let archive_source = Box::new(factory.fixture);
+        let mut archives = tokio::task::JoinSet::new();
+        archives.spawn(async move {
+            boxed_step(|| private_management_archive(&archive_source, true)).await
+        });
+        archives.join_next().await.unwrap().unwrap();
     }
 
     #[inline(never)]

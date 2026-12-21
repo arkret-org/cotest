@@ -2548,12 +2548,11 @@ pub fn mimi_consent_proof(input: Value) -> Result<Value> {
         Some(seed) => signing_key_from_seed(seed).context("parse MIMI consent signing seed")?,
         None => arkret_test_kit::development_signing_key(&input.verification_method),
     };
-    let jws = arkret_signatures::proof::sign_ed25519_detached_jws(&signing_key, &binding)
-        .map_err(|error| anyhow::anyhow!("sign MIMI consent proof: {error}"))?;
+    let signature = arkret_signatures::sign_native_ed25519(&signing_key, &binding);
     request.signature = request
         .signature
         .unsigned()
-        .finalize(jws)
+        .finalize(signature)
         .context("finalize MIMI consent signature")?;
     serde_json::to_value(request.signature).context("serialize MIMI consent proof")
 }
@@ -2602,10 +2601,9 @@ pub fn mimi_request_consent_proof(input: Value) -> Result<Value> {
         }
         None => arkret_test_kit::development_signing_key(&input.verification_method),
     };
-    let jws = arkret_signatures::proof::sign_ed25519_detached_jws(&signing_key, &binding)
-        .map_err(|error| anyhow::anyhow!("sign MIMI request-consent proof: {error}"))?;
+    let signature = arkret_signatures::sign_native_ed25519(&signing_key, &binding);
     let proof = proof
-        .finalize(jws)
+        .finalize(signature)
         .context("finalize MIMI request-consent proof")?;
     serde_json::to_value(proof).context("serialize MIMI request-consent proof")
 }
@@ -3054,16 +3052,15 @@ mod tests {
                 .unwrap()
         );
         let key = SigningKey::from_bytes(&[27; 32]);
-        let jws = proof.effective_detached_jws().unwrap();
-        arkret_signatures::Ed25519DetachedJwsVerifier::new()
-            .verify_detached_jws(
-                &jws,
-                &bytes,
-                &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-                    bytes: key.verifying_key().to_bytes().to_vec(),
-                },
-            )
-            .unwrap();
+        let signature = proof.signature.as_deref().unwrap();
+        arkret_signatures::verify_ed25519_raw_transcript_signature(
+            &bytes,
+            signature,
+            &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+                bytes: key.verifying_key().to_bytes().to_vec(),
+            },
+        )
+        .unwrap();
         request.holder_account_id.principal_id =
             DidCoreId::new("ak:did_core:web:mallory.example").unwrap();
         assert!(request.proof_binding_bytes(&proof).is_err());

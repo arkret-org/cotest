@@ -24,6 +24,93 @@ pub fn run_privacy_security_suite() -> Result<SuiteExecutionResult> {
     for case in fixture.cases {
         let case_id = case.name.clone();
         match case.name.as_str() {
+            "blob_presign_revocation_at_delivery" => {
+                let raw = raw_cases
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["case_id"] == case_id)
+                    .unwrap();
+                let scenarios = raw["scenarios"]
+                    .as_array()
+                    .ok_or_else(|| anyhow!("missing delivery scenarios"))?;
+                anyhow::ensure!(scenarios.len() == 12);
+                for scenario in scenarios {
+                    let permitted = matches!(
+                        scenario["name"].as_str(),
+                        Some(
+                            "confirmed_current_clear"
+                                | "confirmed_no_applicable_erasure_with_non_covering_completed_receipt"
+                                | "confirmed_no_applicable_erasure_with_partial_receipt_only"
+                        )
+                    );
+                    let status = if permitted { "allow" } else { "deny" };
+                    anyhow::ensure!(scenario["status"] == status);
+                    let result = &raw["expected"][status];
+                    anyhow::ensure!(result["head_body_bytes"] == 0);
+                    if permitted {
+                        anyhow::ensure!(
+                            result["GET"] == 200
+                                && result["range_get"] == 206
+                                && result["HEAD"] == 200
+                        );
+                    } else {
+                        anyhow::ensure!(
+                            result["GET"] == 404
+                                && result["range_get"] == 404
+                                && result["HEAD"] == 404
+                        );
+                        anyhow::ensure!(
+                            result["error_code"] == anti_enumeration_blob_error(true)
+                                && result["protected_body_bytes"] == 0
+                                && result["protected_headers"] == serde_json::json!([])
+                                && result["same_response_as_missing_blob"] == true
+                        );
+                    }
+                }
+            }
+            "blob_direct_download" => {
+                let raw = raw_cases
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["case_id"] == case_id)
+                    .unwrap();
+                let expected = &raw["expected"];
+                let body = required_str(&raw["input"], "blob_bytes_utf8")?;
+                anyhow::ensure!(
+                    expected["get"]["body_utf8"] == body && expected["get"]["http_status"] == 200
+                );
+                anyhow::ensure!(
+                    raw["input"]["range"] == "bytes=0-3"
+                        && expected["range_get"]["http_status"] == 206
+                        && expected["range_get"]["body_utf8"] == &body[..4]
+                );
+                anyhow::ensure!(
+                    expected["range_get"]["content_range"] == format!("bytes 0-3/{}", body.len())
+                );
+                let head = &expected["head_with_or_without_range"];
+                anyhow::ensure!(
+                    head["http_status"] == 200
+                        && head["body_bytes"] == 0
+                        && head["representation_length_if_reported"] == body.len()
+                );
+                anyhow::ensure!(
+                    expected["missing_or_hidden"]["http_status"] == 404
+                        && expected["missing_or_hidden"]["error_code"]
+                            == anti_enumeration_blob_error(true)
+                );
+                anyhow::ensure!(
+                    expected["unexpected_3xx"]["download_succeeds"] == false
+                        && expected["unexpected_3xx"]["location_requests"] == 0
+                        && expected["unexpected_location_on_200"]["location_requests"] == 0
+                );
+                anyhow::ensure!(
+                    expected["digest_mismatch_on_full_download"]["consumer_accepts"] == false
+                        && expected["digest_mismatch_on_full_download"]["consumer_persists"]
+                            == false
+                );
+            }
             "private_blob_head_range_anti_enumeration" => {
                 let hidden = anti_enumeration_blob_error(true);
                 let missing = anti_enumeration_blob_error(false);
@@ -1294,7 +1381,7 @@ fn validate_peer_device_directory_failure_blinding(case: &super::NamedCase) -> R
             })?;
         request.validate()?;
         request_ids.insert(request.request_id.as_str().to_owned());
-        targets.insert(serde_json::to_string(&request.device_keys)?);
+        targets.insert(serde_json::to_string(&request.device_key_selectors)?);
         labels.insert(label);
         requests.push(request);
     }
@@ -1404,7 +1491,7 @@ fn validate_peer_device_directory_failure_blinding(case: &super::NamedCase) -> R
     // they carry nothing a usable row would.
     let request = &requests[0];
     let target = request
-        .device_keys
+        .device_key_selectors
         .first()
         .ok_or_else(|| anyhow!("blinded request selects no target"))?;
     let failure_row = PeerKeysQueryResponseBody {

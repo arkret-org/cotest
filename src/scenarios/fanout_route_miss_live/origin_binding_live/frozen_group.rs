@@ -78,9 +78,7 @@ pub(super) async fn install(
 /// frozen Realm's original producers. Account-private authority history stays
 /// at the Account's own Station.
 fn copy_endpoint_originals(src: &mut Transaction<'_>, dst: &mut Transaction<'_>) -> Result<()> {
-    use arkret_models_kernel::authority_commit::{
-        CompensationExecutorSignerFact, HistoricalProducerSignerFact as Fact,
-    };
+    use arkret_models_kernel::authority_commit::HistoricalProducerSignerFact as Fact;
     let originals = format!("SELECT k.producer_source_fact,c.commit_json,e.envelope,c.committed_at::text
         FROM producer_signer_keys k JOIN stream_commits c ON c.commit_id=k.commit_id
         JOIN canonical_events e ON e.pk=c.event_pk WHERE k.commit_id IN ({ORIGINALS}) AND k.producer_source_fact IS NOT NULL").replace("@realm",REALM);
@@ -97,12 +95,7 @@ fn copy_endpoint_originals(src: &mut Transaction<'_>, dst: &mut Transaction<'_>)
         let authorization = match &fact {
             Fact::AccountDevice(f) => &f.key.authorization_ref.event_id,
             Fact::AgentRuntime(f) => &f.authorization_event_ref,
-            Fact::MembershipCompensation(f) => match &f.executor_signer_fact {
-                CompensationExecutorSignerFact::AccountDevice(device) => {
-                    &device.key.authorization_ref.event_id
-                }
-                CompensationExecutorSignerFact::Station(_) => continue,
-            },
+            Fact::MembershipCompensation(_) => continue,
             _ => anyhow::bail!("unexpected user certificate source"),
         };
         let original: serde_json::Value = src.query_one("SELECT original FROM endpoint_authority_bundles WHERE bundle_id=$1 UNION SELECT original FROM endpoint_remote_bundles WHERE bundle_id=$1", &[&id.as_str()])?.get(0);

@@ -70,10 +70,15 @@ pub(super) async fn run() -> Result<()> {
         &receipt.proof.verification_method,
         receipt.proof.created_at,
     )?;
-    let jws = receipt.proof.effective_detached_jws()?;
-    arkret_signatures::proof::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &jws,
+    receipt.proof.validate_production()?;
+    let signature = receipt
+        .proof
+        .signature
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("missing native signature"))?;
+    arkret_signatures::verify_ed25519_raw_transcript_signature(
         &receipt.proof_binding_bytes()?,
+        signature,
         &key,
     )?;
     artifact["case"] = json!("service_registrations");

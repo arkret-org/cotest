@@ -1912,7 +1912,7 @@ export async function verifyRegisteredEventSignerDeviceApi(
         "content-type": "application/json",
       },
       data: canonicalJson({
-        device_keys: [
+        device_key_selectors: [
           { account_id: args.accountId, device_ids: [args.deviceId] },
         ],
       }),

@@ -46,7 +46,7 @@ pub(super) fn verify_object_signature(
     method: &arkret_wire::DidUrl,
     at: arkret_canonical::Timestamp,
     bytes: &[u8],
-    jws: &str,
+    signature: &str,
 ) -> Result<()> {
     arkret_identity::verify_authenticated_service_resolution_history(
         resolution,
@@ -55,14 +55,14 @@ pub(super) fn verify_object_signature(
     )?;
     let document =
         arkret_identity::authenticated_service_document_at(resolution, &resolution.service_id, at)?;
-    arkret_identity::validate_verification_method_relationship(
-        &document,
+    arkret_identity::verify_native_with_document_relationship(
+        bytes,
+        signature,
         method,
         &document.id,
+        &document,
         arkret_identity::DidVerificationRelationship::AssertionMethod,
     )?;
-    let key = arkret_identity::public_key_material_from_document(&document, method)?;
-    arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(jws, bytes, &key)?;
     Ok(())
 }
 

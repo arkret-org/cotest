@@ -294,9 +294,7 @@ fn run_case(
                 ensure!(result.value == StrandWatchValue::Cleared(()));
                 ensure!(result.value.as_option().is_none());
                 let wire = serde_json::to_value(outcome)?;
-                // The fixture labels the logical state "current". The closed
-                // wire schema only admits "present" for this branch.
-                ensure!(at(case, "/expected/status")? == "current");
+                ensure!(at(case, "/expected/status")? == "present");
                 ensure!(wire["status"] == "present");
                 ensure!(wire["current_state"]["value"].is_null());
                 ensure!(bool_at(case, "/expected/revision_present")?);
@@ -500,7 +498,7 @@ mod tests {
     fn executes_every_station_and_client_case() {
         let execution = run_strand_watch_current_suite().unwrap();
         assert_eq!(execution.entrypoint, STRAND_WATCH_CURRENT_ENTRYPOINT);
-        assert_eq!(execution.cases.len(), 64);
+        assert_eq!(execution.cases.len(), 65);
         assert_eq!(execution.typed_outcomes, 3);
         assert_eq!(execution.non_enumerating_rejections, 4);
         assert_eq!(execution.stale_authoring_blocks, 2);

@@ -36,8 +36,9 @@ struct Runner {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureCase {
-    #[serde(rename = "case")]
     case_id: String,
+    #[serde(rename = "case")]
+    label: String,
     prior_binding: Option<String>,
     candidate_ciphertext_digest: String,
     expected: Expected,
@@ -262,6 +263,7 @@ pub fn run_aead_nonce_replay_suite() -> Result<AeadNonceReplayExecution> {
     let mut folded_cases = 0;
     let mut rejected_cases = 0;
     for case in &fixture.cases {
+        ensure!(case.case_id == case.label, "case identity drifted");
         let (result, decision) = run_case(case)?;
         match decision {
             ReceiverDecision::Accept => accepted_cases += 1,

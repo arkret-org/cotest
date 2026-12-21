@@ -82,7 +82,7 @@ fn active_grant() -> Value {
         "id": "ak:grant:AR9qVnHK4a0914zPmH5CRZLTjSSV_8ghJKuGGivDaExf",
         "schema": "ak.schema.capability.v1",
         "realm_id": "ak:realm:Ac1aCK8aQdnkYImvdH3DFjq4jDCP198pXYWCGzGuVyj5",
-        "issuer_id": {
+        "issuer_actor_id": {
             "kind": "account",
             "account_id": {
                 "principal_id": "ak:did_core:webvh:z6mkissuer",
@@ -121,7 +121,8 @@ fn grant_list_wire(revision: Value, state_digest: &str) -> Value {
     json!({
         "grants": [{"grant": active_grant(), "revision": revision}],
         "state_digest": state_digest,
-        "evaluated_at": "2026-09-21T00:00:01.000Z"
+        "evaluated_at": "2026-09-21T00:00:01.000Z",
+        "has_more": false
     })
 }
 
@@ -208,6 +209,7 @@ fn run_case(case: &Value) -> Result<(CaseExecutionResult, usize, usize, usize)> 
             );
             let list: EffectiveGrantSnapshot = serde_json::from_value(list_wire)?;
             ensure!(list.grants.len() == 1);
+            ensure!(!list.has_more && list.next_cursor.is_none());
             let row = &list.grants[0];
             let payload = CapabilityRelinquishPayload {
                 grant_id: row.grant.id.clone(),

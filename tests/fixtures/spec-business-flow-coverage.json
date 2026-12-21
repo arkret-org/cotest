@@ -9,7 +9,9 @@
         "identity_registry",
         "identity_resolution",
         "security_transactions",
-        "account_auth"
+        "account_auth",
+        "events_sync",
+        "recovery"
       ],
       "operation_spine": [
         {
@@ -45,13 +47,13 @@
         {
           "operation_id": "ak.self.recovery_session.command.create.v1",
           "surfaces": [
-            "identity_registry"
+            "recovery"
           ]
         },
         {
           "operation_id": "ak.self.recovery_session.proof.command.submit.v1",
           "surfaces": [
-            "identity_registry"
+            "recovery"
           ]
         },
         {
@@ -86,7 +88,7 @@
           "kind": "ordinary",
           "path": "../coland/crates/http/src/routing/system/principal_resolution.rs",
           "markers": [
-            "ak.open.identity.read.resolution",
+            "ak.open.principal.resolution.resource.get",
             "principals/{principal_id}/resolution"
           ]
         },
@@ -119,7 +121,7 @@
           "markers": [
             "submit_recovery_unit",
             "security_transaction_continue",
-            "continue_rotation_local_commit"
+            "try_advance_rotation_step"
           ]
         },
         {
@@ -183,7 +185,7 @@
           ]
         },
         {
-          "operation_id": "ak.self.account.command.update_profile.v1",
+          "operation_id": "ak.self.actor_profile.read.resolve.v1",
           "surfaces": [
             "events_sync"
           ]
@@ -195,13 +197,13 @@
           ]
         },
         {
-          "operation_id": "ak.self.account_data.resource.replace.v1",
+          "operation_id": "ak.self.account_data.resource.get.v1",
           "surfaces": [
             "account_data"
           ]
         },
         {
-          "operation_id": "ak.self.read_cursor.command.advance.v1",
+          "operation_id": "ak.self.read_cursor.read.list.v1",
           "surfaces": [
             "read_cursor"
           ]
@@ -222,7 +224,7 @@
       "coverage": [
         {
           "kind": "ordinary",
-          "path": "../coland/crates/server/tests/http_api/current_common.rs",
+          "path": "../coland/crates/server/tests/account_data_sync.rs",
           "markers": [
             "/_coland/gate/account/project",
             "/_coland/gate/auth/dev-login"
@@ -256,7 +258,7 @@
           "kind": "ordinary",
           "path": "../coland/crates/http/src/routing/spaces/read_cursor.rs",
           "markers": [
-            "ak.self.read_cursor.command.advance.v1",
+            "validate_caller_signed_read_cursor",
             "fn accepts_exact_holder_and_session_device_binding"
           ]
         },
@@ -265,7 +267,7 @@
           "path": "src/scenarios/protocol_payloads/events_keys_setup.rs",
           "markers": [
             "async fn advance_read_cursor_to",
-            "actor.post(\"/_arkret/self/read-cursors\")"
+            "ak.read_cursor.advance"
           ]
         },
         {
@@ -347,13 +349,13 @@
           ]
         },
         {
-          "operation_id": "ak.self.authz.read.check.v1",
+          "operation_id": "ak.self.authz.effective_grant.read.resolve.v1",
           "surfaces": [
             "authz_policy"
           ]
         },
         {
-          "operation_id": "ak.self.consent.command.replace.v1",
+          "operation_id": "ak.self.consent.read.list.v1",
           "surfaces": [
             "consent_management"
           ]
@@ -400,7 +402,7 @@
           "kind": "ordinary",
           "path": "../coland/crates/http/src/routing/identity/consent.rs",
           "markers": [
-            "ak.self.consent.command.replace.v1",
+            "ak.self.consent.read.list.v1",
             "ak.self.consent.command.request.v1"
           ]
         },
@@ -415,7 +417,7 @@
           "kind": "joint_e2e",
           "path": "src/scenarios/authz_policy_presence.rs",
           "markers": [
-            "/_arkret/self/authz/check",
+            "authz_grant_lifecycle_and_audit_work",
             "/_arkret/self/authz/effective-grants/resolve"
           ]
         }
@@ -433,9 +435,9 @@
       ],
       "operation_spine": [
         {
-          "operation_id": "ak.open.device_pairing.command.stage.v1",
+          "operation_id": "ak.gate.account.device_pairing.command.create.v1",
           "surfaces": [
-            "device_pairing_handoff"
+            "account_auth"
           ]
         },
         {
@@ -552,7 +554,7 @@
           "kind": "ordinary",
           "path": "../coland/crates/http/src/routing/identity/device_pairing_open.rs",
           "markers": [
-            "ak.open.device_pairing.command.stage.v1",
+            "resolve_authenticated_pairing_account",
             "ak.open.device_pairing.read.resolve.v1",
             "ak.open.device_pairing.read.status.v1"
           ]
@@ -610,7 +612,7 @@
           "path": "src/scenarios/protocol_payloads/blob.rs",
           "markers": [
             "/_arkret/self/blobs/upload",
-            "/_arkret/self/blobs/{blob_ref}"
+            "upload_then_range_get"
           ]
         },
         {
@@ -765,7 +767,7 @@
           "kind": "ordinary",
           "path": "../coland/crates/http/src/routing/interop/webrtc.rs",
           "markers": [
-            "rtc/ice-config",
+            "calls/ice-configurations/resolve",
             "ak.self.call.media_token.exchange.issue.v1"
           ]
         },
@@ -799,7 +801,7 @@
           "markers": [
             "operation_id = \"ak.self.call.invitation.command.send\"",
             "operation_id = \"ak.peer.call.invitation.command.relay\"",
-            "operation_id = \"ak.peer.call.invitation.read.admission\"",
+            "ak.peer.call.invitation_admission.read.resolve",
             "fn verdict_signature_uses_registered_native_history_and_exact_assertion_method"
           ]
         }
@@ -812,7 +814,6 @@
       "surfaces": [
         "agent_runtime",
         "actor_private_events",
-        "agent_pairing_handoff",
         "events_sync"
       ],
       "operation_spine": [
@@ -823,7 +824,7 @@
           ]
         },
         {
-          "operation_id": "ak.gate.account.command.pair_agent_key.v1",
+          "operation_id": "ak.self.agent.action_request.read.list.v1",
           "surfaces": [
             "agent_runtime"
           ]
@@ -847,7 +848,7 @@
           ]
         },
         {
-          "operation_id": "ak.self.agent.command.renew_pairing.v1",
+          "operation_id": "ak.self.agent.action_request.command.settle.v1",
           "surfaces": [
             "agent_runtime"
           ]
@@ -877,7 +878,7 @@
           "path": "../coland/crates/http/src/routing/identity/agents.rs",
           "markers": [
             "ak.self.agent.command.provision.v1",
-            "ak.gate.account.command.pair_agent_key.v1"
+            "ak.self.agent.read.list.v1"
           ]
         },
         {
@@ -915,8 +916,7 @@
         "mimi_interop",
         "invite_locator_handoff",
         "applet",
-        "applet_install",
-        "applet_ghost"
+        "applet_install"
       ],
       "operation_spine": [
         {
@@ -968,15 +968,15 @@
           ]
         },
         {
-          "operation_id": "ak.self.applet.ghost.command.prepare.v1",
+          "operation_id": "ak.edge.applet.ghost.read.resolve.v1",
           "surfaces": [
-            "applet_ghost"
+            "applet"
           ]
         },
         {
-          "operation_id": "ak.self.applet.bot.command.prepare.v1",
+          "operation_id": "ak.self.applet.configuration.command.submit.v1",
           "surfaces": [
-            "applet_ghost"
+            "applet_install"
           ]
         },
         {
@@ -1025,7 +1025,7 @@
             "operation_id = \"ak.self.applet.command.install\"",
             "return json_ok(existing.install_response);",
             "fn successful_install_replay_rejects_changed_body",
-            "ak.self.applet.ghost.command.prepare.v1"
+            "issue_applet_authoring_preview"
           ]
         },
         {
@@ -1040,7 +1040,7 @@
           "kind": "ordinary",
           "path": "../coland/crates/http/src/routing/extensions/applet_bridge/bot.rs",
           "markers": [
-            "operation_id = \"ak.self.applet.bot.command.preview\""
+            "AppletBotAuthoringRequestBasis"
           ]
         },
         {
@@ -1225,7 +1225,7 @@
           "markers": [
             "fn push_route_revision_cas_replays_exactly_and_refuses_stale_writes_with_zero_writes",
             "fn action_request_and_rejection_are_create_once_and_the_target_state_is_terminal",
-            "fn draft_proposal_creates_one_available_pending_intent_without_a_stream_commit"
+            "fn terminal_private_owner_refuses_both_new_effects_and_old_private_ledger_disclosure"
           ]
         },
         {

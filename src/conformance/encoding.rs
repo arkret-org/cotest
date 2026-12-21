@@ -19,6 +19,7 @@ struct EncodingArtifactFixture {
     vectors: Vec<Value>,
     rank_between_cases: Vec<RankInterval>,
     hlc_node_id_cases: Vec<HlcNodeIdCase>,
+    unicode_cases: Vec<UnicodeCase>,
     flat_chat_order: Value,
     relation_rank_update: Value,
     rank_order: Vec<Value>,
@@ -27,7 +28,15 @@ struct EncodingArtifactFixture {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct UnicodeCase {
+    case_id: String,
+    input_hex: String,
+    expected: String,
+}
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RankInterval {
+    case_id: String,
     left: String,
     right: String,
     has_interior: bool,
@@ -37,6 +46,7 @@ struct RankInterval {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HlcNodeIdCase {
+    case_id: String,
     scope: String,
     id: String,
     secret_hex: String,
@@ -81,7 +91,20 @@ fn run_encoding_artifact_suite(fixture: &EncodingArtifactFixture) -> Result<()> 
     if carried != covered || !fixture.applies_to_vectors.is_empty() {
         bail!("encoding fixture covers_vectors drifted from its carried vectors");
     }
+    let mut ids = std::collections::BTreeSet::new();
+    anyhow::ensure!(fixture.unicode_cases.len() == 4);
+    for case in &fixture.unicode_cases {
+        anyhow::ensure!(ids.insert(&case.case_id));
+        let decoded =
+            arkret_canonical::parse_json_rejecting_duplicate_keys(&hex::decode(&case.input_hex)?);
+        if case.expected == "reject" {
+            anyhow::ensure!(decoded.is_err(), "{} accepted invalid input", case.case_id);
+        } else {
+            anyhow::ensure!(arkret_canonical::canonical_json_string(&decoded?)? == case.expected);
+        }
+    }
     for case in &fixture.hlc_node_id_cases {
+        anyhow::ensure!(ids.insert(&case.case_id));
         let realm;
         let service;
         let scope = match case.scope.as_str() {
@@ -106,6 +129,7 @@ fn run_encoding_artifact_suite(fixture: &EncodingArtifactFixture) -> Result<()> 
         }
     }
     for case in &fixture.rank_between_cases {
+        anyhow::ensure!(ids.insert(&case.case_id));
         let left = Some(case.left.as_str()).filter(|s| !s.is_empty());
         let right = Some(case.right.as_str()).filter(|s| !s.is_empty());
         if case.has_interior {

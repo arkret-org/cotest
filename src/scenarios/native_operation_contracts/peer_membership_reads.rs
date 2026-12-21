@@ -131,7 +131,7 @@ pub(super) async fn exercise(
         relationship_basis: PeerKeysRelationshipBasis::RealmMembership {
             realm_id: realm.clone(),
         },
-        device_keys: vec![QueryAccountDeviceSelector {
+        device_key_selectors: vec![QueryAccountDeviceSelector {
             account_id: bob.account.clone(),
             device_ids: vec![bob.device.clone()],
         }],

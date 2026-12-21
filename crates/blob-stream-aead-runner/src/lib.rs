@@ -12,7 +12,7 @@ use arkret_crypto::blob_aead::{
     StreamDecryptor, StreamEncryptParams, decrypt_stream, encrypt_stream, stream_segment_count,
 };
 use arkret_models_crypto::{
-    AttachmentContentKeyContext, ContentContext, EncryptedAttachment,
+    AttachmentContentKeyContext, ContentKdfContext, EncryptedAttachment,
     EncryptedAttachmentGroupStateRef, EncryptedAttachmentKeyAlgorithm, EncryptedAttachmentKeyRef,
     StreamEncryptionAlgorithm,
 };
@@ -203,8 +203,11 @@ fn content_context() -> Result<AttachmentContentKeyContext> {
     let fixture: Value = serde_json::from_slice(&std::fs::read(
         spec_artifacts_root().join("fixtures/content-history-fixture.json"),
     )?)?;
-    let original: ContentContext =
+    let compact: ContentKdfContext =
         serde_json::from_value(fixture["kat"]["content_context"].clone())?;
+    let original = compact.resolve(serde_json::from_value(
+        fixture["kat"]["root_context"].clone(),
+    )?)?;
     let context = AttachmentContentKeyContext {
         effective_scope: original.root_context.effective_scope.clone(),
         genesis_event_ref: original.root_context.genesis_event_ref.clone(),
@@ -462,7 +465,11 @@ fn run_scheme_closure(consumer: &mut AttachmentConsumer) -> Result<CaseExecution
     let accepted = consumer.state.clone();
 
     let mut unknown_scheme = serde_json::to_value(&envelope)?;
-    unknown_scheme["scheme"] = json!("ak.blob.stream_aead.unregistered.v1");
+    let mut legacy = unknown_scheme.clone();
+    legacy["scheme"] = unknown_scheme["encryption_profile"].clone();
+    ensure!(serde_json::from_value::<EncryptedAttachment>(legacy).is_err());
+    ensure!(consumer.state == accepted);
+    unknown_scheme["encryption_profile"] = json!("ak.blob.stream_aead.unregistered.v1");
     ensure!(
         serde_json::from_value::<EncryptedAttachment>(unknown_scheme).is_err(),
         "unknown scheme survived the production typed carrier"
@@ -497,7 +504,7 @@ fn run_scheme_closure(consumer: &mut AttachmentConsumer) -> Result<CaseExecution
 
     Ok(CaseExecutionResult {
         case_id: "stream_aead_scheme_closure".to_owned(),
-        assertions: 8,
+        assertions: 10,
         accepted_effects: 1,
         rejected_state_unchanged: consumer.state == accepted,
     })

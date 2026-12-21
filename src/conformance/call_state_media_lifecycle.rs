@@ -246,6 +246,7 @@ fn valid_recording_artifact() -> CallRecordingArtifact {
         duration_ms: 42_000,
         media_type: "video/mp4".to_owned(),
         encryption: CallRecordingEncryption {
+            key_commitment: arkret_wire::Hash::new(arkret_canonical::sha256_digest(b"Recording shape fixture")).unwrap(),
             encryption_algorithm:
                 CallRecordingEncryptionAlgorithm::MlsExporterAeadXchacha20poly1305Stream,
             exporter_label: ExporterLabelId::RTC_RECORDING_KEY_V1.to_owned(),
@@ -586,6 +587,10 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
         media_type: "text/vtt".into(),
         language: Some("en-US".into()),
         encryption: CallTranscriptEncryption {
+            key_commitment: arkret_wire::Hash::new(arkret_canonical::sha256_digest(
+                b"Transcript shape fixture",
+            ))
+            .unwrap(),
             encryption_algorithm: reference.encryption.encryption_algorithm,
             exporter_label: ExporterLabelId::RTC_TRANSCRIPT_KEY_V1.into(),
             context: CallTranscriptEncryptionContext {

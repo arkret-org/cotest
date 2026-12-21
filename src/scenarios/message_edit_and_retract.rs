@@ -149,13 +149,17 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
         .await
         .context("send the Message")?;
     let message_event_id = submitted_event_id(&sent)?;
+    let original = serde_json::from_value::<arkret_wire::CommittedEventFullView>(
+        author.get_committed_event(&message_event_id).await?,
+    )?
+    .event;
 
     // (2) the author's edit is committed on the Realm stream.
     let revise = author
         .author_event(
             &realm_id,
             "ak.message.revise",
-            message_revise_text_payload(message_event_id.as_str(), "final text")?,
+            message_revise_text_payload(&original, "final text")?,
         )
         .await?;
     let (status, revised) = submit(&author, revise.clone()).await?;
@@ -178,7 +182,7 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
             .author_event(
                 &realm_id,
                 "ak.message.revise",
-                message_revise_text_payload(message_event_id.as_str(), "not yours")?,
+                message_revise_text_payload(&original, "not yours")?,
             )
             .await?;
         let (status, refused) = submit(editor, foreign).await?;
@@ -245,7 +249,7 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
         .author_event(
             &realm_id,
             "ak.message.revise",
-            message_revise_text_payload(message_event_id.as_str(), "too late")?,
+            message_revise_text_payload(&original, "too late")?,
         )
         .await?;
     let (status, refused) = submit(&author, too_late).await?;

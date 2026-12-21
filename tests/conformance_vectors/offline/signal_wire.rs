@@ -211,10 +211,13 @@ fn assert_aad_field_binding(signal: &SignalEnvelope) -> Result<usize> {
         .aead_binding()
         .aad_bytes(&signal.encrypted_payload.nonce)?;
     let wire = serde_json::to_value(signal)?;
+    let mut legacy = wire.clone();
+    legacy["realm_id"] = wire["scope_ref"]["realm_id"].clone();
+    ensure!(serde_json::from_value::<SignalEnvelope>(legacy).is_err());
     let mutations = [
         (
-            "/realm_id",
-            serde_json::json!("ak:realm:AZcmQBZ6x7FCwln_vbdWIyV2tJ4pOJ4rmbd6v_0Y7N9_"),
+            "/sender_actor_id/account_id/principal_id",
+            serde_json::json!("ak:did_core:web:other.example"),
         ),
         (
             "/scope_ref/realm_id",
@@ -236,7 +239,7 @@ fn assert_aad_field_binding(signal: &SignalEnvelope) -> Result<usize> {
         ("/sent_at", serde_json::json!("2026-07-28T12:00:01.000Z")),
         ("/expires_at", serde_json::json!("2026-07-28T12:00:29.000Z")),
         (
-            "/encrypted_payload/scheme",
+            "/encrypted_payload/encryption_profile",
             serde_json::json!("ak.signal.changed.v1"),
         ),
         (

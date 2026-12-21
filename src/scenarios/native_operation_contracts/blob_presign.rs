@@ -353,13 +353,12 @@ async fn seed_verified_receipt(
             station.service_did()
         ))
         .map_err(anyhow::Error::msg)?,
-        signature: arkret_signatures::jws::sign_jws_ed25519(&input, &key)
-            .map_err(anyhow::Error::msg)?,
+        signature: arkret_signatures::sign_native_ed25519(&key, &input),
     });
     receipt.validate_minimal()?;
-    arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &receipt.proofs[0].signature,
+    arkret_signatures::verify_ed25519_raw_transcript_signature(
         &input,
+        &receipt.proofs[0].signature,
         &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
             bytes: key.verifying_key().to_bytes().to_vec(),
         },
@@ -404,7 +403,7 @@ pub(super) async fn run() -> Result<()> {
         let realm_genesis=crate::scenarios::mls_lifecycle_live::accepted_full_view(&deployment.controller,&arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256,realm.digest_bytes())).await?;
         let allowed=policy(&deployment.controller,&realm,true).await?;
         let content=arkret_canonical::canonical_json_bytes(&json!({"message":"Actual native presigned object","realm_id":realm,"request_id":arkret_identifiers::new_prefixed_uuid7("ak:request:")}))?;
-        let upload_value=expect_json(deployment.controller.post("/_arkret/self/blobs/upload").multipart(crate::scenarios::delivery_media::blob_upload_form(&content,"application/json")?.text("scope_ref",serde_json::json!({"kind":"realm","realm_id":realm}).to_string())),reqwest::StatusCode::OK).await?;
+        let upload_value=expect_json(deployment.controller.post("/_arkret/self/blobs/upload").header("Idempotency-Key",uuid::Uuid::now_v7().to_string()).multipart(crate::scenarios::delivery_media::blob_upload_form(&content,"application/json")?.text("scope_ref",serde_json::json!({"kind":"realm","realm_id":realm}).to_string())),reqwest::StatusCode::OK).await?;
         let uploaded:BlobUploadResponseBody=serde_json::from_value(upload_value.clone())?;
         ensure!(uploaded.size_bytes==content.len() as u64 && uploaded.blob_ref.as_str().ends_with(arkret_canonical::sha256_digest(&content).trim_start_matches("sha256:")),"blob receipt does not bind the actual uploaded bytes");
         let request=BlobPresignRequestBody {blob_ref:uploaded.blob_ref.clone(),scope_ref:Some(arkret_wire::ScopeRef::realm(realm.clone())),max_age_ms:Some(90_000),purpose:Some("download".into())};
@@ -481,7 +480,7 @@ pub(super) async fn run() -> Result<()> {
         })).await?;
         allow_presigned_download(&http,&moderated_url,&content).await?;
         let other_content=[content.as_slice(),b"\n"].concat();
-        let to_redact:BlobUploadResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blobs/upload").multipart(crate::scenarios::delivery_media::blob_upload_form(&other_content,"application/json")?.text("scope_ref",serde_json::json!({"kind":"realm","realm_id":realm}).to_string())),reqwest::StatusCode::OK).await?)?;
+        let to_redact:BlobUploadResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blobs/upload").header("Idempotency-Key",uuid::Uuid::now_v7().to_string()).multipart(crate::scenarios::delivery_media::blob_upload_form(&other_content,"application/json")?.text("scope_ref",serde_json::json!({"kind":"realm","realm_id":realm}).to_string())),reqwest::StatusCode::OK).await?)?;
         let to_redact_request=BlobPresignRequestBody{blob_ref:to_redact.blob_ref.clone(),..request.clone()};
         let to_redact_url:BlobPresignResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blobs/presign").json(&to_redact_request),reqwest::StatusCode::OK).await?)?;
         let redaction=commit_blob_governance(&deployment,&realm,EventKind::Redaction,json!({"target_ref":to_redact.blob_ref})).await?;

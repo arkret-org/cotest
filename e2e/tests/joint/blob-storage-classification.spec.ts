@@ -240,7 +240,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
 
   const tusBytes = randomBytes(51);
   const tusHeaders = (method: string, url: string) => ({
-    ...headers(method, url), "tus-resumable": "1.0.0",
+    ...headers(method, url), "tus-resumable": "1.0.0", ...(method === "POST" ? {"Idempotency-Key": randomUUID()} : {}),
   });
   for (const classification of [undefined, "{}", JSON.stringify({ encryption_profile: "unknown" })]) {
     const rejected = await request.post(tusUrl, { maxRedirects: 0, headers: {
@@ -249,10 +249,18 @@ test("Blob storage classification survives multipart, tus and a real Station res
     } });
     expect(rejected.status()).toBe(422);
   }
-  const created = await request.post(tusUrl, { maxRedirects: 0, headers: {
-    ...tusHeaders("POST", tusUrl), "upload-length": String(tusBytes.length), "upload-metadata": metadata(stream),
+  const creationKey = randomUUID();
+  const create = (size: number) => request.post(tusUrl, { maxRedirects: 0, headers: {
+    ...tusHeaders("POST", tusUrl), "Idempotency-Key": creationKey,
+    "upload-length": String(size), "upload-metadata": metadata(stream),
   } });
+  const [created, retry] = await Promise.all([create(tusBytes.length), create(tusBytes.length)]);
   expect(created.status()).toBe(201);
+  expect(retry.status()).toBe(201);
+  expect(retry.headers().location).toBe(created.headers().location);
+  const conflict = await create(tusBytes.length + 1);
+  expect(conflict.status()).toBe(409);
+  expect((await conflict.json()).code).toBe("duplicate_conflict");
   const location = new URL(created.headers().location, base).toString();
   const resource = new URL(location);
   expect(resource.origin).toBe(endpoint.origin);

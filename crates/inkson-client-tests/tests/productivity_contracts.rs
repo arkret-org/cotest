@@ -12,6 +12,7 @@ use arkret_crypto::account_data_crypto::{
 use arkret_models_collaboration::events_payloads::{ContentBlock, MessageCreatePayload};
 use arkret_wire::{Did, DidCoreId, StrandId, project_did_to_core_id};
 
+const EXECUTOR_DEVICE_ID: &str = "ak:device:01904100-0000-7000-8000-000000000007";
 const SCHEDULED_SEND_ID: &str = "ak:scheduled_send:01904100-0000-7000-8000-000000000003";
 
 fn scheduled_send_core_id(did: &str) -> DidCoreId {
@@ -28,6 +29,7 @@ fn scheduled_send_test_payload(body: &str) -> MessageCreatePayload {
 
 fn scheduled_send_plan(send_at: &str, body: &str, updated_hlc: &str) -> arkret::ScheduledSendValue {
     inkson::account_data::build_scheduled_send_value(
+        arkret::DeviceId::new(EXECUTOR_DEVICE_ID).unwrap(),
         SCHEDULED_SEND_ID,
         send_at,
         scheduled_send_test_payload(body),
@@ -94,6 +96,17 @@ fn scheduled_send_plan_plaintext_matches_spec_schema() {
     assert!(
         validator.validate(&preminted).is_err(),
         "a plan carrying a pre-minted event_id must not validate"
+    );
+    assert_eq!(wire["executor_device_id"], EXECUTOR_DEVICE_ID);
+    assert_eq!(wire["dispatch_state"], "pending");
+    let mut missing_executor = wire.clone();
+    missing_executor
+        .as_object_mut()
+        .unwrap()
+        .remove("executor_device_id");
+    assert!(validator.validate(&missing_executor).is_err());
+    assert!(
+        inkson::account_data::scheduled_send_value_from_account_data(&missing_executor).is_err()
     );
     let mut missing_hlc = wire.clone();
     missing_hlc.as_object_mut().unwrap().remove("updated_hlc");

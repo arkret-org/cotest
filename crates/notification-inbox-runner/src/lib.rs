@@ -31,6 +31,7 @@ struct FixtureRoot {
     runner: Runner,
     covers_vectors: Vec<String>,
     cases: Vec<Value>,
+    projection_source: Value,
     minimum_independent_runners: usize,
 }
 
@@ -151,15 +152,26 @@ fn storage_is_encrypted(case: &Value) -> Result<CaseExecutionResult> {
     for request in array(case, "requests")? {
         let id = string(request, "id")?;
         let content = required(request, "content")?;
-        let payload: AccountDataSetPayload = serde_json::from_value(json!({
-            "key": key,
-            "expected_server_revision": required(request, "expected_server_revision")?,
-            "body": content,
-        }))?;
-        payload.validate()?;
+        let mut raw = json!({
+            "key":key,
+            "expected_server_revision":required(request,"expected_server_revision")?,
+        });
         if content.as_str() == Some("encrypted_account_data_envelope") {
+            // Exercise the SDK's closed opaque envelope boundary, without decrypting it.
+            raw["encrypted_payload"] = json!({
+                "schema":"ak.schema.account_data_encrypted_value.v1","version":"1.0",
+                "aead_profile":"ak.aead.xchacha20_poly1305.v1",
+                "key_ref":"sha256:c059fc04add881b76d02238abd0352fe0b88fe50ceac2f34b198dfd299357ba2",
+                "nonce":"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3",
+                "ciphertext":"6wQTRCu5zq9Cu7AsM7QqwGC5iizjyw1UmHAl2A"
+            });
+            let payload: AccountDataSetPayload = serde_json::from_value(raw)?;
+            payload.validate()?;
             accepted.insert(id);
         } else {
+            NotificationInboxValue::from_account_data(key, content)?;
+            raw["body"] = content.clone();
+            ensure!(serde_json::from_value::<AccountDataSetPayload>(raw).is_err());
             rejected.insert(id);
         }
     }
@@ -387,6 +399,26 @@ pub fn run_notification_inbox_suite() -> Result<NotificationInboxExecution> {
     ensure!(fixture.runner.entrypoint == NOTIFICATION_INBOX_ENTRYPOINT);
     ensure!(fixture.covers_vectors == [VECTOR_ID]);
     ensure!(fixture.minimum_independent_runners >= 2);
+    let source = &fixture.projection_source;
+    let id =
+        arkret_models_collaboration::objects::read_receipts::derive_notification_projection_id(
+            &serde_json::from_value(source["recipient_account_id"].clone())?,
+            &serde_json::from_value(source["scope_ref"].clone())?,
+            &serde_json::from_value(source["source_event_id"].clone())?,
+            serde_json::from_value(source["notification_kind"].clone())?,
+        )?;
+    let key = format!("ak.notifications.inbox.{}", id.as_str());
+    for case in &fixture.cases {
+        ensure!(case["case_id"] == case["name"]);
+        if let Some(keys) = case
+            .get("accepted_keys")
+            .or_else(|| case.get("account_data_keys"))
+        {
+            ensure!(keys == &json!([key]));
+        } else {
+            ensure!(case["account_data_key"] == key);
+        }
+    }
     let cases = fixture
         .cases
         .iter()

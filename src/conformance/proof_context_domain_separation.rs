@@ -13,10 +13,10 @@
 //!    context string is read back out of the canonical transcript the owning type produced, never
 //!    restated here.
 //! 3. **Theft matrix** — a proof signed under family A's transcript, re-pointed at family B's body,
-//!    MUST be rejected by B. The stolen proof's `payload_digest` is rewritten to B's own body
-//!    digest first, so B's digest gate admits it and the rejection can only come from the
-//!    domain-separated transcript. A focused `context`-only mutation then shows the context member
-//!    alone flips the decision while every other transcript member is byte-identical.
+//!    MUST be rejected by B. Each receiver computes its own unsigned body digest locally. The test
+//!    confirms B bound its own digest before checking the signature over the domain-separated
+//!    transcript. A focused `context`-only mutation then shows the context member alone flips the
+//!    decision while every other transcript member is byte-identical.
 //!
 //! `mimi_update_consent_request` carries its proof in the dedicated
 //! `signature` member rather than `proofs[]`, and its transcript is produced by
@@ -29,8 +29,9 @@ use anyhow::{Result, anyhow, bail};
 use arkret_models_collaboration::mimi_operations::{
     MimiRequestConsentRequestBody, MimiUpdateConsentRequestBody,
 };
-use arkret_signatures::proof::sign_ed25519_detached_jws;
-use arkret_signatures::{PublicKeyMaterial, verify_ed25519_detached_jws_payload_proof};
+use arkret_signatures::{
+    PublicKeyMaterial, sign_native_ed25519, verify_ed25519_detached_jws_payload_proof,
+};
 use arkret_wire::{Audience, DidUrl, DomainSeparationId, Hash, PayloadProof, ProofContextId};
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
@@ -85,9 +86,9 @@ pub fn run_proof_context_domain_separation_vector() -> Result<()> {
     };
 
     let mimi = mimi_families()?;
-    assert_owner_closure(&mimi, MIMI_PER_FAMILY_PROOF_CONTEXTS, true)?;
-    assert_cross_family_theft_is_rejected(&mimi, &signing_key, &public_key, true)?;
-    assert_context_alone_decides(&mimi, &signing_key, &public_key, true)?;
+    assert_owner_closure(&mimi, MIMI_PER_FAMILY_PROOF_CONTEXTS)?;
+    assert_cross_family_theft_is_rejected(&mimi, &signing_key, &public_key)?;
+    assert_context_alone_decides(&mimi, &signing_key, &public_key)?;
     Ok(())
 }
 
@@ -170,14 +171,10 @@ fn assert_registry_closure() -> Result<()> {
 
 /// Each family's own SDK transcript really carries its own context, read back
 /// out of the canonical bytes rather than restated by this suite.
-fn assert_owner_closure(
-    families: &[FamilyUnderTest],
-    registered: &[(&str, &str)],
-    mimi: bool,
-) -> Result<()> {
+fn assert_owner_closure(families: &[FamilyUnderTest], registered: &[(&str, &str)]) -> Result<()> {
     let mut observed = BTreeSet::new();
     for family in families {
-        let proof = unsigned_proof(&family.payload_digest, mimi)?;
+        let proof = unsigned_proof()?;
         let binding = (family.binding_bytes)(&proof)?;
         let context = transcript_member(&binding, "context")?;
         if context != family.expected_context {
@@ -204,19 +201,15 @@ fn assert_owner_closure(
 
 /// The theft matrix: a proof minted for family A, re-pointed at family B.
 ///
-/// The stolen proof's `payload_digest` is rewritten to B's own body digest, so
-/// B's digest gate admits the proof and the rejection can only be the
-/// domain-separated transcript.
+/// The target recomputes its body digest and accepts the proof metadata.
+/// Verification must reject the signature over the source transcript.
 fn assert_cross_family_theft_is_rejected(
     families: &[FamilyUnderTest],
     signing_key: &SigningKey,
     public_key: &PublicKeyMaterial,
-    mimi: bool,
 ) -> Result<()> {
     for source in families {
-        let proof = signed_proof(&source.payload_digest, mimi, signing_key, |proof| {
-            (source.binding_bytes)(proof)
-        })?;
+        let proof = signed_proof(signing_key, |proof| (source.binding_bytes)(proof))?;
         verify_ed25519_detached_jws_payload_proof(
             &proof,
             &(source.binding_bytes)(&proof)?,
@@ -233,8 +226,7 @@ fn assert_cross_family_theft_is_rejected(
             if target.name == source.name {
                 continue;
             }
-            let mut stolen = proof.clone();
-            stolen.payload_digest = Some(target.payload_digest.clone());
+            let stolen = proof.clone();
 
             // The digest gate must not be what rejects the theft: the target
             // family has to build its transcript over the stolen proof before
@@ -277,7 +269,6 @@ fn assert_context_alone_decides(
     families: &[FamilyUnderTest],
     signing_key: &SigningKey,
     public_key: &PublicKeyMaterial,
-    mimi: bool,
 ) -> Result<()> {
     let [source, target] = [
         families
@@ -286,9 +277,14 @@ fn assert_context_alone_decides(
         families.get(1).ok_or_else(|| anyhow!("no target family"))?,
     ];
 
-    let proof = unsigned_proof(&target.payload_digest, mimi)?;
+    let proof = unsigned_proof()?;
     let target_binding = (target.binding_bytes)(&proof)?;
-    let mut forged: Value = serde_json::from_slice(&target_binding)?;
+    let prefix = format!("{}\n", target.expected_context);
+    let mut forged: Value = serde_json::from_slice(
+        target_binding
+            .strip_prefix(prefix.as_bytes())
+            .ok_or_else(|| anyhow!("target proof prefix mismatch"))?,
+    )?;
     forged
         .as_object_mut()
         .ok_or_else(|| anyhow!("proof binding transcript is not a JSON object"))?
@@ -296,7 +292,8 @@ fn assert_context_alone_decides(
             "context".to_owned(),
             Value::String(source.expected_context.to_owned()),
         );
-    let forged_bytes = arkret_canonical::canonical_json_bytes(&forged)?;
+    let mut forged_bytes = prefix.into_bytes();
+    forged_bytes.extend(arkret_canonical::canonical_json_bytes(&forged)?);
     if forged_bytes == target_binding {
         bail!(
             "swapping `{}` for `{}` did not change the transcript; the context member is not part \
@@ -308,10 +305,7 @@ fn assert_context_alone_decides(
 
     let mut signed = proof;
     signed.jws = None;
-    signed.signature = Some(bare_ed25519_sig(
-        &sign_ed25519_detached_jws(signing_key, &forged_bytes)
-            .map_err(|error| anyhow!("sign forged-context transcript: {error}"))?,
-    )?);
+    signed.signature = Some(sign_native_ed25519(signing_key, &forged_bytes));
     // Same key, same body digest, same verification_method / created_at /
     // domain / audience: only `context` differs, and only the forged transcript
     // verifies.
@@ -328,7 +322,15 @@ fn assert_context_alone_decides(
 }
 
 fn transcript_member(binding_bytes: &[u8], member: &str) -> Result<String> {
-    let value: Value = serde_json::from_slice(binding_bytes)?;
+    let (prefix, body) = std::str::from_utf8(binding_bytes)?
+        .split_once('\n')
+        .ok_or_else(|| anyhow!("proof missing context prefix"))?;
+    let value: Value = serde_json::from_str(body)?;
+    if value["context"].as_str() != Some(prefix)
+        || arkret_canonical::canonical_json_bytes(&value)? != body.as_bytes()
+    {
+        bail!("proof domain prefix or canonical body mismatch");
+    }
     value
         .get(member)
         .and_then(Value::as_str)
@@ -336,20 +338,13 @@ fn transcript_member(binding_bytes: &[u8], member: &str) -> Result<String> {
         .ok_or_else(|| anyhow!("proof binding transcript has no string `{member}` member"))
 }
 
-fn bare_ed25519_sig(detached_jws: &str) -> Result<String> {
-    detached_jws
-        .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| anyhow!("expected Ed25519 detached JWS header"))
-}
-
-fn unsigned_proof(payload_digest: &Hash, mimi: bool) -> Result<PayloadProof> {
+fn unsigned_proof() -> Result<PayloadProof> {
     Ok(PayloadProof {
         verification_method: DidUrl::new(VERIFICATION_METHOD).map_err(anyhow::Error::msg)?,
-        payload_digest: Some(payload_digest.clone()),
+        payload_digest: None,
         created_at: PROOF_CREATED_AT.parse()?,
         // The MIMI binding requires the provider domain and audience.
-        domain: mimi.then(|| MIMI_DOMAIN.to_owned()),
+        domain: Some(MIMI_DOMAIN.to_owned()),
         audience: Some(Audience::Single(MIMI_AUDIENCE.to_owned())),
         proof_purpose: None,
         signature: Some("A".repeat(86)),
@@ -358,18 +353,13 @@ fn unsigned_proof(payload_digest: &Hash, mimi: bool) -> Result<PayloadProof> {
 }
 
 fn signed_proof(
-    payload_digest: &Hash,
-    mimi: bool,
     signing_key: &SigningKey,
     binding_bytes: impl Fn(&PayloadProof) -> Result<Vec<u8>>,
 ) -> Result<PayloadProof> {
-    let mut proof = unsigned_proof(payload_digest, mimi)?;
+    let mut proof = unsigned_proof()?;
     let binding = binding_bytes(&proof)?;
     proof.jws = None;
-    proof.signature = Some(bare_ed25519_sig(
-        &sign_ed25519_detached_jws(signing_key, &binding)
-            .map_err(|error| anyhow!("sign per-family proof transcript: {error}"))?,
-    )?);
+    proof.signature = Some(sign_native_ed25519(signing_key, &binding));
     Ok(proof)
 }
 
@@ -404,7 +394,7 @@ fn mimi_families() -> Result<Vec<FamilyUnderTest>> {
     let update_consent: MimiUpdateConsentRequestBody = serde_json::from_value(json!({
     "consent_id":"ak:consent:0198ff00-0000-7000-8000-000000000001","decision":"accept","actor_id":holder,
     "consent_event":arkret_wire::EventAdmissionSubmission::new(authored.into_event()),
-    "signature":unsigned_proof(&Hash::new(format!("sha256:{}","ab".repeat(32))).map_err(anyhow::Error::msg)?,true)?
+    "signature":unsigned_proof()?
     }))?;
     // The signed request names both identities in full; the proof issuer is
     // the complete Actor and holder_account_id is a binding field. Contract:
@@ -430,7 +420,11 @@ fn mimi_families() -> Result<Vec<FamilyUnderTest>> {
             "mimi_update_consent_request",
             ProofContextId::MIMI_UPDATE_CONSENT_REQUEST_PROOF_V1,
             update_consent.payload_digest()?,
-            move |proof| Ok(update_consent.unsigned_signature_binding_bytes(&proof.unsigned())?),
+            move |proof| {
+                let mut body = update_consent.clone();
+                body.signature = proof.clone();
+                Ok(body.signature_binding_bytes()?)
+            },
         ),
         family(
             "mimi_request_consent_request",

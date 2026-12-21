@@ -22,11 +22,10 @@ fn sign(source: &ArkretServer, package: &mut ErasureReceiptPackage) -> Result<()
     package.receipt.proofs.push(ErasureReceiptProof {
         verification_method: DidUrl::new(format!("{}#station-signing", source.service_did()))
             .map_err(anyhow::Error::msg)?,
-        signature: arkret_signatures::jws::sign_jws_ed25519(
-            &package.receipt.canonical_proof_input()?,
+        signature: arkret_signatures::sign_native_ed25519(
             &source.federation_signing_key()?,
-        )
-        .map_err(anyhow::Error::msg)?,
+            &package.receipt.canonical_proof_input()?,
+        ),
     });
     package.validate_bindings()?;
     Ok(())
@@ -198,9 +197,9 @@ pub async fn run(ban: bool) -> Result<()> {
             && package.receipt.issuer_id == *fixture.group.server(0).service_id()
             && package.receipt.issuer_id != *fixture.group.server(1).service_id()
     );
-    arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &package.receipt.proofs[0].signature,
+    arkret_signatures::verify_ed25519_raw_transcript_signature(
         &package.receipt.canonical_proof_input()?,
+        &package.receipt.proofs[0].signature,
         &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
             bytes: fixture
                 .group
@@ -265,7 +264,7 @@ pub async fn run(ban: bool) -> Result<()> {
     );
     ensure!(rows(&receiver_url).await? == accepted);
     let mut invalid = package.clone();
-    invalid.receipt.proofs[0].signature = "forged receipt proof".into();
+    invalid.receipt.proofs[0].signature = "A".repeat(86);
     let invalid = arkret_canonical::canonical_json_bytes(&invalid)?;
     let (status, answer) = fixture
         .group

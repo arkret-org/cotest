@@ -76,7 +76,10 @@ async fn upload(
         );
     }
     let value = expect_json(
-        actor.post("/_arkret/self/blobs/upload").multipart(form),
+        actor
+            .post("/_arkret/self/blobs/upload")
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
+            .multipart(form),
         reqwest::StatusCode::OK,
     )
     .await?;

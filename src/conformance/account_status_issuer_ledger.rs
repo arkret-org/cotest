@@ -810,7 +810,7 @@ fn verify_rejection(
             );
         }
         (
-            "binding_version_rollback",
+            "binding_revision_rollback",
             AccountStatusReplicaAppend::Conflict {
                 kind: AccountStatusReplicaConflictKind::BindingRollback,
                 ..
@@ -999,11 +999,27 @@ fn verify_fanout_outbox(fixture: &Value) -> Result<()> {
             ],
         "the fanout dedupe key drifted: {dedupe:?}"
     );
-    let max_destinations = required_u64(outbox, "max_destinations_per_account")?;
+    ensure!(outbox.get("max_destinations_per_account").is_none());
+    let slots = required_u64(
+        outbox,
+        "max_concurrently_scheduled_destinations_per_account",
+    )?;
     ensure!(
-        max_destinations == 256,
-        "the destination bound drifted: {max_destinations}"
+        slots == 256,
+        "the concurrent destination bound drifted: {slots}"
     );
+    let rotation = required_field(outbox, "fair_rotation")?;
+    let durable = required_u64(rotation, "durable_destinations")?;
+    let offline = required_u64(rotation, "initially_offline")?;
+    ensure!(durable == slots + 1 && offline == slots);
+    ensure!(required_str(rotation, "on_backoff")? == "release_slot_retain_obligation");
+    ensure!(required_u64(rotation, "next_scheduled_destination")? == offline + 1);
+    ensure!(required_str(rotation, "after_one_terminal_ack")? == "incomplete");
+    ensure!(required_u64(rotation, "unacknowledged_after_restart")? == durable - 1);
+    ensure!(
+        required_str(rotation, "resume")? == "earliest_unacknowledged_sequence_per_destination"
+    );
+    ensure!(required_str(rotation, "after_all_terminal_acks")? == "complete");
     ensure!(
         required_u64(outbox, "max_outstanding_updates_per_destination")? == 1,
         "a destination may carry at most one outstanding update"

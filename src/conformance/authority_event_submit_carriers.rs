@@ -344,7 +344,7 @@ fn assert_direct_conversation_carriers(approved: &Value) -> Result<usize> {
         .map(|(index, submission)| {
             json!({
                 "event_submission": submission,
-                "source_commit": stream_commit(index as u64)
+                "source_commit": stream_commit(index as u64, &submission)
             })
         })
         .collect::<Vec<_>>();
@@ -375,9 +375,10 @@ fn assert_membership_compensation_carriers(approved: &Value) -> Result<usize> {
         "event_submission": approved,
         "membership_compensation_evidence": evidence
     });
-    schema_valid(SELF_REQUEST, &self_request)?;
-    assert_roundtrip::<SelfAuthoritySubmitRequestBody>(&self_request)?;
-
+    schema_invalid(SELF_REQUEST, &self_request)?;
+    ensure!(
+        serde_json::from_value::<SelfAuthoritySubmitRequestBody>(self_request.clone()).is_err()
+    );
     let peer_request = registered_atomic_unit_request_baseline()?;
     schema_valid(PEER_REQUEST, &peer_request)?;
     assert_roundtrip::<PeerAuthoritySubmitRequestBody>(&peer_request)?;
@@ -396,6 +397,10 @@ fn assert_membership_compensation_carriers(approved: &Value) -> Result<usize> {
             .unwrap()
             .remove(path);
         schema_invalid(SELF_REQUEST, &missing)?;
+        schema_invalid(
+            "schemas/authority-commit-operations.schema.json#/$defs/membership_compensation_evidence",
+            &missing["membership_compensation_evidence"],
+        )?;
     }
     Ok(6)
 }
@@ -406,10 +411,10 @@ fn assert_dependency_problem() -> Result<usize> {
         "title": "Dependency missing",
         "status": 409,
         "detail": "exact founding dependency is not locally available",
-        "details": {"missing_dependencies": [
+        "missing_dependencies": [
             {"kind": "committed_event", "event_id": EVENT_ID},
             {"kind": "service_verification_method", "verification_method": "did:web:station.example#authority"}
-        ]}
+        ]
     });
     schema_valid(DEPENDENCY_PROBLEM, &problem)?;
     assert_roundtrip::<DirectConversationFoundingDependencyMissingProblem>(&problem)?;
@@ -418,10 +423,10 @@ fn assert_dependency_problem() -> Result<usize> {
     wrong_status["status"] = json!(400);
     schema_invalid(DEPENDENCY_PROBLEM, &wrong_status)?;
     let mut unknown_kind = problem.clone();
-    unknown_kind["details"]["missing_dependencies"][0]["kind"] = json!("opaque");
+    unknown_kind["missing_dependencies"][0]["kind"] = json!("opaque");
     schema_invalid(DEPENDENCY_PROBLEM, &unknown_kind)?;
     let mut too_many = problem;
-    too_many["details"]["missing_dependencies"] = Value::Array(
+    too_many["missing_dependencies"] = Value::Array(
         (0..17)
             .map(|_| json!({"kind": "committed_event", "event_id": EVENT_ID}))
             .collect(),
@@ -453,7 +458,7 @@ fn replication_item(submission: Value) -> Value {
         .remove("approval_signatures");
     json!({
         "event_submission": submission,
-        "source_commit": stream_commit(0)
+        "source_commit": stream_commit(0,&submission)
     })
 }
 
@@ -515,13 +520,13 @@ fn direct_conversation_events(approved: &Value) -> Vec<Value> {
     .collect()
 }
 
-fn stream_commit(position: u64) -> Value {
+fn stream_commit(position: u64, submission: &Value) -> Value {
     json!({
         "commit_id": COMMIT_ID,
         "stream_ref": {"kind": "realm", "realm_id": REALM_ID},
         "stream_position": position,
         "previous_commit_id": if position == 0 { Value::Null } else { json!(COMMIT_ID) },
-        "event_id": EVENT_ID,
+        "event_id": submission["event"]["event_id"],
         "governance_generation": "0",
         "authority_ref": EVENT_ID,
         "committed_at": "2026-09-20T00:00:00.000Z",

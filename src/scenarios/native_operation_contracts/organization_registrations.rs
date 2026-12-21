@@ -44,9 +44,10 @@ fn control(
         "challenge_id":challenge.challenge_id,"organization_id":challenge.organization_id,
         "organization_did":challenge.organization_did,"local_admin_subject_id":challenge.local_admin_subject_id,
         "version_id":version,"log_head_digest":head,"verification_method":method,"created_at":created});
-    let signer =
-        arkret_signatures::Ed25519DetachedJwsSigner::new(key.clone(), method.as_str().to_owned());
-    let detached = signer.sign_detached_jws(&arkret_canonical::canonical_json_bytes(&transcript)?);
+    let signature = arkret_signatures::sign_native_ed25519(
+        key,
+        &arkret_canonical::canonical_json_bytes(&transcript)?,
+    );
     Ok(OrganizationControlProof {
         proof_kind: OrganizationControlProofKind::ResolvedVerificationMethod,
         min_signature_count: None,
@@ -57,12 +58,7 @@ fn control(
             domain: None,
             audience: None,
             proof_purpose: None,
-            signature: Some(
-                detached
-                    .strip_prefix("eyJhbGciOiJFZDI1NTE5In0..")
-                    .unwrap_or(&detached)
-                    .to_owned(),
-            ),
+            signature: Some(signature),
             jws: None,
         }],
     })
@@ -235,10 +231,14 @@ pub(super) async fn run() -> Result<()> {
                     == Some(arkret_canonical::canonical_sha256(&transcript)?.as_str()),
                 "control transcript differs from actual beneficiary-bound request"
             );
-            let jws = proof.effective_detached_jws()?;
-            arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-                &jws,
+            proof.validate_production()?;
+            let signature = proof
+                .signature
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("missing native signature"))?;
+            arkret_signatures::verify_ed25519_raw_transcript_signature(
                 &arkret_canonical::canonical_json_bytes(&transcript)?,
+                signature,
                 &key,
             )?;
         }
@@ -253,10 +253,15 @@ pub(super) async fn run() -> Result<()> {
             &receipt.proof.verification_method,
             receipt.issued_at,
         )?;
-        let jws = receipt.proof.effective_detached_jws()?;
-        arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-            &jws,
+        receipt.proof.validate_production()?;
+        let signature = receipt
+            .proof
+            .signature
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("missing native signature"))?;
+        arkret_signatures::verify_ed25519_raw_transcript_signature(
             &receipt.proof_signing_bytes()?,
+            signature,
             &key,
         )?;
     }

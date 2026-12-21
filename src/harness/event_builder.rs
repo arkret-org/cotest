@@ -800,12 +800,26 @@ pub(crate) fn parse_strand_id(strand_id: &str) -> Result<StrandId> {
     StrandId::new(strand_id.to_owned()).map_err(|err| anyhow!("invalid strand_id: {err}"))
 }
 
-pub(crate) fn message_revise_text_payload(target_event_id: &str, body: &str) -> Result<Value> {
+pub(crate) fn message_revise_text_payload(
+    original: &arkret_wire::Event,
+    body: &str,
+) -> Result<Value> {
     serialize_payload(
         &MessageRevisePayload {
+            creation_context: arkret_wire::MessageCreationContext {
+                strand_id: serde_json::from_value(
+                    original
+                        .payload
+                        .get("strand_id")
+                        .cloned()
+                        .ok_or_else(|| anyhow!("missing original strand"))?,
+                )?,
+                created_by: original.actor_id.clone(),
+                created_at: original.created_at,
+            },
             participant_authority_digest: None,
             audience_revision: None,
-            message_id: message_id_from_event_id(target_event_id)?,
+            message_id: message_id_from_event_id(original.event_id.as_str())?,
             track_name: None,
             content: Some(ContentBlock::text(body)),
             encrypted_content: None,

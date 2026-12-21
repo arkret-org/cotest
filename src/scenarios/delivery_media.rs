@@ -24,7 +24,7 @@ pub async fn device_directory_requires_authentication() -> Result<()> {
             .http()
             .post(server.url("/_arkret/self/keys/lookup"))
             .json(&KeysQueryRequestBody {
-                device_keys: Vec::new(),
+                device_key_selectors: Vec::new(),
                 timeout_ms: None,
             }),
         StatusCode::UNAUTHORIZED,
@@ -270,7 +270,10 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
             reqwest::multipart::Part::bytes(bytes.to_vec()).mime_str("application/octet-stream")?,
         );
     expect_api_error(
-        alice.post(upload_path).multipart(missing),
+        alice
+            .post(upload_path)
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
+            .multipart(missing),
         StatusCode::UNPROCESSABLE_ENTITY,
         "schema_violation",
     )
@@ -278,6 +281,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
     expect_api_error(
         alice
             .post(upload_path)
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
             .multipart(blob_upload_form(bytes, "text/plain")?.text("media_type", "image/png")),
         StatusCode::UNPROCESSABLE_ENTITY,
         "schema_violation",
@@ -286,6 +290,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
     expect_api_error(
         alice
             .post(upload_path)
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
             .multipart(blob_upload_form(bytes, "text/plain")?.text("purpose", "file_transfer")),
         StatusCode::UNPROCESSABLE_ENTITY,
         "schema_violation",
@@ -294,6 +299,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
     let plaintext = expect_json(
         alice
             .post(upload_path)
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
             .multipart(blob_upload_form(b"plaintext-classification", "text/plain")?),
         StatusCode::OK,
     )
@@ -321,6 +327,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
         expect_api_error(
             alice
                 .post(upload_path)
+                .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
                 .multipart(blob_upload_classified_form(
                     bytes,
                     "text/plain",
@@ -334,6 +341,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
         let outcome = expect_json(
             alice
                 .post(upload_path)
+                .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
                 .multipart(blob_upload_classified_form(
                     ciphertext.as_bytes(),
                     "application/octet-stream",
@@ -363,10 +371,13 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
             );
             assert_eq!(response.body, ciphertext.as_bytes());
             expect_api_error(
-                alice.post(upload_path).multipart(blob_upload_form(
-                    ciphertext.as_bytes(),
-                    "application/octet-stream",
-                )?),
+                alice
+                    .post(upload_path)
+                    .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
+                    .multipart(blob_upload_form(
+                        ciphertext.as_bytes(),
+                        "application/octet-stream",
+                    )?),
                 StatusCode::CONFLICT,
                 "failed_precondition",
             )
@@ -423,6 +434,7 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
         server
             .http()
             .post(server.url("/_arkret/self/blobs/upload"))
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
             .body("no auth"),
         StatusCode::UNAUTHORIZED,
         "unauthenticated",
@@ -430,7 +442,12 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
     .await?;
     expect_api_error(
         alice
-            .authorize(server.http().post(server.url("/_arkret/self/blobs/upload")))
+            .authorize(
+                server
+                    .http()
+                    .post(server.url("/_arkret/self/blobs/upload"))
+                    .header("Idempotency-Key", uuid::Uuid::now_v7().to_string()),
+            )
             .multipart(blob_upload_form(b"blob-bytes", "text/plain")?.text(
                 "content_digest",
                 "sha256:deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
@@ -442,7 +459,12 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
 
     let blob = expect_json(
         alice
-            .authorize(server.http().post(server.url("/_arkret/self/blobs/upload")))
+            .authorize(
+                server
+                    .http()
+                    .post(server.url("/_arkret/self/blobs/upload"))
+                    .header("Idempotency-Key", uuid::Uuid::now_v7().to_string()),
+            )
             .multipart(blob_upload_form(b"encrypted-bytes", "text/plain")?.text(
                 "scope_ref",
                 serde_json::json!({"kind":"realm","realm_id":realm_id}).to_string(),

@@ -23,6 +23,7 @@ async fn sha_mismatch_is_rejected(server: &ArkretServer, token: &str) -> Result<
         server
             .http()
             .post(server.url("/_arkret/self/blobs/upload"))
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
             .bearer_auth(token)
             .multipart(
                 crate::scenarios::delivery_media::blob_upload_form(
@@ -46,6 +47,7 @@ async fn upload_then_range_get(server: &ArkretServer, token: &str) -> Result<()>
         server
             .http()
             .post(server.url("/_arkret/self/blobs/upload"))
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
             .bearer_auth(token)
             .multipart(crate::scenarios::delivery_media::blob_upload_form(
                 b"encrypted-bytes",

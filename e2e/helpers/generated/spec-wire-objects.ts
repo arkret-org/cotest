@@ -2885,6 +2885,32 @@ export type AppletAuthorityMaterialResponseBody = {
         "audience_revision"?: string;
       } | {
         "message_id": string;
+        "creation_context": {
+          "strand_id"?: string;
+          "created_by": {
+            "kind": "account";
+            "account_id": {
+              "principal_id": string;
+              "station_id": string;
+            };
+          } | {
+            "kind": "service";
+            "service_id": string;
+          } | {
+            "kind": "realm";
+            "realm_actor_id": {
+              "realm_id": string;
+              "principal_id": string;
+            };
+          } | {
+            "kind": "ghost";
+            "realm_ghost_id": {
+              "realm_id": string;
+              "ghost_id": string;
+            };
+          };
+          "created_at": string;
+        };
         "track_name"?: "discussion";
         "content"?: {
           "kind": string;

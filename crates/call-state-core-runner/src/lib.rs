@@ -662,7 +662,7 @@ fn axis_case() -> Result<(usize, usize)> {
             "recording_id": "capture-1",
             "capture_producer":{"kind":"media_service","service_id":"ak:did_core:web:capture.example"},
             "capture_kind": "recording",
-            "mode": "audio_video",
+            "recording_media_kind": "audio_video",
             "visible_notice": true,
             "capture_metadata": {
                 "key_ref": key_ref,

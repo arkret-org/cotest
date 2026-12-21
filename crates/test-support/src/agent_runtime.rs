@@ -274,7 +274,7 @@ impl AgentRuntimeHandle {
                 .1
                 .to_owned(),
         )?;
-        let keys=serde_json::to_value(controller.keys_query(&serde_json::from_value(serde_json::json!({"device_keys":[{"account_id":controller_account,"device_ids":[issuer]}]}))?).await?)?;
+        let keys=serde_json::to_value(controller.keys_query(&serde_json::from_value(serde_json::json!({"device_key_selectors":[{"account_id":controller_account,"device_ids":[issuer]}]}))?).await?)?;
         let generations = keys["device_generations"]
             .as_array()
             .context("missing controller generation")?

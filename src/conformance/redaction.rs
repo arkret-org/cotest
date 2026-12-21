@@ -587,8 +587,7 @@ fn assert_hard_erasure_receipt() -> Result<()> {
     });
     let key = ed25519_dalek::SigningKey::from_bytes(&[47; 32]);
     let unsigned = arkret_canonical::canonical_json_bytes(&receipt)?;
-    let signature =
-        arkret_signatures::jws::sign_jws_ed25519(&unsigned, &key).map_err(anyhow::Error::msg)?;
+    let signature = arkret_signatures::sign_native_ed25519(&key, &unsigned);
     receipt["proofs"] = json!([{"verification_method":"did:web:erasure.example.com#erasure-key-1","signature":signature}]);
     if !receipt_validator.is_valid(&receipt) {
         let detail = receipt_validator
@@ -608,22 +607,21 @@ fn assert_hard_erasure_receipt() -> Result<()> {
     let public = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
         bytes: key.verifying_key().to_bytes().to_vec(),
     };
-    let verifier = arkret_signatures::Ed25519DetachedJwsVerifier::new();
+
     let input = carrier.receipt.canonical_proof_input()?;
     anyhow::ensure!(input == unsigned, "signed projection mismatch");
-    verifier.verify_detached_jws(&signature, &input, &public)?;
+    arkret_signatures::verify_ed25519_raw_transcript_signature(&input, &signature, &public)?;
     assert_erasure_receipt_operations_registered()?;
     let mut tampered = receipt.clone();
     tampered["verification_linkage"]["redaction_authorization_ref"] = json!(original_event_id);
     let forged: ErasureReceiptPackage = serde_json::from_value(tampered)?;
     anyhow::ensure!(
-        verifier
-            .verify_detached_jws(
-                &signature,
-                &forged.receipt.canonical_proof_input()?,
-                &public
-            )
-            .is_err(),
+        arkret_signatures::verify_ed25519_raw_transcript_signature(
+            &forged.receipt.canonical_proof_input()?,
+            &signature,
+            &public
+        )
+        .is_err(),
         "accepted substituted redaction authorization"
     );
     for field in ["content_hash", "event_digest"] {

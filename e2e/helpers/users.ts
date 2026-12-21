@@ -2402,7 +2402,7 @@ async function currentDeviceGeneration(
         "content-type": "application/json",
       },
       data: canonicalJson({
-        device_keys: [
+        device_key_selectors: [
           { account_id: session.accountId, device_ids: [session.user.deviceId] },
         ],
       }),

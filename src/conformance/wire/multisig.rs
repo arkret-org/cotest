@@ -162,7 +162,7 @@ pub fn run_production_signing_fixture_suite() -> Result<()> {
                 let seed = seed_from_hex(name, required_str(vector, "seed_hex")?)?;
                 let first = signer_for(name, vector, seed)?.sign_payload(&canonical_body)?;
                 let second = signer_for(name, vector, seed)?.sign_payload(&canonical_body)?;
-                if first.jws != second.jws {
+                if first.signature != second.signature {
                     bail!(
                         "vector {name} configured seed produced two different JWS values; the signer is not deterministic"
                     );
@@ -204,12 +204,12 @@ pub fn run_production_signing_fixture_suite() -> Result<()> {
                             signature.payload_digest
                         );
                     }
-                    signatures.push(signature.jws);
+                    signatures.push(signature.signature);
                 }
                 let distinct: std::collections::BTreeSet<&String> = signatures.iter().collect();
                 if distinct.len() != signatures.len() {
                     bail!(
-                        "vector {name} distinct seeds produced a repeated JWS; the signer is reusing a key across instances"
+                        "vector {name} distinct seeds produced a repeated signature; the signer is reusing a key across instances"
                     );
                 }
                 covered_different_seeds = true;
@@ -261,9 +261,9 @@ pub fn run_production_signing_fixture_suite() -> Result<()> {
                     signer_for(name, vector, ephemeral_seed(1))?.sign_payload(&canonical_body)?;
                 let second =
                     signer_for(name, vector, ephemeral_seed(2))?.sign_payload(&canonical_body)?;
-                if first.jws == second.jws {
+                if first.signature == second.signature {
                     bail!(
-                        "vector {name} two ephemeral signers produced the same JWS; the seed is not fresh per construction"
+                        "vector {name} two ephemeral signers produced the same signature; the seed is not fresh per construction"
                     );
                 }
                 if first.payload_digest != second.payload_digest {

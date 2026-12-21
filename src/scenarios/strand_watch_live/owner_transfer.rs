@@ -204,7 +204,7 @@ fn query(component: &RealmOwnerTransferAcceptance) -> Result<PeerKeysQueryReques
         relationship_basis: PeerKeysRelationshipBasis::RealmMembership {
             realm_id: component.intent.scope_ref.require_realm_id()?.clone(),
         },
-        device_keys: vec![QueryAccountDeviceSelector {
+        device_key_selectors: vec![QueryAccountDeviceSelector {
             account_id: component.intent.successor_account()?.clone(),
             device_ids: vec![component.intent.successor_device(&component.acceptance)?],
         }],
@@ -366,7 +366,7 @@ async fn rejected_queries(
     bad["requester_account_id"]["station_id"] = json!(c.service_id());
     cases.push(("Source-Service differs from requester Station", bad));
     let mut bad = original.clone();
-    let mut extra = original["device_keys"][0].clone();
+    let mut extra = original["device_key_selectors"][0].clone();
     extra["account_id"]["principal_id"] = json!(
         component
             .intent
@@ -375,13 +375,13 @@ async fn rejected_queries(
             .context("author Account")?
             .principal_id
     );
-    bad["device_keys"]
+    bad["device_key_selectors"]
         .as_array_mut()
         .context("selectors")?
         .push(extra);
     cases.push(("more than one selector", bad));
     let mut bad = original;
-    bad["device_keys"][0]["device_ids"]
+    bad["device_key_selectors"][0]["device_ids"]
         .as_array_mut()
         .context("Devices")?
         .push(json!(ALICE_DEVICE));

@@ -139,19 +139,29 @@ fn denied(result: Result<(), FormalTestMaterialPolicyError>) -> bool {
 
 fn ed25519_fixture_material(crypto: &Value) -> Result<(Vec<u8>, &str, &str)> {
     let vector = &crypto["vectors"][0];
+    ensure!(vector["name"] == "ak.vector.encoding.crypto.ed25519_raw.v1");
+    ensure!(vector["proof"].get("jws").is_none());
+    let input = vector["canonical_binding_payload"]
+        .as_str()
+        .context("missing native binding")?;
+    ensure!(arkret_canonical::canonical_json_bytes(&vector["binding_object"])? == input.as_bytes());
+    ensure!(
+        b64u(
+            vector["detached_payload_b64u"]
+                .as_str()
+                .context("missing binding bytes")?
+        )? == input.as_bytes()
+    );
     Ok((
         b64u(
             vector["did_document_fragment"]["publicKeyJwk"]["x"]
                 .as_str()
                 .context("Ed25519 fixture x is absent")?,
         )?,
-        vector["jws_signing_input"]
+        input,
+        vector["proof"]["signature"]
             .as_str()
-            .context("Ed25519 signing input is absent")?,
-        vector["proof"]["jws"]
-            .as_str()
-            .and_then(|value| value.rsplit('.').next())
-            .context("Ed25519 detached JWS signature is absent")?,
+            .context("missing native Ed25519 signature")?,
     ))
 }
 

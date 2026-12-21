@@ -97,7 +97,7 @@ async fn read_service_grants(
     tamper_subject: Option<&ActorId>,
 ) -> (StatusCode, Value) {
     let path = "/_arkret/self/authz/effective-grants/resolve";
-    let url = url::Url::parse(&format!("http://server{path}")).unwrap();
+    let url = url::Url::parse(&fixture.state.config().public_base_url).unwrap().join(path).unwrap();
     let make_body = |actor: &ActorId| {
         arkret_canonical::canonical_json_bytes(
             &serde_json::json!({"realm_id":fixture.realm,"subject_actor_id":actor}),
@@ -106,19 +106,10 @@ async fn read_service_grants(
     };
     let bytes = make_body(subject);
     let digest = super::content_digest_header(&bytes);
-    let scheme = fixture
-        .state
-        .config()
-        .public_base_url
-        .split_once("://")
-        .unwrap()
-        .0;
-    let mut signed_url = url.clone();
-    signed_url.set_scheme(scheme).unwrap();
     let parts = SignedRequestParts {
         method: "POST".into(),
-        target_uri: signed_url.to_string(),
-        authority: "server".into(),
+        target_uri: url.to_string(),
+        authority: url[url::Position::BeforeHost..url::Position::AfterPort].into(),
         path: path.into(),
         headers: vec![
             ("content-type".to_owned(), "application/json".to_owned()),

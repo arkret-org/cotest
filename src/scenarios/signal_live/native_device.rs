@@ -87,7 +87,7 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
         .controller
         .sdk()
         .keys_query(&serde_json::from_value(json!({
-            "device_keys":[{"account_id":deployment.account,"device_ids":[founder.device_id]}]
+            "device_key_selectors":[{"account_id":deployment.account,"device_ids":[founder.device_id]}]
         }))?)
         .await?;
     let keys = serde_json::to_value(keys)?;

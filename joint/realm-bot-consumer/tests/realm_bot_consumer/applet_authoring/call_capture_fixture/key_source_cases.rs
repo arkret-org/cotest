@@ -457,7 +457,7 @@ pub(super) async fn race_join(fixture: &Fixture, join: &Event, issuer: &arkret_w
     };
     intent.proof = Some(
         arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof {
-            verification_method: method.as_str().to_owned(),
+            verification_method: method.clone(),
             signature: String::new(),
         },
     );

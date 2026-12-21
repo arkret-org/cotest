@@ -37,7 +37,7 @@ pub(super) async fn run() -> Result<()> {
         let mut nonce=[0u8;32];getrandom::fill(&mut nonce).context("pairing stage OS nonce")?;
         let authorization=provisioning::authorize_with_current_account(&deployment.http,deployment.coauth.base_url(),&deployment.oidc_client_id).await?;
         let handoff=provisioning::create_returning_account_handoff(&deployment.http,deployment.coauth.base_url(),deployment.station.service_id().as_str(),&authorization,holder.clone(),&principal.core_id,&principal.did).await?;
-        let keys=deployment.controller.sdk().keys_query(&serde_json::from_value(json!({"device_keys":[{"account_id":deployment.account,"device_ids":[principal.device_id]}]}))?).await?;
+        let keys=deployment.controller.sdk().keys_query(&serde_json::from_value(json!({"device_key_selectors":[{"account_id":deployment.account,"device_ids":[principal.device_id]}]}))?).await?;
         let keys=serde_json::to_value(keys)?;
         let generations=keys["device_generations"].as_array().context("native device generations absent")?.iter().filter(|row|row["account_id"]==json!(deployment.account)).collect::<Vec<_>>();
         ensure!(generations.len()==1,"ambiguous native Device generation");

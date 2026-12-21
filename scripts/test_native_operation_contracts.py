@@ -415,7 +415,7 @@ class NativeOperationContractGates(unittest.TestCase):
             gate.declarations(document)
 
     def test_changed_recursive_contract_requires_review(self):
-        import check_operation_closure_locks as closure
+        import check_operation_closures as closure
         operation = next(row for row in gate.declarations()["operations"] if row.get("request_schema_ref"))
         reference = operation["request_schema_ref"]
         original = closure.schema_closure

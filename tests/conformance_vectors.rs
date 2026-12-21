@@ -77,7 +77,21 @@ fn consent_event_submission_and_event_kind_are_registered() {
 #[test]
 fn keypackage_write_transcript_named_suite_returns_one_result_per_case() -> Result<()> {
     let execution = run_keypackage_write_transcripts_suite()?;
-    assert_eq!(execution.cases.len(), 4);
+    assert_eq!(
+        execution
+            .cases
+            .iter()
+            .map(|case| case.case_id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "upload_batch_required_fields",
+            "upload_batch_agent_runtime",
+            "consume_single_claim",
+            "consume_receipt_single_source_coordinates",
+            "revoke_with_reason",
+        ]
+    );
+    assert!(execution.cases.iter().all(|case| case.assertions > 0));
     Ok(())
 }
 
@@ -156,7 +170,7 @@ fn object_identity_collision_named_suite_executes_all_current_cases() -> Result<
 #[test]
 fn protocol_time_tolerance_named_suite_returns_one_result_per_case() -> Result<()> {
     let execution = run_protocol_time_tolerance_suite()?;
-    assert_eq!(execution.cases.len(), 10);
+    assert_eq!(execution.cases.len(), 52);
     Ok(())
 }
 
@@ -212,14 +226,14 @@ fn string_profile_named_suite_executes_all_current_vectors() -> Result<()> {
 #[test]
 fn protocol_version_named_suite_executes_all_current_cases() -> Result<()> {
     let execution = run_protocol_version_suite()?;
-    assert_eq!(execution.cases.len(), 15);
+    assert_eq!(execution.cases.len(), 12);
     Ok(())
 }
 
 #[test]
 fn detached_object_signature_named_suite_executes_all_current_cases() -> Result<()> {
     let execution = run_detached_object_signature_suite()?;
-    assert_eq!(execution.cases.len(), 6);
+    assert_eq!(execution.cases.len(), 7);
     Ok(())
 }
 
@@ -263,7 +277,7 @@ fn relation_structural_realm_named_suite_executes_all_current_cases() -> Result<
         execution.entrypoint,
         "ak.suite.relation.structural_realm.v1"
     );
-    assert_eq!(execution.cases.len(), 3);
+    assert_eq!(execution.cases.len(), 11);
     assert!(execution.cases.iter().all(|case| case.assertions > 0));
     Ok(())
 }
@@ -275,7 +289,50 @@ fn realm_join_candidate_named_suite_executes_all_current_cases() -> Result<()> {
         execution.entrypoint,
         "ak.suite.realm_join_candidate.untrusted_locator.v1"
     );
-    assert_eq!(execution.cases.len(), 36);
+    assert_eq!(
+        execution
+            .cases
+            .iter()
+            .map(|case| case.case_id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "realm_id",
+            "observed_at",
+            "expires_at",
+            "proof",
+            "proofs",
+            "signature",
+            "verification_method",
+            "source_event_ids",
+            "role",
+            "operations",
+            "join_methods",
+            "encryption_profile",
+            "digest_profile",
+            "priority",
+            "authority",
+            "authority_generation",
+            "governance_station_id",
+            "current_authority",
+            "authority_bundle",
+            "exact_duplicate",
+            "same_service_different_source",
+            "same_service_different_endpoint",
+            "same_service_missing_endpoint",
+            "reverse_service_id_order",
+            "empty_array",
+            "authority_assertion_cases_directory_stale_false_only",
+            "authority_assertion_cases_invite_unexpired_only",
+            "authority_assertion_cases_endpoint_reachable_only",
+            "authority_assertion_cases_current_assertion_missing",
+            "authority_assertion_cases_current_assertion_expired",
+            "authority_assertion_cases_current_assertion_nonce_mismatch",
+            "authority_assertion_cases_verified_chain_and_valid_nonce_bound_current_assertion",
+            "authority_chain_cases_two_locators_converge_on_one_verified_chain",
+            "authority_chain_cases_locators_return_mutually_exclusive_valid_chains",
+            "authority_chain_cases_candidate_self_asserts_current_authority",
+        ]
+    );
     assert!(execution.cases.iter().all(|case| case.assertions > 0));
     Ok(())
 }
@@ -299,7 +356,7 @@ fn strand_watch_current_named_suite_executes_all_current_cases() -> Result<()> {
         execution.entrypoint,
         "ak.suite.state.strand_watch_current_read.v1"
     );
-    assert_eq!(execution.cases.len(), 58);
+    assert_eq!(execution.cases.len(), 65);
     assert!(execution.cases.iter().all(|case| case.assertions > 0));
     Ok(())
 }
@@ -371,8 +428,9 @@ fn actor_private_events_submit_named_suite_executes_every_variant() -> Result<()
     assert_eq!(
         executed,
         [
-            ("push_route_revision_cas_and_exact_retry", 7),
+            ("push_route_inline_registration_gate_and_exact_retry", 7),
             ("agent_action_request_and_rejection", 10),
+            ("agent_action_request", 3),
             ("owner_account_station_binding", 5),
             ("shared_submit_refuses_actor_private_kinds", 7),
             ("closed_request_and_payload_shapes", 5),

@@ -13,6 +13,7 @@ use arkret_models_collaboration::objects::relation::{
 };
 use arkret_wire::{ErrorCode, RealmId, ReasonCode};
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 pub const RELATION_STRUCTURAL_REALM_ENTRYPOINT: &str = "ak.suite.relation.structural_realm.v1";
 pub const FIXTURE: &str = "relation-structural-realm-fixture.json";
@@ -23,7 +24,8 @@ struct FixtureRoot {
     runner: Runner,
     covers_vectors: Vec<String>,
     authority: String,
-    cases: Vec<FixtureCase>,
+    cases: Vec<Value>,
+    schema_cases: Vec<Value>,
     non_authoritative_precheck_rule: String,
 }
 
@@ -37,8 +39,9 @@ struct Runner {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureCase {
-    #[serde(rename = "case")]
     case_id: String,
+    #[serde(rename = "case")]
+    label: String,
     relation_kind: String,
     relation_realm: String,
     resolved_from_realm: String,
@@ -122,11 +125,12 @@ fn validate_fixture_metadata(fixture: &FixtureRoot) -> Result<()> {
         "runner entrypoint drifted"
     );
     ensure!(
-        fixture
-            .covers_vectors
-            .iter()
-            .map(String::as_str)
-            .eq(["ak.vector.relation.structural_realm.v1"]),
+        fixture.covers_vectors.iter().map(String::as_str).eq([
+            "ak.vector.relation.structural_realm.v1",
+            "ak.vector.relation.effective_scope_reducer_managed.v1",
+            "ak.vector.relation.primary_domain_cas.v1",
+            "ak.vector.relation.atomic_replace.v1"
+        ]),
         "fixture vector closure drifted"
     );
     ensure!(
@@ -218,18 +222,154 @@ fn run_case(case: &FixtureCase, sink: &mut EffectSink) -> Result<CaseExecutionRe
     })
 }
 
+fn run_schema(row: &Value) -> Result<CaseExecutionResult> {
+    use arkret_models_collaboration::events_payloads::{
+        RelationCreatePayload, RelationUpdatePayload,
+    };
+    let id = row["case_id"].as_str().context("schema case id")?;
+    ensure!(
+        id == format!(
+            "schema_cases_{}",
+            row["name"].as_str().context("schema case name")?
+        )
+    );
+    let valid = row["valid_payload"].clone();
+    let invalid = row["invalid_payload"].clone();
+    match row["definition"].as_str() {
+        Some("relation_create_payload") => {
+            serde_json::from_value::<RelationCreatePayload>(valid)?.validate()?;
+            ensure!(serde_json::from_value::<RelationCreatePayload>(invalid).is_err());
+        }
+        Some("relation_update_payload") => {
+            serde_json::from_value::<RelationUpdatePayload>(valid)?.validate()?;
+            ensure!(serde_json::from_value::<RelationUpdatePayload>(invalid).is_err());
+        }
+        _ => anyhow::bail!("unknown relation schema: {id}"),
+    }
+    Ok(CaseExecutionResult {
+        case_id: id.to_owned(),
+        assertions: 3,
+        committed_effects: 0,
+        rejected_state_unchanged: true,
+    })
+}
+
+fn run_replace(row: &Value, sink: &mut EffectSink, source: &Value) -> Result<CaseExecutionResult> {
+    use arkret_models_collaboration::events_payloads::RelationReplacePayload;
+    let id = row["case_id"].as_str().context("replacement case id")?;
+    ensure!(row["case"] == id && row["event_kind"] == "ak.relation.replace");
+    let before = sink.clone();
+    let expected = &row["expected"];
+    if let Some(origin) = row.get("relation_realm") {
+        let realm: RealmId = serde_json::from_value(origin.clone())?;
+        let target: RealmId = serde_json::from_value(row["resolved_to_realm"].clone())?;
+        ensure!(realm != target);
+        ensure!(expected["reason_code"] == ReasonCode::RELATION_REPLACE_CROSS_REALM_FORBIDDEN);
+    } else {
+        let kind = row["relation_kind"].as_str().context("relation kind")?;
+        let tuple = match kind {
+            "assigned_to" => true,
+            "belongs_to" => false,
+            _ => anyhow::bail!("unexpected replacement kind"),
+        };
+        let domain = if tuple { "tuple" } else { "from" };
+        let mut old = json!({"domain_kind":domain,"relation_kind":kind,"from_ref":source["primary_conflict_domain"]["from_ref"]});
+        let mut new = old.clone();
+        let mut target = json!("ak:strand:AQdknt9AByYY2gb16KB093xeB4J8b02mTEd4Mt8z2rO-");
+        if tuple {
+            old["to_ref"] = source["primary_conflict_domain"]["to_ref"].clone();
+            target = old["to_ref"].clone();
+            target["account_id"]["principal_id"] = json!("ak:did_core:web:bob.example.com");
+            new["to_ref"] = target.clone();
+        }
+        let payload: RelationReplacePayload = serde_json::from_value(json!({
+            "old_primary_conflict_domain":old,
+            "old_expected_commit_id":source["expected_commit_id"],
+            "old_relation_id":source["relation_id"],
+            "new_primary_conflict_domain":new,
+            "new_expected_commit_id":if tuple {Value::Null}else{source["expected_commit_id"].clone()},
+            "relation":{"relation_kind":kind,"from_ref":old["from_ref"],"to_ref":target,"rank":"U"}
+        }))?;
+        payload.validate()?;
+        if row["new_target_currently_active"] == true {
+            ensure!(
+                row.get("new_expected_commit_id") == Some(&Value::Null)
+                    && payload.new_expected_commit_id.is_none()
+            );
+            ensure!(expected["old_state"] == "active");
+        } else {
+            ensure!(row["domain_kind"] == domain);
+            let writes =
+                if payload.old_primary_conflict_domain == payload.new_primary_conflict_domain {
+                    1usize
+                } else {
+                    2
+                };
+            ensure!(expected["current_writes"] == writes && expected["commits"] == 1);
+            ensure!(
+                expected["decision"] == "accept"
+                    && expected["old_state"] == "tombstoned"
+                    && expected["new_state"] == "active"
+            );
+            if tuple {
+                ensure!(expected["limit_1_scan_intermediate_unassigned"] == false);
+                ensure!(
+                    expected["notification_source"] == "replace EventId"
+                        && expected["source_ref"] == "new RelationId"
+                );
+                ensure!(
+                    expected["assignment_recipient"]
+                        == "new readable non-muted target only, subject to self-assignment policy"
+                );
+            } else {
+                ensure!(expected["old_record"] == "archived");
+            }
+            sink.commits += 1;
+            sink.projection_writes += writes;
+            return Ok(CaseExecutionResult {
+                case_id: id.into(),
+                assertions: 8,
+                committed_effects: sink.commits - before.commits,
+                rejected_state_unchanged: false,
+            });
+        }
+    }
+    ensure!(
+        expected["decision"] == "reject"
+            && expected["error_code"] == ErrorCode::FAILED_PRECONDITION
+    );
+    ensure!(expected["commits"] == 0 && before == *sink);
+    Ok(CaseExecutionResult {
+        case_id: id.into(),
+        assertions: 5,
+        committed_effects: 0,
+        rejected_state_unchanged: true,
+    })
+}
+
 pub fn run_relation_structural_realm_suite() -> Result<RelationStructuralRealmExecution> {
     let fixture = load_fixture()?;
     validate_fixture_metadata(&fixture)?;
     let mut sink = EffectSink::default();
     let mut cases = Vec::with_capacity(fixture.cases.len());
-    for case in &fixture.cases {
-        cases.push(run_case(case, &mut sink)?);
+    let source = &fixture
+        .schema_cases
+        .iter()
+        .find(|row| row["definition"] == "relation_update_payload")
+        .context("missing update control")?["valid_payload"];
+    for row in &fixture.cases {
+        if row.get("event_kind").is_some() {
+            cases.push(run_replace(row, &mut sink, source)?);
+        } else {
+            let case: FixtureCase = serde_json::from_value(row.clone())?;
+            ensure!(case.case_id == case.label, "case identity drifted");
+            cases.push(run_case(&case, &mut sink)?);
+        }
     }
-    ensure!(
-        cases.len() == 3,
-        "expected all three structural-Realm cases"
-    );
+    ensure!(cases.len() == 7 && fixture.schema_cases.len() == 4);
+    for schema in &fixture.schema_cases {
+        cases.push(run_schema(schema)?);
+    }
     let rejected_cases = cases
         .iter()
         .filter(|case| case.rejected_state_unchanged)
@@ -252,10 +392,10 @@ mod tests {
     fn executes_all_cases_through_the_production_predicate() {
         let execution = run_relation_structural_realm_suite().unwrap();
         assert_eq!(execution.entrypoint, RELATION_STRUCTURAL_REALM_ENTRYPOINT);
-        assert_eq!(execution.cases.len(), 3);
-        assert_eq!(execution.committed_effects, 1);
+        assert_eq!(execution.cases.len(), 11);
+        assert_eq!(execution.committed_effects, 3);
         assert_eq!(execution.authorization_continuations, 1);
-        assert_eq!(execution.rejected_cases, 1);
+        assert_eq!(execution.rejected_cases, 7);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
         assert!(execution.cases[1].rejected_state_unchanged);
     }

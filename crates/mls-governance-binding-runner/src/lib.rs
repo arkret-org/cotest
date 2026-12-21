@@ -255,10 +255,23 @@ fn run_wire_encoding(case: &Value) -> Result<CaseExecutionResult> {
             == 15
     );
     assertions += 2;
+    let private_scope: ScopeRef = serde_json::from_value(
+        case["accepted"]
+            .as_array()
+            .context("accepted[] missing")?
+            .iter()
+            .find(|row| row["name"] == "sidecar_scope_commit")
+            .context("private scope missing")?["binding"]["effective_scope"]
+            .clone(),
+    )?;
     for sample in case["accepted"].as_array().context("accepted[] missing")? {
         let encoded = hex::decode(sample["encoded_map_hex"].as_str().context("hex missing")?)?;
         let decoded = MlsGovernanceBindingPayload::from_deterministic_cbor(&encoded)?;
         ensure!(decoded == as_binding(&sample["binding"])?);
+        decoded.validate_for_scope(
+            decoded.effective_scope(),
+            decoded.effective_scope() == &private_scope,
+        )?;
         ensure!(decoded.to_deterministic_cbor()? == encoded);
         effects.accept(verify_governance_binding_transition(
             &decoded,
@@ -271,9 +284,20 @@ fn run_wire_encoding(case: &Value) -> Result<CaseExecutionResult> {
         .context("rejection_samples[] missing")?
     {
         let encoded = hex::decode(sample["encoded_map_hex"].as_str().context("hex missing")?)?;
-        effects.reject_schema(MlsGovernanceBindingPayload::from_deterministic_cbor(
-            &encoded,
-        ))?;
+        let decoded = MlsGovernanceBindingPayload::from_deterministic_cbor(&encoded);
+        match sample["name"].as_str() {
+            Some("sidecar_member_missing") => {
+                effects.reject_schema(decoded?.validate_for_scope(&private_scope, true))?
+            }
+            Some("non_sidecar_carries_sidecar_member") => {
+                let ordinary = decoded?;
+                ensure!(ordinary.effective_scope() != &private_scope);
+                effects.reject_schema(
+                    ordinary.validate_for_scope(ordinary.effective_scope(), false),
+                )?;
+            }
+            _ => effects.reject_schema(decoded)?,
+        }
         ensure!(reason(sample) == Some("schema_violation"));
         assertions += 3;
     }

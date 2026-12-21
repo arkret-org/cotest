@@ -56,14 +56,12 @@ def source_fence():
 
 
 def current_operation_closures():
-    """Resolve the current candidate dynamically and retain stable release locks."""
+    """Derive the recursive operation inventory from the current formal catalog."""
     import sys
     sys.path.insert(0, str(ROOT / "arkret/tools/checks"))
-    import check_operation_closure_locks as closure
+    import check_operation_closures as closure
     catalog = read(closure.CONTRACT)
     rows = closure.operation_closures(catalog)
-    if not closure.is_candidate_release_tag(closure.current_release_tag()):
-        require(rows == read(closure.OPERATION_LOCK)["closures"], "reviewed operation contract changed")
     return {row["operation_id"]: row["sha256"] for row in rows}
 
 

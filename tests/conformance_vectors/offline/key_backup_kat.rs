@@ -84,7 +84,10 @@ pub fn run_unlock_proof_crypto_kat() -> Result<()> {
     ensure!(combined == decode(&case["envelope"], "ciphertext")?);
     let digest = format!("sha256:{}", hex::encode(Sha256::digest(&combined)));
     ensure!(digest == field(transcript, "ciphertext_digest")?);
-    ensure!(digest == field(&case["envelope"], "ciphertext_digest")?);
+    ensure!(case["envelope"].get("ciphertext_digest").is_none());
+    let mut stale_envelope = case["envelope"].clone();
+    stale_envelope["ciphertext_digest"] = Value::String(digest.clone());
+    ensure!(serde_json::from_value::<KeyBackup>(stale_envelope).is_err());
     ensure!(digest == field(&case["proof"], "ciphertext_digest")?);
 
     let aad = field(transcript, "aad_canonical_json")?.as_bytes();
@@ -117,6 +120,8 @@ pub fn run_unlock_proof_crypto_kat() -> Result<()> {
         .map_err(|_| anyhow!("public key size"))?;
     let verifying = VerifyingKey::from_bytes(&public_key)?;
     let envelope: KeyBackup = serde_json::from_value(case["envelope"].clone())?;
+    envelope.validate_ciphertext_digest()?;
+    ensure!(envelope.ciphertext_digest.as_str() == digest);
     let proof: AccountKeyBackupUnlockProof = serde_json::from_value(case["proof"].clone())?;
     ensure!(
         arkret_crypto::backup::key_backup_aead_aad(&envelope)? == aad,
@@ -127,8 +132,18 @@ pub fn run_unlock_proof_crypto_kat() -> Result<()> {
     ensure!(SigningKey::from_bytes(&seed).verifying_key() == verifying);
     let envelope_bytes = envelope.signing_payload_bytes()?;
     let proof_bytes = proof.signing_payload_bytes()?;
-    ensure!(envelope_bytes == field(transcript, "envelope_signing_jcs")?.as_bytes());
-    ensure!(proof_bytes == field(transcript, "proof_signing_jcs")?.as_bytes());
+    ensure!(
+        envelope_bytes
+            .strip_prefix(b"ak.key_backup_signature.v1\n")
+            .context("signature domain mismatch")?
+            == field(transcript, "envelope_signing_jcs")?.as_bytes()
+    );
+    ensure!(
+        proof_bytes
+            .strip_prefix(b"ak.key_backup_unlock_proof_signature.v1\n")
+            .context("signature domain mismatch")?
+            == field(transcript, "proof_signing_jcs")?.as_bytes()
+    );
     verify_signature(
         &verifying,
         &envelope_bytes,

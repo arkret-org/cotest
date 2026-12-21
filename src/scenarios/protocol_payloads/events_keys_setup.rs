@@ -420,7 +420,7 @@ async fn inspect_device_directory(
             .post(server.url("/_arkret/self/keys/lookup"))
             .bearer_auth(token)
             .json(&arkret_models_crypto::KeysQueryRequestBody {
-                device_keys: vec![arkret_models_crypto::QueryAccountDeviceSelector {
+                device_key_selectors: vec![arkret_models_crypto::QueryAccountDeviceSelector {
                     account_id: arkret_wire::AccountId::new(
                         arkret_identifiers::DidCoreId::new(actor_core_id.clone())?,
                         server.service_id().clone(),
@@ -567,7 +567,7 @@ async fn inspect_device_directory(
                     "proof": {
                         "verification_method": "did:web:origin.example#service-key",
                         "created_at": projection["attested_at"].clone(),
-                        "jws": "ZXhhbXBsZQ"
+                        "signature": "A".repeat(86)
                     }
                 }),
             );

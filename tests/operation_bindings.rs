@@ -71,9 +71,9 @@ fn endpoint_reconfirmation_phases_use_distinct_inputs() {
         response,
     );
     binding(
-        "ak.self.endpoint_reconfirmation.command.exchange.v1",
+        "ak.gate.station.endpoint_reconfirmation.command.exchange.v1",
         "POST",
-        "/_arkret/self/endpoint-reconfirmations/exchange",
+        "/_arkret/gate/station/endpoint-reconfirmations/exchange",
         Some(
             "schemas/endpoint-auth-bundle.schema.json#/$defs/endpoint_reconfirmation_exchange_request_body",
         ),

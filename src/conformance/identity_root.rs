@@ -565,18 +565,18 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
 }
 
 fn validate_reanchor_helpers() -> Result<()> {
-    let principal = DidCoreId::new("ak:did_core:webvh:z6mkfixture")?;
-    let station_id = DidCoreId::new("ak:did_core:web:principal.example")?;
-    let value = json!({
-        "account_id": {"principal_id": principal, "station_id": station_id},
-        "recovery_authority_kind": "pcr_policy",
-        "recovery_policy_id": "ak:policy:01904100-0000-7000-8000-000000000001",
-        "recovery_policy_version": 1,
-        "recovery_session_id": "ak:recovery_session:01904100-0000-7000-8000-000000000002",
-        "previous_device_generation": 1,
-        "new_device_generation": 2,
-        "replacement_authorize_payload_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    });
+    let fixture = load_fixture_value("security-transaction-resilience-fixture.json")?;
+    let value = fixture.pointer("/single_submit_recovery_kat/expected_outcome/recovery_receipt/recovery_unit/events/0/event/payload")
+        .ok_or_else(|| anyhow::anyhow!("missing recovery unit reanchor payload"))?.clone();
+    let mut legacy = value.clone();
+    legacy["account_id"] = value["account_generation_certificate"]["account_id"].clone();
+    anyhow::ensure!(serde_json::from_value::<DeviceReanchorPayload>(legacy).is_err());
+    let mut uncertified = value.clone();
+    uncertified
+        .as_object_mut()
+        .context("reanchor payload must be an object")?
+        .remove("account_generation_certificate");
+    anyhow::ensure!(serde_json::from_value::<DeviceReanchorPayload>(uncertified).is_err());
     let payload: DeviceReanchorPayload = serde_json::from_value(value.clone())?;
     // A recovery transaction now commits two consecutive Events. The payload
     // binds the replacement authorization by payload digest; commit references
@@ -591,8 +591,12 @@ fn validate_reanchor_helpers() -> Result<()> {
     validate_generation_fence_is_the_committed_successor(&payload)?;
     validate_recovery_candidate_key_from_frozen_unit()?;
 
+    let mut wrong_certificate = value.clone();
+    wrong_certificate["account_generation_certificate"]["device_generation"] = json!(3);
+    anyhow::ensure!(serde_json::from_value::<DeviceReanchorPayload>(wrong_certificate).is_err());
     let mut mismatched = value;
     mismatched["new_device_generation"] = json!(3);
+    mismatched["account_generation_certificate"]["device_generation"] = json!(3);
     if serde_json::from_value::<DeviceReanchorPayload>(mismatched).is_ok() {
         bail!("device re-anchor accepted a non-successor generation");
     }
@@ -835,7 +839,15 @@ fn validate_recovery_candidate_key_from_frozen_unit() -> Result<()> {
         )
     ))
     .map_err(anyhow::Error::msg)?;
-    if typed_device_authorize_payload_digest(&substituted, suite)? == committed_digest {
+    // The typed digest constructor also enforces the certified key binding.
+    // Compare the raw canonical digest separately to keep both checks independent.
+    anyhow::ensure!(
+        substituted.validate_wire_constraints() == Err("device_authorize_endpoint_key_mismatch")
+    );
+    anyhow::ensure!(typed_device_authorize_payload_digest(&substituted, suite).is_err());
+    if sha256_prefixed(&arkret_canonical::canonical_json_bytes(&substituted)?)
+        == committed_digest.as_str()
+    {
         bail!("substituting the replacement device key left the committed unit digest unchanged");
     }
     Ok(())

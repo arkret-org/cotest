@@ -519,7 +519,7 @@ async fn authorize_additional_principal_device(
                 .post(server.url("/_arkret/self/keys/lookup"))
                 .bearer_auth(&founding_token)
                 .json(&arkret_models_crypto::KeysQueryRequestBody {
-                    device_keys: vec![arkret_models_crypto::QueryAccountDeviceSelector {
+                    device_key_selectors: vec![arkret_models_crypto::QueryAccountDeviceSelector {
                         account_id: account.clone(),
                         device_ids: vec![founding.device_id.clone()],
                     }],

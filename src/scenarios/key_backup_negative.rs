@@ -1,5 +1,4 @@
 use anyhow::{Context as _, Result, anyhow};
-use arkret_canonical::Timestamp;
 use arkret_identifiers::{BackupId, BackupSeriesId, DeviceId, Did, project_did_to_core_id};
 use arkret_models_crypto::{
     BackupActiveSeriesPointer, BackupKind, KeyBackup, KeyBackupAead, KeyBackupAeadName,
@@ -37,15 +36,11 @@ pub async fn key_backup_put_get_negative_run() -> Result<()> {
         )
         .await?;
 
+    let baseline = backup_body(server.service_id(), &alice, DEVICE_A, BACKUP_ID)?;
     expect_backup_error(
         alice
             .put(&format!("/_arkret/self/keys/backups/{BACKUP_ID}"))
-            .json(&backup_body(
-                server.service_id(),
-                &alice,
-                DEVICE_A,
-                BACKUP_ID,
-            )?),
+            .json(&baseline.upload_for_path(&baseline.backup_id)?),
         StatusCode::BAD_REQUEST,
         "param_invalid",
     )
@@ -53,13 +48,15 @@ pub async fn key_backup_put_get_negative_run() -> Result<()> {
 
     let missing_ciphertext_baseline =
         backup_body(server.service_id(), &alice, DEVICE_A, BACKUP_ID)?;
-    let missing_ciphertext =
-        arkret_test_kit::wire_negative_from_sdk(&missing_ciphertext_baseline, |value| {
+    let missing_ciphertext = arkret_test_kit::wire_negative_from_sdk(
+        &missing_ciphertext_baseline.upload_for_path(&missing_ciphertext_baseline.backup_id)?,
+        |value| {
             value
                 .as_object_mut()
                 .expect("SDK key backup is an object")
                 .remove("ciphertext");
-        })?;
+        },
+    )?;
     expect_backup_error(
         alice
             .put(&format!("/_arkret/self/keys/backups/{BACKUP_ID}"))
@@ -76,7 +73,10 @@ pub async fn key_backup_put_get_negative_run() -> Result<()> {
         ("indexed-secret-generation", indexed_secret_generation),
     ] {
         let baseline = backup_body(server.service_id(), &alice, DEVICE_A, BACKUP_ID)?;
-        let body = arkret_test_kit::wire_negative_from_sdk(&baseline, mutate)?;
+        let body = arkret_test_kit::wire_negative_from_sdk(
+            &baseline.upload_for_path(&baseline.backup_id)?,
+            mutate,
+        )?;
         expect_backup_error(
             alice
                 .put(&format!("/_arkret/self/keys/backups/{BACKUP_ID}"))
@@ -110,7 +110,7 @@ pub async fn key_backup_put_get_negative_run() -> Result<()> {
         alice
             .put(&format!("/_arkret/self/keys/backups/{BACKUP_ID}"))
             .header("Idempotency-Key", "wrong-actor")
-            .json(&wrong_actor),
+            .json(&wrong_actor.upload_for_path(&wrong_actor.backup_id)?),
         StatusCode::FORBIDDEN,
         "capability_denied",
     )
@@ -121,7 +121,7 @@ pub async fn key_backup_put_get_negative_run() -> Result<()> {
         alice
             .put(&format!("/_arkret/self/keys/backups/{BACKUP_ID}"))
             .header("Idempotency-Key", "accepted-replay")
-            .json(&accepted_body),
+            .json(&accepted_body.upload_for_path(&accepted_body.backup_id)?),
         StatusCode::OK,
     )
     .await?;
@@ -132,7 +132,7 @@ pub async fn key_backup_put_get_negative_run() -> Result<()> {
         alice
             .put(&format!("/_arkret/self/keys/backups/{BACKUP_ID}"))
             .header("Idempotency-Key", "accepted-replay")
-            .json(&accepted_body),
+            .json(&accepted_body.upload_for_path(&accepted_body.backup_id)?),
         StatusCode::OK,
     )
     .await?;
@@ -157,7 +157,7 @@ pub async fn key_backup_put_get_negative_run() -> Result<()> {
         alice
             .put(&format!("/_arkret/self/keys/backups/{BACKUP_ID}"))
             .header("Idempotency-Key", "accepted-replay")
-            .json(&conflicting),
+            .json(&conflicting.upload_for_path(&conflicting.backup_id)?),
         StatusCode::CONFLICT,
         "duplicate_conflict",
     )
@@ -195,7 +195,7 @@ async fn reject_wrong_device_on_put(server: &ArkretServer, alice: &TestActorClie
             .put(server.url(&format!("/_arkret/self/keys/backups/{id}")))
             .bearer_auth(alice.expect_dev_bearer())
             .header("Idempotency-Key", "wrong-device")
-            .json(&body),
+            .json(&body.upload_for_path(&body.backup_id)?),
         StatusCode::FORBIDDEN,
         "capability_denied",
     )
@@ -208,12 +208,16 @@ async fn reject_digest_mismatch_on_put(
 ) -> Result<()> {
     let id = "ak:backup:01975510-0000-7000-8000-0000000000d5";
     let baseline = backup_body(server.service_id(), alice, DEVICE_A, id)?;
-    let body = arkret_test_kit::wire_negative_from_sdk(&baseline, |value| {
-        value["ciphertext"] = Value::String("dGFtcGVyZWQtY2lwaGVydGV4dA".to_owned());
-        value["ciphertext_digest"] = Value::String(
-            "sha256:0000000000000000000000000000000000000000000000000000000000000000".to_owned(),
-        );
-    })?;
+    let body = arkret_test_kit::wire_negative_from_sdk(
+        &baseline.upload_for_path(&baseline.backup_id)?,
+        |value| {
+            value["ciphertext"] = Value::String("dGFtcGVyZWQtY2lwaGVydGV4dA".to_owned());
+            value["ciphertext_digest"] = Value::String(
+                "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                    .to_owned(),
+            );
+        },
+    )?;
     expect_backup_error(
         server
             .http()
@@ -233,7 +237,8 @@ fn backup_body(
     device_id: &str,
     backup_id: &str,
 ) -> Result<KeyBackup> {
-    let created_at = ts("2026-05-18T00:00:00.000Z")?;
+    let created_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let actor_id = project_did_to_core_id(&Did::new(actor.actor.clone())?)?;
     let principal = actor
         .principal
@@ -316,11 +321,6 @@ fn backup_body(
     ))
     .map_err(|error| anyhow!(error))?;
     Ok(backup)
-}
-
-fn ts(value: &str) -> Result<Timestamp> {
-    arkret_canonical::parse_timestamp_canonical(value)
-        .with_context(|| format!("invalid timestamp {value}"))
 }
 
 async fn expect_backup_error(

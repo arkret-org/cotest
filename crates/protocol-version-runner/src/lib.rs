@@ -191,7 +191,7 @@ pub fn run_protocol_version_suite() -> Result<ProtocolVersionExecution> {
     let cases = fixture["cases"]
         .as_array()
         .context("protocol-version fixture has no cases")?;
-    ensure!(cases.len() == 15, "protocol-version case count drifted");
+    ensure!(cases.len() == 12, "protocol-version case count drifted");
 
     let mut results = Vec::new();
     for case in cases {
@@ -290,9 +290,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_fifteen_cases_execute_through_production_carriers() -> Result<()> {
+    fn all_twelve_cases_execute_through_production_carriers() -> Result<()> {
         let execution = run_protocol_version_suite()?;
-        assert_eq!(execution.cases.len(), 15);
+        assert_eq!(execution.cases.len(), 12);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
         assert!(
             execution

@@ -69,7 +69,7 @@ struct StringProfileConsumer {
 
 impl StringProfileConsumer {
     fn new(format: &str, schema: &Value, pointer: &str) -> Result<Self> {
-        let mut full = ProtocolSchemaRegistry::new();
+        let mut full = ProtocolSchemaRegistry::default();
         full.register_fragment(format, schema.clone(), pointer)
             .with_context(|| format!("register production string format {format}"))?;
 

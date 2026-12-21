@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use arkret_models_kernel::governance::invite_addressing::*;
-use arkret_signatures::{Ed25519DetachedJwsVerifier, PublicKeyMaterial};
+use arkret_signatures::PublicKeyMaterial;
 use reqwest::{Response, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
@@ -88,13 +88,14 @@ fn verify(
         .iter()
         .find(|p| p.proof_purpose == PrincipalLocatorProofPurpose::RecipientServiceAcceptance)
         .context("Station locator acceptance proof")?;
-    Ed25519DetachedJwsVerifier::new().verify_detached_jws(
+    proof.proof.validate_production()?;
+    arkret_signatures::verify_ed25519_raw_transcript_signature(
+        &locator.proof_signing_bytes(&proof.proof)?,
         proof
             .proof
-            .jws
+            .signature
             .as_deref()
-            .context("expected Station detached JWS")?,
-        &locator.proof_signing_bytes(&proof.proof)?,
+            .context("expected Station native signature")?,
         &key,
     )?;
     Ok(())

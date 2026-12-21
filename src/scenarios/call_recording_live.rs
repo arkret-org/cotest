@@ -579,19 +579,23 @@ pub async fn run() -> Result<Value> {
     );
     let upload: BlobUploadResponseBody = serde_json::from_value(
         expect_json(
-            member.client.post("/_arkret/self/blobs/upload").multipart(
-                crate::scenarios::delivery_media::blob_upload_classified_form(
-                    &ciphertext,
-                    "application/octet-stream",
-                    Some(BlobStorageEncryption {
-                        scheme: BlobStorageEncryptionScheme::StreamV1,
-                    }),
-                )?
-                .text(
-                    "scope_ref",
-                    serde_json::json!({"kind":"realm","realm_id":realm}).to_string(),
+            member
+                .client
+                .post("/_arkret/self/blobs/upload")
+                .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
+                .multipart(
+                    crate::scenarios::delivery_media::blob_upload_classified_form(
+                        &ciphertext,
+                        "application/octet-stream",
+                        Some(BlobStorageEncryption {
+                            scheme: BlobStorageEncryptionScheme::StreamV1,
+                        }),
+                    )?
+                    .text(
+                        "scope_ref",
+                        serde_json::json!({"kind":"realm","realm_id":realm}).to_string(),
+                    ),
                 ),
-            ),
             reqwest::StatusCode::OK,
         )
         .await?,

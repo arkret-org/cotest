@@ -10,12 +10,10 @@ use super::{
     sha256_prefixed, value_array,
 };
 
-pub const CANONICAL_JSON_DIGEST_DOMAINS: [&str; 5] = [
+pub const CANONICAL_JSON_DIGEST_DOMAINS: [&str; 3] = [
     "ak.accountability_scope_set.v1",
     "ak.contact.glare_unconsumed_slot.v1",
     "ak.contact.no_outgoing_slot.v1",
-    "ak.contact.request_acceptance_core.v1",
-    "ak.contact.request_source_checkpoint.v1",
 ];
 
 struct Kat {
@@ -45,6 +43,15 @@ pub fn run_digest_construction_known_answers() -> Result<()> {
         required_field(&registry, "domain_separations")?,
         "domain_separations",
     )?;
+    for retired in [
+        "ak.contact.request_acceptance_core.v1",
+        "ak.contact.request_source_checkpoint.v1",
+    ] {
+        ensure!(
+            !rows.iter().any(|r| r["domain"] == retired),
+            "retired digest domain {retired} returned"
+        );
+    }
     let mut executed = BTreeSet::new();
     for row in rows
         .iter()
@@ -136,17 +143,31 @@ fn load_kats() -> Result<BTreeMap<String, Kat>> {
             expected_digest: required_str(absence, "expected_digest")?.to_owned(),
         },
     );
-    let acceptance = contact
-        .pointer("/producer_signer_kat/cases/0/signed_object")
-        .ok_or_else(|| anyhow!("contact-round KAT lost producer signer case"))?;
-    let core = required_field(acceptance, "core")?.clone();
-    kats.insert(
-        "ak.contact.request_acceptance_core.v1".to_owned(),
-        Kat {
-            canonical: canonical_json(&core)?,
-            transcript: core,
-            expected_digest: required_str(acceptance, "receipt_digest")?.to_owned(),
-        },
+    // Contact rounds now bind the exact signed receipts, including the
+    // producer signature. A digest of the unsigned core cannot identify them.
+    let producer = required_field(&contact, "producer_signer_kat")?;
+    let mut requests = BTreeSet::new();
+    for case in value_array(required_field(producer, "cases")?, "cases")? {
+        let signed = required_field(case, "signed_object")?;
+        let mut unsigned = signed.clone();
+        ensure!(
+            unsigned
+                .as_object_mut()
+                .and_then(|v| v.remove("signature"))
+                .is_some()
+        );
+        ensure!(canonical_json(&unsigned)? == required_str(case, "canonical_unsigned")?);
+        let digest = required_str(case, "expected_signed_digest")?;
+        ensure!(sha256_prefixed(canonical_json(signed)?.as_bytes()) == digest);
+        if required_str(case, "schema_def")? == "request_acceptance_receipt" {
+            let core = required_field(signed, "core")?;
+            ensure!(sha256_prefixed(canonical_json(core)?.as_bytes()) != digest);
+            ensure!(requests.insert(digest));
+        }
+    }
+    ensure!(
+        requests.len() == 2,
+        "expected both request acceptance receipts"
     );
     Ok(kats)
 }
