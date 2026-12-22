@@ -160,16 +160,17 @@ async function accountSubscribeTimelineEvents(
   });
   const buckets = frames.flatMap((frame) => {
     if (frame.kind !== "delta") return [];
-    const realms = frame.realms as
-      | Record<string, { committed_events?: Array<{ event?: Record<string, unknown> }> }>
+    const realms = frame.realms_page as
+      | Record<string, { committed_events?: Array<{ commit: { signature: unknown }; event?: Record<string, unknown> }> }>
       | undefined;
     const bucket = realms?.[realmId];
     return bucket ? [bucket] : [];
   });
   expect(buckets.length, `sync realm frame for ${realmId}`).toBeGreaterThan(0);
-  return buckets.flatMap((bucket) =>
-    (bucket.committed_events ?? []).flatMap((row) => (row.event ? [row.event] : [])),
-  );
+  const rows = buckets.flatMap((bucket) => bucket.committed_events ?? []);
+  expect(rows.every((row) => !!row.commit?.signature),
+    "the selected Account window must preserve every requested original signature").toBe(true);
+  return rows.flatMap((row) => (row.event ? [row.event] : []));
 }
 
 test.describe("chat advanced", () => {

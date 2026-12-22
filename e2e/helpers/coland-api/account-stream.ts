@@ -8,6 +8,7 @@ type AccountSubscribeOptions = {
   server?: ColandKey;
   filter?: Record<string, unknown>;
   catchup?: boolean;
+  includeAuthoritySignatures?: boolean;
   after?: string;
   waitFor?: string;
   timeoutMs?: number;
@@ -30,9 +31,15 @@ export async function accountSubscribeRealmFramesApi(
   const deadline = Date.now() + timeoutMs;
   let after = opts.after;
   let attempt = 0;
+  let windowId: string | undefined;
+  let hasCurrent = false;
+  let complete = false;
+  const selected: Array<Record<string, unknown>> = [];
   while (Date.now() < deadline) {
     const frames = await accountSubscribeFramesApi(request, token, {
       ...subscription,
+      catchup: true,
+      includeAuthoritySignatures: true,
       after,
       timeoutMs: Math.max(1, Math.min(35_000, deadline - Date.now())),
     });
@@ -45,7 +52,7 @@ export async function accountSubscribeRealmFramesApi(
       "not_found", "witness_disagreement",
     ];
     const buckets = frames.map((frame) =>
-      (frame.realms as Record<string, Record<string, unknown>> | undefined)?.[realmId],
+      (frame.realms_page as Record<string, Record<string, unknown>> | undefined)?.[realmId],
     );
     await onRead?.({
       attempt: ++attempt,
@@ -75,9 +82,33 @@ export async function accountSubscribeRealmFramesApi(
     }
     const control = frames.find((frame) =>
       frame.kind === "dropped" || frame.kind === "resync_required");
-    if (!control && buckets.some((bucket) => !!bucket?.current)) return frames;
+    // The window identity binds segments. Only the Account cursor resumes
+    // delivery. Neither catchup_complete nor current proves window completion.
+    for (const [index, bucket] of buckets.entries()) {
+      if (!bucket || frames[index].kind !== "delta") continue;
+      const streams = bucket.streams as Array<{
+        stream_ref: { kind: string; realm_id: string }; complete: boolean;
+      }> | undefined;
+      const stream = streams?.find(({ stream_ref }) =>
+        stream_ref.kind === "realm" && stream_ref.realm_id === realmId);
+      if (!stream) continue;
+      const id = bucket.window_snapshot_cursor;
+      if (typeof id !== "string" || !id) throw new Error("Realm window lacks a snapshot cursor");
+      if (windowId !== id) {
+        selected.length = 0;
+        windowId = id;
+        hasCurrent = false;
+      }
+      selected.push(frames[index]);
+      hasCurrent ||= !!bucket.current;
+      complete = stream.complete === true;
+    }
+    if (!control && hasCurrent && complete) return selected;
     if (control?.kind === "resync_required") {
       after = undefined;
+      windowId = undefined;
+      hasCurrent = complete = false;
+      selected.length = 0;
     } else {
       after = [...frames].reverse()
         .find((frame) => typeof frame.cursor === "string")?.cursor as string | undefined;
@@ -115,6 +146,7 @@ export async function accountSubscribeFramesApi(
   );
   const body = canonicalJson({
     catchup_requested: opts.catchup !== false,
+    ...(opts.includeAuthoritySignatures ? { include_authority_signatures: true } : {}),
     ...(opts.filter ? { filter: opts.filter } : {}),
     ...(opts.after ? { after: opts.after } : {}),
   });

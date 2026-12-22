@@ -1,3 +1,4 @@
+import { WebSocketChannels } from "./websocket-channels";
 import type { Page, Request, WebSocket } from "@playwright/test";
 
 type PublicScanCost = { realm: string; scope: "realm" | "sidecar";
@@ -108,6 +109,7 @@ export function observeRequestCost(page: Page) {
     const row: SocketCost = { origin, path, opened_ms: elapsed(), sent_frames: 0, received_frames: 0,
       sent_bytes: 0, received_bytes: 0, requested_channels: [], opened_channels: [],
       received_kinds: {}, channel_frame_kinds: {}, closed_ms: null, socket_errors: 0 };
+    const channels = new WebSocketChannels();
     sockets.push(row);
     socket.on("close", () => { row.closed_ms = elapsed(); });
     socket.on("socketerror", () => { row.socket_errors += 1; });
@@ -115,6 +117,7 @@ export function observeRequestCost(page: Page) {
       row.sent_frames += 1; row.sent_bytes += Buffer.byteLength(payload);
       try {
         const frame = JSON.parse(payload.toString());
+        channels.sent(frame);
         if (frame.kind === "open" && typeof frame.channel_id === "string" && typeof frame.operation_id === "string") {
           row.requested_channels.push({ channel_id: frame.channel_id, operation_id: frame.operation_id });
         }
@@ -135,9 +138,8 @@ export function observeRequestCost(page: Page) {
           const key = kind === "data" || kind === "control" ? `${kind}:${payloadKind}` : kind;
           counts[key] = (counts[key] ?? 0) + 1;
         }
-        if (frame.kind === "opened" && typeof frame.channel_id === "string" && typeof frame.operation_id === "string") {
-          row.opened_channels.push({ channel_id: frame.channel_id, operation_id: frame.operation_id });
-        }
+        const accepted = channels.received(frame);
+        if (accepted) row.opened_channels.push(accepted);
       } catch { /* Non-JSON frames have no inferred channel acceptance. */ }
     });
   };

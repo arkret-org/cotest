@@ -1,3 +1,4 @@
+import { WebSocketChannels } from "./websocket-channels";
 import { expect, type Page } from "@playwright/test";
 
 const HTTP_SUBSCRIPTION_PATHS = [
@@ -78,7 +79,7 @@ export async function installSubscriptionCut(page: Page, forceHttp: boolean) {
   await page.routeWebSocket(url => url.pathname.startsWith("/_arkret/"), route => {
     const server = route.connectToServer();
     let rejected = false;
-    const opened = new Map<string, string>();
+    const channels = new WebSocketChannels();
     const cost = { path: new URL(route.url()).pathname, real_server_frames: 0, real_server_bytes: 0,
       client_frames: 0, client_bytes: 0, opened_channels: [] as Array<{ channel_id: string; operation_id: string }> };
     sockets.push(cost);
@@ -91,9 +92,7 @@ export async function installSubscriptionCut(page: Page, forceHttp: boolean) {
     route.onMessage(message => {
       try {
         const frame = JSON.parse(message.toString());
-        if (frame.kind === "close" && typeof frame.channel_id === "string") {
-          opened.delete(frame.channel_id);
-        }
+        channels.sent(frame);
       } catch { /* Forward every client frame without changing its bytes. */ }
       cost.client_frames += 1; cost.client_bytes += Buffer.byteLength(message); server.send(message);
     });
@@ -111,16 +110,11 @@ export async function installSubscriptionCut(page: Page, forceHttp: boolean) {
       try {
         const frame = JSON.parse(message.toString());
         collect(frame);
-        if (frame.kind === "opened" && typeof frame.channel_id === "string" && typeof frame.operation_id === "string") {
-          opened.set(frame.channel_id, frame.operation_id);
-          cost.opened_channels.push({ channel_id: frame.channel_id, operation_id: frame.operation_id });
-        }
-        if (frame.kind === "closed" && typeof frame.channel_id === "string") {
-          opened.delete(frame.channel_id);
-        }
+        const accepted = channels.received(frame);
+        if (accepted) cost.opened_channels.push(accepted);
         if (repeatAccountDataKey && frame.kind === "data" && frame.payload?.kind === "delta"
-            && opened.get(frame.channel_id) === "ak.self.account.stream.subscribe.v1"
-            && Object.keys(frame.payload.realms ?? {}).length === 0
+            && channels.operation(frame.channel_id) === "ak.self.account.stream.subscribe.v1"
+            && Object.keys(frame.payload.realms_page ?? {}).length === 0
             && frame.payload.account_data?.events?.some(
               (event: { kind?: string; payload?: { key?: string } }) =>
                 event.kind === "ak.account_data.set" && event.payload?.key === repeatAccountDataKey,

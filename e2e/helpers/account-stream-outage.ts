@@ -1,3 +1,4 @@
+import { WebSocketChannels } from "./websocket-channels";
 import type { Page } from "@playwright/test";
 
 const prepared = new WeakMap<Page, { cut: () => AccountStreamOutage }>();
@@ -21,7 +22,7 @@ export async function prepareAccountStreamOutage(page: Page, accountOperation: s
   });
   await page.routeWebSocket(url => url.pathname.startsWith("/_arkret/"), route => {
     const server = route.connectToServer();
-    const operations = new Map<string, string>();
+    const channels = new WebSocketChannels();
     let retired = false;
     const connection = { retire: () => {
       retired = true;
@@ -30,16 +31,20 @@ export async function prepareAccountStreamOutage(page: Page, accountOperation: s
       return route.close({ code: 1012, reason: "cotest Account transport restart" });
     } };
     connections.add(connection);
+    route.onMessage(message => {
+      try { channels.sent(JSON.parse(message.toString())); }
+      catch { /* Forward opaque frames unchanged. */ }
+      server.send(message);
+    });
     server.onMessage(message => {
       let accountPayload = false;
       try {
         const frame = JSON.parse(message.toString());
-        if (frame.kind === "opened" && typeof frame.channel_id === "string") operations.set(frame.channel_id, frame.operation_id);
+        channels.received(frame);
         // Checkpoints and catchup controls carry the durable cursor too.
         // Letting them pass a dropped Delta would manufacture a resume gap.
-        accountPayload = (frame.kind === "data" || (frame.kind === "control" && frame.frame_scope === "channel"))
-          && operations.get(frame.channel_id) === accountOperation;
-        if (frame.kind === "closed") operations.delete(frame.channel_id);
+        accountPayload = (frame.kind === "data" || frame.kind === "control")
+          && channels.operation(frame.channel_id) === accountOperation;
       } catch { /* Forward authentic bytes without inventing a protocol frame. */ }
       if ((active || retired) && accountPayload) { blockedWebSocket++; return; }
       route.send(message);

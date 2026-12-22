@@ -920,7 +920,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       let carolPage: JointUserPage | undefined;
       let outboundFault: Awaited<ReturnType<typeof installMlsOutboundFault>> | undefined;
       let cardFault: Awaited<ReturnType<typeof installCardPlacementFault>> | undefined;
-      const privateClaimQuery = /\/_arkret\/self\/keys\/keypackages\/claims\/query(?:\?.*)?$/;
+      const privateClaimResolve = /\/_arkret\/self\/keys\/keypackage-claims\/resolve(?:\?.*)?$/;
       let privateClaimRouteOwner: Page | undefined;
       let historyStage = "before-seed";
       let preJoinPosition = 0;
@@ -1071,8 +1071,8 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           outboundFault = await installMlsOutboundFault(alicePage.page, realmId, fault);
         }
         if (holdPrivateState) {
-          await bobPage.page.route(privateClaimQuery, async (route) => {
-            if (holdPrivateState) {
+          await bobPage.page.route(privateClaimResolve, async (route) => {
+            if (holdPrivateState && route.request().method() === "POST") {
               privateReadCuts += 1;
               await route.abort("failed");
             } else {
@@ -1420,7 +1420,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           await openPendingTimeline(bobPage, realmId);
           await expect(bobPage.page.locator(".chat-panel")).toHaveClass(/\binitial-sync-pending\b/);
           holdPrivateState = false;
-          await bobPage.page.unroute(privateClaimQuery);
+          await bobPage.page.unroute(privateClaimResolve);
           privateClaimRouteOwner = undefined;
           await expect(bobPage.page.locator(".chat-panel")).toHaveClass(/\binitial-sync-complete\b/, { timeout: 120_000 });
           await openReaderBoard(bobPage, realmId, boardId, boardTitle);
@@ -1857,7 +1857,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         }
         holdPrivateState = false;
         if (privateClaimRouteOwner && !privateClaimRouteOwner.isClosed()) {
-          await privateClaimRouteOwner.unroute(privateClaimQuery);
+          await privateClaimRouteOwner.unroute(privateClaimResolve);
         }
         await outboundFault?.dispose();
         await cardFault?.dispose();
