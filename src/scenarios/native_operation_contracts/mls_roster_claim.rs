@@ -153,8 +153,6 @@ pub(super) async fn exercise(
         "recipient did not restore its actual durable Add state"
     );
     let request = MlsRosterAuthorityReadRequestBody {
-        installation_nonce: None,
-        full_manifest_digest: None,
         effective_scope: scope,
         genesis_event_ref: genesis.event_id.clone(),
         target_commit_event_ref: event.event_id.clone(),

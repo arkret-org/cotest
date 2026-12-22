@@ -563,8 +563,6 @@ async fn run_with_options(
     );
     let roster =
         arkret_models_kernel::mls_roster_authority::MlsMemberRosterAuthorityReadRequestBody {
-            installation_nonce: None,
-            full_manifest_digest: None,
             effective_scope: scope.clone(),
             target_commit_event_ref: genesis.event_id.clone(),
             target_epoch: 0,

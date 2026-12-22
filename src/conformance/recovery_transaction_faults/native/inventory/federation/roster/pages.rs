@@ -331,7 +331,7 @@ pub(in super::super) async fn run(
         .is_err()
             && replacement_group.verified_leaf_bindings().is_err()
     );
-    crate::scenarios::mls_roster_modes::verify_two_phase_installation(
+    crate::scenarios::mls_roster_modes::verify_full_installation(
         replacement,
         replacement_group,
         &selector,
@@ -428,7 +428,7 @@ pub(in super::super) async fn run(
         }
         let past_cut = request(replacement, &head)?;
         crate::scenarios::mls_roster_modes::measure_full_roster(replacement, &past_cut).await?;
-        crate::scenarios::mls_roster_modes::verify_two_phase_installation(
+        crate::scenarios::mls_roster_modes::verify_full_installation(
             replacement,
             replacement_group,
             &past_cut,

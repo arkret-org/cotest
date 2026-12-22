@@ -292,8 +292,6 @@ async fn other_controller_content(
         crate::scenarios::mls_lifecycle_live::accepted_full_view(&client, &genesis.event_id)
             .await?;
     let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
-        installation_nonce: None,
-        full_manifest_digest: None,
         effective_scope: genesis.scope_ref.clone(),
         target_commit_event_ref: genesis.event_id.clone(),
         target_epoch: 0,
@@ -539,8 +537,6 @@ async fn advance_epoch_material(
         ),
     ] {
         let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
-            installation_nonce: None,
-            full_manifest_digest: None,
             effective_scope: scope.clone(),
             target_commit_event_ref: event.event_id.clone(),
             target_epoch: 2,

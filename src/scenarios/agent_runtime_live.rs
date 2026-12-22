@@ -2361,8 +2361,6 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     // runtimes. Joining OpenMLS alone cannot authenticate the founder's leaf.
     let http = agent.runtime.sdk();
     let roster_request = arkret::MlsMemberRosterAuthorityReadRequestBody {
-        installation_nonce: None,
-        full_manifest_digest: None,
         effective_scope: welcome.effective_scope.clone(),
         target_commit_event_ref: commit_event.event_id.clone(),
         target_epoch: 1,

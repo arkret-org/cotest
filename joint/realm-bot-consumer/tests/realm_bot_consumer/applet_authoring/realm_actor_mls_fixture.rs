@@ -2177,8 +2177,6 @@ async fn install_received_roster(
         MlsMemberRosterAuthorityReadRequestBody, MlsSelfRosterAuthorityReadResponseBody,
     };
     let request = MlsMemberRosterAuthorityReadRequestBody {
-        installation_nonce: None,
-        full_manifest_digest: None,
         effective_scope: accepted.event.scope_ref.clone(),
         target_commit_event_ref: accepted.event.event_id.clone(),
         target_epoch: group.epoch(),

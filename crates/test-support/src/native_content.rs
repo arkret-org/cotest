@@ -43,8 +43,6 @@ pub async fn root_context(
                 "wrong Sidecar creation"
             );
             let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
-                installation_nonce: None,
-                full_manifest_digest: None,
                 effective_scope: group.scope().clone(),
                 target_commit_event_ref: reference.clone(),
                 target_epoch: group.epoch(),

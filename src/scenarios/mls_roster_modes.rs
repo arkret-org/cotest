@@ -1,4 +1,4 @@
-//! Signed full and installation roster reads through the real Account Station.
+//! Complete signed MLS roster reads through the authenticated Account Station.
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
@@ -7,9 +7,7 @@ use arkret_models_kernel::mls_roster_authority::MlsRosterRecord;
 
 use super::mls_lifecycle_live::Member;
 
-/// Capture the first full read and independent verification separately from
-/// the installation excerpt and frozen-history read. The same scenario runs
-/// with the baseline and optimized governance binaries.
+/// Measure the first full fetch and verification separately from installation.
 pub(crate) async fn measure_full_roster(
     member: &Member,
     selector: &arkret::MlsMemberRosterAuthorityReadRequestBody,
@@ -29,39 +27,48 @@ pub(crate) async fn measure_full_roster(
     Ok(())
 }
 
-/// Exercise both registered modes against H and G. The installed group is
-/// verified from the complete signed excerpt before the frozen full history
-/// is fetched. The latter retains the same manifest across continuation.
-pub(crate) async fn verify_two_phase_installation(
+/// Verify the complete ordered records before publishing any active leaf.
+/// Departed endpoints must still be present in the signed history.
+pub(crate) async fn verify_full_installation(
     member: &Member,
     group: &mut ArkretMlsGroup,
     selector: &arkret::MlsMemberRosterAuthorityReadRequestBody,
-    expect_reduction: bool,
+    expect_departed_leaves: bool,
 ) -> Result<()> {
-    let mut nonce = [0u8; 32];
-    getrandom::fill(&mut nonce)
-        .map_err(|error| anyhow::anyhow!("roster installation nonce: {error}"))?;
-    let mut installation = selector.clone();
-    installation.installation_nonce = Some(arkret_canonical::base64url_encode(nonce));
     let fetch = std::time::Instant::now();
-    let (excerpt, excerpt_bytes) = read_selected_pages(member, &installation).await?;
-    let verified = arkret::VerifiedMlsMemberRoster::verify(&excerpt, &installation)?;
+    let (full, full_bytes) = read_selected_pages(member, selector).await?;
+    let verified = arkret::VerifiedMlsMemberRoster::verify(&full, selector)?;
     let peer = verified.peer_request();
-    let plan = excerpt[0]
+    let manifest = &full[0].roster.manifest;
+    ensure!(full.len() as u64 == manifest.page_count);
+    ensure!(
+        full.iter()
+            .map(|page| page.roster.records.len() as u64)
+            .sum::<u64>()
+            == manifest.total_record_count
+    );
+    if full.len() > 1 {
+        ensure!(
+            arkret::VerifiedMlsMemberRoster::verify(&full[..full.len() - 1], selector).is_err()
+        );
+    }
+    let mut tampered = full.clone();
+    tampered
+        .last_mut()
+        .context("missing final page")?
         .roster
-        .installation
-        .as_ref()
-        .context("missing signed installation plan")?;
-    let manifest_digest = plan.manifest.full_manifest_digest.clone();
+        .records
+        .pop();
+    ensure!(arkret::VerifiedMlsMemberRoster::verify(&tampered, selector).is_err());
     let sdk = member.client.sdk();
     let genesis = sdk
         .self_mls_group_state_material(&arkret::mls_roster_genesis_material_request(
             peer,
-            &excerpt[0].roster.manifest,
+            &full[0].roster.manifest,
         ))
         .await?;
     let mut recovery = BTreeMap::new();
-    for record in excerpt.iter().flat_map(|page| &page.roster.records) {
+    for record in full.iter().flat_map(|page| &page.roster.records) {
         if let MlsRosterRecord::Recovery { commit_event, .. } = record {
             let material = sdk
                 .self_mls_group_state_material(&arkret::mls_roster_recovery_material_request(
@@ -75,39 +82,13 @@ pub(crate) async fn verify_two_phase_installation(
             );
         }
     }
-    arkret::install_verified_member_roster_bindings(group, verified, &genesis, &recovery)
-        .map_err(anyhow::Error::msg)?;
-    ensure!(group.verified_leaf_bindings().is_ok());
-    let front_elapsed = fetch.elapsed();
-    let mut history = selector.clone();
-    history.full_manifest_digest = Some(manifest_digest.clone());
-    let started = std::time::Instant::now();
-    let (full, full_bytes) = read_selected_pages(member, &history).await?;
-    let verified_history = arkret::VerifiedMlsMemberRoster::verify(&full, &history)?;
-    if expect_reduction {
-        let excerpt_records = excerpt
-            .iter()
-            .map(|page| page.roster.records.len())
-            .sum::<usize>();
-        let full_records = full
-            .iter()
-            .map(|page| page.roster.records.len())
-            .sum::<usize>();
-        ensure!(
-            excerpt_records < full_records && excerpt_bytes < full_bytes,
-            "departed historical leaves did not reduce foreground evidence: {excerpt_records}/{full_records} records, {excerpt_bytes}/{full_bytes} bytes"
-        );
-        eprintln!(
-            "departed-leaf roster reduction: {excerpt_records}/{full_records} records, {excerpt_bytes}/{full_bytes} bytes"
-        );
-    }
-    // The original foreground bytes must remain independently verifiable after
-    // a restart. Compare every frozen source and signer with the full history.
-    let foreground = arkret::VerifiedMlsMemberRoster::verify(&excerpt, &installation)?;
-    foreground.verify_frozen_history(&verified_history)?;
+    let restored: Vec<arkret::MlsSelfRosterAuthorityReadResponseBody> =
+        serde_json::from_slice(&arkret_canonical::canonical_json_bytes(&full)?)?;
+    let verified_history = arkret::VerifiedMlsMemberRoster::verify(&restored, selector)?;
+    ensure!(verified_history.peer_request() == peer);
     // Independently replay the native accepted originals when the member's
     // authorized history includes Genesis and the allocation preimage is not
-    // required. The same SDK path is consumed by Inkson's background task.
+    // required. The independent replay must bind the actual target tree.
     let records = full
         .iter()
         .flat_map(|page| &page.roster.records)
@@ -130,16 +111,24 @@ pub(crate) async fn verify_two_phase_installation(
             let target_request = arkret::mls_roster_head_material_request(peer, commits.last().context("target Commit")?).map_err(anyhow::Error::msg)?;
             let target = sdk.self_mls_group_state_material(&target_request).await?;
             let replay = arkret::replay_mls_roster_installation(peer, &full[0].roster.manifest, &records, &commits, &genesis, &target, &BTreeMap::new()).map_err(anyhow::Error::msg)?.context("independent device selection unavailable")?;
-            let sources = excerpt.iter().flat_map(|page| page.roster.installation.iter().flat_map(|view| &view.sources)).cloned().collect::<Vec<_>>();
-            ensure!(sources == replay.sources && plan.manifest.target_ratchet_tree_ref == replay.target_ratchet_tree_ref && plan.manifest.governance_generation == replay.governance_generation);
-            eprintln!("independent device replay: {} original RFC commits and {} exact sources", commits.len(), sources.len());
+            ensure!(replay.target_ratchet_tree_ref == target.ratchet_tree_ref);
+            ensure!(replay.sources.iter().all(|source| source.record_index < manifest.total_record_count));
         }
     }
+    arkret::install_verified_member_roster_bindings(group, verified, &genesis, &recovery)
+        .map_err(anyhow::Error::msg)?;
+    let leaves = group.verified_leaf_bindings()?;
+    if expect_departed_leaves {
+        ensure!(
+            records.len() > leaves.len(),
+            "departed leaves are missing from full history"
+        );
+    }
     eprintln!(
-        "two-stage roster: excerpt_pages={} excerpt_bytes={excerpt_bytes} foreground={front_elapsed:?} full_pages={} full_bytes={full_bytes} background={:?}",
-        excerpt.len(),
+        "full roster: pages={} records={} bytes={full_bytes} installation={:?}",
         full.len(),
-        started.elapsed()
+        records.len(),
+        fetch.elapsed()
     );
     Ok(())
 }

@@ -1828,8 +1828,6 @@ async fn admission_material_expiry(
     .unwrap()
     .value;
     let request = MlsMemberRosterAuthorityReadRequestBody {
-        installation_nonce: None,
-        full_manifest_digest: None,
 
         effective_scope: candidate.creation_scope.clone(),
         target_commit_event_ref: state.current_mls_commit_event_ref.clone(),

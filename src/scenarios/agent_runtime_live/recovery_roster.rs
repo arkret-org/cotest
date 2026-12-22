@@ -344,8 +344,6 @@ impl Joined {
             ),
         ] {
             let req = arkret::MlsMemberRosterAuthorityReadRequestBody {
-                installation_nonce: None,
-                full_manifest_digest: None,
                 effective_scope: scope.clone(),
                 target_commit_event_ref: removed.event.event_id.clone(),
                 target_epoch: middle.epoch + 1,
