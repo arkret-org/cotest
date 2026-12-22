@@ -1589,13 +1589,11 @@ export async function scanRealmStreamApi(
     data: canonicalJson(scanRequest),
   });
   if (opts.waitForJoinedCut && [403, 503].includes(response.status())) {
-    const problem = await response.json() as { type?: string; detail?: string };
-    if ((response.status() === 403 &&
-         problem.type === "https://arkret.org/problems/capability_denied" &&
-         problem.detail === "the stream is not readable by this caller") ||
-        (response.status() === 503 &&
-         problem.type === "https://arkret.org/problems/temporarily_unavailable" &&
-         problem.detail === "the caller's readable interval cannot be proved at this cut")) {
+    // api-conventions §5: detail is diagnostic text. Only the opted-in
+    // read poll can wait, and its caller still needs the actual committed data.
+    const problem = await response.json() as { type?: string; status?: number };
+    const code = response.status() === 403 ? "capability_denied" : "temporarily_unavailable";
+    if (problem.status === response.status() && problem.type === `https://arkret.org/problems/${code}`) {
       return { commits: [], events: [], eventSlots: [], truncated: false, authorizationPending: true };
     }
   }

@@ -48,6 +48,7 @@ import {
   queryRealmEventsApi,
   readCommitStreamHeadApi,
   scanPeerRealmStreamViewsApi,
+  scanRealmStreamApi,
   sendMessageApi,
   sendLocalAuthoredMessageApi,
   signedEventEnvelope,
@@ -156,16 +157,29 @@ async function waitForEventBody(
   bodyText: string,
   server: "server1" | "server2",
 ) {
+  let afterPosition: number | undefined;
   await expect
     .poll(
       async () => {
-        const body = await queryRealmEventsApi(request, token, realmId, {
-          server,
-          limit: 100,
-          waitForJoinedCut: true,
-        });
-        const events = Array.isArray(body.events) ? body.events : [];
-        return events.some((event) => JSON.stringify(event).includes(bodyText));
+        // Large Schema history can span several responses. Advance through
+        // verified Commit positions, including withheld rows, never Event counts.
+        for (;;) {
+          const page = await scanRealmStreamApi(request, token, realmId, {
+            server, limit: 8, waitForJoinedCut: true, afterPosition,
+          });
+          if (page.authorizationPending) return false;
+          if (page.events.some((event) => JSON.stringify(event).includes(bodyText))) return true;
+          const last = page.commits.at(-1);
+          if (!last) {
+            expect(page.truncated, "a truncated scan must advance").toBe(false);
+            return false;
+          }
+          const next = Number(last.stream_position);
+          expect(Number.isSafeInteger(next)).toBe(true);
+          expect(next).toBeGreaterThan(afterPosition ?? -1);
+          afterPosition = next;
+          if (!page.truncated) return false;
+        }
       },
       { timeout: 45_000, intervals: [1_000, 2_000, 5_000] },
     )
@@ -397,32 +411,44 @@ test.describe("cross-server federation", () => {
     await waitForMember(request, aliceToken, bob.id, realmId, "server1", "server2");
     await waitForMember(request, bobToken, bob.id, realmId, "server2", "server2");
 
-    const body = `committed replication smoke ${stamp}`;
-    const sent = await sendMessageApi(request, aliceToken, realmId, body, {
-      server: "server1",
-    });
-    await waitForEventBody(request, bobToken, realmId, body, "server2");
+    // Wait for each single-item fanout before sending the next message.
+    // Replaying the fanout body itself must preserve its original outcome
+    // (api-conventions §6.1). A new two-item batch exercises pair deduplication.
+    const messages = [];
+    for (const index of [1, 2]) {
+      const body = `committed replication smoke ${stamp} item ${index}`;
+      const sent = await sendMessageApi(request, aliceToken, realmId, body, {
+        server: "server1",
+      });
+      await waitForEventBody(request, bobToken, realmId, body, "server2");
+      expect(await committedEventStatus(request, bobToken, sent.event_id, "server2")).toBe(200);
+      messages.push(sent);
+    }
+    expect(messages[0].event_id).not.toBe(messages[1].event_id);
 
-    // server2 now reads the Realm stream from its governance Station and the
-    // exact pair it already holds replays as `duplicate`, twice.
     const rows = await scanPeerRealmStreamViewsApi(request, {
       server: "server1",
       sourceServiceId: colandServiceId("server2"),
       realmId,
     });
-    const row = rows.find((candidate) => candidate.event.event_id === sent.event_id);
-    expect(row, "the governance Station discloses the committed message to server2").toBeTruthy();
-    expect(row!.commit.commit_id).toBe(sent.commit_id);
+    const batch = messages.map((sent) => {
+      const matches = rows.filter((candidate) => candidate.event.event_id === sent.event_id);
+      expect(matches, "the governance Station discloses the exact message once").toHaveLength(1);
+      expect(matches[0].commit.commit_id).toBe(sent.commit_id);
+      return matches[0];
+    });
     for (const attempt of ["first", "exact replay"]) {
-      const outcome = await pushCommittedRowsApi(request, [row!], {
+      const outcome = await pushCommittedRowsApi(request, batch, {
         origin: colandServiceId("server1"),
         destination: colandServiceId("server2"),
         server: "server2",
         realmId,
       });
-      expect(outcome.replication_outcomes, attempt).toEqual([{ status: "duplicate" }]);
+      expect(outcome.replication_outcomes, attempt).toEqual([{ status: "duplicate" }, { status: "duplicate" }]);
     }
-    expect(await committedEventStatus(request, bobToken, sent.event_id, "server2")).toBe(200);
+    for (const sent of messages) {
+      expect(await committedEventStatus(request, bobToken, sent.event_id, "server2")).toBe(200);
+    }
   });
 
   test("server1 invite UI event reaches bob@server2, whose own-Station join is committed by server1", async ({
@@ -1031,15 +1057,7 @@ test.describe("local authoring and join", () => {
         return true;
       }, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe(true);
 
-      await grantCapabilityEventApi(request, aliceToken, {
-        ownerId: alice.id,
-        realmId,
-        subjectId: bob.id,
-        subjectStationId: colandServiceId("server2"),
-        actions: ["ak.message.create"],
-        server: "server1",
-      });
-
+      // Exercise the exact grant just verified on the member Station.
       const aliceBody = `alice from server1 ${stamp}`;
       await sendLocalAuthoredMessageApi(request, aliceToken, realmId, aliceBody, {
         server: "server1",

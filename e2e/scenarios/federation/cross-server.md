@@ -17,7 +17,7 @@
 2. Bob 从本站准备并提交自己的 join，server1 返回其精确 covering Commit；成员完整 AccountId 在双方获准 current 中出现。
 3. 普通消息在本地固化完整 Event 与 producer proof；存在已接受 MLS genesis 时，使用本地 private group 加密一次并固化 ciphertext。重放原签请求返回原 Commit，零新 position，不重新签名或加密。
 4. Alice/Bob 双向消息都在对方本站获准 stream 可读；不要求 Bob 获得 join 前 Event。
-5. server2 没有托管 joined 成员时，bootstrap 的合法原签 pairs 每项 rejected 且零持有；join 后 exact message pair 重放均 duplicate。
+5. server2 没有托管 joined 成员时，bootstrap 的合法原签 pairs 每项 rejected 且零持有；join 后分别确认两条消息已持有，再将两个原签 pair 组成新批次，首次提交和原样重放均逐项 duplicate。
 6. peer scan 恢复返回获准连续 source pairs；接收只 stored/duplicate，同一 Event 本地恰一次。
 7. Bob 本人 leave 后，server1 继续接受 Alice 的消息，server2 不持有之后的 Commit；保留轮询与延迟复核。
 8. unsigned peer scan、篡改 RFC 9421 请求签名均拒绝；认证失败不披露 key rotation hint。
