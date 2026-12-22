@@ -32,6 +32,7 @@ import { actorRow } from "../../helpers/product-locators";
 import type { MlsDevice } from "../../helpers/coland-api/mls";
 import {
   acceptPreparedInviteApi,
+  federationRouteHeaders,
   waitForInviteDeliveryApi,
   accountActorId,
   authHeaders,
@@ -171,28 +172,6 @@ async function waitForEventBody(
     .toBeTruthy();
 }
 
-function unsignedPeerHeaders(
-  sourceServiceId: string,
-  destinationServiceId: string,
-): Record<string, string> {
-  return {
-    "source-service-id": sourceServiceId,
-    "destination-service-id": destinationServiceId,
-    "source-trust-domain": trustDomainFromServiceId(sourceServiceId),
-    "destination-trust-domain": trustDomainFromServiceId(destinationServiceId),
-  };
-}
-
-function trustDomainFromServiceId(serviceId: string): string {
-  if (
-    serviceId !== colandServiceId("server1") &&
-    serviceId !== colandServiceId("server2")
-  ) {
-    throw new Error(`unexpected local federation service id: ${serviceId}`);
-  }
-  return "ak:trust_domain:local.host";
-}
-
 test.describe("cross-server federation", () => {
   test.describe.configure({ mode: "serial" });
   test("both coland instances expose the peer Event submit and peer stream scan endpoints", async ({
@@ -225,7 +204,7 @@ test.describe("cross-server federation", () => {
         }),
         headers: {
           "content-type": "application/json",
-          ...unsignedPeerHeaders(
+          ...federationRouteHeaders(
             colandServiceId("server1"),
             colandServiceId("server2"),
           ),

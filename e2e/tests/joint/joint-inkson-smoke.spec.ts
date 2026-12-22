@@ -5,6 +5,9 @@ import type { APIRequestContext } from "../../helpers/arkret-test";
 import { test, expect } from "../../helpers/joint-fixture";
 import {
   inviteDeliveryEntries,
+  joinedRealmActors,
+  pendingRealmSnapshot,
+  readRealmSnapshotHead,
   accountActorId,
   canonicalJson,
   grantCapabilityEventApi,
@@ -365,27 +368,26 @@ test.describe("joint-inkson smoke @fully-implemented", () => {
         )
         .toBe(true);
 
-      await bobPage.page.goto("/notifications", {
-        waitUntil: "domcontentloaded",
-      });
-      const inviteCard = bobPage.page
-        .getByRole("group", { name: realmId, exact: true })
-        .and(bobPage.page.locator(".notification-item"));
-      await expect(inviteCard).toHaveCount(1, { timeout: 30_000 });
-      await expect(inviteCard).toContainText("Realm invite");
-      await expect(inviteCard).toContainText("You were invited to join");
-      // The recovery-key setup dialog can pop asynchronously once the MLS
-      // device state loads and its backdrop swallows every click; complete or
-      // dismiss it before accepting the invite.
-      await bobPage.clickWithPassivePromptRetry(
-        inviteCard.locator(".notification-action"),
-      );
+      await bobPage.gotoNotifications();
+      const invitations = bobPage.page.locator(".realm-invitations");
+      await expect(invitations.locator(".notice-heading")).toHaveText("Pending invitations", { timeout: 30_000 });
+      const card = invitations.locator(".realm-invitation");
+      await expect(card).toHaveCount(1, { timeout: 30_000 });
+      await bobPage.clickWithPassivePromptRetry(card.locator(".notice-title"));
+      await expect(card.getByText(realmId, { exact: true })).toBeVisible();
+      await expect(card).toContainText(`Invited by · ${alice.id} @ ${aliceFlow.session.accountId.station_id}`);
+      await expect(card.getByRole("button", { name: "Decline", exact: true })).toBeVisible();
+      await bobPage.clickWithPassivePromptRetry(card.getByRole("button", { name: "Join Realm", exact: true }));
+      await expect(card).toHaveCount(0, { timeout: 30_000 });
 
-      await expect(
-        bobPage.page.locator(".notifications-status"),
-      ).toContainText(/Joined Realm/, { timeout: 30_000 });
-      await expect(inviteCard).toHaveCount(0, { timeout: 30_000 });
-      await bobPage.page.getByRole("link", { name: "Realms", exact: true }).click();
+      // The invitation disappears only after the local join completes. Also
+      // prove the exact Account's membership from the accepted Station cut.
+      await expect.poll(async () => {
+        const head = await readRealmSnapshotHead(request, await bobPage.currentSessionGrant(), bobPage.serverUrl, realmId);
+        if (await pendingRealmSnapshot(head)) return [];
+        expect(head.status(), "read joined member projection").toBe(200);
+        return joinedRealmActors(await head.json());
+      }, { timeout: 30_000 }).toContainEqual({ kind: "account", account_id: bobFlow.session.accountId });
       await expect(bobPage.page.locator(".realm-tree-list")).toContainText(
         `joint invite ${stamp}`,
         { timeout: 30_000 },

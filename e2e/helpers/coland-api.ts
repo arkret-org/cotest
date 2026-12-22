@@ -3321,6 +3321,24 @@ function replicatedEventRealmId(event: Record<string, unknown>): unknown {
   return scopeRef?.kind === "realm" || scopeRef?.kind === "realm_control" ? scopeRef.realm_id : undefined;
 }
 
+// The RFC 9421 domain pair is present only across trust domains. Keep the
+// transmitted headers and covered components derived from the same values.
+export function federationRouteHeaders(
+  sourceServiceId: string,
+  destinationServiceId: string,
+): Record<string, string> {
+  const source = trustDomainFromServiceId(sourceServiceId);
+  const destination = trustDomainFromServiceId(destinationServiceId);
+  return {
+    "source-service-id": sourceServiceId,
+    "destination-service-id": destinationServiceId,
+    ...(source !== destination ? {
+      "source-trust-domain": source,
+      "destination-trust-domain": destination,
+    } : {}),
+  };
+}
+
 function signedFederationPushHeaders(
   sourceServiceId: string,
   destinationServiceId: string,
@@ -3337,8 +3355,11 @@ function signedFederationPushHeaders(
   }
   const bodyBytes = Buffer.from(canonicalJson(body), "utf8");
   const contentDigest = `sha-256=:${createHash("sha256").update(bodyBytes).digest("base64")}:`;
-  const sourceTrustDomain = trustDomainFromServiceId(sourceServiceId);
-  const destinationTrustDomain = trustDomainFromServiceId(destinationServiceId);
+  const coveredHeaders: Record<string, string> = {
+    "content-digest": contentDigest,
+    ...federationRouteHeaders(sourceServiceId, destinationServiceId),
+    ...(opts.idempotencyKey ? { "idempotency-key": opts.idempotencyKey } : {}),
+  };
   const nowSeconds = Math.floor(Date.now() / 1000);
   // When asked, push created/expires fully behind the accepted freshness
   // window (federation.md §3.2): expires < now and created beyond the ±30s
@@ -3351,20 +3372,14 @@ function signedFederationPushHeaders(
   );
   const keyid = `${sourceKey ? colandServiceDid(sourceKey) : serviceCoreIdToDid(sourceServiceId)}#federation-fanout-key`;
   const signatureParams =
-    `("@method" "@target-uri" "@authority" "content-digest" "source-service-id" ` +
-    `"destination-service-id" "source-trust-domain" "destination-trust-domain"` +
-    (opts.idempotencyKey ? ' "idempotency-key"' : "") +
+    `("@method" "@target-uri" "@authority" ` +
+    Object.keys(coveredHeaders).map(name => `"${name}"`).join(" ") +
     `);created=${created};expires=${expires};nonce="${randomBytes(16).toString("base64url")}";keyid="${keyid}";alg="ed25519"`;
   const signatureBase = [
     `"@method": ${method}`,
     `"@target-uri": ${targetUri}`,
     `"@authority": ${new URL(targetUri).host}`,
-    `"content-digest": ${contentDigest}`,
-    `"source-service-id": ${sourceServiceId}`,
-    `"destination-service-id": ${destinationServiceId}`,
-    `"source-trust-domain": ${sourceTrustDomain}`,
-    `"destination-trust-domain": ${destinationTrustDomain}`,
-    ...(opts.idempotencyKey ? [`"idempotency-key": ${opts.idempotencyKey}`] : []),
+    ...Object.entries(coveredHeaders).map(([name, value]) => `"${name}": ${value}`),
     `"@signature-params": ${signatureParams}`,
   ].join("\n");
   const signature = sign(
@@ -3374,12 +3389,7 @@ function signedFederationPushHeaders(
   );
   return {
     "content-type": "application/json",
-    "content-digest": contentDigest,
-    "source-service-id": sourceServiceId,
-    "destination-service-id": destinationServiceId,
-    "source-trust-domain": sourceTrustDomain,
-    "destination-trust-domain": destinationTrustDomain,
-    ...(opts.idempotencyKey ? { "idempotency-key": opts.idempotencyKey } : {}),
+    ...coveredHeaders,
     "signature-input": `sig1=${signatureParams}`,
     signature: `sig1=:${signature.toString("base64")}:`,
   };

@@ -124,27 +124,33 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       }
       await route.continue();
     });
-    await creator.page.route(/\/_arkret\/self\/keys\/query(?:\?.*)?$/, async (route) => {
-      if (deviceCutActive && deviceCutSeen) {
-        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
-          device_keys: [], device_generations: [], failures: [],
-        }) });
-        return;
+    await creator.page.route(/\/_arkret\/self\/keys\/lookup(?:\?.*)?$/, async (route) => {
+      if (!deviceCutActive || route.request().method() !== "POST") return route.continue();
+      const selectors = route.request().postDataJSON()?.device_key_selectors;
+      const creatorSelector = {
+        account_id: creatorSession.accountId,
+        device_ids: [creatorSession.user.deviceId],
+      };
+      // Only interrupt the exact creator evidence read. Unrelated directory
+      // queries must still reach their Station.
+      if (!Array.isArray(selectors) || canonicalJson(selectors) !== canonicalJson([creatorSelector])) {
+        return route.continue();
       }
-      if (deviceCutActive) {
+      if (!deviceCutSeen) {
         const record = (await readCreatorRecords(creator.page)).find((value) =>
           value.state === "realm_accepted" && submittedCreateIds.has(value.intent.scope_create_event_id));
-        if (record) {
-          deviceCutSeen = true;
-          cutRealmId = record.intent.effective_scope.realm_id;
-          intentAtCut = record.intent;
-          await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
-            device_keys: [], device_generations: [], failures: [],
-          }) });
-          return;
-        }
+        if (!record) return route.continue();
+        deviceCutSeen = true;
+        cutRealmId = record.intent.effective_scope.realm_id;
+        intentAtCut = record.intent;
       }
-      await route.continue();
+      await route.fulfill({ status: 200, contentType: "application/json", body: canonicalJson({
+        device_keys: [],
+        failures: [{
+          account_id: creatorSession.accountId, device_id: creatorSession.user.deviceId,
+          reason_code: "device_directory_unavailable",
+        }],
+      }) });
     });
     await creator.page.route(/\/_arkret\/self\/events(?:\?.*)?$/, async (route) => {
       const payload = route.request().postDataJSON() as Record<string, any>;
@@ -470,7 +476,12 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           expect(closedRejection!.reason_code).toBe("capability_denied");
           expect(closedRejection!.stage).toBe("authority_submit");
           expect(closedRejection!.authority_problem.status).toBe(403);
-          expect(closedRejection!.last_verified.current_snapshot.realm_id).toBe(cutRealmId);
+          const rejectedSnapshot = closedRejection!.last_verified.current_snapshot;
+          expect(rejectedSnapshot.manifest.realm_id).toBe(cutRealmId);
+          expect(storedSnapshotRows(rejectedSnapshot, cutRealmId!).some(entry =>
+            entry.selector.kind === "mls_group" && entry.selector.scope_ref.kind === "realm"
+              && entry.selector.scope_ref.realm_id === cutRealmId,
+          ), "the rejected attempt retained a complete Genesis absence proof").toBe(false);
           const stopped = terminal.queue_items.find((item: Record<string, any>) => item.submission.event_id === closedRejection!.event_id);
           expect(stopped.status).toBe("failed");
           expect(stopped.last_problem).toEqual(closedRejection!.authority_problem);
@@ -592,15 +603,16 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
               issuer_id: creatorSession.grantIssuerId,
               id: creatorSession.grantId,
             });
-            expect(basis.snapshot.realm_id).toBe(cutRealmId);
+            expect(basis.snapshot.manifest.realm_id).toBe(cutRealmId);
+            storedSnapshotRows(basis.snapshot, cutRealmId!);
             expect(Number.isSafeInteger(basis.request_sequence)).toBe(true);
             expect(basis.request_sequence).toBeGreaterThan(0);
           }
           expect(freshCut.session_epoch).toBe(rejectedCut.session_epoch);
           expect(freshCut).not.toHaveProperty("current_assertion");
           expect(freshCut.realm_genesis).toEqual(rejectedCut.realm_genesis);
-          expect(Date.parse(freshCut.snapshot.created_at))
-            .toBeGreaterThanOrEqual(Date.parse(rejectedCut.snapshot.created_at));
+          expect(Date.parse(freshCut.snapshot.manifest.created_at))
+            .toBeGreaterThanOrEqual(Date.parse(rejectedCut.snapshot.manifest.created_at));
           // Re-entering the route recreates the consumer and its local counter.
           // The final ready cut is also later than the SDK's actual reopen cut.
           // Prove an independent successful absence read after this retry;
