@@ -51,7 +51,7 @@ async fn observe(client: &TestActorClient, realm_id: &str) -> Result<RealmObserv
         let outcome: arkret_wire::StreamScanResponseBody = serde_json::from_value(
             crate::harness::expect_json(
                 client
-                    .post("/_arkret/self/streams/scan")
+                    .post("/_arkret/self/streams/scan?include_authority_signatures=true")
                     .canonical_json(&request)?,
                 StatusCode::OK,
             )
