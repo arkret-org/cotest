@@ -2550,6 +2550,25 @@ export type AppletAuthorityMaterialResponseBody = {
       };
     } | {
       "selector": {
+        "kind": "actor_profile_realm_override";
+        "actor_profile_id": string;
+      };
+      "revision": {
+        "commit_id": string;
+        "stream_position": number;
+      };
+      "value": {
+        "assertions": Array<{
+          "tag_id": string;
+          "value": {
+            "actor_profile_id": string;
+            "patch": Record<string, unknown>;
+            "expected_state_digest"?: string;
+          };
+        }>;
+      };
+    } | {
+      "selector": {
         "kind": "message_revision";
         "message_id": string;
       };

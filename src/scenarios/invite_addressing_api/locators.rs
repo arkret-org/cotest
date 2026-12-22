@@ -225,6 +225,15 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
     let locator: PrincipalLocator = response.json().await?;
     verify(station, holder, &issued, &locator)?;
     ensure!(
+        matches!(manageable(holder).await?.as_slice(), [entry]
+            if entry.locator_id == issued.locator_id
+            && entry.issued_at == locator.issued_at
+            && entry.expires_at == issued.expires_at
+            && !entry.single_use && entry.state == InviteLocatorListState::Active
+            && entry.display_hint.as_ref() == Some(&hint)),
+        "resolved reusable locator did not retain its active metadata"
+    );
+    ensure!(
         locator.display_hint == Some(hint.clone()),
         "issued display hint lost"
     );
@@ -262,6 +271,13 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
         .await?;
     verify(station, holder, &rotated, &next)?;
     ensure!(
+        matches!(manageable(holder).await?.as_slice(), [entry]
+            if entry.locator_id == rotated.locator_id
+            && entry.state == InviteLocatorListState::Active
+            && entry.display_hint.as_ref() == Some(&hint)),
+        "rotation did not replace the manageable locator"
+    );
+    ensure!(
         next.display_hint == Some(hint),
         "rotation lost retained display hint"
     );
@@ -282,6 +298,10 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
         first == retry
             && fingerprint(resolve(station, &rotated.locator_token).await?).await? == missing,
         "locator revoke was not idempotent or disclosed secret history"
+    );
+    ensure!(
+        manageable(holder).await?.is_empty(),
+        "revoked locator remained manageable"
     );
     for ttl in [59_000, 3_601_000] {
         let response = command(
@@ -331,6 +351,12 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
     )
     .await?;
     ensure!(one.one_time_use, "rotation lost one-time semantics");
+    ensure!(
+        matches!(manageable(holder).await?.as_slice(), [entry]
+            if entry.locator_id == one.locator_id && entry.single_use
+            && entry.state == InviteLocatorListState::Active && entry.display_hint.is_none()),
+        "fresh single-use locator was not active"
+    );
     let (a, b) = tokio::try_join!(
         resolve(station, &one.locator_token),
         resolve(station, &one.locator_token)
@@ -355,6 +381,12 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
         entries.iter().any(|row| row.locator_id == one.locator_id
             && row.state == InviteLocatorListState::ConsumedRevocable),
         "unbound consumed locator missing"
+    );
+    ensure!(
+        matches!(manageable(holder).await?.as_slice(), [entry]
+            if entry.locator_id == one.locator_id && entry.single_use
+            && entry.state == InviteLocatorListState::ConsumedRevocable),
+        "consumed unbound locator must remain revocable"
     );
     ensure!(
         one_locator.display_hint.is_none(),
@@ -421,6 +453,41 @@ pub(super) async fn dispatch(
 ) -> Result<()> {
     let (issued, original) = issue_one(station, holder).await?;
     let (other, replacement) = issue_one(station, holder).await?;
+    let expected = manageable(holder).await?;
+    ensure!(
+        expected.len() == 2
+            && expected.iter().all(|entry| entry.single_use
+                && entry.state == InviteLocatorListState::ConsumedRevocable)
+            && [&issued, &other].iter().all(|issue| expected
+                .iter()
+                .any(|entry| entry.locator_id == issue.locator_id)),
+        "consumed locator inventory differs from the two unbound codes"
+    );
+    let client = holder.sdk();
+    let first = client
+        .list_invite_locators(&arkret_wire::cursor::PageQuery {
+            cursor: None,
+            limit: Some(1),
+        })
+        .await?;
+    ensure!(
+        first.has_more && first.locators == expected[..1],
+        "invalid first locator page"
+    );
+    let cursor = first
+        .next_cursor
+        .as_ref()
+        .context("missing locator continuation")?;
+    let last = client
+        .list_invite_locators(&arkret_wire::cursor::PageQuery {
+            cursor: Some(cursor.clone()),
+            limit: Some(1),
+        })
+        .await?;
+    ensure!(
+        !last.has_more && last.next_cursor.is_none() && last.locators == expected[1..],
+        "locator continuation skipped or repeated a row"
+    );
     let evidence = IntroductionEvidence::LocatorRef {
         principal_locator: original,
     };

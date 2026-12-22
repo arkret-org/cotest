@@ -1,4 +1,4 @@
-//! Complete signed roster and atomic leaf installation through the real Account Station.
+//! Complete signed MLS roster reads through the authenticated Account Station.
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
@@ -7,36 +7,50 @@ use arkret_models_kernel::mls_roster_authority::MlsRosterRecord;
 
 use super::mls_lifecycle_live::Member;
 
+/// Verify the complete ordered records before publishing any active leaf.
+/// Departed endpoints must still be present in the signed history.
 pub(crate) async fn verify_full_installation(
     member: &Member,
     group: &mut ArkretMlsGroup,
     selector: &arkret::MlsMemberRosterAuthorityReadRequestBody,
+    expect_departed_leaves: bool,
 ) -> Result<()> {
-    let started = std::time::Instant::now();
-    let (pages, bytes) = read_selected_pages(member, selector).await?;
-    let fetched = started.elapsed();
-    ensure!(!pages.is_empty());
-    let verified = arkret::VerifiedMlsMemberRoster::verify(&pages, selector)?;
+    let fetch = std::time::Instant::now();
+    let (full, full_bytes) = read_selected_pages(member, selector).await?;
+    let fetched = fetch.elapsed();
+    ensure!(!full.is_empty());
+    let verify_started = std::time::Instant::now();
+    let verified = arkret::VerifiedMlsMemberRoster::verify(&full, selector)?;
+    let verification = verify_started.elapsed();
     ensure!(verified.peer_request().target_commit_event_ref == selector.target_commit_event_ref);
-    ensure!(arkret::VerifiedMlsMemberRoster::verify(&pages[..pages.len() - 1], selector).is_err());
-    let mut corrupt = pages.clone();
-    corrupt
+    let peer = verified.peer_request();
+    let manifest = &full[0].roster.manifest;
+    ensure!(full.len() as u64 == manifest.page_count);
+    ensure!(
+        full.iter()
+            .map(|page| page.roster.records.len() as u64)
+            .sum::<u64>()
+            == manifest.total_record_count
+    );
+    ensure!(arkret::VerifiedMlsMemberRoster::verify(&full[..full.len() - 1], selector).is_err());
+    let mut tampered = full.clone();
+    tampered
         .last_mut()
-        .context("missing roster page")?
+        .context("missing final page")?
         .roster
         .records
-        .clear();
-    ensure!(arkret::VerifiedMlsMemberRoster::verify(&corrupt, selector).is_err());
-    let peer = verified.peer_request();
+        .pop()
+        .context("last roster page is empty")?;
+    ensure!(arkret::VerifiedMlsMemberRoster::verify(&tampered, selector).is_err());
     let sdk = member.client.sdk();
     let genesis = sdk
         .self_mls_group_state_material(&arkret::mls_roster_genesis_material_request(
             peer,
-            &pages[0].roster.manifest,
+            &full[0].roster.manifest,
         ))
         .await?;
     let mut recovery = BTreeMap::new();
-    for record in pages.iter().flat_map(|page| &page.roster.records) {
+    for record in full.iter().flat_map(|page| &page.roster.records) {
         if let MlsRosterRecord::Recovery { commit_event, .. } = record {
             let material = sdk
                 .self_mls_group_state_material(&arkret::mls_roster_recovery_material_request(
@@ -50,14 +64,54 @@ pub(crate) async fn verify_full_installation(
             );
         }
     }
+    let restored: Vec<arkret::MlsSelfRosterAuthorityReadResponseBody> =
+        serde_json::from_slice(&arkret_canonical::canonical_json_bytes(&full)?)?;
+    let verified_history = arkret::VerifiedMlsMemberRoster::verify(&restored, selector)?;
+    ensure!(verified_history.peer_request() == peer);
+    // Independently replay the native accepted originals when the member's
+    // authorized history includes Genesis and the allocation preimage is not
+    // required. The independent replay must bind the actual target tree.
+    let records = full
+        .iter()
+        .flat_map(|page| &page.roster.records)
+        .collect::<Vec<_>>();
+    if !records.iter().any(|record| matches!(record, MlsRosterRecord::Add { claim_attestation, .. } if claim_attestation.leaf_allocation_digest.is_some())) {
+        use arkret_event_draft::EventPayloadExt as _;
+        let own = sdk.own_station_result_client()?.context("native roster reader needs its bound own Station")?;
+        let peer = verified_history.peer_request();
+        if garth::own_station_results::read_window_dependency_by_event_id(&own, &peer.genesis_event_ref).await.is_ok() {
+            let mut reference = selector.target_commit_event_ref.clone();
+            let mut commits = Vec::new();
+            for _ in 0..selector.target_epoch {
+                let original = garth::own_station_results::read_window_dependency_by_event_id(&own, &reference).await?.full()?.clone();
+                let payload = original.event.as_mls_commit()?;
+                reference = payload.base_group_state_ref().clone();
+                commits.push(original);
+            }
+            ensure!(reference == peer.genesis_event_ref);
+            commits.reverse();
+            let target_request = arkret::mls_roster_head_material_request(peer, commits.last().context("target Commit")?).map_err(anyhow::Error::msg)?;
+            let target = sdk.self_mls_group_state_material(&target_request).await?;
+            let replay = arkret::replay_mls_roster_installation(peer, &full[0].roster.manifest, &records, &commits, &genesis, &target, &BTreeMap::new()).map_err(anyhow::Error::msg)?.context("independent device selection unavailable")?;
+            ensure!(replay.target_ratchet_tree_ref == target.ratchet_tree_ref);
+            ensure!(replay.sources.iter().all(|source| source.record_index < manifest.total_record_count));
+        }
+    }
+    let install_started = std::time::Instant::now();
     arkret::install_verified_member_roster_bindings(group, verified, &genesis, &recovery)
         .map_err(anyhow::Error::msg)?;
-    ensure!(group.verified_leaf_bindings().is_ok());
+    let leaves = group.verified_leaf_bindings()?;
+    if expect_departed_leaves {
+        ensure!(
+            records.len() > leaves.len(),
+            "departed leaves are missing from full history"
+        );
+    }
     eprintln!(
-        "live full roster: records={} pages={} self_bytes={bytes} fetch={fetched:?} installed={:?}",
-        pages[0].roster.manifest.total_record_count,
-        pages.len(),
-        started.elapsed()
+        "live full roster: pages={} records={} bytes={full_bytes} fetch={fetched:?} verification={verification:?} installation={:?}",
+        full.len(),
+        records.len(),
+        install_started.elapsed()
     );
     Ok(())
 }

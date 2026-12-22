@@ -175,7 +175,8 @@ for (const cut of ["before-send", "after-acceptance", "repeated-loss"] as const)
       await page.locator(".rail-agents:visible").click();
       await page.locator(".agent-admin-create-open-button").click();
       await page.locator(".agent-admin-provision-agent-slug").locator("input, textarea").fill(`crash-${cut}`);
-      await page.route("**/_arkret/**", async route => {
+      const protocolRequest = (url: URL) => url.pathname.startsWith("/_arkret/");
+      await page.route(protocolRequest, async route => {
         const outbound = route.request();
         const path = new URL(outbound.url()).pathname;
         if (outbound.method() !== "POST") { await route.continue(); return; }
@@ -224,7 +225,7 @@ for (const cut of ["before-send", "after-acceptance", "repeated-loss"] as const)
       await cutReached;
       expect(acceptedStage).toBe(cut === "before-send" ? "" : "complete");
       await expect(page.locator(".agent-admin .write-status")).toContainText("remains recoverable");
-      await page.unroute("**/_arkret/**");
+      await page.unroute(protocolRequest);
       stopped = false;
       page.on("request", outbound => {
         const path = new URL(outbound.url()).pathname;

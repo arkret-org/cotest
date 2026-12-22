@@ -890,15 +890,21 @@ export async function setOwnedAgentLifecycleViaAdmin(page: Page, agentId: string
   const toggle = admin.getByRole("switch", { name: "Agent enabled", exact: true });
   await expect(toggle).toHaveAttribute("aria-checked", String(!enabled), { timeout: 90_000 });
   await expect(toggle).toBeEnabled();
-  const command = enabled ? "resume" : "pause";
+  const kind = enabled ? "ak.agent.resume" : "ak.agent.pause";
+  const actor = accountActorId(agentId);
   const [response] = await Promise.all([
-    page.waitForResponse(response => response.request().method() === "POST"
-      && decodeURIComponent(new URL(response.url()).pathname) === `/_arkret/self/agents/${agentId}/${command}`,
-    { timeout: 180_000 }),
+    page.waitForResponse(response => {
+      const request = response.request();
+      if (request.method() !== "POST" || new URL(response.url()).pathname !== "/_arkret/self/events") return false;
+      const events = ingressEvents(decodeEventIngressBody(request.postDataJSON()));
+      return events.length === 1 && events[0].kind === kind &&
+        canonicalJson(events[0].actor_id) === canonicalJson(actor);
+    }, { timeout: 180_000 }),
     toggle.click(),
   ]);
-  expect(response.ok(), `the exact Agent ${command} must be accepted`).toBe(true);
-  expect((await response.json()).status).toBe(enabled ? "active" : "paused");
+  expect(response.ok(), `the exact ${kind} must be accepted`).toBe(true);
+  const [event] = ingressEvents(decodeEventIngressBody(response.request().postDataJSON()));
+  assertAuthoritySubmitOutcome(await response.json(), event, kind);
   await expect(toggle).toHaveAttribute("aria-checked", String(enabled), { timeout: 90_000 });
 }
 

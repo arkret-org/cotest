@@ -546,12 +546,10 @@ async fn assert_notify_invite_wakes_account_subscribe(
     let prepared = prepare_explicit_invite(inviter, holder, label)
         .await
         .context("prepare notify invite before opening account subscribe")?;
-    let baseline = expect_account_subscribe_delta(
-        holder.get("/_arkret/self/account/subscribe?catchup=true"),
-        StatusCode::OK,
-    )
-    .await
-    .context("establish holder account-subscribe baseline")?;
+    let baseline =
+        expect_account_subscribe_delta(holder.account_catchup(None, None)?, StatusCode::OK)
+            .await
+            .context("establish holder account-subscribe baseline")?;
     let cursor = baseline["cursor"]
         .as_str()
         .ok_or_else(|| anyhow!("holder account-subscribe baseline omitted cursor: {baseline}"))?
@@ -563,9 +561,7 @@ async fn assert_notify_invite_wakes_account_subscribe(
     });
     let wake_started = Instant::now();
     let invite_delta = expect_account_subscribe_delta(
-        holder.get(&format!(
-            "/_arkret/self/account/subscribe?catchup=true&after={cursor}"
-        )),
+        holder.account_catchup(Some(&cursor), None)?,
         StatusCode::OK,
     );
     let (invite_delta, delivered) = tokio::join!(invite_delta, dispatch);
@@ -681,27 +677,23 @@ pub async fn cross_station_invite_notification_uses_account_data() -> Result<()>
         .restart_with_federation_mesh(&[source.station.base_url().to_string()])
         .await?;
     let client = &holder.controller;
-    for path in [
-        "/_arkret/self/consents/replace",
-        "/_arkret/self/account/profile",
-        "/_arkret/self/authz/check",
+    for request in [
+        client
+            .post("/_arkret/self/consents/replace")
+            .json(&json!({})),
+        client
+            .post("/_arkret/self/account/profile")
+            .json(&json!({})),
+        client.post("/_arkret/self/authz/check").json(&json!({})),
+        client.get("/_arkret/self/consent/result"),
+        client.get("/_arkret/self/account/describe"),
+        client.get("/_arkret/self/authz/invites"),
     ] {
-        let result = client.post(path).json(&json!({})).send().await?;
+        let result = request.send().await?;
         ensure!(
             result.status() == StatusCode::NOT_FOUND,
-            "retired POST {path}: {}",
-            result.status()
-        );
-    }
-    for path in [
-        "/_arkret/self/consent/result",
-        "/_arkret/self/account/describe",
-        "/_arkret/self/authz/invites",
-    ] {
-        let result = client.get(path).send().await?;
-        ensure!(
-            result.status() == StatusCode::NOT_FOUND,
-            "retired GET {path}: {}",
+            "retired endpoint {}: {}",
+            result.url().path(),
             result.status()
         );
     }

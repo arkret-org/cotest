@@ -335,6 +335,7 @@ pub(in super::super) async fn run(
         replacement,
         replacement_group,
         &selector,
+        false,
     )
     .await?;
     arkret::install_verified_mls_self_roster_bindings_with_recovery(
@@ -430,6 +431,7 @@ pub(in super::super) async fn run(
             replacement,
             replacement_group,
             &past_cut,
+            true,
         )
         .await?;
         ensure!(replacement_group.verified_leaf_bindings()?.len() == members.len() - 3);

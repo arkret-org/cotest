@@ -578,9 +578,10 @@ test.describe("service surface contract — error envelope, pagination, idempote
       const seededSet = new Set(seededEventIds);
 
       const scanUrl = `${colandBaseUrl()}/_arkret/self/streams/scan`;
-      const fetchPage = async (beforePosition: number | null) => {
-        const response = await request.post(scanUrl, {
-          headers: { ...authHeaders(token, "POST", scanUrl), "content-type": "application/json" },
+      const fetchPage = async (beforePosition: number | null, full = false) => {
+        const url = full ? `${scanUrl}?include_authority_signatures=true` : scanUrl;
+        const response = await request.post(url, {
+          headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" },
           data: canonicalJson({
             stream_ref: { kind: "realm", realm_id: realmId },
             before_position: beforePosition,
@@ -605,8 +606,24 @@ test.describe("service surface contract — error envelope, pagination, idempote
       let beforePosition: number | null = null;
       let previousPosition: number | undefined;
       let sawTruncated = false;
+      let anchoredMessagePages = 0;
       for (let guard = 0; guard < 20; guard += 1) {
         const page = await fetchPage(beforePosition);
+        // Descending scans anchor the highest position, including when its
+        // predecessor is delivered later in the same response.
+        if (page.committed_events.length === 2 &&
+            page.committed_events.every(({ event }) => seededSet.has(event.event_id))) {
+          const originals = await fetchPage(beforePosition, true);
+          expect(originals.committed_events).toHaveLength(2);
+          for (const row of originals.committed_events) {
+            expect(row.commit).toHaveProperty("signature.signature");
+          }
+          expect(page.committed_events[0]).toEqual(originals.committed_events[0]);
+          const previous = structuredClone(originals.committed_events[1]);
+          Reflect.deleteProperty(previous.commit, "signature");
+          expect(page.committed_events[1]).toEqual(previous);
+          anchoredMessagePages++;
+        }
         expect(page.committed_events.length).toBeGreaterThan(0);
         expect(page.committed_events.length).toBeLessThanOrEqual(2);
         pageSeededIds.push(page.committed_events
@@ -625,6 +642,7 @@ test.describe("service surface contract — error envelope, pagination, idempote
         sawTruncated = true;
         beforePosition = previousPosition!;
       }
+      expect(anchoredMessagePages).toBeGreaterThan(0);
       expect(sawTruncated, "limit=2 must require another page").toBe(true);
       expect(previousPosition, "scan reaches the Realm stream genesis").toBe(0);
 

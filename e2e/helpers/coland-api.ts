@@ -1575,7 +1575,7 @@ export async function scanRealmStreamApi(
   authorizationPending?: boolean;
 }> {
   const streamRef = opts.streamRef ?? { kind: "realm", realm_id: realmId };
-  const url = `${colandBaseUrl(opts.server)}/_arkret/self/streams/scan`;
+  const url = `${colandBaseUrl(opts.server)}/_arkret/self/streams/scan?include_authority_signatures=true`;
   const scanRequest = {
     stream_ref: streamRef,
     after_position: opts.afterPosition ?? null,
@@ -2396,7 +2396,7 @@ async function readCommitStreamCut(
   commitId?: string,
 ): Promise<CommitStreamHead | undefined> {
   const streamRef = opts.streamRef ?? { kind: "realm", realm_id: realmId };
-  const url = `${colandBaseUrl(opts.server)}/_arkret/self/streams/scan`;
+  const url = `${colandBaseUrl(opts.server)}/_arkret/self/streams/scan?include_authority_signatures=true`;
   let afterPosition: number | null = null;
   let head: CommitStreamHead | undefined;
   let exact: CommitStreamHead | undefined;

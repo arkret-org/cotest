@@ -135,6 +135,125 @@
       "method": "POST",
       "path": "/_arkret/self/keys/backup-series/erase",
       "reason": "The exact retired erase probe requires 404/unrecognized_endpoint and an unchanged backup listing; erase_old_material belongs only to the durable transaction worker, with no public self HTTP binding."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/service_surface.rs",
+      "method": "GET",
+      "path": "/_arkret/self/account/describe",
+      "reason": "The retired self endpoint must return 404 before the scenario exercises supported operations."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/service_surface.rs",
+      "method": "GET",
+      "path": "/_arkret/self/authz/invites",
+      "reason": "The retired self endpoint must return 404 before the scenario exercises supported operations."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/invite_service_fanout_live.rs",
+      "method": "GET",
+      "path": "/_arkret/self/account/describe",
+      "reason": "The retired self endpoint must return 404 before the scenario exercises supported operations."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/invite_service_fanout_live.rs",
+      "method": "GET",
+      "path": "/_arkret/self/authz/invites",
+      "reason": "The retired self endpoint must return 404 before the scenario exercises supported operations."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/service_surface.rs",
+      "method": "POST",
+      "path": "/_arkret/self/authz/check",
+      "reason": "The former authorization check must return 404."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/protocol_payloads/events_keys_setup.rs",
+      "method": "GET",
+      "path": "/_arkret/self/account_data",
+      "reason": "The underscore alias must return 404/unrecognized_endpoint before the actor-private Event write and canonical account-data read."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/protocol_payloads/events_keys_setup.rs",
+      "method": "GET",
+      "path": "/_arkret/self/account_data/{key}",
+      "reason": "The underscore alias must return 404/unrecognized_endpoint before the actor-private Event write and canonical account-data read."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/protocol_payloads/events_keys_setup.rs",
+      "method": "PUT",
+      "path": "/_arkret/self/account_data/{key}",
+      "reason": "The underscore alias must return 404/unrecognized_endpoint before the actor-private Event write and canonical account-data read."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/directory_service.rs",
+      "method": "POST",
+      "path": "/_arkret/find/directory/announce",
+      "reason": "The retired Directory command must reject the request with 404, 405 or 422."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/directory_service.rs",
+      "method": "POST",
+      "path": "/_arkret/find/directory/withdraw",
+      "reason": "The retired Directory command must reject the request with 404, 405 or 422."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/extension_surface_gaps.rs",
+      "method": "POST",
+      "path": "/_arkret/open/device-pairing/requests",
+      "reason": "The removed device pairing route must return 404."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/native_operation_contracts/applet_managed_configuration.rs",
+      "method": "POST",
+      "path": "/_arkret/self/applets/{}/bots/provision/prepare",
+      "reason": "The retired bot preparation operation must return 404 and preserve the preview state."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/protocol_payloads/events_keys_setup.rs",
+      "method": "DELETE",
+      "path": "/_arkret/self/account_data/{key}",
+      "reason": "The retired self operation must return 404. The scenario then exercises the supported protocol surface."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/invite_service_fanout_live.rs",
+      "method": "GET",
+      "path": "/_arkret/self/consent/result",
+      "reason": "The retired self operation must return 404. The scenario then exercises the supported protocol surface."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/invite_service_fanout_live.rs",
+      "method": "POST",
+      "path": "/_arkret/self/consents/replace",
+      "reason": "The retired self operation must return 404. The scenario then exercises the supported protocol surface."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/invite_service_fanout_live.rs",
+      "method": "POST",
+      "path": "/_arkret/self/account/profile",
+      "reason": "The retired self operation must return 404. The scenario then exercises the supported protocol surface."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/invite_service_fanout_live.rs",
+      "method": "POST",
+      "path": "/_arkret/self/authz/check",
+      "reason": "The retired self operation must return 404. The scenario then exercises the supported protocol surface."
     }
   ]
 }

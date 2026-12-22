@@ -1099,8 +1099,13 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         caller_actor_id: dave.actor.clone(),
         cursor: None,
     };
-    super::mls_roster_installation::verify_full_installation(&dave, &mut dave_group, &selector)
-        .await?;
+    super::mls_roster_installation::verify_full_installation(
+        &dave,
+        &mut dave_group,
+        &selector,
+        false,
+    )
+    .await?;
 
     // (4) Carol sends an encrypted MIMI Event at the accepted epoch.
     let evidence = super::native_operation_contracts::mimi_message::exercise_cross_station_device(
@@ -1388,6 +1393,47 @@ async fn roster_authority_http_round_trip(
         "own Station derived a different accepted roster Genesis"
     );
     let self_page = self_result.roster;
+    // Use otherwise valid legacy values so a refusal cannot be explained by
+    // malformed nonce or digest syntax. Both selectors are now closed.
+    for (field, value) in [
+        (
+            "installation_nonce",
+            arkret_canonical::base64url_encode([9; 32]),
+        ),
+        (
+            "full_manifest_digest",
+            arkret_canonical::canonical_sha256(&self_page.manifest)?,
+        ),
+    ] {
+        let mut legacy = serde_json::to_value(&request)?;
+        legacy[field] = serde_json::json!(value);
+        let (status, problem) = post_json_at(
+            &recipient.client,
+            arkret_wire::PATH_SELF_MLS_ROSTER_AUTHORITY,
+            &legacy,
+        )
+        .await?;
+        ensure!(
+            status == StatusCode::UNPROCESSABLE_ENTITY
+                && problem_type(&serde_json::to_vec(&problem)?)? == "schema_violation",
+            "self roster admitted retired {field}: {status} {problem}"
+        );
+        let mut legacy = serde_json::to_value(&peer_request)?;
+        legacy[field] = serde_json::json!(value);
+        let (status, problem) = governance
+            .signed_peer_post(
+                recipient_station,
+                arkret_wire::PATH_PEER_MLS_ROSTER_AUTHORITY,
+                &arkret_canonical::canonical_json_bytes(&legacy)?,
+                governance.service_id(),
+            )
+            .await?;
+        ensure!(
+            status == StatusCode::UNPROCESSABLE_ENTITY
+                && problem_type(&problem)? == "schema_violation",
+            "peer roster admitted retired {field}: {status}"
+        );
+    }
     let (status, bytes) = governance
         .signed_peer_post(
             recipient_station,
@@ -1495,7 +1541,10 @@ async fn roster_authority_http_round_trip(
     .await?;
     let malformed = arkret_wire::ErrorCode::CursorInvalid;
     ensure!(
-        status.as_u16() == malformed.http_status() && body["type"] == malformed.type_uri(),
+        status.as_u16() == malformed.http_status()
+            && body["type"] == malformed.type_uri()
+            && body["status"] == malformed.http_status()
+            && body.get("reason_code").is_none(),
         "malformed roster cursor reached the wrong rejection: {status} {body}"
     );
     Ok(())

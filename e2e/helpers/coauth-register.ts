@@ -28,6 +28,7 @@ import {
 } from "./session-grant-dpop";
 import {
   canonicalJson,
+  sha256CanonicalJson,
   cotestWire,
   projectDidToCoreId,
   typedId,
@@ -327,10 +328,15 @@ export async function createCanonicalAccountHandoff(
   const outcome = await responseJsonRecord(
     await request.post(url, {
       data: body,
-      headers: { dpop: mintDpopProof({
-        deviceKey, method: "POST", url, includeAth: false,
-        canonicalRequestDigest: "sha256:" + createHash("sha256").update(canonicalJson(body)).digest("hex"),
-      }) },
+      headers: {
+        dpop: mintDpopProof({
+          deviceKey,
+          method: "POST",
+          url,
+          includeAth: false,
+          canonicalRequestDigest: `sha256:${sha256CanonicalJson(body)}`,
+        }),
+      },
     }),
     "canonical account handoff",
   );

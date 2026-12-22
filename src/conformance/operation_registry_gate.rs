@@ -398,8 +398,15 @@ fn validate_durable_effects(
 
     let mut failures = Vec::new();
     for operation in registry_by_id.values() {
+        // A registered stream subscription is a read even when selectors
+        // require a POST body. Other POSTs still require an explicit effect.
+        let action = endpoint_id_for_operation(&operation.operation_id);
+        let stream_read = action.ends_with(".stream.subscribe")
+            && operation.success_shape_kind.as_deref() == Some("event_stream");
         let write_operation = matches!(operation.key.method.as_str(), "PUT" | "PATCH" | "DELETE")
-            || (operation.key.method == "POST" && !operation.operation_id.contains(".read."));
+            || (operation.key.method == "POST"
+                && !stream_read
+                && action.rsplit('.').nth(1) != Some("read"));
         let Some(effect) = operation.durable_effect.as_ref() else {
             if write_operation {
                 failures.push(format!(
@@ -822,9 +829,8 @@ fn validate_openapi_against_registry(
 ) -> Vec<String> {
     let mut failures = Vec::new();
     for operation in registry_by_id.values() {
-        let endpoint_id = endpoint_id_for_operation(&operation.operation_id);
         match openapi.get(&operation.key) {
-            Some(operation_id) if operation_id == endpoint_id => {}
+            Some(operation_id) if operation_id == &operation.operation_id => {}
             Some(operation_id) => failures.push(format!(
                 "OpenAPI {} operationId drift: registry has {}, OpenAPI has {}",
                 operation.key.as_http(),
@@ -841,8 +847,7 @@ fn validate_openapi_against_registry(
 
     for (key, operation_id) in openapi {
         match registry_by_key.get(key) {
-            Some(operation)
-                if endpoint_id_for_operation(&operation.operation_id) == operation_id => {}
+            Some(operation) if &operation.operation_id == operation_id => {}
             Some(operation) => failures.push(format!(
                 "OpenAPI {} maps to {}, registry maps same binding to {}",
                 key.as_http(),
@@ -1206,11 +1211,32 @@ fn scan_source_file(
             if is_account_gate_metadata_value(&prefix, literal, gate_base_is_metadata_field) {
                 continue;
             }
+            if rust_source
+                && prefix
+                    .trim_end()
+                    .ends_with(".register_http_json(method, &format!(")
+                && let Some(base) = literal.strip_suffix("/{suffix}")
+                && let Some(routes) = mounted_routes(&scannable_lines[index + 1..], base)
+            {
+                for (offset, method, path) in routes {
+                    push_observed(
+                        source,
+                        relative,
+                        index + 2 + offset,
+                        Some(method),
+                        path,
+                        out,
+                    );
+                }
+                continue;
+            }
             let url_path_comparison = is_url_path_comparison(&prefix);
             let method = if url_path_comparison {
                 None
             } else {
-                enclosing_request_method(&prefix, rust_source).or_else(|| method.clone())
+                tuple_method(&prefix)
+                    .or_else(|| enclosing_request_method(&prefix, rust_source))
+                    .or_else(|| method.clone())
             };
             if !url_path_comparison
                 && !source_context_allows_literal(line, &lines, index, method.as_deref())
@@ -1335,6 +1361,29 @@ fn rust_code_structure(line: &str) -> (i32, bool, bool) {
 fn is_comment_only_line(line: &str) -> bool {
     let line = line.trim_start();
     line.starts_with("//") || line.starts_with('*')
+}
+
+// Flagon binds the method and suffix in a local route closure. Resolve
+// every call in the enclosing function and fail closed on dynamic arguments.
+fn mounted_routes(lines: &[&str], base: &str) -> Option<Vec<(usize, String, String)>> {
+    let mut routes = Vec::new();
+    for (offset, line) in lines
+        .iter()
+        .take_while(|line| !line.starts_with('}'))
+        .enumerate()
+    {
+        if is_comment_only_line(line) {
+            continue;
+        }
+        for call in line.split(".push(route(").skip(1) {
+            let (args, _) = call.split_once(')')?;
+            let (method, suffix) = args.split_once(',')?;
+            let method = method.trim().strip_prefix('"')?.strip_suffix('"')?;
+            let suffix = suffix.trim().strip_prefix('"')?.strip_suffix('"')?;
+            routes.push((offset, method.to_owned(), format!("{base}/{suffix}")));
+        }
+    }
+    (!routes.is_empty()).then_some(routes)
 }
 
 fn scan_coland_extension_table(
@@ -1475,12 +1524,33 @@ fn account_gate_base_is_metadata_field(lines: &[&str], rust_source: bool) -> boo
     delimiters.is_empty()
 }
 
+// A method/path tuple is local to this occurrence, even in match arms
+// containing several alternatives on the same line.
+fn tuple_method(prefix: &str) -> Option<String> {
+    let (_, method) = prefix
+        .trim_end()
+        .strip_suffix(',')?
+        .trim_end()
+        .rsplit_once('(')?;
+    let method = method.trim().strip_prefix('"')?.strip_suffix('"')?;
+    HTTP_METHODS.contains(&method).then(|| method.to_owned())
+}
+
 fn is_url_path_comparison(prefix: &str) -> bool {
     let compact = prefix
         .chars()
         .filter(|ch| !ch.is_whitespace())
         .collect::<String>();
-    compact.ends_with(".path()==") || compact.ends_with(".path()!=")
+    [
+        ".path()==",
+        ".path()!=",
+        ".path===",
+        ".path!==",
+        ".pathname===",
+        ".pathname!==",
+    ]
+    .iter()
+    .any(|suffix| compact.ends_with(suffix))
 }
 
 fn source_code_mask(source: &str, rust_source: bool) -> Vec<u8> {
@@ -2280,7 +2350,7 @@ fn pattern_matches_path(pattern: &str, path: &str) -> bool {
         if pattern_part == "{**rest}" {
             return true;
         }
-        if is_dynamic_segment(pattern_part) || is_dynamic_segment(path_part) {
+        if is_dynamic_segment(pattern_part) {
             if path_part.is_empty() {
                 return false;
             }
@@ -2563,6 +2633,36 @@ mod tests {
         ];
         assert_eq!(infer_method_near(&lines, 0).as_deref(), Some("POST"));
         assert_eq!(infer_method_near(&lines, 1).as_deref(), Some("PUT"));
+    }
+
+    #[test]
+    fn mounted_routes_expand_each_explicit_binding() {
+        let base = "/_arkret/find/directory";
+        let line = r#".push(route("GET", "describe")).push(route("POST", "realms/search"))"#;
+        assert_eq!(
+            mounted_routes(&[line, "}"], base).unwrap(),
+            vec![
+                (0, "GET".to_owned(), format!("{base}/describe")),
+                (0, "POST".to_owned(), format!("{base}/realms/search")),
+            ]
+        );
+        assert_eq!(
+            mounted_routes(&[line, ".push(route(method, suffix))"], base),
+            None
+        );
+    }
+
+    #[test]
+    fn route_tuple_method_is_local_to_the_literal() {
+        assert_eq!(
+            tuple_method(r#"("GET", "/_arkret/a") | ("POST", "#).as_deref(),
+            Some("POST")
+        );
+        assert_eq!(
+            tuple_method(r#"("GET", "/_arkret/a") | ("PUT", "#).as_deref(),
+            Some("PUT")
+        );
+        assert_eq!(tuple_method(r#"("GET", "/_arkret/a") | (method, "#), None);
     }
 
     #[test]

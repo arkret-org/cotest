@@ -1290,13 +1290,37 @@ impl TestActorClient {
         .await
     }
 
+    pub fn account_catchup(
+        &self,
+        after: Option<&str>,
+        realm: Option<&str>,
+    ) -> Result<reqwest::RequestBuilder> {
+        use crate::harness::CanonicalJsonBody;
+        use arkret_models_collaboration::sync_frames::account_subscribe::{
+            AccountFilter, AccountSubscribeParameters,
+        };
+        let filter = match realm {
+            Some(id) => Some(AccountFilter {
+                realm_ids: Some(vec![RealmId::new(id.to_owned())?]),
+                ..Default::default()
+            }),
+            None => None,
+        };
+        let body = AccountSubscribeParameters {
+            after: after.map(str::to_owned),
+            catchup: Some(true),
+            filter,
+            include_authority_signatures: Some(true),
+            ..Default::default()
+        };
+        body.validate()?;
+        self.post("/_arkret/self/account/subscribe")
+            .header("accept", "application/x-ndjson")
+            .canonical_json(&body)
+    }
+
     pub async fn sync(&self) -> Result<Value> {
-        let response = expect_response(
-            self.get("/_arkret/self/account/subscribe?catchup=true")
-                .header("accept", "application/x-ndjson"),
-            StatusCode::OK,
-        )
-        .await?;
+        let response = expect_response(self.account_catchup(None, None)?, StatusCode::OK).await?;
         account_subscribe_delta_from_text(&response.text())
     }
 }

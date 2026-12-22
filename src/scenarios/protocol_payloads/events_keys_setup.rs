@@ -95,11 +95,12 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
         )
         .await?;
     let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(set);
-    let retired_path = format!("/_arkret/self/account_data/{key}");
     for request in [
         actor.get("/_arkret/self/account_data"),
-        actor.get(&retired_path),
-        actor.put(&retired_path).json(&body),
+        actor.get(&format!("/_arkret/self/account_data/{key}")),
+        actor
+            .put(&format!("/_arkret/self/account_data/{key}"))
+            .json(&body),
     ] {
         crate::harness::expect_api_error(request, StatusCode::NOT_FOUND, "unrecognized_endpoint")
             .await?;
@@ -157,7 +158,9 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
         .await?;
     let delete_body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(tombstone);
     crate::harness::expect_api_error(
-        actor.delete(&retired_path).json(&delete_body),
+        actor
+            .delete(&format!("/_arkret/self/account_data/{key}"))
+            .json(&delete_body),
         StatusCode::NOT_FOUND,
         "unrecognized_endpoint",
     )

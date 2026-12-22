@@ -205,7 +205,9 @@ export function mintDpopProof(args: {
     htu: args.url.split("#")[0].split("?")[0],
     iat,
   };
-  if (args.canonicalRequestDigest) claims.canonical_request_digest = args.canonicalRequestDigest;
+  if (args.canonicalRequestDigest !== undefined) {
+    claims.canonical_request_digest = args.canonicalRequestDigest;
+  }
   if (args.includeAth !== false) {
     if (!args.grantJwt && args.athOverride === undefined) {
       throw new Error(

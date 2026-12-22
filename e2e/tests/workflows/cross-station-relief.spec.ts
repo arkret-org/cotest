@@ -128,15 +128,24 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
             if (path.startsWith("/_arkret/self/") && response.status() === 200) {
               const key = `${response.request().method()} ${path}`;
               completedReads.set(key, (completedReads.get(key) ?? 0) + 1);
-              if (["/_arkret/self/streams/scan", "/_arkret/self/streams/event", "/_arkret/self/account/sync"].includes(path)) {
-                const body = await response.json().catch(() => undefined);
+              if (path === "/_arkret/self/streams/scan" || path === "/_arkret/self/account/subscribe" ||
+                  path.startsWith("/_arkret/self/committed-events/")) {
                 const visit = (value: unknown, depth: number) => {
                   if (depth > 10 || !value || typeof value !== "object") return;
                   const row = value as Record<string, unknown>;
                   if (row.kind === "ak.message.create" && typeof row.event_id === "string" && /^ak:event:[A-Za-z0-9_-]{44}$/.test(row.event_id)) fetched.add(row.event_id);
                   for (const child of Object.values(row)) visit(child, depth + 1);
                 };
-                visit(body, 0);
+                if (path.endsWith("/subscribe")) {
+                  const text = await response.text().catch(() => "");
+                  for (const line of text.split(/\r?\n/)) {
+                    if (!line.trim()) continue;
+                    try { visit(JSON.parse(line), 0); }
+                    catch { failures.push({ server, method: response.request().method(), path, status: response.status(), code: "invalid_ndjson" }); }
+                  }
+                } else {
+                  visit(await response.json().catch(() => undefined), 0);
+                }
               }
             }
             if (index !== 0) return;

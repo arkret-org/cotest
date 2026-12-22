@@ -199,8 +199,11 @@ function trackAttachmentRead(page: Page) {
   const note = (key: string) => { outcomes[key] = (outcomes[key] ?? 0) + 1; };
   page.on("pageerror", () => note("script_error"));
   page.on("response", response => {
-    const collection = new URL(response.url()).pathname.match(/^\/_arkret\/self\/(committed-events|blobs|subscriptions|events)(?:\/|$)/)?.[1];
-    if (collection) note(collection + "/" + response.status());
+    const [, protocol, scope, collection] = new URL(response.url()).pathname.split("/");
+    if (protocol === "_arkret" && scope === "self" &&
+        ["committed-events", "blobs", "account", "events"].includes(collection)) {
+      note(collection + "/" + response.status());
+    }
   });
   return async () => {
     const state = await page.evaluate(() => {
@@ -855,7 +858,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     // A corrupt authenticated HTTP response must not create a usable preview.
     let tampered = 0;
     await bob.page.route(/\/_arkret\/self\/blobs\/[^/?]+(?:\?.*)?$/, async route => {
-      if (decodeURIComponent(new URL(route.request().url()).pathname) !== "/_arkret/self/blobs/" + before.blobRef) { await route.continue(); return; }
+      if (decodeURIComponent(new URL(route.request().url()).pathname) !== `/_arkret/self/blobs/${before.blobRef}`) { await route.continue(); return; }
       const response = await route.fetch();
       const bytes = await response.body(); bytes[0] ^= 1; tampered += 1;
       await route.fulfill({response, body: bytes});

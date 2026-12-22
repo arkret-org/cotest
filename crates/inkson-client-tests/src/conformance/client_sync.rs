@@ -2078,7 +2078,7 @@ impl Probe {
             cotest::harness::expect_json(
                 controller
                     .client
-                    .post("/_arkret/self/streams/scan")
+                    .post("/_arkret/self/streams/scan?include_authority_signatures=true")
                     .json(&request),
                 reqwest::StatusCode::OK,
             )
