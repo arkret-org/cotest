@@ -57,12 +57,14 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     : "**/_arkret/self/keys/keypackages/consume";
   const interruptedPreparationRequests = new Map<string, number>();
   const interruptedWelcomeEpochs = new Map<string, string>();
+  const interruptedReceipts = new Map<string, Set<string>>();
   for (const page of interruptPreparation ? [alice, bob] : []) {
     await page.route(preparationPath, async (route) => {
       const body = route.request().postDataJSON() as {
         intended_scope?: { kind: string; realm_id: string };
         effective_scope?: { kind: string; realm_id: string };
         mls_epoch?: string;
+        claim_id?: string;
       };
       const scope = mode === "offline" ? body.intended_scope : body.effective_scope;
       expect(scope?.kind).toBe("realm");
@@ -70,7 +72,11 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       expect(typeof realm, "interrupted request must identify its exact Realm").toBe("string");
       interruptedPreparationRequests.set(realm!, (interruptedPreparationRequests.get(realm!) ?? 0) + 1);
       if (mode !== "offline") {
+        expect(typeof body.claim_id).toBe("string");
         interruptedWelcomeEpochs.set(realm!, uint64Decimal(body.mls_epoch));
+        const receipts = interruptedReceipts.get(realm!) ?? new Set<string>();
+        receipts.add(route.request().postData()!);
+        interruptedReceipts.set(realm!, receipts);
       }
       await route.abort("failed");
     });
@@ -529,69 +535,27 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     // before the peer's durable Welcome, including when that device is offline.
     if (mode === "offline") await alice.context().setOffline(true);
     const provisional = `direct-provisional-${Date.now()}`;
-    const submitProvisional = async () => {
-      await bob.locator(".chat-input").fill(provisional);
-      await expect(bob.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
-      const submitted = bob.waitForResponse(response => {
-        const observed = response.request();
-        if (observed.method() !== "POST" || new URL(response.url()).pathname !== "/_arkret/self/events") return false;
-        return ingressEvents(decodeEventIngressBody(observed.postDataJSON()))
-          .some(event => event.kind === "ak.message.create" && eventIsInRealm(event, directRealm));
-      }, { timeout: 90_000 });
-      void submitted.catch(() => {});
-      await submitOrdinaryComposerDraft(bob, provisional);
-      const response = await submitted;
-      const sentEvent = ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
-        .find(event => event.kind === "ak.message.create" && eventIsInRealm(event, directRealm));
-      if (!sentEvent?.event_id) throw new Error("the provisional submission must carry its message");
-      const submission = await response.json() as Record<string, unknown>;
-      return { response, sentEvent, submission };
-    };
-    const first = await submitProvisional();
-    let acceptedAttempt = first;
-    const server = remoteBob ? "server2" : "default";
-    const readCut = async () => {
-      const cut = await scanRealmStreamApi(request, await currentBobToken(), directRealm, { server, limit: 1000 });
-      expect(cut.truncated).toBe(false);
-      expect(cut.authorizationPending).not.toBe(true);
-      return cut;
-    };
-    // encryption-and-audit §2.5.2: a definitive stale epoch permits fresh
-    // authoring only after reconciliation. Leave Welcome consumption blocked.
-    if (mode === "interrupted" && first.response.status() === 409 && wireErrCode(first.submission) === "epoch_mismatch") {
-      expect(first.submission.status).toBe(409);
-      expect(first.submission).not.toHaveProperty("commit");
-      expect(first.submission).not.toHaveProperty("commits");
-      const before = await readCut();
-      expect(before.commits.some(commit => commit.event_id === first.sentEvent.event_id)).toBe(false);
-      type Envelope = { ciphertext: string; encryption_context: { epoch: string; group_state_event_id: string } };
-      const stale = first.sentEvent.payload?.encrypted_content as Envelope;
-      expect(typeof stale.ciphertext).toBe("string");
-      const current = await readScopeMlsGroupCurrentApi(request, await currentBobToken(), directRealm,
-        { kind: "realm", realm_id: directRealm }, server);
-      if (!current) throw new Error("the rejected send must have a covering public MLS group");
-      expect(current.covered_key_access_revision).toBe(current.current_key_access_revision);
-      expect(uint64Value(current.epoch)).toBeGreaterThan(uint64Value(stale.encryption_context.epoch));
-      expect(current.current_mls_commit_event_id).not.toBe(stale.encryption_context.group_state_event_id);
-      await bob.reload();
-      await expect(bob).toHaveURL(url => url.pathname === path);
-      acceptedAttempt = await submitProvisional();
-      const fresh = acceptedAttempt.sentEvent.payload?.encrypted_content as Envelope;
-      expect(acceptedAttempt.sentEvent.event_id).not.toBe(first.sentEvent.event_id);
-      expect(typeof fresh.ciphertext).toBe("string");
-      expect(fresh.ciphertext !== stale.ciphertext, "reauthoring requires fresh ciphertext").toBe(true);
-      expect(fresh.encryption_context.group_state_event_id).not.toBe(stale.encryption_context.group_state_event_id);
-      expect(uint64Value(fresh.encryption_context.epoch)).toBeGreaterThanOrEqual(uint64Value(current.epoch));
-    }
-    const { response, sentEvent, submission } = acceptedAttempt;
+    await bob.locator(".chat-input").fill(provisional);
+    await expect(bob.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
+    const submitted = bob.waitForResponse(response => {
+      const observed = response.request();
+      if (observed.method() !== "POST" || new URL(response.url()).pathname !== "/_arkret/self/events") return false;
+      return ingressEvents(decodeEventIngressBody(observed.postDataJSON()))
+        .some(event => event.kind === "ak.message.create");
+    }, { timeout: 90_000 });
+    void submitted.catch(() => {});
+    await submitOrdinaryComposerDraft(bob, provisional);
+    const response = await submitted;
+    const sentEvent = ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
+      .find(event => event.kind === "ak.message.create");
+    const submission = await response.json() as Record<string, unknown>;
     expect(response.ok(), wireErrCode(submission) ?? "provisional send refused").toBeTruthy();
+    expect(sentEvent, "the provisional submission carries its message").toBeTruthy();
     expect(submission.status, `provisional outcome reason: ${String(submission.reason_code ?? "none")}`).toBe("committed");
-    assertAuthoritySubmitOutcome(submission, sentEvent, "provisional Direct message");
-    const founding = await readCut();
-    if (acceptedAttempt !== first) {
-      expect(founding.commits.some(commit => commit.event_id === first.sentEvent.event_id)).toBe(false);
-      expect(founding.commits.filter(commit => commit.event_id === sentEvent.event_id)).toHaveLength(1);
-    }
+    assertAuthoritySubmitOutcome(submission, sentEvent!, "provisional Direct message");
+    const founding = await scanRealmStreamApi(request, await currentBobToken(), directRealm, { limit: 1000 });
+    expect(founding.truncated).toBe(false);
+    expect(founding.authorizationPending).not.toBe(true);
     const mainCreate = founding.events.find(event => event.kind === "ak.strand.create");
     expect(mainCreate).toBeDefined();
     await rejectDirectStructureEvent({ request, token: await currentBobToken() }, sentEvent!,
@@ -607,6 +571,11 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     }
     if (mode === "offline") await alice.context().setOffline(false);
     await Promise.all([alice.unroute(preparationPath), bob.unroute(preparationPath)]);
+    if (mode === "interrupted") {
+      // One peer device has installed one Welcome. Until consume succeeds, a
+      // replenishment cycle must never revoke it and force a second Add.
+      expect(interruptedReceipts.get(directRealm)?.size, "only the original signed consume may be retried").toBe(1);
+    }
     await Promise.all([alice.reload(), bob.reload()]);
   }
   for (const [user, session, server] of [[alicePage, aliceSession, "default"],
