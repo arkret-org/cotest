@@ -388,9 +388,12 @@ async fn run(cases: &[Value]) -> Result<Vec<CaseExecutionResult>> {
     super::mls_lifecycle_live::run_with_genesis_observer(&probe).await?;
     super::sidecar_authority_live::run_with_genesis_observer(Some(&probe)).await?;
     let results = probe.results.into_inner().unwrap();
+    let executed = results.keys().cloned().collect::<BTreeSet<_>>();
     ensure!(
-        results.keys().cloned().collect::<BTreeSet<_>>() == expected,
-        "timestamp case execution is incomplete"
+        executed == expected,
+        "timestamp case execution is incomplete, missing {:?}, unexpected {:?}",
+        expected.difference(&executed).collect::<Vec<_>>(),
+        executed.difference(&expected).collect::<Vec<_>>(),
     );
     Ok(results.into_values().collect())
 }

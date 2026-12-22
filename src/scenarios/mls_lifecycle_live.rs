@@ -1150,6 +1150,20 @@ async fn run_lifecycle(
             .await?;
     }
 
+    if let Some(probe) = genesis_observer {
+        // The Call has its own group and creator authority on the same
+        // parent stream. Re-read both winning originals after this restart.
+        crate::harness::heap_future(|| {
+            super::call_recording_live::observe_call_genesis(
+                &alice,
+                &realm_id,
+                probe,
+                &database_url,
+            )
+        })
+        .await?;
+    }
+
     // Restart: the claim ledger replays byte-identically and the ACKed
     // Welcome is gone.
     group.server_mut(0).restart_external_process().await?;

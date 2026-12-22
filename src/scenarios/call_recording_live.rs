@@ -130,11 +130,74 @@ fn mls_current(
     )?)
 }
 
+async fn joined_owner_call(
+    member: &Member,
+    realm: &RealmId,
+) -> Result<(CommittedEventFullView, CallId, ScopeRef)> {
+    let create = owner_event(
+        member,
+        realm,
+        EventKind::CallCreate,
+        json!({"initial_state":"ringing"}),
+    )
+    .await?;
+    let call = CallId::from_event_id(&create.event.event_id);
+    owner_event(
+        member,
+        realm,
+        EventKind::CallState,
+        json!({"call_id":call,"roster_delta":{"operation":"join","participant":{
+            "actor_id":member.actor,"endpoint":{"kind":"device","device_id":member.device}
+        }}}),
+    )
+    .await?;
+    let scope = ScopeRef::Call {
+        parent_scope: Box::new(ScopeRef::realm(realm.clone())),
+        call_id: call.clone(),
+    };
+    Ok((create, call, scope))
+}
+
+/// Exercise the same accepted Call and real creator leaf as recording, without
+/// requesting capture or involving a separate media service.
+pub(super) async fn observe_call_genesis(
+    member: &Member,
+    realm: &RealmId,
+    probe: &dyn mls::MlsGenesisObserver,
+    database_url: &str,
+) -> Result<()> {
+    let (_, _, scope) = joined_owner_call(member, realm)
+        .await
+        .context("join timestamp probe Call")?;
+    let (_group, mut event, material) = prepare_genesis(member, realm, &scope).await?;
+    probe
+        .before(member, &mut event, &material, database_url)
+        .await
+        .context("reject invalid Call Genesis clocks")?;
+    submit_genesis(member, &event, &material)
+        .await
+        .context("accept Call Genesis")?;
+    probe
+        .after(member, &event, database_url)
+        .await
+        .context("read Call Genesis winner")
+}
+
 async fn genesis(
     member: &Member,
     realm: &RealmId,
     scope: &ScopeRef,
 ) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
+    let (group, event, material) = prepare_genesis(member, realm, scope).await?;
+    let accepted = submit_genesis(member, &event, &material).await?;
+    Ok((group, accepted))
+}
+
+async fn prepare_genesis(
+    member: &Member,
+    realm: &RealmId,
+    scope: &ScopeRef,
+) -> Result<(ArkretMlsGroup, Event, arkret_wire::MlsGroupStateMaterial)> {
     let binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut group = member
         .mls_identity()
@@ -176,18 +239,23 @@ async fn genesis(
         .await?;
     event.scope_ref = scope.clone();
     crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, member.key.to_bytes())?;
+    Ok((group, event, genesis_public))
+}
+
+async fn submit_genesis(
+    member: &Member,
+    event: &Event,
+    material: &arkret_wire::MlsGroupStateMaterial,
+) -> Result<CommittedEventFullView> {
     crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         &member.client,
         &member.account,
         member.device.as_str(),
-        &event,
-        &genesis_public,
+        event,
+        material,
     )
     .await?;
-    let accepted =
-        crate::scenarios::mls_lifecycle_live::accepted_full_view(&member.client, &event.event_id)
-            .await?;
-    Ok((group, accepted))
+    mls::accepted_full_view(&member.client, &event.event_id).await
 }
 
 pub(crate) fn material_request(
@@ -319,27 +387,7 @@ pub async fn run() -> Result<Value> {
         descriptor_payload.clone(),
     )
     .await?;
-    let create = owner_event(
-        &member,
-        &realm,
-        EventKind::CallCreate,
-        json!({"initial_state":"ringing"}),
-    )
-    .await?;
-    let call = CallId::from_event_id(&create.event.event_id);
-    owner_event(
-        &member,
-        &realm,
-        EventKind::CallState,
-        json!({"call_id":call,"roster_delta":{"operation":"join","participant":{
-            "actor_id":member.actor,"endpoint":{"kind":"device","device_id":member.device}
-        }}}),
-    )
-    .await?;
-    let scope = ScopeRef::Call {
-        parent_scope: Box::new(ScopeRef::realm(realm.clone())),
-        call_id: call.clone(),
-    };
+    let (create, call, scope) = joined_owner_call(&member, &realm).await?;
     let (mut group, genesis) = genesis(&member, &realm, &scope).await?;
     let active=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,"state_transition":{"from":"ringing","to":"active"},"focus":{"call_topology_kind":"sfu","session_focus":"recording-focus"}})).await?;
     let own = member
