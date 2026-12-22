@@ -118,7 +118,7 @@ async function observeSelectedHumanSend(page: Page, strandId: string) {
       try { assertAuthoritySubmitOutcome(outcome, event, "Direct Chat send diagnostic"); }
       catch { throw new Error("accepted_coordinate_pairing_failed"); }
       const commit = outcome.commit as Record<string, unknown>;
-      const keys = ["commit_id", "realm_id", "stream_ref", "stream_position", "previous_commit_id", "event_id", "governance_generation", "authority_ref", "committed_at", "signature"];
+      const keys = ["commit_id", "stream_ref", "stream_position", "previous_commit_id", "event_id", "governance_generation", "authority_ref", "committed_at", "signature"];
       require(keys.every(key => key in commit) && Object.keys(commit).every(key => keys.includes(key) || key === "producer_signer_fact_digest"), "commit_closed_shape_mismatch");
       require(commit.event_id === event.event_id && canonicalJson(commit.stream_ref) === canonicalJson({ kind: "realm", realm_id: realm }), "accepted_scope_pairing_failed");
       require(typeof commit.stream_position === "number" && Number.isSafeInteger(commit.stream_position) && commit.stream_position >= 0, "accepted_integer_pairing_failed");
@@ -341,7 +341,12 @@ async function realTyping(page: Page, realm: string, strand: string, typing: boo
     page.off("request", onRequest);
     page.off("response", onResponse);
     const file = test.info().outputPath(`signal-public-send-${randomUUID()}.json`);
+    const stages = new Set(["account", "authoring_fence", "scope", "material", "session", "session_scope",
+      "credential", "pre_dispatch_fence", "blocklist_freshness", "send", "mls_gate", "signal_material",
+      "post_dispatch_fence", "owner_retired"]);
+    const failureStage = result?.failure_stage;
     await writeFile(file, JSON.stringify({ started_at: startedAt, finished_at: Date.now(),
+      failure_stage: failureStage && stages.has(failureStage) ? failureStage : null,
       actual_envelope_digest: result?.envelope_digest ?? null, transports }));
     await test.info().attach("signal-public-send-timing", { path: file, contentType: "application/json" });
   }
@@ -623,7 +628,7 @@ export async function allowDirectChatReplies(page: Page, agentId: string, realmI
     page.waitForResponse(response => {
       if (response.request().method() !== "POST" ||
           new URL(response.url()).pathname !== "/_arkret/self/actor-private-events") return false;
-      const event = response.request().postDataJSON();
+      const event = response.request().postDataJSON()?.event;
       if (event?.kind !== "ak.agent.participation.set" || event.payload?.agent_id !== agentId ||
           event.payload?.target_scope?.strand_id !== strandId) return false;
       submitted = true;
@@ -1740,13 +1745,15 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   await rejectSigned("cross-realm-watch", classified, "ak.strand.watch.set", {
     strand_id: boundary.realmStrand, level: "muted",
   }, "direct_conversation_participant_authority_denied");
+  // Both paths are invalid for every ak.strand.update. Payload validation
+  // precedes Direct authorization; separate valid shapes exercise that denial.
   await rejectSigned("chat-track-overflow", classified, "ak.strand.update", {
     strand_id: chatId, patch: { tracks: { $op: "set", value: (chat.payload!.object as Record<string, unknown>).tracks } },
-  }, "direct_conversation_participant_authority_denied");
+  }, "schema_violation");
   await rejectSigned("chat-topic-subpath", classified, "ak.strand.update", {
     strand_id: chatId, expected_state_digest: classified.payload!.expected_state_digest,
     patch: { "topic.rank": { $op: "set", value: "a0" } },
-  }, "direct_conversation_participant_authority_denied");
+  }, "schema_violation");
   await rejectSigned("topic-parent", topic, "ak.space.create", {
     object: { ...object, parent_space_id: topicId },
   }, "direct_conversation_participant_authority_denied");
