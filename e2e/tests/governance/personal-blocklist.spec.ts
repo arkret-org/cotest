@@ -163,8 +163,6 @@ test.describe("personal blocklist", () => {
     const bob = bobFlow.user;
     const alicePage = aliceFlow.page;
     const bobPage = bobFlow.page;
-    const aliceToken = aliceFlow.session.grantJwt;
-    const bobToken = await issueUserSession(request, bob);
     // Bind the complete target through its accessible identity, including Station.
     const bobAccount = accountActorId(bob.id).account_id;
     const bobBlockedRow = (page: typeof alicePage.page) =>
@@ -176,6 +174,10 @@ test.describe("personal blocklist", () => {
       // Inkson owns and rotates its grant. Observe the account stream from
       // a separately authorized device, including after browser reloads.
       const observer = await pairSiblingDeviceSession(request, aliceFlow.session);
+      expect(observer.accountId).toEqual(aliceFlow.session.accountId);
+      expect(observer.user.deviceId).not.toBe(alice.deviceId);
+      const carol = uniqueUser("s31-carol");
+      const carolToken = await issueUserSession(request, carol);
       const realmId = await alicePage.createRealm({
         title: `S31 Blocklist ${stamp}`,
         discoverability: "listed",
@@ -185,12 +187,18 @@ test.describe("personal blocklist", () => {
         seedMembers: [bob.id],
       });
       await bobPage.acceptInvite(realmId);
-      await grantCapabilityEventApi(request, aliceToken, {
-        ownerId: alice.id,
-        realmId,
-        subjectId: bob.id,
-        actions: ["ak.message.create"],
+      await joinRealmMemberByInviteApi(request, await alicePage.currentSessionGrant(), realmId, {
+        id: carol.id,
+        token: carolToken,
       });
+      for (const subjectId of [bob.id, carol.id]) {
+        await grantCapabilityEventApi(request, await alicePage.currentSessionGrant(), {
+          ownerId: alice.id,
+          realmId,
+          subjectId,
+          actions: ["ak.message.create"],
+        });
+      }
 
       const m1 = `S31 m1 ${stamp}`;
       await bobPage.sendTimelineMessage(realmId, m1);
@@ -204,8 +212,8 @@ test.describe("personal blocklist", () => {
 
       // Verify the same sender and mention are visible before applying the filter.
       const control = `S31 control ${stamp}`;
-      await sendMessageApi(request, bobToken, realmId, control, { mentions: [alice.id] });
       await alicePage.gotoNotifications();
+      await sendMessageApi(request, await bobPage.currentSessionGrant(), realmId, control, { mentions: [alice.id] });
       await alicePage.waitForNotification(control);
       await alicePage.page.goto("/settings/blocked-users", {
         waitUntil: "domcontentloaded",
@@ -235,41 +243,29 @@ test.describe("personal blocklist", () => {
       );
       await stepShot(alicePage.page, testInfo, "blocked-users-after-block");
 
-      await expect
-        .poll(
-          async () =>
-            await blocklistStoredOpaque(
-              request,
-              observer.grantJwt,
-              bob.id,
-            ),
-          {
-            timeout: 30_000,
-            message: "alice account_data stores an opaque blocklist entry",
-          },
-        )
-        .toBe(true);
+      const blocked = await waitForSyncedBlocklist(request, observer.grantJwt, alice.id, bob.id);
 
       const m2 = `S31 m2 ${stamp}`;
-      await sendMessageApi(request, bobToken, realmId, m2, {
+      await sendMessageApi(request, await bobPage.currentSessionGrant(), realmId, m2, {
         mentions: [alice.id],
       });
-      await alicePage.gotoTimelineRealm(realmId);
-      await expect(
-        alicePage.page
-          .locator(".event-body")
-          .filter({ hasText: m2 })
-          .first(),
-      ).toBeHidden({ timeout: 30_000 });
       await bobPage.gotoTimelineRealm(realmId);
       await expect(bobPage.page.locator(".message-list")).toContainText(m2, {
         timeout: 30_000,
       });
 
+      // Wait for a later mention on the same Strand before checking either
+      // filter. A collapsed notification group or unhydrated timeline cannot pass.
+      const sentinel = `S31 Carol mention ${stamp}`;
+      await sendMessageApi(request, carolToken, realmId, sentinel, { mentions: [alice.id] });
       await alicePage.gotoNotifications();
+      await alicePage.waitForNotification(sentinel);
       await expect(
         alicePage.page.locator(".navigation-notice").filter({ hasText: m2 }),
       ).toHaveCount(0);
+      await alicePage.gotoTimelineRealm(realmId);
+      await expect(alicePage.page.locator(".event-body").filter({ hasText: sentinel })).toBeVisible({ timeout: 30_000 });
+      await expect(alicePage.page.locator(".event-body").filter({ hasText: m2 })).toHaveCount(0);
       await stepShot(alicePage.page, testInfo, "alice-timeline-after-block");
 
       await alicePage.page.goto("/settings/blocked-users", {
@@ -282,20 +278,7 @@ test.describe("personal blocklist", () => {
       await expect(bobBlockedRow(alicePage.page)).toHaveCount(0, {
         timeout: 30_000,
       });
-      await expect
-        .poll(
-          async () =>
-            await blocklistClearedOrTombstoned(
-              request,
-              observer.grantJwt,
-              bob.id,
-            ),
-          {
-            timeout: 30_000,
-            message: "alice account_data tombstoned the blocklist entry",
-          },
-        )
-        .toBe(true);
+      await waitForSyncedBlocklist(request, observer.grantJwt, alice.id, bob.id, blocked);
       const m3 = `S31 m3 ${stamp}`;
       await bobPage.sendTimelineMessage(realmId, m3);
       await alicePage.gotoTimelineRealm(realmId);
@@ -643,20 +626,39 @@ function isEncryptedAccountDataCarrier(
   );
 }
 
-async function blocklistClearedOrTombstoned(
+// Both block and unblock replace the encrypted whole value. An absent
+// projection or another copy of the old ciphertext cannot prove an unblock.
+async function waitForSyncedBlocklist(
   request: APIRequestContext,
   token: string,
+  holder: string,
   target: string,
-): Promise<boolean> {
-  const blocklist = await blocklistAccountDataEntry(request, token);
-  if (!blocklist) {
-    return true;
-  }
-  if (JSON.stringify(blocklist).includes(target)) {
-    return false;
-  }
-  const content = (blocklist.content ?? {}) as Record<string, unknown>;
-  return content.tombstone === true || isEncryptedAccountDataCarrier(content);
+  previous?: { revision: string; content: unknown },
+): Promise<{ revision: string; content: unknown }> {
+  const url = `${colandBaseUrl()}/_arkret/self/account-data/${encodeURIComponent(BLOCKLIST_DATA_TYPE)}`;
+  let observed: { revision: string; content: unknown } | undefined;
+  await expect(async () => {
+    const event = await blocklistAccountDataEntry(request, token);
+    expect(event?.actor_id).toEqual(accountActorId(holder));
+    expect(event?.producer_proof).toEqual(expect.any(Object));
+    expect(JSON.stringify(event)).not.toContain(target);
+    const payload = event!.payload as Record<string, unknown>;
+    expect(payload.body).toBeUndefined();
+    expect(isEncryptedAccountDataCarrier(event!.content as Record<string, unknown>)).toBe(true);
+    const response = await request.get(url, { headers: authHeaders(token, "GET", url) });
+    expect(response.status()).toBe(200);
+    const current = await response.json();
+    expect(current.account_data_key).toBe(BLOCKLIST_DATA_TYPE);
+    expect(current.content).toEqual(event!.content);
+    expect(payload.expected_server_revision).toMatch(/^(0|[1-9][0-9]*)$/);
+    expect(current.revision).toBe((BigInt(String(payload.expected_server_revision)) + 1n).toString());
+    if (previous) {
+      expect(payload.expected_server_revision).toBe(previous.revision);
+      expect(current.content).not.toEqual(previous.content);
+    }
+    observed = current;
+  }).toPass({ timeout: 30_000, intervals: [250, 500, 1_000] });
+  return observed!;
 }
 
 async function blocklistAccountDataEntry(

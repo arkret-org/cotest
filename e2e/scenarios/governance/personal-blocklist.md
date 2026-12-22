@@ -26,27 +26,27 @@
 |---|---|---|---|
 | alice | `did:webvh:z6mkfixture:alice-s31-<uuid>.example` | 执行 block 的 user | 测试开始前 |
 | bob | `did:webvh:z6mkfixture:bob-s31-<uuid>.example` | 被 block 的 user;同 Realm 成员 | 测试开始前 |
+| carol | 同站独立账号 | 同 Realm 未屏蔽的对照发送者 | 测试开始前 |
 
 ## Pre-conditions
 
-- alice / bob 都通过 `POST /_coland/self/account/register` 注册
-- alice / bob 都持有有效 dev session token
-- 两个 actor 的 browser context 都注入了 `inkson.config.v1` localStorage
+- alice 和 bob 使用独立浏览器上下文及各自当前的 DPoP Session Grant。
+- alice 另配对一台设备，用其独立授权读取私有账号流。carol 通过 API 完成注册和认证。
 
 ## Steps
 
 ### Phase A — 注册 + 共享 Realm
 
-1. alice、bob 注册
-2. **alice** 通过 `/setup` 建 Realm `R`(`discoverability=listed`、`join_rule=invite`、`history_access=since_join`、`seed_members=[bob.did]`)
-3. **bob** acceptInvite(`S`);双方都能进 `/timeline/${realmId}`
+1. 注册 alice、bob、carol。
+2. **alice** 建立邀请制 Realm，设置 `history_access=since_join`，关闭 MLS，邀请 bob。
+3. bob 在浏览器接受邀请。alice 通过 API 邀请 carol，carol 通过 API 接受。alice 分别授予两人 `ak.message.create`。
 
 ### Phase B — bob 发 M1,alice 可见(基线)
 
 4. **bob** 进 `/timeline/${realmId}`,发 `M1 = "bob says hi ${stamp}"`
 5. **alice** 进 `/timeline/${realmId}` 同步
    - 断言:`timeline-event` 含 `M1` 文本
-   - 这是 baseline:未 block 时一切正常
+   - bob 在同一 Strand 提及 alice。alice 应能在通知列表中读到这条消息。
 
 ### Phase C — alice 进 settings 把 bob 加入 blocklist
 
@@ -63,26 +63,21 @@
 ### Phase D — client 提交 account_data blocklist event
 
 8. alice 的 inkson client 应该把这次 block 持久化为 coland 的 actor-private account_data event:
-   - 调用:`POST /_arkret/self/events`,提交 `ak.account_data.set`,payload `{ key: "ak.account.blocklist", owner: alice.did, body: <ak.schema.account_data_encrypted_value.v1 envelope>, updated_at: <ts> }`
-   - 断言 (HTTP 层):events submit 返回 `status=accepted`
-   - 断言 (跨设备 sync):`GET /_arkret/self/account/subscribe?catchup=true` 的 `account_data.events` 返回不透明 carrier / marker, 且不包含 bob DID 明文
-   - 备注:这是 actor-private — 只对 alice 自己的 device 同步,bob 拿不到
+   - holder 通过 `ak.self.actor_private_events.command.submit.v1` 提交带签名的 `ak.account_data.set`，写入 `ak.account.blocklist` 的 `encrypted_payload`。
+   - alice 的另一台设备通过 `POST /_arkret/self/account/subscribe` 获取同步事件，核对完整 holder、producer proof 和加密载荷，确认没有 bob 的明文身份。
+   - 读取 `GET /_arkret/self/account-data/ak.account.blocklist`，核对密文相同且 revision 为事件中 `expected_server_revision` 加一。
 
-### Phase E — bob 发 M2,alice 看不到(client-side filter)
+### Phase E — 检查消息和通知过滤
 
-9. **bob** 进 `/timeline/${realmId}`,发 `M2 = "bob says hi again ${stamp}"`
-   - bob 自己的 timeline 上 `M2` 正常显示(他不知道被 alice block 了)
-10. **alice** 同步 `/timeline/${realmId}`
-    - 断言:`timeline-event` **不含** `M2`(client-side filter 按 bob 的 exact ActorId 过滤)
-    - `M1` / `M2` 都仍被正常收取、验证和保留；默认视图是否显示旧内容由 entry 的 mode/surface
-      投影决定，不得在网络层丢弃
-11. **alice** 进 `/notifications`
-    - 断言:`notifications-panel` 中没有 bob 在 Phase E 发的 `M2` 通知
+9. bob 在同一 Strand 发送提及 alice 的 M2，并确认自己的时间线显示 M2。
+10. carol 随后在同一 Strand 提及 alice。alice 展开通知列表，确认 carol 的提及已显示，再断言列表中没有 M2。
+11. alice 打开该 Realm 的时间线，确认 carol 的消息可见且没有 M2。过滤仅影响显示，客户端仍须正常接收和验证消息。
 
 ### Phase F — unblock 恢复可见
 
 12. **alice** 回 `/settings/blocked-users`,在 bob 那行点 `unblock-button`
     - 断言:`blocked-users-list` 不再含 bob 行
+    - 独立设备核对同步事件和当前值，确认 CAS 使用屏蔽时的 revision，密文已变化且 revision 加一。
     - 断言:client 提交下一 revision 的完整 `ak.account_data.set` value，并从 `entries` 中省略该 entry；
       不存在 `kind: "unblock"` 增量事件
 13. **bob** 再发 `M3 = "bob is back ${stamp}"`
