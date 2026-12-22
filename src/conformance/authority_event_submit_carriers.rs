@@ -129,7 +129,7 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
         .context("missing Direct variant list")?;
     let forwards = [
         (
-            "direct_forward_device_four_ordered_proofs",
+            "direct_forward_device_one_proof_four_ordered_ids",
             "four_consecutive_commits_without_second_finality",
         ),
         (
@@ -150,7 +150,7 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
         ),
         (
             "direct_forward_device_resolution_index_mismatch",
-            "rejected_zero_writes",
+            "schema_rejected_zero_writes",
         ),
         (
             "direct_forward_device_third_proof_tampered",
@@ -158,12 +158,9 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
         ),
         (
             "direct_forward_device_first_replayed_for_third",
-            "rejected_zero_writes",
+            "schema_rejected_zero_writes",
         ),
-        (
-            "direct_forward_device_proofs_swapped",
-            "rejected_zero_writes",
-        ),
+        ("direct_forward_device_ids_swapped", "rejected_zero_writes"),
         (
             "direct_forward_device_missing_fourth",
             "schema_rejected_zero_writes",
@@ -177,6 +174,24 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
         (
             "direct_forward_device_foreign_bundle",
             "rejected_zero_writes",
+        ),
+        (
+            "direct_forward_device_mixed_methods",
+            "rejected_zero_writes",
+        ),
+        (
+            "direct_forward_device_mixed_revisions",
+            "rejected_zero_writes",
+        ),
+        (
+            "direct_forward_device_extra_resolution",
+            "schema_rejected_zero_writes",
+        ),
+        ("direct_forward_device_revoked", "rejected_zero_writes"),
+        ("direct_forward_device_expired", "rejected_zero_writes"),
+        (
+            "direct_forward_device_expired_retry",
+            "same_four_commits_and_fourth_timestamp",
         ),
     ];
     ensure!(

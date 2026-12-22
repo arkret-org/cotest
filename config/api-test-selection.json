@@ -59,7 +59,8 @@
         "ak.self.invites.command.dispatch.v1",
         "ak.open.invite_locator.read.resolve.v1",
         "ak.self.invite_locator.command.issue.v1",
-        "ak.self.invite_locator.command.revoke.v1"
+        "ak.self.invite_locator.command.revoke.v1",
+        "ak.self.invite_locator.read.list.v1"
       ],
       "environment": "isolated_station"
     },

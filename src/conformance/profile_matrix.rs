@@ -136,7 +136,7 @@ fn load_profile_matrix() -> Result<ProfileMatrix> {
         "schema_id",
     )?;
     let declared_profiles = collect_declared_profiles(&profiles)?;
-    let graph = load_profile_dependency_graph(&declared_profiles)?;
+    let graph = load_profile_dependency_graph(&profiles, &declared_profiles)?;
     let requirements = collect_profile_requirements(
         &profiles,
         &graph,
@@ -171,54 +171,53 @@ fn collect_declared_profiles(profiles: &Value) -> Result<BTreeSet<String>> {
     Ok(declared)
 }
 
+// The official dependency graph is a derived view of profile_requirements,
+// not a shipped registry file. Build the same edges and check SDK inheritance.
 fn load_profile_dependency_graph(
+    profiles: &Value,
     declared_profiles: &BTreeSet<String>,
 ) -> Result<ProfileDependencyGraph> {
-    let graph = load_artifact_json("registry/profiles-dependency-graph.json")?;
-
+    let requirements = profiles
+        .get("profile_requirements")
+        .and_then(Value::as_object)
+        .ok_or_else(|| anyhow!("missing profile_requirements"))?;
     let mut parsed = ProfileDependencyGraph::default();
-    for node in string_array_field(&graph, "nodes")? {
-        validate_profile_id(node)?;
-        if !declared_profiles.contains(node) {
-            bail!("profile graph node {node} is not declared in any profile catalog");
-        }
-        parsed.nodes.insert(node.to_owned());
-    }
-
-    let edges = graph
-        .get("edges")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("profiles-dependency-graph.json missing edges[]"))?;
-    for edge in edges {
-        let from = required_str(edge, "from")?;
-        let to = required_str(edge, "to")?;
-        let kind = required_str(edge, "kind")?;
+    parsed.nodes.extend(requirements.keys().cloned());
+    for (from, block) in requirements {
         validate_profile_id(from)?;
-        validate_profile_id(to)?;
         if !declared_profiles.contains(from) {
-            bail!("profile graph edge from undeclared profile {from}");
+            bail!("undeclared profile graph node {from}");
         }
-        if !declared_profiles.contains(to) {
-            bail!("profile graph edge to undeclared profile {to}");
+        for (kind, map) in [
+            ("inherits", &mut parsed.inherits),
+            ("depends_on", &mut parsed.depends_on),
+            (
+                "mutually_exclusive_with",
+                &mut parsed.mutually_exclusive_with,
+            ),
+        ] {
+            for to in string_array_field(block, kind)? {
+                validate_profile_id(to)?;
+                if !parsed.nodes.contains(to) || !declared_profiles.contains(to) {
+                    bail!("unknown {kind} target {from} -> {to}");
+                }
+                if !map.entry(from.clone()).or_default().insert(to.to_owned()) {
+                    bail!("duplicate {kind} edge {from} -> {to}");
+                }
+            }
         }
-        if !parsed.nodes.contains(from) {
-            bail!("profile graph edge references from={from} outside nodes[]");
+        let sdk = arkret_wire::generated::profile_requirements::requirements_for(from)
+            .ok_or_else(|| anyhow!("missing SDK profile {from}"))?;
+        if sdk
+            .inherits
+            .iter()
+            .map(|id| id.to_string())
+            .collect::<BTreeSet<_>>()
+            != parsed.inherits.get(from).cloned().unwrap_or_default()
+        {
+            bail!("SDK inheritance drift for {from}");
         }
-        if !parsed.nodes.contains(to) {
-            bail!("profile graph edge references to={to} outside nodes[]");
-        }
-
-        let map = match kind {
-            "inherits" => &mut parsed.inherits,
-            "depends_on" => &mut parsed.depends_on,
-            "mutually_exclusive_with" => &mut parsed.mutually_exclusive_with,
-            other => bail!("profile graph edge has unknown kind {other}"),
-        };
-        map.entry(from.to_owned())
-            .or_default()
-            .insert(to.to_owned());
     }
-
     ensure_inheritance_graph_is_acyclic(&parsed)?;
     Ok(parsed)
 }
@@ -282,12 +281,8 @@ fn collect_profile_requirements(
             .get(profile)
             .cloned()
             .unwrap_or_default();
-        let required_operations = collect_known_refs(
-            requirement,
-            "required_endpoints",
-            operation_ids,
-            "operation",
-        )?;
+        let required_operations =
+            required_provider_operations(requirement, profile, operation_ids)?;
         let required_event_kinds =
             collect_event_kind_refs(requirement, "required_event_kinds", event_kinds, "required")?;
         let _rejected_event_kinds =
@@ -406,6 +401,51 @@ fn graph_relationship_refs(
     edges.get(profile).cloned().unwrap_or_default()
 }
 
+fn required_provider_operations(
+    requirement: &Value,
+    profile: &str,
+    known: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
+    use arkret_wire::generated::profile_requirements::{
+        ProfileOperationDirection, requirements_for,
+    };
+    let sdk = requirements_for(profile).ok_or_else(|| anyhow!("missing SDK profile {profile}"))?;
+    let rows = requirement["operation_requirements"]
+        .as_array()
+        .ok_or_else(|| anyhow!("{profile} missing operation_requirements"))?;
+    let mut actual = BTreeSet::new();
+    let mut providers = BTreeSet::new();
+    for row in rows {
+        let op = required_str(row, "operation_id")?;
+        let binding = required_str(row, "binding_kind")?;
+        let direction = required_str(row, "direction")?;
+        if !known.contains(op) || !actual.insert((op, binding, direction)) {
+            bail!("{profile} has unknown or duplicated operation requirement {op}");
+        }
+        if direction == "provide" {
+            providers.insert(op.to_owned());
+        }
+    }
+    let expected = sdk
+        .operation_requirements
+        .iter()
+        .map(|row| {
+            (
+                row.operation_id.as_str(),
+                row.binding_kind.as_str(),
+                match row.direction {
+                    ProfileOperationDirection::Provide => "provide",
+                    ProfileOperationDirection::Consume => "consume",
+                },
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    if actual != expected {
+        bail!("SDK operation requirements differ from the registry for {profile}");
+    }
+    Ok(providers)
+}
+
 fn collect_known_refs(
     requirement: &Value,
     field: &str,
@@ -486,6 +526,23 @@ fn validate_must_requirement_blocks(requirement: &Value, profile: &str) -> Resul
     };
 
     for (id, value) in blocks {
+        if profile == "ak.profile.media_service_binding.v1" && id == "capture_blob" {
+            let bundle = required_str(value, "operation_bundle_id")?;
+            let operation = required_str(value, "operation_id")?;
+            if bundle != "ak.operation_bundle.station.capture_blob.v1"
+                || operation != "ak.edge.capture_blob.command.upload.v1"
+                || !arkret_wire::operation_bundle_descriptor(bundle).is_some_and(|descriptor| {
+                    descriptor
+                        .members
+                        .iter()
+                        .any(|member| member.operation_id.as_str() == operation)
+                })
+                || required_str(value, "contract")?.trim().is_empty()
+            {
+                bail!("invalid optional media capture upload contract");
+            }
+            continue;
+        }
         if !id.contains("_must") {
             bail!("{profile} additional requirement block {id} must include _must");
         }

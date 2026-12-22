@@ -20,6 +20,27 @@ fn binding(id: &str, method: &str, path: &str, request: Option<&str>, response: 
 }
 
 #[test]
+fn invite_locator_listing_and_issuance_share_a_path_but_not_a_body() {
+    let path = "/_arkret/self/invite-locators";
+    binding(
+        "ak.self.invite_locator.read.list.v1",
+        "GET",
+        path,
+        None,
+        "schemas/principal-locator.schema.json#/$defs/invite_locator_list_response_body",
+    );
+    binding(
+        "ak.self.invite_locator.command.issue.v1",
+        "POST",
+        path,
+        Some("schemas/principal-locator.schema.json#/$defs/invite_locator_issue_request_body"),
+        "schemas/principal-locator.schema.json#/$defs/invite_locator_issue_response_body",
+    );
+    assert!(!ServiceOperationId::SelfInviteLocatorReadListV1.matches_http_request("POST", path));
+    assert!(!ServiceOperationId::SelfInviteLocatorCommandIssueV1.matches_http_request("GET", path));
+}
+
+#[test]
 fn directory_and_ghost_reads_require_their_own_resource() {
     binding(
         "ak.edge.applet.ghost.read.resolve.v1",

@@ -283,23 +283,29 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
         {
             let properties =
                 &operations["$defs"]["direct_conversation_founding_forward"]["properties"];
-            let rows = &properties["producer_device_evidences"];
+            let device = &operations["$defs"]["founding_unit_device_evidence"];
+            let ids = &operations["$defs"]["founding_unit_device_authorization"]["properties"]["event_ids"];
             ensure!(
                 !direct
                     && forbids(EVIDENCE_MEMBER)
                     && !forbids("service_resolutions")
                     && !forbids("endpoint_auth_bundles")
-                    && properties.get(EVIDENCE_MEMBER).is_none()
-                    && rows["type"] == "array"
-                    && rows["minItems"] == 4
-                    && rows["maxItems"] == 4
-                    && rows["items"]["$ref"] == request["properties"][EVIDENCE_MEMBER]["$ref"],
-                "Direct forwarding requires exactly four indexed Device proofs and request-level dictionaries"
+                    && properties.get("producer_device_evidences").is_none()
+                    && properties[EVIDENCE_MEMBER]["$ref"]
+                        == "#/$defs/founding_unit_device_evidence"
+                    && device["properties"]["service_resolution_index"]["const"] == 0
+                    && device["properties"]["founding_unit_device_authorization"]["$ref"]
+                        == "#/$defs/founding_unit_device_authorization"
+                    && ids["type"] == "array"
+                    && ids["minItems"] == 4
+                    && ids["maxItems"] == 4
+                    && ids["uniqueItems"] == true,
+                "Direct forwarding requires one Device proof, the sole origin resolution and four ordered Event IDs"
             );
             direct = true;
             continue;
         }
-        let kinds = ["event_submission", "mls_submission", "atomic_submission"]
+        let kinds = ["event_submission", "mls_submission"]
             .into_iter()
             .filter(|kind| required.iter().any(|name| name == kind))
             .collect::<Vec<_>>();
@@ -311,15 +317,11 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
                 && !forbids("endpoint_auth_bundles"),
             "each forward payload needs its own branch admitting Producer Device evidence and dictionaries"
         );
-        if kinds[0] == "atomic_submission" {
-            ensure!(
-                forbids("producer_agent_evidence"),
-                "atomic forward must exclude Agent evidence"
-            );
-        }
     }
     ensure!(
-        direct && forwards.len() == 3,
+        direct
+            && forwards == std::collections::BTreeSet::from(["event_submission", "mls_submission"])
+            && request["properties"].get("atomic_submission").is_none(),
         "missing Device-evidence forward branch"
     );
     Ok(())

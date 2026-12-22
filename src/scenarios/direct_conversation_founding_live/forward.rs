@@ -5,7 +5,8 @@ use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitResponseBo
 use super::*;
 use crate::harness::ArkretServer;
 const FORWARD: &str = "direct_conversation_founding_forward";
-const PROOFS: &str = "producer_device_evidences";
+const EVIDENCE: &str = "producer_device_evidence";
+const AUTH: &str = "founding_unit_device_authorization";
 
 async fn read_intent(source_url: &str, destination: &str, key: &str) -> Result<Vec<u8>> {
     let args = (
@@ -45,30 +46,76 @@ fn device_mutations(
         .remove("service_resolutions");
     cases.push(("device_missing_dictionary", missing));
     let mut mismatch = original.clone();
-    mismatch[FORWARD][PROOFS][2]["service_resolution_index"] = json!(1);
+    mismatch[FORWARD][EVIDENCE]["service_resolution_index"] = json!(1);
     cases.push(("device_resolution_index_mismatch", mismatch));
-    let mut tampered = original.clone();
-    let signature = &mut tampered[FORWARD][PROOFS][2]["endpoint_liveness_attestation"]["signature"];
-    let raw = signature.as_str().context("third signature")?;
-    let mut bytes = arkret_canonical::base64url_decode(raw)?;
-    bytes[0] ^= 1;
-    *signature = json!(arkret_canonical::base64url_encode(bytes));
-    cases.push(("device_third_proof_tampered", tampered));
+    let mut extra = original.clone();
+    extra["service_resolutions"]
+        .as_array_mut()
+        .context("origin dictionary")?
+        .push(original["service_resolutions"][0].clone());
+    cases.push(("device_extra_resolution", extra));
+    let mut legacy = original.clone();
+    legacy[FORWARD]
+        .as_object_mut()
+        .context("Direct forward")?
+        .remove(EVIDENCE);
+    legacy[FORWARD]["producer_device_evidences"] =
+        json!(vec![original[FORWARD][EVIDENCE].clone(); 4]);
+    cases.push(("device_legacy_array", legacy));
+    for (name, mut tampered) in [
+        ("device_attestation_tampered", original.clone()),
+        ("device_third_proof_tampered", original.clone()),
+    ] {
+        let signature = if name == "device_attestation_tampered" {
+            &mut tampered[FORWARD][EVIDENCE]["endpoint_liveness_attestation"]["signature"]
+        } else {
+            &mut tampered[FORWARD]["unit"]["events"][2]["event"]["producer_proof"]["signature"]
+        };
+        let raw = signature.as_str().context("founding signature")?;
+        let mut bytes = arkret_canonical::base64url_decode(raw)?;
+        bytes[0] ^= 1;
+        *signature = json!(arkret_canonical::base64url_encode(bytes));
+        if name == "device_third_proof_tampered" {
+            // Preserve the unit digest binding so the third original must
+            // independently fail signature verification.
+            let mut stripped = tampered.clone();
+            stripped[FORWARD]
+                .as_object_mut()
+                .context("Direct forward")?
+                .remove(EVIDENCE);
+            tampered[FORWARD][EVIDENCE][AUTH]["forward_body_digest"] =
+                json!(canonical_sha256(&stripped)?);
+        }
+        cases.push((name, tampered));
+    }
     let mut repeated = original.clone();
-    repeated[FORWARD][PROOFS][2] = original[FORWARD][PROOFS][0].clone();
+    repeated[FORWARD][EVIDENCE][AUTH]["event_ids"][2] =
+        original[FORWARD][EVIDENCE][AUTH]["event_ids"][0].clone();
     cases.push(("device_first_replayed_for_third", repeated));
     let mut swapped = original.clone();
-    swapped[FORWARD][PROOFS]
+    swapped[FORWARD][EVIDENCE][AUTH]["event_ids"]
         .as_array_mut()
-        .context("proof array")?
+        .context("event IDs")?
         .swap(0, 1);
-    cases.push(("device_proofs_swapped", swapped));
+    cases.push(("device_ids_swapped", swapped));
     let mut missing = original.clone();
-    missing[FORWARD][PROOFS]
+    missing[FORWARD][EVIDENCE][AUTH]["event_ids"]
         .as_array_mut()
-        .context("proof array")?
+        .context("event IDs")?
         .pop();
     cases.push(("device_missing_fourth", missing));
+    let mut mixed = original.clone();
+    mixed[FORWARD]["unit"]["events"][2]["event"]["producer_proof"]["verification_method"] =
+        json!("did:web:other.example#device");
+    cases.push(("device_mixed_methods", mixed));
+    let mut revision = original.clone();
+    let source = &original[FORWARD][EVIDENCE][AUTH]["authorization_ref"];
+    let position = source["stream_position"]
+        .as_u64()
+        .context("founding PCR stream position")?;
+    revision[FORWARD][EVIDENCE][AUTH]["revision"]["commit_id"] = source["commit_id"].clone();
+    revision[FORWARD][EVIDENCE][AUTH]["revision"]["stream_position"] = json!(position + 1);
+    cases.push(("device_mixed_revisions", revision));
     use arkret_test_kit::pcr_genesis::{HumanPcrFixtureInput, HumanPcrOriginalsFixture};
     let foreign = HumanPcrOriginalsFixture::webvh(HumanPcrFixtureInput {
         station_id: station,
@@ -162,10 +209,13 @@ pub(crate) async fn verify_forward(
         single.validate_for_request(&request).is_err(),
         "Direct accepted a single-commit reply"
     );
-    let cases = if body[FORWARD].get(PROOFS).is_some() {
-        let proofs = body[FORWARD][PROOFS].as_array().context("Device proofs")?;
+    let cases = if body[FORWARD].get(EVIDENCE).is_some() {
+        let proof = &body[FORWARD][EVIDENCE];
+        let auth = &proof[AUTH];
         ensure!(
-            proofs.len() == 4
+            auth["event_ids"]
+                .as_array()
+                .is_some_and(|ids| ids.len() == 4)
                 && body["service_resolutions"]
                     .as_array()
                     .is_some_and(|rows| rows.len() == 1)
@@ -174,13 +224,12 @@ pub(crate) async fn verify_forward(
         stripped[FORWARD]
             .as_object_mut()
             .context("Direct forward")?
-            .remove(PROOFS);
+            .remove(EVIDENCE);
         let digest = canonical_sha256(&stripped)?;
-        for (proof, item) in proofs.iter().zip(&unit.events) {
-            let auth = &proof["event_authorization"];
+        for (slot, item) in unit.events.iter().enumerate() {
             ensure!(
                 proof["service_resolution_index"] == 0
-                    && auth["event_id"] == json!(item.event.event_id)
+                    && auth["event_ids"][slot] == json!(item.event.event_id)
                     && auth["verification_method"]
                         == json!(
                             item.event
@@ -196,7 +245,7 @@ pub(crate) async fn verify_forward(
         let cases = device_mutations(&body, author.service_id())?;
         let changed = cases
             .iter()
-            .find(|(name, _)| *name == "device_third_proof_tampered")
+            .find(|(name, _)| *name == "device_attestation_tampered")
             .context("changed signature")?;
         let (status, reply) = governor
             .signed_peer_post_with_idempotency_key(
