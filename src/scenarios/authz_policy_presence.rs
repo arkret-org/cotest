@@ -6,7 +6,7 @@ use arkret_wire::{AccountId, ActorId, DeviceId, DidCoreId, RealmId};
 use reqwest::StatusCode;
 
 use crate::harness::{
-    TestActorClient, actor_core_id, expect_api_error, expect_json, expect_status,
+    CanonicalJsonBody, TestActorClient, actor_core_id, expect_api_error, expect_json, expect_status,
 };
 use crate::scenarios::identity_test_support::{
     actor_did_for_service_did, spawn_with_standard_grant_authority,
@@ -109,14 +109,11 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
         .await?;
     assert_eq!(broadcast["status"], "committed");
 
-    let subject_actor_id = account_actor(&bob, &bob_core_id)?.to_string();
+    let subject_actor_id = account_actor(&bob, &bob_core_id)?;
     let effective_grants_body = expect_json(
         alice
-            .get("/_arkret/self/authz/effective-grants/resolve")
-            .query(&[
-                ("subject_actor_id", subject_actor_id.as_str()),
-                ("realm_id", realm_id.as_str()),
-            ]),
+            .post("/_arkret/self/authz/effective-grants/resolve")
+            .canonical_json(&grant_selection(&realm_id, Some(subject_actor_id))?)?,
         StatusCode::OK,
     )
     .await?;
@@ -132,11 +129,8 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
 
     expect_api_error(
         alice
-            .get("/_arkret/self/authz/effective-grants/resolve")
-            .query(&[
-                ("subject", bob_core_id.as_str()),
-                ("realm_id", realm_id.as_str()),
-            ]),
+            .post("/_arkret/self/authz/effective-grants/resolve")
+            .canonical_json(&serde_json::json!({"realm_id":realm_id,"subject":bob_core_id}))?,
         StatusCode::BAD_REQUEST,
         "param_invalid",
     )
@@ -145,15 +139,11 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
     let wrong_subject = ActorId::account(AccountId::new(
         DidCoreId::new(bob_core_id.clone())?,
         DidCoreId::new("ak:did_core:web:other-principal.example")?,
-    ))
-    .to_string();
+    ));
     let wrong_authority = expect_json(
         alice
-            .get("/_arkret/self/authz/effective-grants/resolve")
-            .query(&[
-                ("subject_actor_id", wrong_subject.as_str()),
-                ("realm_id", realm_id.as_str()),
-            ]),
+            .post("/_arkret/self/authz/effective-grants/resolve")
+            .canonical_json(&grant_selection(&realm_id, Some(wrong_subject))?)?,
         StatusCode::OK,
     )
     .await?;
@@ -195,14 +185,27 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
     Ok(())
 }
 
+fn grant_selection(
+    realm: &str,
+    subject_actor_id: Option<ActorId>,
+) -> Result<arkret_wire::EffectiveGrantsRequestBody> {
+    Ok(arkret_wire::EffectiveGrantsRequestBody {
+        realm_id: RealmId::new(realm.to_owned())?,
+        subject_actor_id,
+        evaluation_at: None,
+        cursor: None,
+        limit: None,
+    })
+}
+
 pub(crate) async fn effective_grants(
     client: &TestActorClient,
     realm_id: &str,
 ) -> Result<EffectiveGrantSnapshot> {
     let result = expect_json(
         client
-            .get("/_arkret/self/authz/effective-grants/resolve")
-            .query(&[("realm_id", realm_id)]),
+            .post("/_arkret/self/authz/effective-grants/resolve")
+            .canonical_json(&grant_selection(realm_id, None)?)?,
         StatusCode::OK,
     )
     .await?;
@@ -220,7 +223,11 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
     // covered by `conformance::presence_signal`. An authenticated caller that
     // names the parameter is refused instead of having it silently ignored.
     expect_api_error(
-        alice.get("/_arkret/self/account/subscribe?catchup=true&set_presence=online"),
+        alice
+            .post("/_arkret/self/account/subscribe")
+            .canonical_json(
+                &serde_json::json!({"catchup_requested":true,"set_presence":"online"}),
+            )?,
         StatusCode::BAD_REQUEST,
         "param_invalid",
     )

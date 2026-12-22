@@ -55,6 +55,87 @@ fn openapi_operation_id_drift_fails() -> Result<()> {
         .to_string();
     assert!(error.contains("operationId drift"));
     assert!(error.contains("ak.server.read.wrong"));
+
+    write_minimal_artifacts(
+        &artifacts_root,
+        &[(
+            "ak.server.read.describe.v1",
+            "GET /_arkret/describe",
+            "typed_response",
+            None,
+            None,
+        )],
+        &[("GET", "/_arkret/describe", "ak.server.read.describe")],
+    )?;
+    let report = build_operation_registry_gate_report_from_paths(paths(
+        &artifacts_root,
+        &product_private_path,
+        source_root("sdk", &source_dir, "src/api.rs"),
+    ))?;
+    assert!(
+        validate_operation_registry_gate_report(&report)
+            .expect_err("an unversioned alias is not an operationId")
+            .to_string()
+            .contains("operationId drift")
+    );
+    Ok(())
+}
+
+#[test]
+fn only_stream_subscriptions_with_an_event_stream_are_read_only_posts() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let artifacts_root = temp.path().join("artifacts");
+    let product_private_path = temp.path().join("private.json");
+    let source_dir = temp.path().join("source");
+    write_json(&product_private_path, &json!({"allowed": []}))?;
+    write_source(
+        &source_dir,
+        "src/api.rs",
+        r#"client.post("/_arkret/self/account/subscribe");"#,
+    )?;
+    for (id, shape, valid) in [
+        ("ak.self.account.stream.subscribe.v1", "event_stream", true),
+        (
+            "ak.self.account.stream.subscribe.v1",
+            "typed_response",
+            false,
+        ),
+        (
+            "ak.self.account.command.subscribe.v1",
+            "event_stream",
+            false,
+        ),
+        (
+            "ak.self.account.read.command.replace.v1",
+            "typed_response",
+            false,
+        ),
+    ] {
+        write_minimal_artifacts(
+            &artifacts_root,
+            &[(
+                id,
+                "POST /_arkret/self/account/subscribe",
+                shape,
+                None,
+                None,
+            )],
+            &[("POST", "/_arkret/self/account/subscribe", id)],
+        )?;
+        let report = build_operation_registry_gate_report_from_paths(paths(
+            &artifacts_root,
+            &product_private_path,
+            source_root("sdk", &source_dir, "src/api.rs"),
+        ))?;
+        if valid {
+            validate_operation_registry_gate_report(&report)?;
+        } else {
+            assert_eq!(
+                report.artifact_failures,
+                vec![format!("write operation {id} is missing durable_effect")]
+            );
+        }
+    }
     Ok(())
 }
 
@@ -453,6 +534,18 @@ fn metadata_values_and_url_assertions_do_not_borrow_request_methods() -> Result<
             1,
         ),
         (
+            "route alternatives on one line keep their own HTTP methods",
+            r#"("GET", "/_arkret/self/blobs/{blob_ref}") | ("POST", "/_arkret/self/blobs/presign") => ok(),"#,
+            2,
+            0,
+        ),
+        (
+            "route alternatives cannot borrow the previous GET",
+            r#"("GET", "/_arkret/self/blobs/{blob_ref}") | ("POST", "/_arkret/self/blobs/{blob_ref}") => ok(),"#,
+            2,
+            1,
+        ),
+        (
             "an actual POST to the GET resource stays invalid",
             r#"client.post("/_arkret/self/blobs/{blob_ref}");"#,
             1,
@@ -781,18 +874,12 @@ fn write_minimal_artifacts(
 
     let mut paths = serde_json::Map::new();
     for (method, path, operation_id) in openapi_operations {
-        let endpoint_id = operation_id
-            .rsplit_once(".v")
-            .filter(|(_, version)| {
-                !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
-            })
-            .map_or(*operation_id, |(endpoint_id, _)| endpoint_id);
         let item = paths
             .entry((*path).to_owned())
             .or_insert_with(|| Value::Object(serde_json::Map::new()));
         item.as_object_mut().expect("path item is object").insert(
             method.to_ascii_lowercase(),
-            json!({"operationId": endpoint_id, "responses": {"200": {"description": "ok"}}}),
+            json!({"operationId": operation_id, "responses": {"200": {"description": "ok"}}}),
         );
     }
     write_json(

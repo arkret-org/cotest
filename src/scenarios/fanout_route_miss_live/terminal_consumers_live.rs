@@ -8,6 +8,26 @@ use super::*;
 use crate::harness::CanonicalJsonBody;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows;
 
+fn terminal_lists(
+    client: &crate::harness::TestActorClient,
+    realm: &str,
+) -> [(&'static str, reqwest::RequestBuilder); 2] {
+    [
+        (
+            "spaces",
+            client.get(&format!(
+                "/_arkret/self/realms/{realm}/spaces?include_terminal=true"
+            )),
+        ),
+        (
+            "strands",
+            client.get(&format!(
+                "/_arkret/self/realms/{realm}/strands?include_terminal=true"
+            )),
+        ),
+    ]
+}
+
 pub async fn run() -> Result<()> {
     let Some(mut fixture) = current_origin_fixture("terminal-child-consumers").await? else {
         return Ok(());
@@ -54,17 +74,8 @@ pub async fn run() -> Result<()> {
     let source_outbox = hold_outbox_progress(&source).await?;
     let receiver_outbox = hold_outbox_progress(&receiver).await?;
     for (client, rows) in [(&fixture.alice, &source), (&fixture.bob, &receiver)] {
-        for suffix in ["spaces", "strands"] {
-            let result: Value = client
-                .get(&format!(
-                    "/_arkret/self/realms/{}/{suffix}?include_terminal=true",
-                    fixture.realm
-                ))
-                .send()
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
+        for (suffix, request) in terminal_lists(client, &fixture.realm) {
+            let result: Value = request.send().await?.error_for_status()?.json().await?;
             ensure!(
                 result[suffix]
                     .as_array()
@@ -108,18 +119,8 @@ pub async fn run() -> Result<()> {
         .server_mut(0)
         .restart_external_process()
         .await?;
-    for suffix in ["spaces", "strands"] {
-        let response: Value = fixture
-            .alice
-            .get(&format!(
-                "/_arkret/self/realms/{}/{suffix}?include_terminal=true",
-                fixture.realm
-            ))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+    for (suffix, request) in terminal_lists(&fixture.alice, &fixture.realm) {
+        let response: Value = request.send().await?.error_for_status()?.json().await?;
         ensure!(
             response[suffix]
                 .as_array()

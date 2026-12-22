@@ -100,9 +100,11 @@ pub async fn flagon_directory_service_profile_is_discoverable() -> Result<()> {
 
     verify_public_queries(&http, directory.base_url(), &describe).await?;
 
-    for retired_command in ["announce", "withdraw"] {
-        let response = http
-            .post(directory.url(&format!("/_arkret/find/directory/{retired_command}")))
+    for request in [
+        http.post(directory.url("/_arkret/find/directory/announce")),
+        http.post(directory.url("/_arkret/find/directory/withdraw")),
+    ] {
+        let response = request
             .json(&NonProtocolTestBody::new(serde_json::json!({})))
             .send()
             .await?;
@@ -113,7 +115,8 @@ pub async fn flagon_directory_service_profile_is_discoverable() -> Result<()> {
                     | StatusCode::METHOD_NOT_ALLOWED
                     | StatusCode::UNPROCESSABLE_ENTITY
             ),
-            "retired Directory {retired_command} unexpectedly reachable: {}",
+            "retired Directory {} unexpectedly reachable: {}",
+            response.url().path(),
             response.status()
         );
     }

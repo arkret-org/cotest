@@ -14,7 +14,7 @@ use arkret_canonical::Timestamp;
 use arkret_models_kernel::governance::invite_addressing::IntroductionEvidence;
 use jiff::SignedDuration as ChronoDuration;
 use reqwest::StatusCode;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::fixtures::TestActorBuilder;
 use crate::harness::{
@@ -53,7 +53,7 @@ pub async fn account_subscribe_rejects_stream_cursor_as_wait_for() -> Result<()>
     let realm_id = alice.create_realm("Wait-For Barrier Realm").await?;
     let strand_id = alice.default_strand_id(&realm_id)?;
 
-    let stream_baseline = fetch_account_subscribe(&alice, "catchup=true").await?;
+    let stream_baseline = fetch_account_subscribe(&alice).await?;
     let stream_cursor = cursor_from_sync(&stream_baseline)?;
 
     let submitted = alice
@@ -70,7 +70,7 @@ pub async fn account_subscribe_rejects_stream_cursor_as_wait_for() -> Result<()>
 
     let wrong_purpose = crate::harness::expect_response(
         alice
-            .get("/_arkret/self/account/subscribe?catchup=true")
+            .account_catchup(None, None)?
             .header("X-Arkret-Wait-For", stream_cursor),
         StatusCode::BAD_REQUEST,
     )
@@ -97,9 +97,8 @@ pub async fn account_subscribe_omits_quiet_realm_at_unchanged_cursor() -> Result
         .send_message(&realm_id, &strand_id, "baseline message")
         .await?;
 
-    let filter = realm_detail_filter_query(&realm_id);
-    let baseline_frames =
-        fetch_account_subscribe_frames(&alice, &format!("catchup=true&{filter}")).await?;
+    let filter = realm_id.to_owned();
+    let baseline_frames = fetch_account_subscribe_frames(&alice, None, &filter).await?;
     let baseline = baseline_frames
         .iter()
         .find(|frame| frame["realms_page"][&realm_id].is_object())
@@ -109,11 +108,8 @@ pub async fn account_subscribe_omits_quiet_realm_at_unchanged_cursor() -> Result
         "selected Realm detail baseline is missing: {baseline}"
     );
     let detail_cursor = completed_cursor(&baseline_frames)?;
-    let global_frames = fetch_account_subscribe_frames(
-        &alice,
-        &format!("catchup=true&after={detail_cursor}&{filter}"),
-    )
-    .await?;
+    let global_frames =
+        fetch_account_subscribe_frames(&alice, Some(&detail_cursor), &filter).await?;
     assert!(
         global_frames.iter().any(|frame| frame["kind"] == "delta"),
         "initial account-global baseline is missing: {global_frames:?}"
@@ -122,7 +118,7 @@ pub async fn account_subscribe_omits_quiet_realm_at_unchanged_cursor() -> Result
 
     let quiet_frames = tokio::time::timeout(
         QUIET_LONG_POLL_TEST_DEADLINE,
-        fetch_account_subscribe_frames(&alice, &format!("catchup=true&after={cursor}&{filter}")),
+        fetch_account_subscribe_frames(&alice, Some(&cursor), &filter),
     )
     .await
     .map_err(|_| anyhow!("quiet incremental subscribe exceeded its controlled deadline"))??;
@@ -160,11 +156,7 @@ pub async fn account_subscribe_omits_quiet_realm_at_unchanged_cursor() -> Result
             Duration::from_secs(5),
             Duration::from_millis(100),
             || async {
-                let frames = fetch_account_subscribe_frames(
-                    &alice,
-                    &format!("catchup=true&after={after}&{filter}"),
-                )
-                .await?;
+                let frames = fetch_account_subscribe_frames(&alice, Some(after), &filter).await?;
                 if committed_event_ids(&frames, &realm_id).contains(&event_id) {
                     Ok(())
                 } else {
@@ -189,12 +181,6 @@ fn completed_cursor(frames: &[Value]) -> Result<String> {
         .ok_or_else(|| anyhow!("account subscribe missing completed cursor: {frames:?}"))
 }
 
-fn realm_detail_filter_query(realm_id: &str) -> String {
-    url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("filter", &json!({"realm_ids": [realm_id]}).to_string())
-        .finish()
-}
-
 pub async fn account_subscribe_long_poll_wakes_on_visible_event() -> Result<()> {
     let server_owner =
         spawn_with_harness_account_authority("account-subscribe-long-poll", &[]).await?;
@@ -213,9 +199,8 @@ pub async fn account_subscribe_long_poll_wakes_on_visible_event() -> Result<()> 
     // Full sync establishes the baseline + a cursor the rest of the
     // scenario re-uses. After this point the realm is "quiet" — every
     // subsequent assertion drives the delta-empty path.
-    let filter = realm_detail_filter_query(&realm_id);
-    let baseline_frames =
-        fetch_account_subscribe_frames(&alice, &format!("catchup=true&{filter}")).await?;
+    let filter = realm_id.to_owned();
+    let baseline_frames = fetch_account_subscribe_frames(&alice, None, &filter).await?;
     let baseline_realm = baseline_frames
         .iter()
         .find_map(|frame| frame["realms_page"][&realm_id].as_object())
@@ -225,11 +210,8 @@ pub async fn account_subscribe_long_poll_wakes_on_visible_event() -> Result<()> 
         "full sync MUST include the selected Realm baseline: {baseline_frames:?}"
     );
     let detail_cursor = completed_cursor(&baseline_frames)?;
-    let global_frames = fetch_account_subscribe_frames(
-        &alice,
-        &format!("catchup=true&after={detail_cursor}&{filter}"),
-    )
-    .await?;
+    let global_frames =
+        fetch_account_subscribe_frames(&alice, Some(&detail_cursor), &filter).await?;
     let cursor = completed_cursor(&global_frames)?;
 
     // A real timeline event must wake the long-poll — fire a
@@ -247,11 +229,7 @@ pub async fn account_subscribe_long_poll_wakes_on_visible_event() -> Result<()> 
 
     let wake_start = Instant::now();
     let woken = expect_account_subscribe_realm_delta(
-        alice
-            .get(&format!(
-                "/_arkret/self/account/subscribe?catchup=true&after={cursor}&{filter}"
-            ))
-            .header("accept", "application/x-ndjson"),
+        alice.account_catchup(Some(&cursor), Some(&filter))?,
         StatusCode::OK,
     )
     .await?;
@@ -355,15 +333,13 @@ pub async fn invited_members_exchange_post_join_messages_over_account_subscribe(
         .await?;
     tokio::time::sleep(Duration::from_millis(20)).await;
 
-    let filter = realm_detail_filter_query(&realm_id);
+    let filter = realm_id.to_owned();
     let bob_baseline = eventually(
         "Bob joined-history baseline",
         Duration::from_secs(5),
         Duration::from_millis(100),
         || async {
-            let frames =
-                fetch_account_subscribe_frames(bob_client, &format!("catchup=true&{filter}"))
-                    .await?;
+            let frames = fetch_account_subscribe_frames(bob_client, None, &filter).await?;
             if frames
                 .iter()
                 .any(|frame| frame["realms_page"][&realm_id].is_object())
@@ -382,11 +358,8 @@ pub async fn invited_members_exchange_post_join_messages_over_account_subscribe(
     );
     require_invite_lifecycle(&alice, &realm_id, &invite_id, "accepted").await?;
     let bob_detail_cursor = completed_cursor(&bob_baseline)?;
-    let bob_global = fetch_account_subscribe_frames(
-        bob_client,
-        &format!("catchup=true&after={bob_detail_cursor}&{filter}"),
-    )
-    .await?;
+    let bob_global =
+        fetch_account_subscribe_frames(bob_client, Some(&bob_detail_cursor), &filter).await?;
     let bob_cursor = completed_cursor(&bob_global)?;
 
     let alice_after_join =
@@ -406,11 +379,8 @@ pub async fn invited_members_exchange_post_join_messages_over_account_subscribe(
             let realm_id = realm_id.clone();
             let filter = filter.clone();
             async move {
-                let frames = fetch_account_subscribe_frames(
-                    bob_client,
-                    &format!("catchup=true&after={bob_cursor}&{filter}"),
-                )
-                .await?;
+                let frames =
+                    fetch_account_subscribe_frames(bob_client, Some(&bob_cursor), &filter).await?;
                 if committed_event_ids(&frames, &realm_id).contains(&alice_after_join_event_id) {
                     Ok(frames)
                 } else {
@@ -420,14 +390,10 @@ pub async fn invited_members_exchange_post_join_messages_over_account_subscribe(
         },
     )
     .await?;
-    let alice_baseline =
-        fetch_account_subscribe_frames(&alice, &format!("catchup=true&{filter}")).await?;
+    let alice_baseline = fetch_account_subscribe_frames(&alice, None, &filter).await?;
     let alice_detail_cursor = completed_cursor(&alice_baseline)?;
-    let alice_global = fetch_account_subscribe_frames(
-        &alice,
-        &format!("catchup=true&after={alice_detail_cursor}&{filter}"),
-    )
-    .await?;
+    let alice_global =
+        fetch_account_subscribe_frames(&alice, Some(&alice_detail_cursor), &filter).await?;
     let alice_cursor = completed_cursor(&alice_global)?;
 
     let bob_after_join =
@@ -446,11 +412,8 @@ pub async fn invited_members_exchange_post_join_messages_over_account_subscribe(
             let alice = alice.clone();
             let filter = filter.clone();
             async move {
-                let frames = fetch_account_subscribe_frames(
-                    &alice,
-                    &format!("catchup=true&after={alice_cursor}&{filter}"),
-                )
-                .await?;
+                let frames =
+                    fetch_account_subscribe_frames(&alice, Some(&alice_cursor), &filter).await?;
                 if committed_event_ids(&frames, &realm_id).contains(&bob_after_join_event_id) {
                     Ok(frames)
                 } else {
@@ -523,17 +486,8 @@ pub async fn cancelled_pending_invite_disappears_from_invite_views() -> Result<(
     Ok(())
 }
 
-async fn fetch_account_subscribe(
-    actor: &crate::harness::TestActorClient,
-    query: &str,
-) -> Result<Value> {
-    expect_account_subscribe_delta(
-        actor
-            .get(&format!("/_arkret/self/account/subscribe?{query}"))
-            .header("accept", "application/x-ndjson"),
-        StatusCode::OK,
-    )
-    .await
+async fn fetch_account_subscribe(actor: &crate::harness::TestActorClient) -> Result<Value> {
+    expect_account_subscribe_delta(actor.account_catchup(None, None)?, StatusCode::OK).await
 }
 
 async fn require_invite_lifecycle(
@@ -565,15 +519,11 @@ async fn require_invite_lifecycle(
 
 async fn fetch_account_subscribe_frames(
     actor: &crate::harness::TestActorClient,
-    query: &str,
+    after: Option<&str>,
+    realm: &str,
 ) -> Result<Vec<Value>> {
-    let response = expect_response(
-        actor
-            .get(&format!("/_arkret/self/account/subscribe?{query}"))
-            .header("accept", "application/x-ndjson"),
-        StatusCode::OK,
-    )
-    .await?;
+    let response =
+        expect_response(actor.account_catchup(after, Some(realm))?, StatusCode::OK).await?;
     response
         .text()
         .lines()
