@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use super::helpers::{contains_key_recursive, contains_literal_recursive};
@@ -34,7 +34,46 @@ pub fn run_privacy_security_suite() -> Result<SuiteExecutionResult> {
                 let scenarios = raw["scenarios"]
                     .as_array()
                     .ok_or_else(|| anyhow!("missing delivery scenarios"))?;
-                anyhow::ensure!(scenarios.len() == 12);
+                let direct = arkret_wire::ReasonCode::DIRECT_DOWNLOAD_DISALLOWED_PRESIGN_FORBIDDEN;
+                let routing = arkret_wire::ReasonCode::ROUTING_UNLINKABILITY_PRESIGN_FORBIDDEN;
+                let issuance = raw["issuance"]
+                    .as_array()
+                    .context("missing issuance cases")?;
+                let expected = [
+                    ("realm_direct_permitted", 200, None),
+                    ("realm_policy_absent", 403, Some(direct)),
+                    ("realm_permission_omitted", 403, Some(direct)),
+                    ("realm_permission_false", 403, Some(direct)),
+                    ("realm_routing_required", 403, Some(routing)),
+                    ("object_hidden", 404, None),
+                    ("authority_offline_after_visibility", 503, None),
+                    ("global_explicitly_permitted", 200, None),
+                ];
+                anyhow::ensure!(issuance.len() == expected.len());
+                for (name, code, reason) in expected {
+                    let row = issuance.iter().find(|r| r["name"] == name).context(name)?;
+                    anyhow::ensure!(
+                        row["status"] == code
+                            && row.get("reason_code") == reason.map(Value::from).as_ref(),
+                        "{name}"
+                    );
+                }
+                let names = scenarios
+                    .iter()
+                    .map(|r| required_str(r, "name"))
+                    .collect::<Result<BTreeSet<_>>>()?;
+                anyhow::ensure!(scenarios.len() == 15 && names.len() == scenarios.len());
+                for (name, reason) in [
+                    ("realm_permission_removed_after_issue", Some(direct)),
+                    ("realm_routing_privacy_required_after_issue", Some(routing)),
+                    ("realm_policy_unconfirmed_after_issue", None),
+                ] {
+                    let row = scenarios.iter().find(|r| r["name"] == name).context(name)?;
+                    anyhow::ensure!(
+                        row.get("audit_reason") == reason.map(Value::from).as_ref(),
+                        "{name}"
+                    );
+                }
                 for scenario in scenarios {
                     let permitted = matches!(
                         scenario["name"].as_str(),

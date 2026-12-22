@@ -19,8 +19,17 @@ async fn policy(
     realm: &RealmId,
     allowed: bool,
 ) -> Result<arkret_wire::CommittedEventFullView> {
+    apply_download_policy(actor, realm, allowed, false).await
+}
+
+async fn apply_download_policy(
+    actor: &crate::harness::TestActorClient,
+    realm: &RealmId,
+    allowed: bool,
+    routing: bool,
+) -> Result<arkret_wire::CommittedEventFullView> {
     let payload: RealmAssetPrivacyPolicyPayload = serde_json::from_value(
-        json!({"value":{"direct_download_allowed":allowed,"client_digest_check_required":true}}),
+        json!({"value":{"direct_download_allowed":allowed,"routing_unlinkability_required":routing,"client_digest_check_required":true}}),
     )?;
     let event = actor
         .author_event(
@@ -494,7 +503,9 @@ pub(super) async fn run() -> Result<()> {
         let unavailable_mint=send_recorded(deployment.controller.post("/_arkret/self/blobs/presign").json(&request)).await;
         temporarily_hide_nonce_index(database,false).await?;
         unavailable?;
-        verify_mint_rejection(unavailable_mint?,&[ErrorCode::NotFound]).await?;
+        let unavailable_mint = unavailable_mint?;
+        ensure!(unavailable_mint.json()?.get("reason_code").is_none());
+        verify_mint_rejection(unavailable_mint,&[ErrorCode::ServiceUnavailable]).await?;
         let tightened=policy(&deployment.controller,&realm,false).await?;
         deny_presigned_download(&http,&policy_url).await?;
         let denied=deployment.station.http().get(policy_issued.url).send().await?;let denied_status=denied.status();let denied_body:Value=denied.json().await?;ensure!(denied_status==reqwest::StatusCode::NOT_FOUND,"issued URL survived accepted policy tightening");
@@ -514,6 +525,18 @@ pub(super) async fn run() -> Result<()> {
             head_errors.push(response.status().as_u16());
             ensure!(response.bytes().await?.is_empty(), "HEAD 404 returned a body");
         }
+        let forbidden = send_recorded(deployment.controller.post("/_arkret/self/blobs/presign").json(&request)).await?;
+        ensure!(forbidden.json()?["reason_code"] == arkret_wire::ReasonCode::DIRECT_DOWNLOAD_DISALLOWED_PRESIGN_FORBIDDEN);
+        verify_mint_rejection(forbidden, &[ErrorCode::CapabilityDenied]).await?;
+        policy(&deployment.controller,&realm,true).await?;
+        let fresh: BlobPresignResponseBody = serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blobs/presign").json(&request),reqwest::StatusCode::OK).await?)?;
+        let fresh_url: reqwest::Url = fresh.url.parse()?;
+        allow_presigned_download(&http, &fresh_url, &content).await?;
+        apply_download_policy(&deployment.controller, &realm, false, true).await?;
+        deny_presigned_download(&http, &fresh_url).await?;
+        let forbidden = send_recorded(deployment.controller.post("/_arkret/self/blobs/presign").json(&request)).await?;
+        ensure!(forbidden.json()?["reason_code"] == arkret_wire::ReasonCode::ROUTING_UNLINKABILITY_PRESIGN_FORBIDDEN);
+        verify_mint_rejection(forbidden, &[ErrorCode::CapabilityDenied]).await?;
         let durable=originals(database,uploaded.blob_ref.as_str()).await?;
         policy(&deployment.controller,&realm,true).await?;
         let erasure_issued:BlobPresignResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blobs/presign").json(&request),reqwest::StatusCode::OK).await?)?;
