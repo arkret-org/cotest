@@ -227,6 +227,13 @@ pub async fn registry_drift_with_client(client: &TestActorClient) -> Result<()> 
         "unregistered Event kind changed the accepted stream"
     );
 
+    // /health is the operator's liveness probe. The forbidden-wire registry
+    // selects only registered structured Arkret bodies for http_response.
+    let health = expect_json(client.get("/health"), StatusCode::OK).await?;
+    ensure!(
+        health["ok"] == true && health["service"] == "coland",
+        "station liveness probe is not healthy"
+    );
     let mut surfaces = vec![
         ("server.describe", describe),
         ("events.submit.receipt", receipt),
@@ -234,7 +241,7 @@ pub async fn registry_drift_with_client(client: &TestActorClient) -> Result<()> 
         ("streams.scan", serde_json::to_value(before)?),
     ];
     for (name, path) in [
-        ("health", "/health"),
+        ("account.data.list", "/_arkret/self/account-data"),
         ("directory.describe", "/_arkret/find/directory/describe"),
         ("account.viewer", "/_arkret/self/account/viewer"),
     ] {
