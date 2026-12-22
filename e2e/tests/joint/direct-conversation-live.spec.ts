@@ -7,7 +7,7 @@ import { openAndPairSecondController } from "../../helpers/paired-controller";
 import { test, expect, type JointUsersFixture } from "../../helpers/joint-fixture";
 import type { APIRequestContext, Browser, Page, Response } from "@playwright/test";
 import { requestContactArkret, respondContactArkret, resolvePrincipalLocator, tombstoneContactArkret } from "../../helpers/contact-api";
-import { accountActorId, assertAuthoritySubmitOutcome, canonicalJson, createRealmApi, resolveDefaultStrandId, scanRealmStreamApi, sdkEventDerivedObjectId, signedEventEnvelope, submitSignedEventApi } from "../../helpers/coland-api";
+import { accountActorId, assertAuthoritySubmitOutcome, canonicalJson, createRealmApi, resolveDefaultStrandId, scanRealmStreamApi, sdkEventDerivedObjectId, signedEventEnvelope, submitSignedEventApi, wireErrCode } from "../../helpers/coland-api";
 import { eventIsInRealm, requireEventRealmId, decodeEventIngressBody, ingressEvents } from "../../helpers/event-ingress";
 import { readScopeMlsGroupCurrentApi } from "../../helpers/coland-api/mls";
 
@@ -353,7 +353,25 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     expect(foundingAcceptedAt).toBeDefined();
     const acceptedAt = foundingAcceptedAt!;
     expect(founder).toBeDefined();
-    await expect(founder!).toHaveURL(/\/direct\/ak:realm:.*\/ak:strand:/, { timeout: 15_000 });
+    const acceptedPage = founder!;
+    await expect(acceptedPage).toHaveURL(/\/direct\/ak:realm:.*\/ak:strand:/, { timeout: 15_000 }).catch(async error => {
+      const records = await readCreatorRecords(acceptedPage).catch(() => undefined);
+      const realmId = sdkEventDerivedObjectId(unit[0]);
+      const record = records?.find(row => row.intent.effective_scope.realm_id === realmId);
+      const visible = (selector: string) => acceptedPage.locator(selector).first().isVisible().catch(() => false);
+      const navigation = {
+        side: acceptedPage === bob ? "bob" : "alice", remoteBob, mode,
+        elapsed_ms: Date.now() - acceptedAt, held_resolves: pendingResolveRoutes.size,
+        creator_record_readable: records !== undefined, creator_record_present: Boolean(record),
+        accepted_genesis: Boolean(record?.accepted_genesis),
+        session_visible: await visible(".shell.app"), auth_visible: await visible(".auth-panel"),
+        contact_visible: await visible(".contact-message"), chat_visible: await visible(".chat-panel"),
+        feedback_visible: await visible(".contact-row-status"), direct_path: new URL(acceptedPage.url()).pathname.startsWith("/direct/"),
+      };
+      console.warn("Direct founding navigation failed", JSON.stringify(navigation));
+      await test.info().attach("direct-founding-navigation", { body: JSON.stringify(navigation), contentType: "application/json" });
+      throw error;
+    });
     await expect(founder!.locator(".chat-panel")).toBeVisible();
     await expect(founder!.locator(".chat-panel")).toHaveClass(/\bdirect-mode\b/);
     const acceptedToVisibleMs = Date.now() - acceptedAt;
@@ -511,26 +529,69 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     // before the peer's durable Welcome, including when that device is offline.
     if (mode === "offline") await alice.context().setOffline(true);
     const provisional = `direct-provisional-${Date.now()}`;
-    await bob.locator(".chat-input").fill(provisional);
-    await expect(bob.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
-    const submitted = bob.waitForResponse(response => {
-      const observed = response.request();
-      if (observed.method() !== "POST" || new URL(response.url()).pathname !== "/_arkret/self/events") return false;
-      return ingressEvents(decodeEventIngressBody(observed.postDataJSON()))
-        .some(event => event.kind === "ak.message.create");
-    }, { timeout: 90_000 });
-    void submitted.catch(() => {});
-    await submitOrdinaryComposerDraft(bob, provisional);
-    const response = await submitted;
-    expect(response.ok(), await response.text()).toBeTruthy();
-    const sentEvent = ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
-      .find(event => event.kind === "ak.message.create");
-    const submission = await response.json() as Record<string, unknown>;
-    expect(sentEvent, "the provisional submission carries its message").toBeTruthy();
+    const submitProvisional = async () => {
+      await bob.locator(".chat-input").fill(provisional);
+      await expect(bob.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
+      const submitted = bob.waitForResponse(response => {
+        const observed = response.request();
+        if (observed.method() !== "POST" || new URL(response.url()).pathname !== "/_arkret/self/events") return false;
+        return ingressEvents(decodeEventIngressBody(observed.postDataJSON()))
+          .some(event => event.kind === "ak.message.create" && eventIsInRealm(event, directRealm));
+      }, { timeout: 90_000 });
+      void submitted.catch(() => {});
+      await submitOrdinaryComposerDraft(bob, provisional);
+      const response = await submitted;
+      const sentEvent = ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
+        .find(event => event.kind === "ak.message.create" && eventIsInRealm(event, directRealm));
+      if (!sentEvent?.event_id) throw new Error("the provisional submission must carry its message");
+      const submission = await response.json() as Record<string, unknown>;
+      return { response, sentEvent, submission };
+    };
+    const first = await submitProvisional();
+    let acceptedAttempt = first;
+    const server = remoteBob ? "server2" : "default";
+    const readCut = async () => {
+      const cut = await scanRealmStreamApi(request, await currentBobToken(), directRealm, { server, limit: 1000 });
+      expect(cut.truncated).toBe(false);
+      expect(cut.authorizationPending).not.toBe(true);
+      return cut;
+    };
+    // encryption-and-audit §2.5.2: a definitive stale epoch permits fresh
+    // authoring only after reconciliation. Leave Welcome consumption blocked.
+    if (mode === "interrupted" && first.response.status() === 409 && wireErrCode(first.submission) === "epoch_mismatch") {
+      expect(first.submission.status).toBe(409);
+      expect(first.submission).not.toHaveProperty("commit");
+      expect(first.submission).not.toHaveProperty("commits");
+      const before = await readCut();
+      expect(before.commits.some(commit => commit.event_id === first.sentEvent.event_id)).toBe(false);
+      type Envelope = { ciphertext: string; encryption_context: { epoch: string; group_state_event_id: string } };
+      const stale = first.sentEvent.payload?.encrypted_content as Envelope;
+      expect(typeof stale.ciphertext).toBe("string");
+      const current = await readScopeMlsGroupCurrentApi(request, await currentBobToken(), directRealm,
+        { kind: "realm", realm_id: directRealm }, server);
+      if (!current) throw new Error("the rejected send must have a covering public MLS group");
+      expect(current.covered_key_access_revision).toBe(current.current_key_access_revision);
+      expect(uint64Value(current.epoch)).toBeGreaterThan(uint64Value(stale.encryption_context.epoch));
+      expect(current.current_mls_commit_event_id).not.toBe(stale.encryption_context.group_state_event_id);
+      await bob.reload();
+      await expect(bob).toHaveURL(url => url.pathname === path);
+      acceptedAttempt = await submitProvisional();
+      const fresh = acceptedAttempt.sentEvent.payload?.encrypted_content as Envelope;
+      expect(acceptedAttempt.sentEvent.event_id).not.toBe(first.sentEvent.event_id);
+      expect(typeof fresh.ciphertext).toBe("string");
+      expect(fresh.ciphertext !== stale.ciphertext, "reauthoring requires fresh ciphertext").toBe(true);
+      expect(fresh.encryption_context.group_state_event_id).not.toBe(stale.encryption_context.group_state_event_id);
+      expect(uint64Value(fresh.encryption_context.epoch)).toBeGreaterThanOrEqual(uint64Value(current.epoch));
+    }
+    const { response, sentEvent, submission } = acceptedAttempt;
+    expect(response.ok(), wireErrCode(submission) ?? "provisional send refused").toBeTruthy();
     expect(submission.status, `provisional outcome reason: ${String(submission.reason_code ?? "none")}`).toBe("committed");
-    assertAuthoritySubmitOutcome(submission, sentEvent!, "provisional Direct message");
-    const founding = await scanRealmStreamApi(request, await currentBobToken(), directRealm, { limit: 1000 });
-    expect(founding.truncated).toBe(false);
+    assertAuthoritySubmitOutcome(submission, sentEvent, "provisional Direct message");
+    const founding = await readCut();
+    if (acceptedAttempt !== first) {
+      expect(founding.commits.some(commit => commit.event_id === first.sentEvent.event_id)).toBe(false);
+      expect(founding.commits.filter(commit => commit.event_id === sentEvent.event_id)).toHaveLength(1);
+    }
     const mainCreate = founding.events.find(event => event.kind === "ak.strand.create");
     expect(mainCreate).toBeDefined();
     await rejectDirectStructureEvent({ request, token: await currentBobToken() }, sentEvent!,
