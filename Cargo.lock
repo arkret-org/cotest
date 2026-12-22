@@ -710,6 +710,7 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-wire",
+ "fluent-uri",
  "hmac 0.13.0",
  "jiff 1.1.1",
  "regex",
@@ -829,23 +830,23 @@ dependencies = [
  "arkret-canonical",
  "arkret-identifiers",
  "arkret-wire",
- "jsonschema",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tracing",
- "web-time",
 ]
 
 [[package]]
 name = "arkret-schema-conformance"
 version = "0.3.0"
 dependencies = [
+ "arkret-canonical",
  "arkret-schema",
  "arkret-wire",
+ "jsonschema",
  "serde",
  "serde_json",
  "tracing",
+ "web-time",
 ]
 
 [[package]]
@@ -2786,7 +2787,6 @@ dependencies = [
  "arkret-canonical",
  "arkret-crypto",
  "arkret-models-crypto",
- "arkret-schema",
  "arkret-schema-conformance",
  "arkret-wire",
  "serde_json",
@@ -3042,7 +3042,6 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "arkret-event-draft",
- "arkret-schema",
  "arkret-schema-conformance",
  "arkret-wire",
  "serde_json",
@@ -3065,7 +3064,7 @@ name = "cotest-string-profile-runner"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "arkret-schema",
+ "arkret-schema-conformance",
  "serde_json",
 ]
 

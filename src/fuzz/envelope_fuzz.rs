@@ -13,28 +13,12 @@
 //! escapes via `catch_unwind` (the caller's responsibility).
 
 use std::panic;
-use std::sync::OnceLock;
 
 use arbitrary::{Arbitrary, Unstructured};
-use arkret_schema::ProtocolSchemaRegistry;
 use arkret_wire::SchemaId;
 use serde_json::{Value, json};
 
 use super::panic_guard::catch;
-
-/// Reusable schema registry. The artifact-backed registry is preferred (it
-/// has the published schemas mounted) but falls back to the empty default
-/// registry so the harness still runs in environments where the artifact
-/// directory is not vendored.
-fn registry() -> &'static ProtocolSchemaRegistry {
-    static REGISTRY: OnceLock<ProtocolSchemaRegistry> = OnceLock::new();
-    REGISTRY.get_or_init(|| {
-        arkret_schema_conformance::schema_registry_from_default_spec_artifacts()
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-    })
-}
 
 // ── Event envelope ──────────────────────────────────────────────────────────
 
@@ -247,7 +231,7 @@ where
         }
     })?;
     catch(|| {
-        let _ = registry().validate_value(schema_id, value);
+        let _ = super::registry().validate_value(schema_id, value);
     })?;
     catch(|| {
         typed(value);

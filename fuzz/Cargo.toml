@@ -42,7 +42,6 @@ bench = false
 
 [dependencies]
 arbitrary = { version = "1.4", features = ["derive"] }
-arkret-schema = { path = "../../arkret-rust-sdk/crates/schema", default-features = false }
 arkret-schema-conformance = { path = "../../arkret-rust-sdk/crates/schema-conformance", default-features = false }
 arkret-wire = { path = "../../arkret-rust-sdk/crates/wire", features = ["test-support"] }
 libfuzzer-sys = "0.4"

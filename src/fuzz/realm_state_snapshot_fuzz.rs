@@ -14,24 +14,12 @@
 //! All three use the same panic-catch pattern as `envelope_fuzz`, so a finding
 //! surfaces as `Err(message)` rather than aborting the harness.
 
-use std::sync::OnceLock;
-
 use arbitrary::{Arbitrary, Unstructured};
 use arkret_wire::SchemaId;
 use serde_json::{Value, json};
 
 use super::envelope_fuzz::ArbValue;
 use super::panic_guard::catch;
-
-fn registry() -> &'static arkret_schema::ProtocolSchemaRegistry {
-    static REGISTRY: OnceLock<arkret_schema::ProtocolSchemaRegistry> = OnceLock::new();
-    REGISTRY.get_or_init(|| {
-        arkret_schema_conformance::schema_registry_from_default_spec_artifacts()
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-    })
-}
 
 /// `arbitrary`-derived input shaped to the signed typed snapshot.
 ///
@@ -91,7 +79,7 @@ pub fn fuzz_realm_state_snapshot(data: &[u8]) -> Result<(), String> {
     };
     let value = input.to_json();
     catch(|| {
-        let _ = registry().validate_value(SchemaId::REALM_STATE_SNAPSHOT_V1, &value);
+        let _ = super::registry().validate_value(SchemaId::REALM_STATE_SNAPSHOT_V1, &value);
     })?;
     catch(|| {
         let _ = serde_json::from_value::<arkret_wire::SnapshotManifest>(value.clone());
@@ -141,7 +129,7 @@ pub fn fuzz_stream_commit(data: &[u8]) -> Result<(), String> {
     };
     let value = input.to_json();
     catch(|| {
-        let _ = registry().validate_value(SchemaId::STREAM_COMMIT_V1, &value);
+        let _ = super::registry().validate_value(SchemaId::STREAM_COMMIT_V1, &value);
     })?;
     catch(|| {
         if let Ok(commit) = serde_json::from_value::<arkret_wire::StreamCommit>(value.clone()) {

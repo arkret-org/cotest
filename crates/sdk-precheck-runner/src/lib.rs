@@ -8,8 +8,9 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
-use arkret_schema::{ProtocolSchemaRegistry, SchemaError, SchemaValidationIssue};
-use arkret_schema_conformance::schema_registry_from_spec_artifacts;
+use arkret_schema_conformance::{
+    ProtocolSchemaRegistry, SchemaError, SchemaValidationIssue, schema_registry_from_spec_artifacts,
+};
 use arkret_wire::SchemaId;
 use serde_json::{Map, Value, json};
 

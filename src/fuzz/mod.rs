@@ -14,3 +14,16 @@
 pub mod envelope_fuzz;
 mod panic_guard;
 pub mod realm_state_snapshot_fuzz;
+
+fn registry() -> &'static arkret_schema_conformance::ProtocolSchemaRegistry {
+    use std::sync::OnceLock;
+
+    use arkret_schema_conformance::{
+        ProtocolSchemaRegistry, schema_registry_from_configured_spec_artifacts,
+    };
+    static REGISTRY: OnceLock<ProtocolSchemaRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        schema_registry_from_configured_spec_artifacts()
+            .expect("fuzzing requires the protocol artifacts")
+    })
+}

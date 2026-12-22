@@ -16,8 +16,9 @@ use arkret_models_crypto::{
     EncryptedAttachmentGroupStateRef, EncryptedAttachmentKeyAlgorithm, EncryptedAttachmentKeyRef,
     StreamEncryptionAlgorithm,
 };
-use arkret_schema::{ProtocolSchemaRegistry, SchemaError};
-use arkret_schema_conformance::schema_registry_from_spec_artifacts;
+use arkret_schema_conformance::{
+    ProtocolSchemaRegistry, SchemaError, schema_registry_from_spec_artifacts,
+};
 use arkret_wire::{BlobRef, EventId, Hash};
 use serde_json::{Value, json};
 

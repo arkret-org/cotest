@@ -1,6 +1,6 @@
 //! Executable Arkret string-profile vectors.
 //!
-//! Each formal schema fragment is registered in the SDK production
+//! Each formal schema fragment is registered in the SDK conformance
 //! [`ProtocolSchemaRegistry`]. A second registry removes only the custom
 //! `format` keyword, proving whether each negative belongs to the coarse schema
 //! layer or to the normative Unicode/domain profile validator.
@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, ensure};
-use arkret_schema::{ProtocolSchemaRegistry, SchemaError};
+use arkret_schema_conformance::{ProtocolSchemaRegistry, SchemaError};
 use serde_json::Value;
 
 pub const STRING_PROFILE_ENTRYPOINT: &str = "ak.suite.encoding.string_profiles.v1";
@@ -69,14 +69,16 @@ struct StringProfileConsumer {
 
 impl StringProfileConsumer {
     fn new(format: &str, schema: &Value, pointer: &str) -> Result<Self> {
-        let mut full = ProtocolSchemaRegistry::default();
+        let mut full = ProtocolSchemaRegistry::new();
+        full.register_reference_document(load_json("schemas/common-ids.schema.json")?)?;
+        let mut shape_only = full.clone();
         full.register_fragment(format, schema.clone(), pointer)
-            .with_context(|| format!("register production string format {format}"))?;
+            .with_context(|| format!("register conformance string format {format}"))?;
 
-        let mut shape = schema
-            .pointer(pointer.trim_start_matches('#'))
-            .with_context(|| format!("schema pointer {pointer} is absent"))?
-            .clone();
+        let mut document = schema.clone();
+        let shape = document
+            .pointer_mut(pointer.trim_start_matches('#'))
+            .with_context(|| format!("schema pointer {pointer} is absent"))?;
         ensure!(
             shape
                 .as_object_mut()
@@ -85,8 +87,7 @@ impl StringProfileConsumer {
                 .is_some(),
             "{format} definition has no custom format"
         );
-        let mut shape_only = ProtocolSchemaRegistry::new();
-        shape_only.register(format, shape);
+        shape_only.register_fragment(format, document, pointer)?;
         Ok(Self {
             format: format.to_owned(),
             full,
@@ -98,7 +99,7 @@ impl StringProfileConsumer {
     fn consume(&mut self, key: String, value: &Value) -> Result<()> {
         self.full
             .validate_value(&self.format, value)
-            .with_context(|| format!("{} positive failed production validation", self.format))?;
+            .with_context(|| format!("{} positive failed conformance validation", self.format))?;
         ensure!(
             self.state
                 .accepted_projection
@@ -115,7 +116,7 @@ impl StringProfileConsumer {
         let error = self
             .full
             .validate_value(&self.format, value)
-            .expect_err("negative value passed production validation");
+            .expect_err("negative value passed conformance validation");
         ensure!(
             matches!(error, SchemaError::Validation(_)),
             "{} failed outside schema validation: {error}",
@@ -207,7 +208,7 @@ pub fn run_string_profile_suite() -> Result<StringProfileExecution> {
     let vectors = fixture_vectors(&fixture)?;
     ensure!(
         vectors.len() == declared_format_count,
-        "fixture does not cover every production custom string format"
+        "fixture does not cover every conformance custom string format"
     );
 
     let mut results = Vec::new();

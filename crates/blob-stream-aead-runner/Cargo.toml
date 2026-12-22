@@ -10,7 +10,6 @@ arkret-canonical = { workspace = true }
 anyhow = { workspace = true }
 arkret-crypto = { workspace = true, features = ["blob-aead"] }
 arkret-models-crypto = { workspace = true }
-arkret-schema = { workspace = true }
 arkret-schema-conformance = { workspace = true }
 arkret-wire = { workspace = true }
 serde_json = { workspace = true }

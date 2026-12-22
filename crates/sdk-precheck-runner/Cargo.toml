@@ -8,7 +8,6 @@ publish.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 arkret-event-draft = { workspace = true, features = ["extension"] }
-arkret-schema = { workspace = true }
 arkret-schema-conformance = { workspace = true }
 arkret-wire = { workspace = true }
 serde_json = { workspace = true }
