@@ -19,10 +19,7 @@ const FIXTURE: &str = "sdk-precheck-fixture.json";
 const CASE_EVENT_SCHEMA: &str = "an_envelope_that_fails_the_event_schema_never_reaches_the_reducer";
 const CASE_PAYLOAD_CLASS: &str = "a_payload_that_fails_its_payload_class_never_reaches_the_reducer";
 const CASE_NO_REPAIR: &str = "a_rejected_envelope_is_not_repaired_or_partially_applied";
-const CASE_HLC: &str = "hlc_at_the_event_top_level_is_refused";
-const CASE_PRODUCER_REVISION: &str = "producer_revision_at_the_event_top_level_is_refused";
-const CASE_DOMAIN_REFS: &str = "domain_refs_at_the_event_top_level_is_refused";
-const CASE_REQUIREMENTS: &str = "requirements_at_the_event_top_level_is_refused";
+const CASE_UNDECLARED: &str = "undeclared_event_root_member_is_refused";
 const CASE_PRODUCER_PROOF: &str = "producer_proof_cannot_be_omitted_or_defaulted";
 const CASE_SCOPE_REF: &str = "scope_ref_cannot_be_omitted_or_defaulted";
 const CASE_ACTOR_ID: &str = "actor_id_cannot_be_omitted_or_defaulted";
@@ -248,20 +245,8 @@ pub fn mutation_for(case_id: &str, base_event: &Value) -> Result<Value> {
         CASE_PAYLOAD_CLASS => {
             object.insert("payload".to_owned(), json!({}));
         }
-        CASE_HLC => {
-            object.insert(
-                "hlc".to_owned(),
-                Value::String("2026-09-20T00:00:00.000Z-0001-node".to_owned()),
-            );
-        }
-        CASE_PRODUCER_REVISION => {
-            object.insert("producer_revision".to_owned(), json!(1));
-        }
-        CASE_DOMAIN_REFS => {
-            object.insert("domain_refs".to_owned(), json!([]));
-        }
-        CASE_REQUIREMENTS => {
-            object.insert("requirements".to_owned(), json!({}));
+        CASE_UNDECLARED => {
+            object.insert("example_extension".to_owned(), json!({}));
         }
         CASE_PRODUCER_PROOF => {
             ensure!(
@@ -326,12 +311,7 @@ fn assert_expected_issue(case_id: &str, issue: &SchemaValidationIssue) -> Result
             );
             Ok(2)
         }
-        CASE_EVENT_SCHEMA
-        | CASE_NO_REPAIR
-        | CASE_HLC
-        | CASE_PRODUCER_REVISION
-        | CASE_DOMAIN_REFS
-        | CASE_REQUIREMENTS => {
+        CASE_EVENT_SCHEMA | CASE_NO_REPAIR | CASE_UNDECLARED => {
             ensure!(
                 issue.instance_pointer.is_empty(),
                 "forbidden root member failed below root"

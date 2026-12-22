@@ -11,7 +11,6 @@ cotest 是“**声明的 owning organization != 已验证的组织治理关系**
 - Organization moderation 是独立 `ak.organization.moderation_policy` deny 层，document scope 必须显式覆盖目标 Realm／service，且目标 Realm 的 active relationship 必须背书该适用性。
 - `revoked`、过期、not-before 未到或 scope 不覆盖的关系不生效；但失效语义不是删除一条继承链，因为 current-v1 没有 Realm automatic inheritance。
 
-cotest **不再**用 `_coland/self/organizations`(本地部署面,非标准协议面)判断协议治理语义;它至多是 directory/UI 的产品面镜像。
 
 ## Spec 锚点
 
