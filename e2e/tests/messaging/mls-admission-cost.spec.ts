@@ -1,5 +1,6 @@
+import { prepareHolderPreference } from "../../helpers/holder-preference";
 import { expect, test } from "../../helpers/arkret-test";
-import { assertAuthoritySubmitOutcome, replaceAccountDataApi } from "../../helpers/coland-api";
+import { assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
 import { readScopeMlsGroupCurrentApi } from "../../helpers/coland-api/mls";
 import { eventIsInRealm, decodeEventIngressBody, ingressEvents } from "../../helpers/event-ingress";
 import { observeRequestCost } from "../../helpers/request-cost";
@@ -21,6 +22,7 @@ test("NET-04 ten stable encrypted Realms share device reads after an ordinary me
   let sampleStart: number | undefined;
   let messageId: string | undefined;
   let preferenceRevision: number | undefined;
+  let preference: Awaited<ReturnType<typeof prepareHolderPreference>> | undefined;
   try {
     await holder.completeRecoveryKeySetupIfPrompted();
     const key = owner.session.recoveryKey;
@@ -39,6 +41,7 @@ test("NET-04 ten stable encrypted Realms share device reads after an ordinary me
     }
     expect(realms.size).toBe(10);
     const last = [...realms].at(-1)!;
+    preference = await prepareHolderPreference(page, owner.session.accountId, last);
     await expect.poll(() => cost.boardReadsIdleFor(3000), { timeout: 90_000 }).toBe(true);
     sampleStart = cost.mark("ordinary-messages");
     const [accepted] = await Promise.all([
@@ -53,10 +56,9 @@ test("NET-04 ten stable encrypted Realms share device reads after an ordinary me
     expect(event.payload?.encrypted_content).toBeTruthy();
     assertAuthoritySubmitOutcome(await accepted.json(), event, "ten-Realm steady message");
     messageId = event.event_id;
-    const preference = await replaceAccountDataApi(request, await holder.currentSessionGrant(), owner.user.id,
-      "ak.push_rules", { rules: [{ rule_id: "keyword.local", evaluation_locus: "client",
-        conditions: [{ kind: "contains_keyword", pattern: "unrelated-activity" }], actions: ["notify"] }] }, 0);
-    preferenceRevision = Number(preference.revision);
+    preferenceRevision = await preference.save();
+    await preference.close();
+    preference = undefined;
     expect(preferenceRevision).toBe(1);
     // Observe a full discovery interval after the Account and Realm writes.
     await page.waitForTimeout(30_000);
@@ -78,6 +80,7 @@ test("NET-04 ten stable encrypted Realms share device reads after an ordinary me
         steady_window_started: sampleStart !== undefined, sample,
       }) });
     } finally {
+      await preference?.close();
       cost.dispose();
       await holder.close();
     }

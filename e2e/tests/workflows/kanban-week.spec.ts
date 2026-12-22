@@ -1,4 +1,4 @@
-import { newBoardTrigger, openBoardOptions, addBoardList, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
+import { acceptBoardLifecycle, openArchivedBoardItems, newBoardTrigger, openBoardOptions, addBoardList, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
 // Kanban week-in-review workflow — single user runs a day on the board
 // Contract: e2e/scenarios/workflows/kanban-week.md
 // Spec refs:
@@ -102,6 +102,7 @@ test.describe("workflow: kanban week-in-review", () => {
     }
     const patPage = patFlow.page;
 
+    const boardTitle = `Week 21 board ${stamp}`;
     const todayList = `Today-${stamp}`;
     const doingList = `Doing-${stamp}`;
     const doneList = `Done-${stamp}`;
@@ -129,7 +130,7 @@ test.describe("workflow: kanban week-in-review", () => {
       await patPage.clickWithPassivePromptRetry(newBoardTrigger(patPage.page));
       await patPage.page
         .locator(".new-board-title-input input, .new-board-title-input textarea")
-        .fill(`Week 21 board ${stamp}`);
+        .fill(boardTitle);
       await patPage.page.locator(".create-board-space-button").click();
       await expect(patPage.page.locator(".board-first-list")).toContainText(/No lists yet/, {
         timeout: 30_000,
@@ -179,6 +180,12 @@ test.describe("workflow: kanban week-in-review", () => {
       }
       await stepShot(patPage.page, testInfo, "B-four-tasks");
 
+      const boardPath = new URL(patPage.page.url()).pathname;
+      const returnToBoard = async () => {
+        await patPage.page.goto(boardPath, { waitUntil: "domcontentloaded" });
+        await expect(today).toBeVisible({ timeout: 30_000 });
+      };
+
       // Phase C — archive two finished tasks.
       // The card-archive-button is hover-revealed (hidden until the user
       // hovers the parent .board-card), so hover the card first before
@@ -189,15 +196,20 @@ test.describe("workflow: kanban week-in-review", () => {
           .filter({ hasText: finished })
           .first();
         await finishedCard.hover();
-        await finishedCard.locator(".card-archive-button").click();
+        await acceptBoardLifecycle(patPage.page, "ak.strand.archive",
+          () => finishedCard.locator(".card-archive-button").click());
         await expect(today.locator(".kanban-card").filter({ hasText: finished })).toHaveCount(
           0,
           { timeout: 30_000 },
         );
+      }
+      await openArchivedBoardItems(patPage.page, boardTitle);
+      for (const finished of [triageTask, planTask]) {
         await expect(
           patPage.page.locator(".kanban-archived-card-row").filter({ hasText: finished }),
         ).toBeVisible({ timeout: 30_000 });
       }
+      await returnToBoard();
       // Today should still hold the two real-work tasks.
       await expect(today.locator(".kanban-card").filter({ hasText: prTask })).toBeVisible({
         timeout: 30_000,
@@ -213,10 +225,12 @@ test.describe("workflow: kanban week-in-review", () => {
         .filter({ hasText: prTask })
         .first();
       await prCard.hover();
-      await prCard.locator(".card-archive-button").click();
+      await acceptBoardLifecycle(patPage.page, "ak.strand.archive",
+        () => prCard.locator(".card-archive-button").click());
       await expect(today.locator(".kanban-card").filter({ hasText: prTask })).toHaveCount(0, {
         timeout: 30_000,
       });
+      await openArchivedBoardItems(patPage.page, boardTitle);
       const archivedRow = patPage.page
         .locator(".kanban-archived-card-row")
         .filter({ hasText: prTask })
@@ -239,6 +253,8 @@ test.describe("workflow: kanban week-in-review", () => {
       assertAuthoritySubmitOutcome(restoreCardOutcome, restoreCardEvent!, "week-in-review exact Card restore");
       await waitForDurableCurrentCut(patPage.page, restoreCardOutcome.commit as CommitStreamHead,
         { timeoutMs: Math.max(1, restoreDeadline - Date.now()) });
+      await expect(archivedRow).toHaveCount(0);
+      await returnToBoard();
       await expect(
         patPage.page.locator(".kanban-card").filter({ hasText: prTask }),
       ).toBeVisible({ timeout: Math.max(1, restoreDeadline - Date.now()) });
@@ -262,11 +278,8 @@ test.describe("workflow: kanban week-in-review", () => {
       const todayListId = sdkEventDerivedObjectId(acceptedLists[0]);
       expect(todayListId ?? "").toMatch(/^ak:space:/);
 
-      // list-archive-button is hover-revealed on the column header — hover
-      // the column itself first so the button becomes actionable. Clicking
-      // it opens a confirmation dialog; the archive submits from confirm.
-      await today.hover();
-      await today.locator(".list-archive-button").click();
+      await today.getByRole("button", { name: "List actions", exact: true }).click();
+      await patPage.page.getByRole("menuitem", { name: "Archive", exact: true }).click();
       const archiveWrite = patPage.page.waitForResponse(
         (response) =>
           new URL(response.url()).pathname === "/_arkret/self/events" &&
@@ -286,13 +299,14 @@ test.describe("workflow: kanban week-in-review", () => {
       const archiveOutcome = await archiveResponse.json();
       assertAuthoritySubmitOutcome(archiveOutcome, archiveEvent!, "week-in-review List archive");
       await waitForDurableCurrentCut(patPage.page, archiveOutcome.commit as CommitStreamHead);
+      await openArchivedBoardItems(patPage.page, boardTitle);
       const archivedLists = patPage.page.locator(".kanban-archived-lists");
-      // Durable installation can precede the maintenance view's next render.
-      // Open the accepted List's disclosure, rather than the retiring zero row.
       const archiveViewDeadline = Date.now() + 30_000;
       const archiveToggle = archivedLists.getByRole("button", { name: "Archived lists (1)", exact: true });
       await expect(archiveToggle).toBeVisible({ timeout: Math.max(1, archiveViewDeadline - Date.now()) });
-      await archiveToggle.click({ timeout: Math.max(1, archiveViewDeadline - Date.now()) });
+      if (await archiveToggle.getAttribute("aria-expanded") === "false") {
+        await archiveToggle.click({ timeout: Math.max(1, archiveViewDeadline - Date.now()) });
+      }
       const archivedList = archivedLists.locator(".kanban-archived-list-row").filter({ hasText: todayList });
       await expect(archivedList).toBeVisible({ timeout: Math.max(1, archiveViewDeadline - Date.now()) });
       const [restoreResponse] = await Promise.all([
@@ -306,9 +320,17 @@ test.describe("workflow: kanban week-in-review", () => {
         archivedList.getByRole("button", { name: "Restore", exact: true }).click(),
       ]);
       expect(restoreResponse.status(), await restoreResponse.text()).toBeLessThan(400);
-      await expect(
-        patPage.page.locator(".kanban-column").filter({ hasText: todayList }),
-      ).toBeVisible({ timeout: 30_000 });
+      const restoreEvent = decodeIngressEvents(restoreResponse.request().postData())
+        .find(event => event.kind === "ak.space.restore" && event.payload?.space_id === todayListId);
+      expect(restoreEvent).toBeDefined();
+      const restoreOutcome = await restoreResponse.json();
+      assertAuthoritySubmitOutcome(restoreOutcome, restoreEvent!, "week-in-review List restore");
+      await waitForDurableCurrentCut(patPage.page, restoreOutcome.commit as CommitStreamHead);
+      await expect(archivedList).toHaveCount(0);
+      await returnToBoard();
+      for (const task of [prTask, specTask]) {
+        await expect(today.locator(".kanban-card").filter({ hasText: task })).toBeVisible();
+      }
       // event-envelope.schema.json is closed: the archive is an ordinary
       // producer-signed Event whose payload names only the Space
       // (space_state_transition_payload).
