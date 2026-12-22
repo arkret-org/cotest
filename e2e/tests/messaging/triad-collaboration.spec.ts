@@ -86,6 +86,7 @@ test.describe("single-server triad collaboration", () => {
         kind: "ak.message.revise",
         payload: {
           message_id: messageRef,
+          creation_context: created.creation_context,
           content: { kind: "ak.content.text", body: revisedBody },
         },
       }),
@@ -97,7 +98,7 @@ test.describe("single-server triad collaboration", () => {
       expect.arrayContaining(["ak.message.create", "ak.message.revise"]),
     );
     expect(eventPayload(beforeRedact.find((event) => eventKind(event) === "ak.message.revise")))
-      .toMatchObject({ message_id: messageRef });
+      .toMatchObject({ message_id: messageRef, creation_context: created.creation_context });
 
     await submitSignedEventApi(
       request,

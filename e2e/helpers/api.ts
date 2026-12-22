@@ -16,6 +16,7 @@ import {
   submitSignedEventApi,
 } from "./coland-api";
 import { addRealmMlsMemberApi } from "./coland-api/mls";
+import type { SignedEvent } from "./coland-api/wire-client";
 import type { RealmObject } from "./generated/spec-wire-objects";
 import { allowExplicitInviteNotifications, issueUserSession, type JointUser } from "./users";
 
@@ -39,6 +40,11 @@ export type ApiRealmOpts = {
 
 export type ApiMessage = {
   event_id: string;
+  creation_context: {
+    strand_id: string;
+    created_by: SignedEvent["actor_id"];
+    created_at: SignedEvent["created_at"];
+  };
   operation_id?: string;
   realm_id: string;
   actor_id?: string;
@@ -205,6 +211,8 @@ export async function sendPlaintextMessageViaApi(
   });
   return {
     event_id: String(envelope.event_id),
+    // A later revision signs these exact creation facts, never a new timestamp.
+    creation_context: { strand_id: strandId, created_by: envelope.actor_id, created_at: envelope.created_at },
     realm_id: realmId,
     actor_id: opts.actorId,
   };
