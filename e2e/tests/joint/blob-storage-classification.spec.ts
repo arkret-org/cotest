@@ -109,10 +109,13 @@ test("Chat file drop freezes structured plaintext and encrypted attachments", as
             headers: { ...selfPathHeadersForDpopSession(flow.session, "POST", presignUrl), "content-type": "application/json" },
             data: canonicalJson({ blob_ref: expectedRef, scope_ref: { kind: "realm", realm_id: realmId }, purpose: "media_inline" }),
           });
-          expect(presigned.status(), await presignProblemDiagnostic(presigned)).toBe(404);
+          // §5.4.4.1 issuance discloses the policy denial to this authorized
+          // reader. Bearer delivery hides the reason (§5.4.3, step 11).
+          expect(presigned.status(), await presignProblemDiagnostic(presigned)).toBe(403);
           const problem = await presigned.json();
-          expect(problem.type).toBe("https://arkret.org/problems/not_found");
+          expect(problem.type).toBe("https://arkret.org/problems/capability_denied");
           expect(problem.status).toBe(presigned.status());
+          expect(problem.reason_code).toBe("direct_download_disallowed_presign_forbidden");
         }
         evidence.push({ realm_id: realmId, blob_ref: expectedRef, encryption: encrypted ? {encryption_profile: "ak.blob.stream_aead.v1"} : null, size_bytes: stored.length });
       } finally { page.off("request", observe); }

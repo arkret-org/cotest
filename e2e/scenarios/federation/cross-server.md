@@ -21,6 +21,7 @@
 6. peer scan 恢复返回获准连续 source pairs；接收只 stored/duplicate，同一 Event 本地恰一次。
 7. Bob 本人 leave 后，server1 继续接受 Alice 的消息，server2 不持有之后的 Commit；保留轮询与延迟复核。
 8. unsigned peer scan、篡改 RFC 9421 请求签名均拒绝；认证失败不披露 key rotation hint。
+9. 成员站发布的原件经治理站复制到第三站时，原 nonce 重放必须返回 401。授权依据不变时，换 nonce 重新签署相同完整正文，必须逐项复现首次持久结果（stored 或 duplicate），第三站可读原件须与成员站一致。
 
 ## 大历史边界
 

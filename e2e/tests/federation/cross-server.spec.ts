@@ -847,6 +847,7 @@ test.describe("cross-server federation", () => {
     // dependency refusal, using the same immutable original within the test's
     // existing total budget; each dependency recovery attempt is freshly signed.
     const replicationDeadline = Date.now() + 45_000;
+    let durableOutcome: "stored" | "duplicate";
     for (;;) {
       const first = await rawPushFederationEvents(request, [{ event_id: sent.event_id }], options);
       expect(first.status()).toBe(200);
@@ -854,7 +855,12 @@ test.describe("cross-server federation", () => {
       expect(firstOutcome.submission_kind).toBe("committed_replication");
       expect(firstOutcome.replication_outcomes).toHaveLength(1);
       const outcome = firstOutcome.replication_outcomes[0];
-      if (["stored", "duplicate"].includes(outcome.status)) {
+      if (outcome.status === "stored" || outcome.status === "duplicate") {
+        durableOutcome = outcome.status;
+        expect(firstOutcome).toEqual({
+          submission_kind: "committed_replication",
+          replication_outcomes: [{ status: durableOutcome }],
+        });
         break;
       }
       expect(outcome).toEqual({ status: "rejected", reason_code: "dependency_missing" });
@@ -863,8 +869,9 @@ test.describe("cross-server federation", () => {
       await new Promise((resolve) => setTimeout(resolve, 1_000));
     }
     // service-http-binding §8.3 rejects the consumed transport nonce before
-    // business replay. A freshly signed delivery has a different signature
-    // (federation §3.3) and must find the already installed original.
+    // business replay. Under the same authorization basis a fresh signature
+    // over the identical body replays the first durable outcome, including
+    // "stored" when this request installed the original (federation §3.2).
     expect(exactReplay).toBeTruthy();
     const replay = await exactReplay!();
     expect(replay.status()).toBe(401);
@@ -873,7 +880,7 @@ test.describe("cross-server federation", () => {
     expect(retry.status()).toBe(200);
     expect(await retry.json()).toEqual({
       submission_kind: "committed_replication",
-      replication_outcomes: [{ status: "duplicate" }],
+      replication_outcomes: [{ status: durableOutcome }],
     });
     const heldUrl = `${colandBaseUrl("server3")}/_arkret/self/committed-events/${sent.event_id}`;
     const held = await request.get(heldUrl, { headers: authHeaders(carolToken, "GET", heldUrl) });
