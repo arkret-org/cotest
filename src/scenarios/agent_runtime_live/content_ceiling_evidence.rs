@@ -70,7 +70,7 @@ pub async fn run_agent_content_ceiling_production()
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let replacement = pairing_expiry_evidence::replacement_material_with_scope(
+    let replacement = claim_expiry_evidence::replacement_material_with_scope(
         station,
         controller,
         &deployment.account,
@@ -350,7 +350,7 @@ pub async fn run_agent_content_ceiling_production()
 
     let mut wider = service_scope.clone();
     wider.actions.push("ak.event.read".to_owned());
-    let expanded = pairing_expiry_evidence::replacement_material_with_scope(
+    let expanded = claim_expiry_evidence::replacement_material_with_scope(
         station,
         controller,
         &deployment.account,

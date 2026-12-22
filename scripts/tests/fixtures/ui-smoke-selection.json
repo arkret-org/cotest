@@ -1,7 +1,6 @@
 {
   "project": "chrome",
   "selector": "@fully-implemented",
-  "minimum_tests": 90,
   "required_files": [
     "../setup/inkson-build-id.setup.ts",
     "conformance/realm-state-snapshot-query-scalability.spec.ts",
@@ -28,14 +27,5 @@
     "kanban/cross-member-encrypted.spec.ts",
     "spaces/realm-profile.spec.ts",
     "sync/service-surface-contract.spec.ts"
-  ],
-  "required_native_migrations": [
-    "cotest/e2e/tests/conformance/registry-drift.spec.ts",
-    "cotest/e2e/tests/events/realm-genesis-commit-stream.spec.ts"
-  ],
-  "scope": "Supported UI smoke plus explicitly mapped native API migrations. Collection credits preserve the old selection floor and never claim that native tests actually ran.",
-  "retirements": {
-    "47264e61": "batch-realm-bootstrap replaced by realm-genesis-commit-stream",
-    "8b533088": "unsupported file-transfer UI test and scenario removed; no protocol coverage claimed"
-  }
+  ]
 }

@@ -1,7 +1,6 @@
 //! `ak.vector.federation.non_governance_receiver_trusts_governance_commit.v1`
 //! — a committed-Event consumer that does not govern the Realm relies on the
 //! governance `StreamCommit` for a foreign human device (`federation.md` §3,
-//! decision 0107 §6).
 //!
 //! A `committed_replication` member Station and an invite delivery receiver
 //! check exactly three things: the producer proof is self-consistent, the

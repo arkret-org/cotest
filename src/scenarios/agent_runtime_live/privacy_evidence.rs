@@ -199,8 +199,7 @@ pub async fn run_agent_requested_scope_privacy_production()
     private_birth_identity(&agent, &scope, &marker)?;
     no_raw_disclosure_persistence(&database.connect_url).await?;
     let material =
-        pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
-            .await?;
+        claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
     let supported_payload = AgentKeyAuthorizePayload::try_from(&material.submission.event)?;
     let mut unsupported = supported_payload.clone();
     unsupported.agent_key_scope.constraints.make_present()[0]
@@ -375,8 +374,7 @@ pub async fn run_agent_requested_scope_privacy_production()
     );
 
     let material =
-        pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
-            .await?;
+        claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
     let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             controller

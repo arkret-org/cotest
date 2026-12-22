@@ -1,5 +1,3 @@
-use anyhow::Result;
-
 #[tokio::test(flavor = "multi_thread")]
 async fn attributed_agent_requires_a_real_narrow_scope_and_selected_confirmation()
 -> anyhow::Result<()> {
@@ -51,19 +49,19 @@ async fn real_issuer_accepts_long_lived_and_same_key_sessions_then_enforces_life
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn canonical_pairing_failure_reasons_cross_the_real_gate_without_business_writes()
+async fn canonical_claim_failure_reasons_cross_the_real_gate_without_business_writes()
 -> anyhow::Result<()> {
-    let result =
-        cotest::scenarios::agent_runtime_live::run_agent_pairing_expiry_production().await?;
-    assert_eq!(result.cases[0].case_id, "agent_pairing_expiry");
+    let result = cotest::scenarios::agent_runtime_live::run_agent_claim_expiry_production().await?;
+    assert_eq!(result.cases[0].case_id, "agent_claim_expiry");
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn exact_supersedes_and_replacement_handles_cross_real_station_admission()
 -> anyhow::Result<()> {
-    let result = cotest::scenarios::agent_runtime_live::run_agent_repairing_production().await?;
-    assert_eq!(result.cases[0].case_id, "agent_repairing_supersede");
+    let result =
+        cotest::scenarios::agent_runtime_live::run_agent_key_replacement_production().await?;
+    assert_eq!(result.cases[0].case_id, "agent_key_replacement_supersede");
     assert_eq!(result.cases[0].assertions, 8);
     Ok(())
 }
@@ -139,9 +137,4 @@ async fn replacement_runtime_recovers_its_remote_realm_roster() -> anyhow::Resul
 #[tokio::test(flavor = "multi_thread")]
 async fn current_agent_endpoints_complete_remote_recovery_roster() -> anyhow::Result<()> {
     cotest::scenarios::agent_runtime_live::run_current_endpoint_recovery_roster().await
-}
-
-#[test]
-fn agent_pairing_request_loss_response_loss_activation_and_invalidation() -> Result<()> {
-    cotest::conformance::run_agent_pairing_durable_coordination_matrix()
 }

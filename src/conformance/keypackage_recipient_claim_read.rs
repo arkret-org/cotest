@@ -1,6 +1,6 @@
 //! Executable semantics for `ak.vector.keypackage.recipient_claim_read.v1`
 //! (`device-lifecycle.md` §9 `claims/query` and §9.2.4,
-//! `encryption-and-audit.md` §2.6.1, decision 0119).
+//! `encryption-and-audit.md` §2.6.1).
 //!
 //! The Station below is the claim destination. It owns only what the SDK
 //! cannot decide: the claim ledger holding each claim request's first

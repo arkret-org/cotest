@@ -1241,7 +1241,7 @@ pub async fn security_rotation_runs_worker_steps_to_local_commit() -> Result<()>
 }
 
 /// A revoke proposal whose decision never lands before expiry ends
-/// `rejected` (decision 0102): the target device is refused while the
+/// `rejected`: the target device is refused while the
 /// proposal is pending and authenticates again once the rotation expired with
 /// its rejected result. The development failpoint defers every revoke
 /// decision on this dedicated server, standing in for a worker that crashed
@@ -1466,7 +1466,7 @@ pub async fn security_rotation_erase_resumes_after_a_partial_failure() -> Result
 }
 
 /// What happens between the first, partial erase attempt and the worker's
-/// resume (security-transactions.md §3; decision 0108 §0931).
+/// resume (security-transactions.md §3).
 enum BetweenAttempts {
     /// A accepts an unrelated PCR Commit: the frozen basis is still current.
     UnrelatedPcrCommit,
@@ -1659,7 +1659,7 @@ async fn erase_resume_across(between: BetweenAttempts, name: &str) -> Result<()>
     Ok(())
 }
 
-/// decision 0108 §0931: an unrelated PCR Commit between attempts does not
+/// an unrelated PCR Commit between attempts does not
 /// stale the frozen old-backup manifest; the worker resumes and erases the
 /// rest with the first request bytes.
 pub async fn security_rotation_erase_resumes_after_an_unrelated_pcr_commit() -> Result<()> {
@@ -1670,7 +1670,7 @@ pub async fn security_rotation_erase_resumes_after_an_unrelated_pcr_commit() -> 
     .await
 }
 
-/// decision 0108 §0931: a `secret_storage` pointer change between attempts
+/// a `secret_storage` pointer change between attempts
 /// stops the resume before any further erasure.
 pub async fn security_rotation_erase_resume_stops_after_a_pointer_change() -> Result<()> {
     erase_resume_across(

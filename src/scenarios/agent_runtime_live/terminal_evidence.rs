@@ -264,7 +264,7 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
     )?;
     durable.as_file().sync_all()?;
     let terminal_claim = claim_request(&material, &second.keypackage_ref)?;
-    let pending = pairing_expiry_evidence::replacement_material_with_ttl(
+    let pending = claim_expiry_evidence::replacement_material_with_ttl(
         material.station,
         material.controller,
         &material.agent.controller_account,
@@ -277,7 +277,7 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
             > arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(90)
     );
     let terminal_started = Instant::now();
-    repairing_evidence::lifecycle(material.controller, material.agent, "deactivate").await?;
+    key_replacement_evidence::lifecycle(material.controller, material.agent, "deactivate").await?;
     let deadline = terminal_started + Duration::from_secs(60);
     loop {
         let result = runtime.get("/_arkret/self/device-messages").send().await?;

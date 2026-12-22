@@ -64,7 +64,7 @@ pub fn run_protocol_gap_closure_fixture_suite() -> Result<()> {
         "Recovery is one exact signed receipt containing two EventAdmissionSubmission slots; it has no prepare plan or outer terminal signature.",
         "Recovery success atomically creates distinct consecutive Commits, device/generation/session terminal and native content-recovery fence.",
         // Rotation revoke: a pending proposal and its single terminal result
-        // are two durable boundaries (decision 0102).
+        // are two durable boundaries.
         "accepted_revoke_proposal_has_exact_covering_commit_and_pending_without_outcome",
         "accepted_or_rejected_revoke_outcome_is_atomic_with_step_or_abort_expiry",
     ] {
@@ -88,7 +88,7 @@ fn validate_rotation_cases(value: &Value) -> Result<()> {
         .iter()
         .find(|case| case["case_id"] == "rotation_cases_partial_secret_storage_erase_then_restart")
         .ok_or_else(|| anyhow!("missing partial erase/restart case"))?;
-    // v1 has exactly one backup class (decision 0097): the restart
+    // v1 has exactly one backup class: the restart
     // expectation names secret_storage and nothing else.
     let after_restart = partial["expected_after_restart"]
         .as_object()

@@ -1,5 +1,5 @@
 //! Live checks of the single human-device producer rule
-//! (`device-lifecycle.md` §8.2.2, decision 0107) on a Realm with a second
+//! (`device-lifecycle.md` §8.2.2) on a Realm with a second
 //! member.
 //!
 //! * Same Station: Carol enters Alice's public Realm by her own `ak.member.state{join}`; Alice's

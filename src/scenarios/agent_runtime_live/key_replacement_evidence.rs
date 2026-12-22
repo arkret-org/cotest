@@ -51,7 +51,7 @@ async fn view(
 }
 
 fn supersedes_request(
-    material: &pairing_expiry_evidence::ReplacementMaterial,
+    material: &claim_expiry_evidence::ReplacementMaterial,
     controller: &TestActorClient,
     agent: &AgentRuntimeSession,
     supersedes: Vec<AgentKeySupersession>,
@@ -129,7 +129,7 @@ async fn refused_supersedes(
     })
     .await??;
     println!(
-        "[agent-repairing] rejected_supersedes={label}:{} full_business_footprint_unchanged=1",
+        "[agent-key-replacement] rejected_supersedes={label}:{} full_business_footprint_unchanged=1",
         problem.code()
     );
     Ok(())
@@ -196,8 +196,9 @@ pub(super) async fn lifecycle(
     Ok(())
 }
 
-pub async fn run_agent_repairing_production() -> Result<crate::conformance::SuiteExecutionResult> {
-    let name = "agent-repairing-production";
+pub async fn run_agent_key_replacement_production()
+-> Result<crate::conformance::SuiteExecutionResult> {
+    let name = "agent-key-replacement-production";
     let home = crate::harness::deployment::actual_agent_deployment(name).await?;
     let station = &home.station;
     let coauth = &home.coauth;
@@ -217,7 +218,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
             },
             controller,
             account,
-            "repairing-agent",
+            "key_replacement-agent",
             scope,
         )
     })
@@ -225,8 +226,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
     lifecycle(&controller, &agent, "pause").await?;
     let paused = authority_facts(&database_url).await?;
     let _first =
-        pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
-            .await?;
+        claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
     ensure!(
         authority_facts(&database_url).await? == paused,
         "paused claim preparation changed lifecycle, keys, grants or accepted Events"
@@ -234,8 +234,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
     lifecycle(&controller, &agent, "resume").await?;
     let active = authority_facts(&database_url).await?;
     let pending =
-        pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
-            .await?;
+        claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
     let wait = std::time::Duration::try_from(
         pending
             .claim
@@ -273,8 +272,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
     );
 
     let replacement =
-        pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
-            .await?;
+        claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
     let original = AgentKeyAuthorizePayload::try_from(&replacement.submission.event)?
         .supersedes
         .into_value();
@@ -440,7 +438,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
             );
             let problem: arkret_wire::Problem = response.json().await?;
             println!(
-                "[agent-repairing] superseded_session_status={} code={} freshness_max_seconds=60",
+                "[agent-key-replacement] superseded_session_status={} code={} freshness_max_seconds=60",
                 problem.status,
                 problem.code()
             );
@@ -453,8 +451,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let stale =
-        pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
-            .await?;
+        claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
     // The fixture now reads the current exact set when preparing a fresh
     // candidate. Reuse the superseded original dots explicitly, while keeping
     // the fresh candidate proof and current CAS coordinate.
@@ -462,8 +459,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
     refused_supersedes(&controller, &database_url, &stale_request, "stale").await?;
     lifecycle(&controller, &agent, "deactivate").await?;
     let deactivated =
-        pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
-            .await?;
+        claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
     let before = acceptance_rows_with_agent_stores(&database_url, true).await?;
     let response = controller
         .post("/_arkret/self/events")
@@ -494,7 +490,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         entrypoint: "ak.suite.agent.vectors.v1",
         fixture: "agent-vectors-fixture.json",
         cases: vec![crate::conformance::CaseExecutionResult {
-            case_id: "agent_repairing_supersede".to_owned(),
+            case_id: "agent_key_replacement_supersede".to_owned(),
             assertions: 8,
         }],
     })

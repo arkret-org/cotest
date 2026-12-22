@@ -39,7 +39,7 @@ foreach ($name in @("Resolve-PlaywrightProjects", "Resolve-ClientKind", "Resolve
     Invoke-Expression $function[0].Extent.Text
 }
 
-foreach ($name in @("BrowserPlaywrightProjects", "BrowserlessPlaywrightProjects")) {
+foreach ($name in @("BrowserPlaywrightProjects", "BrowserlessPlaywrightProjects", "StandaloneBrowserProjects")) {
     $assignment = @($ast.FindAll({
         param($node)
         $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and

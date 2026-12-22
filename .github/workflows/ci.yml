@@ -569,7 +569,7 @@ jobs:
         run: >-
           python -m unittest
           scripts.tests.test_operation_test_coverage
-          scripts.tests.test_api_only_migration
+          scripts.tests.test_api_test_selection
           scripts.tests.test_package_graph
           scripts.tests.test_capture_sdk_artifact
           scripts.tests.test_prepare_linux_joint_e2e

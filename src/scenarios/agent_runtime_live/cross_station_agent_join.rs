@@ -336,7 +336,7 @@ async fn run_cross_station(case: CrossStationCase) -> Result<()> {
     ensure!(
         source.event.actor_id.as_account_id() == Some(&agent.agent_account)
             && source.event.event_id == agent.key_authorization,
-        "H's current key source differs from this paired Agent"
+        "H's current key source differs from this authorized Agent"
     );
 
     check_governed_join_and_messages(

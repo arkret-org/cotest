@@ -11,11 +11,11 @@
 //!    `invite_already_terminal` and appends no Commit;
 //! 3. joining grants no writing: Bob's Message is `capability_denied` until Alice grants him
 //!    `ak.message.create`, after which it is committed and Alice's stream scan returns it in full;
-//! 4. Bob's own scan starts at his accepting Commit (`membership_join`, decision 0108 §1045); his
-//!    `/head` Snapshot names the same floor and carries the Invite, grant and roster rows; his
-//!    Account window above that floor names an independently issued exact `stream_history` Snapshot
-//!    as its committed prefix (`zh/sync/client-sync.md` §5.2); a current `/head` Snapshot cannot
-//!    replace that historical basis;
+//! 4. Bob's own scan starts at his accepting Commit (`membership_join`); his `/head` Snapshot names
+//!    the same floor and carries the Invite, grant and roster rows; his Account window above that
+//!    floor names an independently issued exact `stream_history` Snapshot as its committed prefix
+//!    (`zh/sync/client-sync.md` §5.2); a current `/head` Snapshot cannot replace that historical
+//!    basis;
 //! 5. Bob leaves by his own `ak.member.state`; his Account realm list removes the Realm and his
 //!    scan is refused.
 

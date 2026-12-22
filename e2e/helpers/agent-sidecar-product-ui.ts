@@ -146,18 +146,16 @@ export async function provisionAgent(
   expect(response.status()).toBe(200);
   const body = await response.json();
   expect(body.status).toBe("complete");
-  expect(body).not.toHaveProperty("pairing_code");
-  expect(body).not.toHaveProperty("pairing_request_id");
-  const pairingDeadline = Date.now() + 180_000;
-  const remainingPairingBudget = () => Math.max(1, pairingDeadline - Date.now());
+  const provisionDeadline = Date.now() + 180_000;
+  const remainingProvisionBudget = () => Math.max(1, provisionDeadline - Date.now());
   await expect(
     actorRow(inkson, ".agent-admin-row", accountActorId(body.agent_id)),
-  ).toHaveAttribute("aria-pressed", "true", { timeout: remainingPairingBudget() });
+  ).toHaveAttribute("aria-pressed", "true", { timeout: remainingProvisionBudget() });
   await expect(inkson.locator(".agent-admin-slug-title")).toHaveText(agentSlug, {
-    timeout: remainingPairingBudget(),
+    timeout: remainingProvisionBudget(),
   });
   const target = inkson.locator(".agent-runtime-target");
-  await expect(target).toBeVisible({ timeout: remainingPairingBudget() });
+  await expect(target).toBeVisible({ timeout: remainingProvisionBudget() });
   expect(JSON.parse(await target.innerText())).toEqual({
     agent_account_id: body.agent_account_id,
     controller_account_id: body.controller_account_id,

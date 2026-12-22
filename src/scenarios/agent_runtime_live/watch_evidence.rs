@@ -1,4 +1,4 @@
-//! Registered Watch commands with an actually provisioned and paired Agent.
+//! Registered Watch commands with an actually provisioned and authorized Agent.
 use arkret_models_applet::exact_current_state::{
     ExactCurrentState, ExactCurrentStateReadResponseBody,
 };
@@ -71,7 +71,7 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
     ensure!(
         source.event.actor_id.as_account_id() == Some(&agent.agent_account)
             && source.event.event_id == agent.key_authorization,
-        "controller view did not bind the actual paired Agent authorization"
+        "controller view did not bind the actual authorized Agent authorization"
     );
     let mut missing_source = key_state.clone();
     missing_source.current_key_authorization = None;

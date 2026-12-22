@@ -134,7 +134,7 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
     },
     {
-      // The specs that reach no browser, taken from `api-only-migration.json`
+      // The specs that reach no browser, taken from `config/api-test-selection.json`
       // so this project's selection cannot drift from the gate that classifies
       // them. It runs no browser, so it declares no build-id dependency and
       // needs no Inkson bundle, service or port.

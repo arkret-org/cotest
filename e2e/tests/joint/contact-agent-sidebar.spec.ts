@@ -364,10 +364,6 @@ async function provisionPendingAgent(
     expect(completed.status).toBe("complete");
     expect(completed.agent_id).toBe(agentId);
     expect(completed.principal_control_realm_id).toBe(principalControlRealmId);
-    expect(completed).not.toHaveProperty("requested_scope_digest");
-    expect(completed).not.toHaveProperty("pairing_request_id");
-    expect(completed).not.toHaveProperty("pairing_code");
-    expect(completed).not.toHaveProperty("expires_at");
     expect(canonicalJson(completed) === canonicalJson(first), "identical terminal receipt").toBe(true);
     return requiredString(completed, "agent_id", "complete outcome");
   } finally {

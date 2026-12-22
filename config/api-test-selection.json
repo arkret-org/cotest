@@ -1,0 +1,110 @@
+{
+  "specialized_api_lanes": [
+    "cotest/e2e/tests/extensions/platform-live.spec.ts",
+    "cotest/e2e/tests/harness/mocks-selftest.spec.ts",
+    "cotest/e2e/tests/harness/provisioning-bridge.spec.ts",
+    "cotest/e2e/tests/harness/provisioning.spec.ts",
+    "cotest/e2e/tests/harness/garth-client.spec.ts"
+  ],
+  "native_tests": [
+    {
+      "target": "registry_drift",
+      "symbol": "canonical_registry_drift_api_migration",
+      "operation_ids": [
+        "ak.server.read.describe.v1",
+        "ak.self.events.command.submit.v1",
+        "ak.self.committed_event.read.scan.v1"
+      ]
+    },
+    {
+      "target": "oidc_login_chain",
+      "symbol": "canonical_oidc_login_chain_api_migration",
+      "operation_ids": [
+        "ak.server.read.describe.v1",
+        "ak.self.recovery_policy.resource.get.v1"
+      ]
+    },
+    {
+      "target": "realm_genesis_commit_stream",
+      "symbol": "canonical_realm_genesis_api_migration",
+      "operation_ids": [
+        "ak.self.events.command.submit.v1",
+        "ak.self.committed_event.read.scan.v1"
+      ]
+    },
+    {
+      "target": "account_stream_api",
+      "symbol": "canonical_account_stream_api_migration",
+      "operation_ids": [
+        "ak.self.account.stream.subscribe.v1",
+        "ak.self.events.command.submit.v1",
+        "ak.self.committed_event.read.scan.v1"
+      ],
+      "environment": "canonical"
+    },
+    {
+      "target": "transport_negotiation_api",
+      "symbol": "transport_negotiation_api_migration",
+      "operation_ids": [
+        "ak.server.read.describe.v1",
+        "ak.peer.events.command.submit.v1"
+      ],
+      "environment": "isolated_station"
+    },
+    {
+      "target": "invite_addressing_api",
+      "symbol": "invite_addressing_api_migration",
+      "operation_ids": [
+        "ak.peer.invites.command.submit.v1",
+        "ak.self.invites.command.dispatch.v1",
+        "ak.open.invite_locator.read.resolve.v1",
+        "ak.self.invite_locator.command.issue.v1",
+        "ak.self.invite_locator.command.revoke.v1"
+      ],
+      "environment": "isolated_station"
+    },
+    {
+      "target": "api_mls_migrations",
+      "symbol": "realm_discussion_api_migration",
+      "operation_ids": [
+        "ak.self.events.command.submit.v1",
+        "ak.self.committed_event.read.scan.v1"
+      ],
+      "environment": "isolated_station"
+    },
+    {
+      "target": "api_mls_migrations",
+      "symbol": "read_receipt_signals_api_migration",
+      "operation_ids": [
+        "ak.self.signal.command.send.v1",
+        "ak.self.signal.stream.subscribe.v1",
+        "ak.self.events.command.submit.v1",
+        "ak.self.committed_event.read.scan.v1",
+        "ak.open.realm_authority_bundle.read.resolve.v1",
+        "ak.open.service.resolution.resource.get.v1",
+        "ak.self.realm_state_snapshot.head.read.resolve.v1"
+      ],
+      "environment": "isolated_station"
+    },
+    {
+      "target": "private_read_marker_api",
+      "symbol": "canonical_private_read_marker_api_migration",
+      "operation_ids": [
+        "ak.self.actor_private_events.command.submit.v1",
+        "ak.self.read_cursor.read.list.v1",
+        "ak.self.account.stream.subscribe.v1"
+      ],
+      "environment": "canonical"
+    },
+    {
+      "target": "api_mls_migrations",
+      "symbol": "private_marker_encrypted_notification_api_migration",
+      "operation_ids": [
+        "ak.self.events.command.submit.v1",
+        "ak.self.committed_event.read.scan.v1",
+        "ak.self.account.stream.subscribe.v1"
+      ],
+      "environment": "isolated_station"
+    }
+  ]
+}

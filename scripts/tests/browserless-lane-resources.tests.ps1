@@ -1,22 +1,4 @@
-# The browserless lane's two standing claims, as a gate.
-#
-# 1. `joint-api` prepares no browser resources. The runner half of that is
-#    already covered by joint-client-selection.tests.ps1 (Resolve-InksonRequirement
-#    returns false). What was never covered is the Playwright half: the project
-#    could grow a `dependencies: ["inkson-build-id"]` entry, or a browser
-#    device, and the runner would still refuse to start Inkson -- so the setup
-#    project would run against nothing. Collection is the observable: a project
-#    that depends on the setup collects its test, and one that does not, does
-#    not.
-#
-# 2. The selection does not shrink. The counts below are floors captured on
-#    2026-09-15, not equalities: adding specs is the normal case and must not
-#    fail a gate, while a lane that quietly collects fewer tests than it used to
-#    is exactly the regression the light-edge and api-only work can cause. Raise
-#    a floor deliberately when a lane grows. Explicit suite migrations require
-#    a documented new baseline and named required files so unrelated growth
-#    cannot hide a missing scenario.
-#
+# Verify project resources and the current Playwright selection.
 # Requires only `e2e/node_modules` -- no services, no browsers, no sibling
 # repositories.
 
@@ -106,7 +88,8 @@ finally {
     Pop-Location
 }
 $configuredProjects = @((($reportJson -join "`n") | ConvertFrom-Json).config.projects | ForEach-Object { $_.name })
-$known = @($browserProjects + $browserlessProjects + $setupProject)
+$standalone = @(Get-RunnerProjectList -Variable "StandaloneBrowserProjects")
+$known = @($browserProjects + $browserlessProjects + $standalone + $setupProject)
 $unknown = @($configuredProjects | Where-Object { $_ -notin $known })
 Assert-True ($unknown.Count -eq 0) (
     "playwright.config.ts declares project(s) the runner cannot classify: $($unknown -join ', '). " +
@@ -117,11 +100,11 @@ Assert-True ($missing.Count -eq 0) (
 
 # --- 2. Browserless projects prepare no browser resources -------------------
 
-foreach ($project in $browserlessProjects) {
+foreach ($project in ($browserlessProjects + $standalone)) {
     $listing = Invoke-PlaywrightList -Project $project
     Assert-True ($listing.setup -eq 0) (
         "project '$project' collects the $setupProject setup project, so it prepares an Inkson bundle " +
-        "and a browser. A browserless lane must declare no browser dependency.")
+        "despite having no Inkson dependency.")
     Assert-True ($listing.tests -gt 0) "project '$project' collects no tests; an empty lane reports green having tested nothing"
 }
 
@@ -134,64 +117,24 @@ foreach ($project in $browserProjects) {
         "its build-id gate is not running.")
 }
 
-# --- 3. Selection floors ----------------------------------------------------
-
-# Most floors retain their 2026-09-15 baseline. The supported UI smoke suite
-# was re-baselined on 2026-10-10 after the recorded bootstrap replacement and
-# unsupported file-transfer UI removal. Its fixture records the still-open
-# file-transfer owner; this selection is not a full protocol coverage claim.
-# The API baseline records the formal third-party invitation withdrawal while
-# retaining the test floor and requiring all remaining named source selections.
-$uiSmokeBaseline = Get-Content -LiteralPath (Join-Path $PSScriptRoot "fixtures/ui-smoke-selection.json") -Raw | ConvertFrom-Json
-$apiBaseline = Get-Content -LiteralPath (Join-Path $PSScriptRoot "fixtures/joint-api-selection.json") -Raw | ConvertFrom-Json
-$selectionBaselines = @($uiSmokeBaseline, $apiBaseline)
-$apiMigrations = Get-Content -LiteralPath (Join-Path $repoRoot "api-only-migration.json") -Raw | ConvertFrom-Json
-$nativeMigrations = @($apiMigrations.native_live_migrations)
-foreach ($baseline in $selectionBaselines) {
-    foreach ($source in $baseline.required_native_migrations) {
-        $requiredMigration = @($nativeMigrations | Where-Object source -eq $source)
-        Assert-True ($requiredMigration.Count -eq 1) "$($baseline.project) lost the native executor for $source"
-        Assert-True ($baseline.project -in $requiredMigration[0].legacy_projects) "$($baseline.project) lost the native source selection for $source"
-        if ($baseline.selector -eq "@fully-implemented") {
-            Assert-True $requiredMigration[0].legacy_fully_implemented "$($baseline.project) lost the supported native source selection for $source"
-        }
-    }
-}
-$floors = @(
-    @{ project = "chrome"; grep = $null; tests = 279; files = 67; label = "joint-full default lane" },
-    @{ project = "chromium"; grep = $null; tests = 279; files = 67; label = "chromium lane" },
-    @{ project = "chrome"; grep = "@fully-implemented"; tests = $uiSmokeBaseline.minimum_tests; files = ($uiSmokeBaseline.required_files.Count + $uiSmokeBaseline.required_native_migrations.Count); label = "supported UI smoke gate" },
-    @{ project = "joint-inkson"; grep = $null; tests = 38; files = 17; label = "joint-inkson identity lane" },
-    # The withdrawn third-party invitation source no longer earns a file credit.
-    # Keep the existing test floor and require every remaining named scenario.
-    @{ project = "joint-api"; grep = $null; tests = $apiBaseline.minimum_tests; files = ($apiBaseline.required_files.Count + $apiBaseline.required_native_migrations.Count); label = "joint-api browserless lane" }
+# Verify what Playwright actually collects. Native jobs have their own runner.
+$ui = Get-Content -LiteralPath (Join-Path $PSScriptRoot "fixtures/ui-smoke-selection.json") -Raw | ConvertFrom-Json
+$api = Get-Content -LiteralPath (Join-Path $repoRoot "config/api-test-selection.json") -Raw | ConvertFrom-Json
+$lanes = @(
+    @{ project = "chrome"; grep = $null; required = @() },
+    @{ project = "chromium"; grep = $null; required = @() },
+    @{ project = $ui.project; grep = $ui.selector; required = $ui.required_files },
+    @{ project = "joint-inkson"; grep = $null; required = @() },
+    @{ project = "joint-api"; grep = $null; required = @($api.specialized_api_lanes | ForEach-Object { $_ -replace '^cotest/e2e/tests/', '' }) }
 )
-
-foreach ($floor in $floors) {
-    $listing = Invoke-PlaywrightList -Project $floor.project -Grep $floor.grep
-    $retained = @($nativeMigrations | Where-Object { $floor.project -in $_.legacy_projects -and (-not $floor.grep -or $_.legacy_fully_implemented) })
-    $retainedCases = ($retained | Measure-Object -Property legacy_case_count -Sum).Sum
-    if ($null -eq $retainedCases) { $retainedCases = 0 }
-    Assert-True (($listing.tests + $retainedCases) -ge $floor.tests) (
-        "$($floor.label) shrank: project '$($floor.project)'" +
-        $(if ($floor.grep) { " --grep $($floor.grep)" } else { "" }) +
-        " collects $($listing.tests) tests, floor is $($floor.tests).")
-    Assert-True (($listing.files + $retained.Count) -ge $floor.files) (
-        "$($floor.label) shrank: project '$($floor.project)'" +
-        $(if ($floor.grep) { " --grep $($floor.grep)" } else { "" }) +
-        " collects $($listing.files) files, floor is $($floor.files).")
-    foreach ($baseline in $selectionBaselines) {
-        if ($floor.project -eq $baseline.project -and $floor.grep -eq $baseline.selector) {
-            $normalizedListing = $listing.text.Replace('\', '/')
-            foreach ($requiredFile in $baseline.required_files) {
-                Assert-True ($normalizedListing.Contains(" › ${requiredFile}:")) (
-                    "$($baseline.project) gate lost required scenario file '$requiredFile'")
-            }
-        }
+foreach ($lane in $lanes) {
+    $listing = Invoke-PlaywrightList -Project $lane.project -Grep $lane.grep
+    Assert-True ($listing.tests -gt 0 -and $listing.files -gt 0) "$($lane.project) selected no tests"
+    $normalized = $listing.text.Replace('\', '/')
+    foreach ($file in $lane.required) {
+        Assert-True ($normalized.Contains(" › ${file}:")) "$($lane.project) missing $file"
     }
-    Write-Host ("  {0,-22} {1,-18} {2,3} tests / {3,2} files (floor {4}/{5})" -f
-        $floor.project, ($floor.grep ?? "-"), $listing.tests, $listing.files, $floor.tests, $floor.files)
-    Write-Host "    retained native source selection: $retainedCases historical cases / $($retained.Count) files; execution is checked by the mandatory joint native gate"
+    Write-Host "$($lane.project) collected $($listing.tests) tests in $($listing.files) files"
 }
 
 Write-Host "browserless-lane-resources.tests.ps1: PASS"

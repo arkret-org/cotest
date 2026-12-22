@@ -20,9 +20,8 @@
 //! * Bob reads the claim through `ak.self.keys.keypackage_claim.read.resolve.v1` and gets the
 //!   original outcome bytes; Alice and an unknown claim id both get `keypackage_unknown`.
 //! * After the durable group state and the ACK, Bob consumes the claim against the Welcome binding
-//!   the Station recorded when it queued the Welcome (decision 0121): a receipt naming another
-//!   `welcome_digest` or `mls_epoch` is `conflict`, the exact receipt consumes and replays
-//!   byte-identically.
+//!   the Station recorded when it queued the Welcome: a receipt naming another `welcome_digest` or
+//!   `mls_epoch` is `conflict`, the exact receipt consumes and replays byte-identically.
 //! * After a Station restart the claim ledger replays byte-identically and the ACKed Welcome is not
 //!   delivered again.
 //!
@@ -967,7 +966,7 @@ async fn run_lifecycle(
         .await?
         .error_for_status()?;
 
-    // Consume after the durable group state and the ACK (decision 0121: the
+    // Consume after the durable group state and the ACK (the
     // Station compares the receipt with the claim's Welcome binding, never
     // the queue row). Another digest or epoch is `conflict`; the exact
     // receipt consumes and replays byte-identically.

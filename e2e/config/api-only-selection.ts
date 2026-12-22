@@ -1,18 +1,4 @@
-// The `joint-api` project's file set, derived from `api-only-migration.json`.
-//
-// That manifest is already the closed set of Playwright specs that never reach
-// a browser: `scripts/check_api_only_migration.py` fails when a browserless
-// spec is in neither `specialized_api_lanes` nor `pending_migration`, and fails
-// again when a listed source has gone missing or started driving a browser.
-// Reading it here rather than restating the list keeps one source of truth —
-// two renames in one day (`4fa5656f`, `4c6f69ad`) already showed what a second
-// hand-written copy costs.
-//
-// `pending_migration` is migration debt: entries leave as R03 batch C ports
-// them to Rust. `specialized_api_lanes` is not debt — those lanes stay in
-// Playwright — so an empty `pending_migration` does not by itself mean this
-// project can be deleted.
-
+// Joint API uses the same browserless file set as the selection validator.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -22,29 +8,12 @@ const TESTS_PREFIX = "cotest/e2e/tests/";
 
 type ApiOnlyManifest = {
   specialized_api_lanes?: unknown;
-  pending_migration?: unknown;
 };
 
 function fail(reason: string): never {
   throw new Error(
-    `api-only-migration.json cannot drive the joint-api project: ${reason}`,
+    `config/api-test-selection.json cannot drive the joint-api project: ${reason}`,
   );
-}
-
-function pendingSources(value: unknown): string[] {
-  if (!Array.isArray(value)) {
-    fail("pending_migration must be an array");
-  }
-  return value.map((entry, index) => {
-    if (typeof entry !== "object" || entry === null) {
-      fail(`pending_migration[${index}] must be an object`);
-    }
-    const source = (entry as { source?: unknown }).source;
-    if (typeof source !== "string") {
-      fail(`pending_migration[${index}] has no string source`);
-    }
-    return source;
-  });
 }
 
 function specializedSources(value: unknown): string[] {
@@ -65,7 +34,7 @@ function specializedSources(value: unknown): string[] {
  * green having tested nothing.
  */
 export function apiOnlyTestMatch(e2eRoot: string): string[] {
-  const manifestPath = path.resolve(e2eRoot, "..", "api-only-migration.json");
+  const manifestPath = path.resolve(e2eRoot, "..", "config/api-test-selection.json");
   let manifest: ApiOnlyManifest;
   try {
     manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as ApiOnlyManifest;
@@ -73,10 +42,7 @@ export function apiOnlyTestMatch(e2eRoot: string): string[] {
     fail(`${manifestPath} is unreadable (${String(error)})`);
   }
 
-  const sources = [
-    ...specializedSources(manifest.specialized_api_lanes),
-    ...pendingSources(manifest.pending_migration ?? []),
-  ];
+  const sources = specializedSources(manifest.specialized_api_lanes);
 
   const seen = new Set<string>();
   const relative: string[] = [];

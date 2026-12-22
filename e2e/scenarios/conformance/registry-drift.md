@@ -5,7 +5,7 @@
 2026-10-14 已迁至 `src/scenarios/registry_drift.rs`、`tests/registry_drift.rs` 与共享 Rust
 `conformance/forbidden_wire.rs`。真实 Station／PG 已执行 catalog、七个实际 surface、禁用字段扫描，
 以及保持正确 EventId／设备签名的禁用 kind 零写入探针；canonical 部署验收由
-`api-only-migration.json.native_live_migrations` 的强制 joint gate 执行，不再保留 API-only TS。
+`config/api-test-selection.json.native_live_migrations` 的强制 joint gate 执行，不再保留 API-only TS。
 
 以 arkret 当前 candidate v1 的 canonical 工件为唯一真源，检查 coland 实际暴露的 `/_arkret/describe`、事件写入和读取 surface 是否发生漂移。当前 v1 尚未发布，规范明确不维护历史 migration 清单或兼容登记表；Cotest 不得依赖已删除的 `artifacts/migration/*.json`。
 

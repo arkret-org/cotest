@@ -397,6 +397,7 @@ $script:UseManagedCoauthAssertionKey = [bool]($StartCoauth -and -not $CoauthComm
 # browser projects pull in through `dependencies`, never selected directly.
 $script:BrowserPlaywrightProjects = @("chrome", "chromium", "joint-inkson", "joint-collaboration")
 $script:BrowserlessPlaywrightProjects = @("joint-api")
+$script:StandaloneBrowserProjects = @("signal-nonce")
 
 function Resolve-PlaywrightProjects {
     param(
@@ -475,18 +476,19 @@ function Resolve-InksonRequirement {
     }
     $unknown = @($selected | Where-Object {
             $_ -notin $script:BrowserPlaywrightProjects -and
-            $_ -notin $script:BrowserlessPlaywrightProjects
+            $_ -notin $script:BrowserlessPlaywrightProjects -and
+            $_ -notin $script:StandaloneBrowserProjects
         })
     if ($unknown.Count -gt 0) {
         throw (("unknown Playwright project(s): {0}. Known browser projects: {1}; browserless: {2}. " +
                 "Add the project to e2e/playwright.config.ts and to this runner's lists together.") -f
             ($unknown -join ", "),
-            ($script:BrowserPlaywrightProjects -join ", "),
+            (($script:BrowserPlaywrightProjects + $script:StandaloneBrowserProjects) -join ", "),
             ($script:BrowserlessPlaywrightProjects -join ", "))
     }
 
     $browserless = @($selected | Where-Object { $_ -in $script:BrowserlessPlaywrightProjects })
-    $browser = @($selected | Where-Object { $_ -in $script:BrowserPlaywrightProjects })
+    $browser = @($selected | Where-Object { $_ -in $script:BrowserPlaywrightProjects -or $_ -in $script:StandaloneBrowserProjects })
     if ($browserless.Count -gt 0 -and $browser.Count -gt 0) {
         # `joint-api` selects files that `chrome`/`chromium` also collect, so a
         # mixed run would execute them twice and report both results.
@@ -495,16 +497,16 @@ function Resolve-InksonRequirement {
             ($browserless -join ", "), ($browser -join ", "))
     }
 
-    $requiresInkson = $browser.Count -gt 0
+    $requiresInkson = @($selected | Where-Object { $_ -in $script:BrowserPlaywrightProjects }).Count -gt 0
     if (-not $requiresInkson) {
         $supplied = @($InksonArguments.Keys | Sort-Object)
         if ($supplied.Count -gt 0) {
-            throw (("profile/project selection '{0}' starts no browser, so Inkson arguments ({1}) " +
+            throw (("profile/project selection '{0}' does not use Inkson, so Inkson arguments ({1}) " +
                     "cannot take effect. Remove them, or select a browser project.") -f
                 ($selected -join ", "), ($supplied -join ", "))
         }
     }
-    if ($RunProfile -eq "joint-api" -and $requiresInkson) {
+    if ($RunProfile -eq "joint-api" -and $browser.Count -gt 0) {
         throw (("-RunProfile joint-api was overridden with browser project(s) {0}; " +
                 "the API profile exists to run without Inkson.") -f ($browser -join ", "))
     }
@@ -2951,25 +2953,11 @@ $requiresInkson = Resolve-InksonRequirement `
     -RunProfile $RunProfile `
     -InksonArguments $inksonArguments
 
-# Three manifest gates, run before anything expensive.
-#
-# All three already existed and none was wired into a lane anyone runs, which is
-# exactly how they went red unnoticed: a spec rename on 2026-09-06 left
-# `check_api_only_migration.py` failing across four commits, the same rename
-# aborted a joint run at the evidence-manifest check after a full Inkson wasm
-# build, and `generate-scenario-evidence.ps1 -Check` had been stale long enough
-# that `federation/three-server-p0` was recorded without the wire oracle it
-# actually uses. `api-only-migration.json` is now also the `joint-api` project's
-# file list, so a stale entry there selects the wrong specs rather than merely
-# misreporting. Running them here costs seconds and fails before any build.
-#
-# The evidence manifest is checked here rather than only at the reporting step
-# far below: that check is pure static source plus JSON, so paying for service
-# startup and a whole Playwright run before it fires buys nothing.
+# Validate suite selection and test evidence before starting the deployment.
 $offlineGateFailures = @()
-$apiOnlyGateOutput = & (Get-PythonExecutable) (Join-Path $PSScriptRoot "check_api_only_migration.py") 2>&1
+$apiOnlyGateOutput = & (Get-PythonExecutable) (Join-Path $PSScriptRoot "check_api_test_selection.py") 2>&1
 if ($LASTEXITCODE -ne 0) {
-    $offlineGateFailures += "check_api_only_migration.py: $($apiOnlyGateOutput -join ' ')"
+    $offlineGateFailures += "check_api_test_selection.py: $($apiOnlyGateOutput -join ' ')"
 }
 $coverageGateOutput = & (Get-Process -Id $PID).Path @(
     "-NoProfile",
@@ -5528,7 +5516,7 @@ try {
     }
 
     if ($runNativeApiMigrations) {
-        Write-Host "=== Migrated native API coverage (canonical deployment and isolated Stations) ==="
+        Write-Host "=== Native API coverage (canonical deployment and isolated Stations) ==="
         $env:COLAND_BIN = Resolve-ColandBinary -ExplicitPath $ColandBin -RepositoryRoot $colandRepositoryRoot
         $nativeDatabaseAllocators = Resolve-NativeApiDatabaseAllocators `
             -AdministrativeUrl $PostgresAdminUrl -ExplicitColandUrl $ColandDatabaseUrl
@@ -5538,7 +5526,7 @@ try {
         $nativeCoauth = Resolve-CoauthBinary -ExplicitPath $CoauthBin -WorkspaceRoot $workspaceRoot
         $apiMigrationCommand = "`$env:COAUTH_BIN={0}; python {1} --output-dir {2}" -f `
             (Quote-PsLiteral $nativeCoauth), `
-            (Quote-PsLiteral (Join-Path $repoRoot "scripts/run-api-only-native-migrations.py")), `
+            (Quote-PsLiteral (Join-Path $repoRoot "scripts/run-native-api-tests.py")), `
             (Quote-PsLiteral (Join-Path $jointDir "native-api-migrations"))
         if ($ContinueAfterNativeFailure) {
             $apiMigrationCommand += " --keep-going"

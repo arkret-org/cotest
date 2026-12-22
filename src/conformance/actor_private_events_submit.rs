@@ -1,5 +1,5 @@
 //! Executable semantics for `ak.vector.actor_private_events.submit.v1`
-//! (`actor-private-effects.md` §2.1, decisions 0110 and 0114).
+//! (`actor-private-effects.md` §2.1).
 //!
 //! The canonical fixture scripts one Station per case. Every variant authors a
 //! real, signed Event with the SDK (content-bound `event_id`, detached producer

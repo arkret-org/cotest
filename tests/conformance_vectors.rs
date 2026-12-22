@@ -862,7 +862,7 @@ fn vect_cot_vector_registry_is_mechanically_complete() {
     );
 }
 
-// ─── R3.3 / OA-COT-1..3 — AKP-0011 object addressing ─────────────────────
+// ─── object addressing ─────────────────────
 //
 // SDK-pure vectors over the `arkret_wire` object-addressing surface:
 //   * OA-COT-1 (4 cases) — grammar: scheme⇄fragment equivalence, hierarchy forms, fail-closed
@@ -947,7 +947,7 @@ fn agent_approval_requires_exact_approved_event_id() {
         serde_json::json!("ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e");
     assert!(approval(bound.clone()).is_ok());
 
-    // Decision 0106: `approved_at` is removed; the window is `expires_at`
+    // `approved_at` is removed; the window is `expires_at`
     // judged against the covering StreamCommit only.
     let mut retired = bound;
     retired["approved_at"] = serde_json::json!("2026-05-27T07:02:00.000Z");

@@ -508,7 +508,7 @@ impl LiveDeviceState {
 /// single mapping (`AccountDeviceRevocationAdmissionDecision::error_code`). A missing
 /// or foreign record and an instant outside the authorization window are the
 /// "no complete current accepted authorization" decision. A Station that cannot
-/// read its own gate is `temporarily_unavailable` (decision 0107 section 4).
+/// read its own gate is `temporarily_unavailable`.
 fn device_gate(
     record: Option<&DeviceRecord>,
     producer: &AccountDeviceProducer,

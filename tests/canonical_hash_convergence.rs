@@ -235,7 +235,7 @@ fn r3_2_identity_digests_match_pinned_baseline() {
     let (realm, actor, events, claims) = pinned_r3_2_inputs();
 
     // `expected_state_digest` — writer-observed effective-set guard over the
-    // exact signed payloads (decision 0115); its byte-exact known answers live
+    // exact signed payloads; its byte-exact known answers live
     // in expected-state-digest-kat-fixture.json. The empty set digests `[]`.
     let effective_set = member_identity_effective_set_digest(&[]).expect("effective-set digest");
     assert_eq!(

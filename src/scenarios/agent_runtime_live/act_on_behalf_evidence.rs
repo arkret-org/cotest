@@ -48,7 +48,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         base: deployment.coauth.base_url(),
         database_url: &deployment.coauth.pg.connect_url,
     };
-    let agent = AgentRuntimeSession::establish_paired_observed(
+    let agent = AgentRuntimeSession::authorize_observed(
         station,
         &issuer,
         controller,
@@ -727,7 +727,7 @@ fn attributed_message(
     realm: &RealmId,
     strand: &arkret_wire::StrandId,
     owner: &AccountId,
-    agent: &AgentPairedPrincipal,
+    agent: &AuthorizedAgentPrincipal,
     grant: Option<&arkret_wire::GrantId>,
     text: &str,
 ) -> Result<Event> {
@@ -762,7 +762,7 @@ fn attributed_message(
 async fn confirm_target(
     deployment: &crate::harness::deployment::ActualAgentDeployment,
     runtime: &TestActorClient,
-    agent: &AgentPairedPrincipal,
+    agent: &AuthorizedAgentPrincipal,
     realm: &RealmId,
     strand: &arkret_wire::StrandId,
     target: &Event,

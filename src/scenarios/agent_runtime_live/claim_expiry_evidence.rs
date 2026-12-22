@@ -212,15 +212,15 @@ async fn refusal(
     let reason = value.get("reason_code").and_then(serde_json::Value::as_str);
     let matched = reason == expected_reason && problem.code() == code;
     println!(
-        "[agent-pairing] case={expected} code={} actual_reason={reason:?} full_business_footprint_unchanged=1",
+        "[agent-claim] case={expected} code={} actual_reason={reason:?} full_business_footprint_unchanged=1",
         problem.code()
     );
     Ok((expected.to_owned(), matched))
 }
 
-pub async fn run_agent_pairing_expiry_production()
--> Result<crate::conformance::SuiteExecutionResult> {
-    let name = "agent-pairing-classification-production";
+pub async fn run_agent_claim_expiry_production() -> Result<crate::conformance::SuiteExecutionResult>
+{
+    let name = "agent-claim-classification-production";
     let database = database(name)?.context("real PostgreSQL required")?;
     let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
         HARNESS_INTERNAL_AUTHORITY_SECRET,
@@ -389,7 +389,7 @@ pub async fn run_agent_pairing_expiry_production()
         entrypoint: "ak.suite.agent.vectors.v1",
         fixture: "agent-vectors-fixture.json",
         cases: vec![crate::conformance::CaseExecutionResult {
-            case_id: "agent_pairing_expiry".into(),
+            case_id: "agent_claim_expiry".into(),
             assertions: 9,
         }],
     })

@@ -84,7 +84,7 @@ struct BoundaryFixture {
     alphabet: Alphabet,
     /// Whether the fixture expects acceptance (`Allow`) or rejection
     /// (`Deny`). The evaluator below treats empty / control-char targets
-    /// as deny per AKP-0007 §4.2 "no anti-enumeration via blank handles".
+    /// as deny per "no anti-enumeration via blank handles".
     expected: Decision,
 }
 

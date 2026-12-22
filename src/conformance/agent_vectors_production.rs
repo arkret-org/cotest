@@ -63,21 +63,21 @@ pub fn run_agent_vectors_production_suite() -> Result<SuiteExecutionResult> {
                             .await?;
                     let genesis = crate::scenarios::agent_runtime_live::run_agent_genesis_production_cases().await?;
                     execution.cases.extend(genesis.cases);
-                    let pairing =
-                        crate::scenarios::agent_runtime_live::run_agent_pairing_expiry_production()
+                    let claim =
+                        crate::scenarios::agent_runtime_live::run_agent_claim_expiry_production()
                             .await?;
                     let session = crate::scenarios::agent_runtime_live::run_agent_session_grant_replay_production().await?;
                     execution.cases.extend(session.cases);
-                    let repairing = crate::scenarios::agent_runtime_live::run_agent_repairing_production().await?;
+                    let key_replacement = crate::scenarios::agent_runtime_live::run_agent_key_replacement_production().await?;
                     let privacy = crate::scenarios::agent_runtime_live::run_agent_requested_scope_privacy_production().await?;
                     execution.cases.extend(privacy.cases);
                     let pcr = crate::scenarios::agent_runtime_live::run_agent_pcr_profile_admission().await?;
                     execution.cases.extend(pcr.cases);
                     let binding = crate::scenarios::agent_runtime_live::run_agent_runtime_binding_admission().await?;
-                    let key_auth_assertions: usize = pairing
+                    let key_auth_assertions: usize = claim
                         .cases
                         .iter()
-                        .chain(&repairing.cases)
+                        .chain(&key_replacement.cases)
                         .chain(&binding.cases)
                         .map(|case| case.assertions)
                         .sum();

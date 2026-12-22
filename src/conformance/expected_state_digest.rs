@@ -1,6 +1,5 @@
 //! `ak.vector.current_state.expected_state_digest.v1` — the one
 //! `expected_state_digest` algorithm of `zh/sync/current-state.md` §2
-//! (decisions 0113 and 0115).
 //!
 //! Every case recomputes its digest input `v` from the fixture inputs before
 //! comparing anything: a single-value family digests its complete frozen value,

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import argparse
 import importlib.util
 import json
 import re
@@ -22,23 +21,16 @@ def writer_metadata_errors(source: str) -> list[str]:
             for match in re.finditer(pattern, source)]
 
 
-def check(root: Path = ROOT, *, include_coordination: bool = False) -> list[str]:
+def check(root: Path = ROOT) -> list[str]:
     paths = sorted((root / "arkret-rust-sdk/tools").glob("*.json"))
     paths += sorted((root / "cotest/tests/fixtures").glob("*.json"))
     paths += sorted((root / "cotest/scripts/tests/fixtures").rglob("*.json"))
-    if include_coordination:
-        paths += sorted((root / "cowork/evidence").glob("*/index.json"))
-        paths += [root / "cowork/tools" / relative for relative in (
-            "contracts/semantic-residue-rules.json",
-            "governance/review_reference_history.json",
-        )]
     paths += [root / relative for relative in (
-        "cotest/config/implementation-acceptance.json",
         "cotest/operation-test-coverage.json",
         "arkret-rust-sdk/compatibility/manifest.json",
         "coauth/conformance/configs/test-plans.json",
         "floria/floria.config.schema.json",
-        "cotest/api-only-migration.json",
+        "cotest/config/api-test-selection.json",
         "cotest/operation-product-private-paths.json",
         "cotest/e2e/scenarios/evidence-manifest.json",
         "inkson/tests/contract/mock-operation-review.json",
@@ -59,11 +51,7 @@ def check(root: Path = ROOT, *, include_coordination: bool = False) -> list[str]
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--include-coordination", action="store_true",
-                        help="also inspect Work indexes and tool configuration in the complete workspace")
-    args = parser.parse_args()
-    errors = check(include_coordination=args.include_coordination)
+    errors = check()
     for error in errors:
         print(error)
     if not errors:

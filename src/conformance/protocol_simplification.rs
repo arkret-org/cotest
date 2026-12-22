@@ -1,4 +1,4 @@
-//! Executable shape coverage for decision 0179.
+//! Executable shape coverage for the protocol simplification fixtures.
 //!
 //! This runner credits only schema cases. The semantic obligations are checked
 //! by the separate live scenarios and must never inherit schema-only credit.

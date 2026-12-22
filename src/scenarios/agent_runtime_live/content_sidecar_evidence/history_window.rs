@@ -282,25 +282,6 @@ async fn resume_after_sibling_creation(
     ws::finish(&mut socket).await
 }
 
-pub(super) async fn verify_current_creation(
-    reader: &TestActorClient,
-    account: &AccountId,
-    stream: &StreamRef,
-    station: &crate::harness::ArkretServer,
-) -> Result<()> {
-    // A first subscription can only reserve a previously issued anchor.
-    // Resolve the Agent's narrow head first. The actual read must still use
-    // the window reservation, verify the by-ref signature and match the cut.
-    let head = reader.sdk().realm_state_snapshot_head(stream).await?;
-    head.validate_purpose()?;
-    let (_, reserved, _) = reserve_creation(reader, account, stream, station).await?;
-    ensure!(
-        reserved == head,
-        "private history reservation changed the current anchor"
-    );
-    Ok(())
-}
-
 async fn reserve_creation(
     reader: &TestActorClient,
     account: &AccountId,

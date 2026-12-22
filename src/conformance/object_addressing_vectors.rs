@@ -1,6 +1,6 @@
-//! AKP-0011 shareable object-addressing conformance vectors (OA-COT-1..3).
+//! shareable object-addressing conformance vectors (OA-COT-1..3).
 //!
-//! Spec source: the AKP-0011 object-addressing grammar.
+//! Spec source: the object-addressing grammar.
 //!
 //! The vectors below are deterministic, pure unit checks against the SDK's
 //! object-addressing surface (`arkret_wire`). No live server is required for

@@ -1,6 +1,6 @@
 //! Agent participation policy conformance vectors.
 //!
-//! Covers known-Agent picker label verification and AKP-0010 participation
+//! Covers known-Agent picker label verification and participation
 //! policy semantics by exercising the SDK wire DTOs and reducer-pure helpers.
 
 use std::collections::{BTreeMap, BTreeSet};

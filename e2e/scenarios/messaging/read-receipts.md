@@ -8,7 +8,7 @@
 - `tests/api_mls_migrations.rs::realm_discussion_api_migration` 验证 Realm 单例策略及重启后读取。
 - `tests/private_read_marker_api.rs::canonical_private_read_marker_api_migration`（canonical）。
 
-operation→Rust test 与原选择数量见 `api-only-migration.json.native_live_migrations`。无筛选 joint 强制执行全部 primary／supporting 用例；release-gate 通过其 joint 阶段执行，跳过联合阶段不能发布为 release 通过。缺少环境、零测试、ignore 与失败均不能代替通过。日志位于本轮 `native-api-migrations/`，映射本身不是运行证据。
+operation→Rust test 与原选择数量见 `config/api-test-selection.json.native_live_migrations`。无筛选 joint 强制执行全部 primary／supporting 用例；release-gate 通过其 joint 阶段执行，跳过联合阶段不能发布为 release 通过。缺少环境、零测试、ignore 与失败均不能代替通过。日志位于本轮 `native-api-migrations/`，映射本身不是运行证据。
 
 旧文件的 receiver policy 是测试本地函数；现由明确的协议 KAT 承接，真实加密 relay／accepted policy 由原生场景验证。实际 Inkson private visibility／debounce 产品消费仍须独立验证，不能以这些 API 断言关闭。
 

@@ -64,8 +64,8 @@ async fn exercise(
             json!({"kind":"realm","realm_id":remote.realm}),
         )?);
     }
-    let paired = crate::harness::heap_future(|| {
-        AgentRuntimeSession::establish_direct_paired(
+    let authorized = crate::harness::heap_future(|| {
+        AgentRuntimeSession::authorize_runtime(
             station,
             &issuer,
             (&deployment.controller, &deployment.account),
@@ -77,7 +77,7 @@ async fn exercise(
     .await
     .context("provision original Agent and authorize its first runtime in the control PCR")?;
     let mut first =
-        crate::harness::heap_future(|| AgentRuntimeSession::issue_paired(station, issuer, paired))
+        crate::harness::heap_future(|| AgentRuntimeSession::issue_authorized(station, issuer, authorized))
             .await?;
     let remote = match remote {
         Some(remote) => {
@@ -98,7 +98,7 @@ async fn exercise(
             "initial pairing exposed a recovery episode"
         );
     }
-    let material = pairing_expiry_evidence::replacement_material_with_scope(
+    let material = claim_expiry_evidence::replacement_material_with_scope(
         station,
         &deployment.controller,
         &deployment.account,

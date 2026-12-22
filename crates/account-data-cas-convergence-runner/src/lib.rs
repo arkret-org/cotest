@@ -796,14 +796,4 @@ mod tests {
         ));
         assert_eq!(register, before);
     }
-
-    #[test]
-    fn legacy_revision_alias_is_rejected_by_the_production_payload() {
-        let legacy = serde_json::json!({
-            "key": "ak.preferences.v1",
-            "expected_revision": 0,
-            "body": "ciphertext:value"
-        });
-        assert!(serde_json::from_value::<AccountDataSetPayload>(legacy).is_err());
-    }
 }

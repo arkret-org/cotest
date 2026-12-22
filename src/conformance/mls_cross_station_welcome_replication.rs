@@ -1,6 +1,6 @@
 //! Executable semantics for `ak.vector.mls.cross_station_welcome_replication.v1`
 //! (`encryption-and-audit.md` §2.2, `device-lifecycle.md` §9.2.3,
-//! `client-sync.md` §10.1, decisions 0119 and 0121).
+//! `client-sync.md` §10.1).
 //!
 //! alice, a member on the governance Station, submits real signed
 //! `ak.mls.commit` Events with producer-signed Welcome deliveries. The SDK

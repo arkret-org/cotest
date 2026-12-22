@@ -245,6 +245,113 @@ pub fn validate_registered_schema_bindings() -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use arkret_wire::ServiceOperationId;
+
+    use super::*;
+
+    #[test]
+    fn account_agent_and_mls_operations_require_structured_bodies() -> Result<()> {
+        let artifacts = arkret_schema_conformance::default_spec_artifacts_dir()
+            .context("schema artifacts absent")?;
+        let mut registry =
+            arkret_schema_conformance::schema_registry_from_default_spec_artifacts()?
+                .context("schema registry absent")?;
+        let mut documents = std::collections::BTreeSet::new();
+        for (operation, request_member, response_member) in [
+            (
+                ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_COMMAND_RECOVER_V1,
+                Some("holder_public_key"),
+                Some("read_grant"),
+            ),
+            (
+                ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_RESOURCE_GET_V1,
+                None,
+                Some("erasure_state"),
+            ),
+            (
+                ServiceOperationId::SELF_AGENT_ACTION_REQUEST_READ_LIST_V1,
+                None,
+                Some("requests"),
+            ),
+            (
+                ServiceOperationId::SELF_AGENT_ACTION_REQUEST_COMMAND_SETTLE_V1,
+                Some("attestation"),
+                Some("decision"),
+            ),
+            (
+                ServiceOperationId::PEER_MLS_JOIN_FINALITY_READ_RESOLVE_V1,
+                Some("claim_attestation"),
+                None,
+            ),
+        ] {
+            let descriptor = ServiceOperationId::from_wire(operation)
+                .context("operation absent")?
+                .descriptor();
+            assert_eq!(
+                descriptor.request_schema_ref.is_some(),
+                request_member.is_some(),
+                "{operation}"
+            );
+            for (reference, member) in [
+                (descriptor.request_schema_ref, request_member),
+                (
+                    Some(
+                        descriptor
+                            .response_schema_ref
+                            .context("response schema absent")?,
+                    ),
+                    response_member,
+                ),
+            ] {
+                let Some(reference) = reference else { continue };
+                let (identifier, document) = operation_schema_document(&artifacts, reference)?;
+                let pointer = reference
+                    .split_once('#')
+                    .context("schema fragment absent")?
+                    .1;
+                let shape = document
+                    .pointer(pointer)
+                    .context("unresolved schema fragment")?;
+                if let Some(field) = member {
+                    assert!(
+                        shape["required"]
+                            .as_array()
+                            .context("required members absent")?
+                            .iter()
+                            .any(|v| v == field),
+                        "{operation} requires {field}"
+                    );
+                } else {
+                    assert_eq!(
+                        shape["oneOf"]
+                            .as_array()
+                            .context("finality alternatives absent")?
+                            .len(),
+                        2
+                    );
+                }
+                let id = document["$id"]
+                    .as_str()
+                    .context("missing schema id")?
+                    .to_owned();
+                if documents.insert(id.clone()) {
+                    registry.register(id, document);
+                }
+                assert!(registry.schema(&identifier).is_some());
+                assert!(
+                    registry
+                        .validate_value(&identifier, &serde_json::json!({}))
+                        .is_err(),
+                    "{operation} accepts an empty body"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 fn validate_exchange_schemas(
     observations: &NativeOperationObservations,
     required: &[&str],

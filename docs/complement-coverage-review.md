@@ -6,7 +6,7 @@
 
 枚举 Complement `tests/` 下全部 122 个 `*_test.go`，其中 107 个文件含业务测试，共 211 个顶层 `TestX(t *testing.T)`；不把 `TestMain`、动态 `t.Run` 展开项算作顶层测试。按测试主题筛选，并阅读下表所列重点场景的操作与断言。这里不是“211 个用例全部逐行证明等价”的声明。
 
-对照 Cotest 的 Playwright 源码、`api-only-migration.json`、Rust `tests/`/`src/scenarios/`/`src/conformance/`，而非只搜索相似文件名。原 `complement-joint-gap-map.md` 主要覆盖三站 P0，本次补上客户端同步、账号、设备、媒体和负向授权。**代码存在、在 joint lane 中被选择、实机执行通过，是三个不同状态。** 原生 harness / fixture 证据不能直接算成 Coauth + 独立 Coland + 客户端的完整产品闭环。
+对照 Cotest 的 Playwright 源码、`config/api-test-selection.json`、Rust `tests/`/`src/scenarios/`/`src/conformance/`，而非只搜索相似文件名。原 `complement-joint-gap-map.md` 主要覆盖三站 P0，本次补上客户端同步、账号、设备、媒体和负向授权。**代码存在、在 joint lane 中被选择、实机执行通过，是三个不同状态。** 原生 harness / fixture 证据不能直接算成 Coauth + 独立 Coland + 客户端的完整产品闭环。
 
 最值得继续投入的是：同步窗口与当前态、断线后的 durable 重放、重启后的投递与确认、成员退出后的旧游标授权、并发 KeyPackage claim。创建/发送/接收等 happy path 已很多，再复制一份价值较低。
 
@@ -131,7 +131,7 @@ cargo test --test events_backfill --test to_device_offline_ordering --test event
 
 R2 已实现 limited/window-start 基础，控制状态过滤与完整长缺口补齐仍未实现；R3 上述 7 项已实现，filters/actor-selector 更多组合仍可补；R4 已实现并发 Event/actor scope，refresh/restart 仍未实现；R5 已实现读/ACK/目标冲突，进程重启和跨站专用链仍未实现。表中“部分”不能据此升级为整行完成。
 
-原长轮询用例保留。所有用例各自注册，不使用 serial 级联依赖；任一失败不会把其余独立用例标成未执行。使用真实 Coauth onboarding + DPoP grant；共享 account-stream helper 为每次实际 GET URL 生成 DPoP headers。未增加 `test.skip`/`test.fixme` 或放宽错误集合。当前文件仍由 `api-only-migration.json.pending_migration` 纳入 `joint-api`，SDK account-stream client 可用后应迁回 Rust。
+原长轮询用例保留。所有用例各自注册，不使用 serial 级联依赖；任一失败不会把其余独立用例标成未执行。使用真实 Coauth onboarding + DPoP grant；共享 account-stream helper 为每次实际 GET URL 生成 DPoP headers。未增加 `test.skip`/`test.fixme` 或放宽错误集合。当前文件仍由 `config/api-test-selection.json.pending_migration` 纳入 `joint-api`，SDK account-stream client 可用后应迁回 Rust。
 
 发现的源码偏差：`client-sync.md` §2/§11 的 account filter 命名是 `realms/event_kinds/not_event_kinds`；SDK `SyncFilter` 当前序列化字段为 `realm_ids/event_types/not_event_types`。Coland `account_subscribe_query` 直接反序列化该类型，snapshot 仅从 `.realm_ids` 取 Realm selector，未知 `realms` 落入 extra。旧长轮询测试使用同样的 `realm_ids`，无法发现此问题。本轮用规范 `realms`，不建立兼容 alias；该缺陷的端到端结果须以运行记录为准。
 
@@ -148,7 +148,7 @@ npx playwright test --project joint-api --list --grep 'account stream'
 cd ..
 pwsh -NoProfile -File scripts/generate-e2e-coverage.ps1 -Check
 pwsh -NoProfile -File scripts/generate-scenario-evidence.ps1 -Check
-python scripts/check_api_only_migration.py
+python scripts/check_api_test_selection.py
 ```
 
 Live 使用 `run-joint-e2e.ps1 -RunProfile joint-api -StartCoauth -StartMocks -Grep 'account stream' -ForbidSkippedTests -KeepRuns 0`；Docker 未启动时改用 runner 已支持的两个隔离 local PostgreSQL 数据库，不绕过环境门禁、freshness 或标准认证链。

@@ -28,44 +28,6 @@ impl ArkretServer {
         })
     }
 
-    pub(crate) async fn join_terminal_receipt(
-        &self,
-        realm: &arkret_wire::RealmId,
-        admission: &str,
-        join: &arkret_wire::StreamCommitId,
-    ) -> Result<Option<arkret_wire::MlsJoinClaimTerminalReceipt>> {
-        let file = tempfile::NamedTempFile::new()?;
-        serde_json::to_writer(
-            file.as_file(),
-            &serde_json::json!({
-                "realm_id": realm, "admission_id": admission, "join_commit_ref":join,
-            }),
-        )?;
-        let mut cmd = self.retained_operator_command()?;
-        cmd.args(["mls-join", "certify-terminal"]).arg(file.path());
-        let output = tokio::task::spawn_blocking(move || {
-            let result = cmd.output();
-            drop(file);
-            result
-        })
-        .await??;
-        if !output.status.success() {
-            let error = String::from_utf8_lossy(&output.stderr);
-            ensure!(
-                error.contains("reservation can still be fulfilled")
-                    || error.contains("fulfilment is pending"),
-                "G terminal check stopped before the eligibility decision: {}: {}",
-                output.status,
-                error.trim()
-            );
-            return Ok(None);
-        }
-        let bytes = std::str::from_utf8(&output.stdout)?;
-        Ok(Some(serde_json::from_str(
-            bytes.lines().last().context("missing G terminal receipt")?,
-        )?))
-    }
-
     /// The claiming Station must resolve the governor itself and settle the
     /// same package exactly once, even when the first reply is lost.
     pub(crate) async fn settle_join_terminal(

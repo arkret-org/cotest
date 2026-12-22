@@ -1,4 +1,4 @@
-//! AKP-0010 media-binding conformance vectors.
+//! media-binding conformance vectors.
 //!
 //! 10 vectors:
 //!

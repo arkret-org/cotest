@@ -448,11 +448,11 @@ async fn held_commit_ids(
 /// 4. The same body naming another destination, a Commit paired with another Event, and a body a
 ///    Station that does not govern the Realm signs as its source are refused with nothing stored.
 /// 5. With Y down, a Message owed to Y through Bob's basis is followed by Bob's removal: the
-///    Message's intent is cancelled, but the removal itself is owed to Y (decision 0116 §0355). Y
-///    pulls the cancelled predecessor through the peer scan, stores the removal and withdraws Bob's
-///    realm list row; exact replays of both are `duplicate`, and a later Commit is refused because
-///    Y no longer hosts a joined member.
-/// 5b. Bob joins again: his own join re-opens Y's held stream, which Y re-anchors (decision 0122);
+///    Message's intent is cancelled, but the removal itself is owed to Y. Y pulls the cancelled
+///    predecessor through the peer scan, stores the removal and withdraws Bob's realm list row;
+///    exact replays of both are `duplicate`, and a later Commit is refused because Y no longer
+///    hosts a joined member.
+/// 5b. Bob joins again: his own join re-opens Y's held stream, which Y re-anchors;
 ///    Bob's scan on Y restarts at the rejoin, his realm list carries the title again, and the
 ///    Message between his removal and his rejoin is never held.
 /// 6. A plaintext Message of a Realm that does not list Y as a plaintext Station is never
@@ -633,7 +633,7 @@ pub async fn run_fanout_route_miss_live() -> Result<()> {
         "a Commit after Bob's removal was not refused for want of a hosted member: {outcomes:?}"
     );
 
-    // (5b) Bob joins again (decision 0122): his own join re-opens Y's held
+    // (5b) Bob joins again: his own join re-opens Y's held
     //      stream, which Y re-anchors on a new snapshot; his scan on Y starts
     //      at the rejoin, his realm list carries the title again, and the
     //      position between his removal and his rejoin is never held.

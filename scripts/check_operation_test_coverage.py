@@ -266,7 +266,7 @@ def discover_layer_sources(workspace_root: Path = WORKSPACE_ROOT) -> tuple[Layer
         for path in source_paths(root, ".rs")
         if source_file(path)
     }
-    for inline_root in (cotest / "src", cotest / "crates"):
+    for inline_root in (cotest / "src", cotest / "crates", cotest / "joint"):
         if not inline_root.is_dir():
             continue
         cotest_rust.update(
@@ -480,19 +480,6 @@ def classify_non_registry_literal(
         "ak.server.read.health.v1",
     ):
         return "synthetic_registry_fixture"
-    if token == "ak.gate.account.command.pair_agent_key.v1" and path in {
-        "coland/crates/http/src/routing/identity/agents/tests.rs",
-        "coland/crates/http/src/routing/identity/agents/pairing.rs",
-        "coland/crates/storage-postgres/tests/support/agent_scope_custody.rs",
-        "coland/crates/storage-postgres/src/account_content_delivery.rs",
-        "cotest/src/scenarios/agent_runtime_live.rs",
-    }:
-        if re.search(r'(?:audience:\s*(?:arkret_wire::)?NonEmptyString::new\(\s*|disclosure\.audience\.as_str\(\)\s*!=\s*)"$', prefix):
-            return "disclosure_audience"
-        if path.endswith("/pairing.rs") and re.search(r'agent_key_pairing_request_binding_digest\(\s*"$', prefix):
-            return "pairing_digest_domain"
-        if scope.name == "account_authority_agent_service_claims_are_exactly_bound":
-            return "security_negative_selector"
     return None
 
 
@@ -887,92 +874,9 @@ def validate_coverage_baseline(report: dict[str, Any], path: Path) -> None:
     regressions = sorted(uncovered - set(allowed))
     if regressions:
         raise ValueError(f"operations lost coverage or lack an approved gap: {', '.join(regressions)}")
-
-
-def acceptance_digest(text: str) -> tuple[int, str]:
-    """Bind the remaining criteria, including indented continuation lines."""
-    criteria: list[str] = []
-    collecting = False
-    for line in text.splitlines():
-        if re.match(r"^\s*[-*] \[ \] ", line):
-            criteria.append(line.rstrip())
-            collecting = True
-        elif collecting and line[:1].isspace() and line.strip():
-            criteria.append(line.rstrip())
-        elif line.strip():
-            collecting = False
-    count = sum(bool(re.match(r"^\s*[-*] \[ \] ", line)) for line in criteria)
-    return count, sha256_text("\n".join(criteria))
-
-
-def validate_acceptance_manifest(workspace_root: Path, manifest: dict[str, Any]) -> dict[str, int]:
-    """Check engineering traceability only; never infer execution or a protocol claim."""
-    root = workspace_root.resolve()
-    if set(manifest) != {"tasks"}:
-        raise ValueError("acceptance manifest has unknown or missing fields")
-    active = root / "cowork/tasks/impl-active"
-    if not active.is_dir():
-        raise ValueError("acceptance inventory requires the coordination checkout")
-    expected = {path.name for path in active.glob("*.md") if path.name != "00-roadmap.md"}
-    records = manifest["tasks"]
-    if not isinstance(records, list) or not records:
-        raise ValueError("acceptance inventory must contain tasks")
-    seen: set[str] = set()
-    test_count = 0
-    criterion_count = 0
-
-    def checked_file(relative: str) -> Path:
-        path = (root / relative).resolve()
-        if not path.is_relative_to(root) or not path.is_file():
-            raise ValueError(f"missing or out-of-workspace acceptance source: {relative}")
-        return path
-
-    for record in records:
-        fields = {"task", "criteria_count", "criteria_sha256", "spec_refs", "source_refs", "tests", "engineering_checks", "remaining_scenarios"}
-        if set(record) != fields:
-            raise ValueError("acceptance task has unknown or missing fields")
-        task = record["task"]
-        if task not in expected or task in seen:
-            raise ValueError(f"unknown or duplicate active owner: {task}")
-        seen.add(task)
-        count, digest = acceptance_digest((active / task).read_text(encoding="utf-8"))
-        if not count or count != record["criteria_count"] or digest != record["criteria_sha256"]:
-            raise ValueError(f"remaining criteria drifted: {task}")
-        criterion_count += count
-        if not record["remaining_scenarios"] or not all(isinstance(item, str) and item.strip() for item in record["remaining_scenarios"]):
-            raise ValueError(f"active owner must name observable remaining scenarios: {task}")
-        if not record["source_refs"]:
-            raise ValueError(f"active owner needs implementation sources: {task}")
-        for reference in record["spec_refs"]:
-            if not reference.startswith("arkret/spec/v1/"):
-                raise ValueError(f"acceptance truth must reference current v1 Spec: {reference}")
-            checked_file(reference)
-        for reference in record["source_refs"]:
-            checked_file(reference)
-        if not record["tests"] and not record["engineering_checks"]:
-            raise ValueError(f"owner needs tests or an engineering oracle: {task}")
-        if not record["spec_refs"] and not record["engineering_checks"]:
-            raise ValueError(f"protocol owner needs a Spec source: {task}")
-        local_tests: set[tuple[str, str]] = set()
-        for test in record["tests"]:
-            if set(test) != {"path", "symbol", "kind", "covers"} or test["kind"] not in {"contract", "live", "product", "engineering"} or not test["covers"].strip():
-                raise ValueError(f"invalid test responsibility: {task}")
-            key = (test["path"], test["symbol"])
-            if key in local_tests:
-                raise ValueError(f"duplicate test responsibility: {task}: {key}")
-            local_tests.add(key)
-            path = checked_file(test["path"])
-            text = path.read_text(encoding="utf-8")
-            if path.suffix == ".py":
-                symbols = [node.name for node in ast.walk(ast.parse(text)) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")]
-            else:
-                symbols = [scope.name for scope in source_scopes(path, text)]
-            if test["symbol"] not in symbols:
-                raise ValueError(f"test entrypoint missing (helper/string is not a test): {key}")
-            test_count += 1
-    if seen != expected:
-        raise ValueError(f"acceptance owners missing: {sorted(expected - seen)}")
-    return {"owners": len(seen), "criteria": criterion_count, "test_references": test_count}
+    stale = sorted(set(allowed) - uncovered)
+    if stale:
+        raise ValueError(f"coverage exemptions without a current gap: {', '.join(stale)}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -981,16 +885,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workspace-root", type=Path, default=WORKSPACE_ROOT)
     parser.add_argument("--output", type=Path, default=OUTPUT_PATH)
     parser.add_argument("--report", type=Path, help="write the current detailed coverage report")
-    parser.add_argument("--check-acceptance", action="store_true", help="validate active-owner traceability without claiming execution")
     args = parser.parse_args(argv)
-    if args.check_acceptance:
-        try:
-            summary = validate_acceptance_manifest(args.workspace_root, load_json(args.workspace_root / "cotest/config/implementation-acceptance.json"))
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            print(f"acceptance traceability failed: {error}", file=sys.stderr)
-            return 1
-        print(f"acceptance traceability: {summary}; execution/complete claim NOT assessed")
-        return 0
     try:
         report = generate(args.workspace_root)
     except (OSError, ValueError, json.JSONDecodeError) as error:
@@ -998,7 +893,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.check:
         try:
-            from check_api_only_migration import validate_repository
+            from check_api_test_selection import validate_repository
 
             validate_repository(args.workspace_root.resolve())
             validate_coverage_baseline(report, args.output)

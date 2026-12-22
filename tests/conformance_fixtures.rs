@@ -58,14 +58,14 @@ conformance_test!(
 );
 
 conformance_test!(
-    /// Decision 0106: `expires_at` against the covering StreamCommit only.
+    /// `expires_at` against the covering StreamCommit only.
     agent_action_approve_expiry_executes_registered_variants,
     "agent_action_approve_expiry",
     cotest::conformance::run_agent_action_approve_expiry_vector,
 );
 
 conformance_test!(
-    /// Decision 0106: whole-request `param_invalid`, exact retry first,
+    /// whole-request `param_invalid`, exact retry first,
     /// reason-free unknown rows.
     device_message_send_admission_executes_registered_variants,
     "device_message_send_admission",
@@ -73,7 +73,7 @@ conformance_test!(
 );
 
 conformance_test!(
-    /// Decision 0107: one human-device producer rule; cross-Station
+    /// one human-device producer rule; cross-Station
     /// `authority_forward` carries fresh `producer_device_evidence`.
     authority_forward_producer_device_evidence_executes_registered_variants,
     "authority_forward_producer_device_evidence",
@@ -81,7 +81,7 @@ conformance_test!(
 );
 
 conformance_test!(
-    /// Decision 0107 section 6: a non-governance receiver trusts the
+    /// a non-governance receiver trusts the
     /// governance StreamCommit for a foreign human device.
     non_governance_receiver_trusts_governance_commit_executes_registered_variants,
     "non_governance_receiver_trusts_governance_commit",

@@ -65,6 +65,7 @@ mod content_policy_evidence;
 mod content_session_evidence;
 mod content_sidecar_evidence;
 pub(crate) use content_sidecar_evidence::{ensure_controller_sidecar, join_controller_agent};
+mod claim_expiry_evidence;
 pub(crate) mod controller_gate_forward;
 pub(crate) mod cross_station_agent_join;
 mod direct_evidence;
@@ -75,7 +76,6 @@ mod lifecycle_conjunction;
 mod lifecycle_evidence;
 mod longevity_conjunction;
 mod longevity_evidence;
-mod pairing_expiry_evidence;
 mod pcr_evidence;
 mod pcr_originals;
 pub use pcr_originals::run_agent_pcr_originals;
@@ -84,12 +84,12 @@ mod recovery_roster;
 pub use recovery_preparation::{
     run_agent_recovery_preparation, run_agent_recovery_roster, run_current_endpoint_recovery_roster,
 };
+mod key_replacement_evidence;
 mod presence_evidence;
 mod privacy_evidence;
 mod provision_conjunction;
 mod provision_evidence;
 mod provision_start_evidence;
-mod repairing_evidence;
 mod session_content_direct_evidence;
 mod terminal_evidence;
 pub use act_on_behalf_conjunction::{
@@ -97,6 +97,7 @@ pub use act_on_behalf_conjunction::{
 };
 pub use act_on_behalf_evidence::run_agent_act_on_behalf_boundary;
 pub use binding_evidence::{run_agent_runtime_binding_admission, run_savfox_mls_recipient};
+pub use claim_expiry_evidence::run_agent_claim_expiry_production;
 pub use coauth_session_evidence::{
     run_agent_longevity_session_boundary, run_agent_session_grant_replay_production,
 };
@@ -144,11 +145,11 @@ pub use cross_station_agent_join::{
 };
 pub use grant_ceiling_evidence::run_agent_key_grant_ceiling_boundary;
 pub use human_approval_evidence::run_agent_human_approval_production;
+pub use key_replacement_evidence::run_agent_key_replacement_production;
 pub use lifecycle_conjunction::run_agent_controller_lifecycle_production;
 pub use lifecycle_evidence::run_agent_controller_lifecycle_boundary;
 pub use longevity_conjunction::run_agent_longevity_production;
 pub use longevity_evidence::run_agent_same_key_renewal_boundary;
-pub use pairing_expiry_evidence::run_agent_pairing_expiry_production;
 pub use pcr_evidence::run_agent_pcr_profile_admission;
 pub use privacy_evidence::run_agent_requested_scope_privacy_production;
 pub use provision_conjunction::run_agent_provision_production;
@@ -157,7 +158,6 @@ pub use provision_evidence::{
     run_agent_provision_key_scope_boundary,
 };
 pub use provision_start_evidence::run_agent_provision_prerequisites_boundary;
-pub use repairing_evidence::run_agent_repairing_production;
 pub use session_content_direct_evidence::run_agent_direct_content_session_boundary;
 
 const GROUP: &str = "agent-runtime-session";
@@ -245,7 +245,7 @@ async fn provision(
     )?)
 }
 
-/// One provisioned, founded and paired Agent whose runtime holds an Agent
+/// One provisioned, founded and authorized Agent whose runtime holds an Agent
 /// SessionGrant bound to its accepted key authorization.
 pub struct AgentRuntimeSession {
     pub controller_account: AccountId,
@@ -266,7 +266,7 @@ pub struct AgentRuntimeSession {
 
 /// A real provision, PCR genesis and controller-approved runtime key. No
 /// SessionGrant has been issued; controller-only checks consume this phase.
-struct AgentPairedPrincipal {
+struct AuthorizedAgentPrincipal {
     controller_account: AccountId,
     agent_did: Did,
     agent_account: AccountId,
@@ -495,7 +495,7 @@ impl AgentRuntimeSession {
         .await
     }
 
-    async fn establish_paired_observed(
+    async fn authorize_observed(
         server: &ArkretServer,
         issuer: &AgentSessionIssuer<'_>,
         controller: &TestActorClient,
@@ -503,9 +503,9 @@ impl AgentRuntimeSession {
         label: &str,
         scope: AgentKeyScope,
         evidence: Option<&mut provision_evidence::ProvisionEvidence>,
-    ) -> Result<AgentPairedPrincipal> {
+    ) -> Result<AuthorizedAgentPrincipal> {
         crate::harness::heap_future(|| {
-            Self::establish_direct_paired(
+            Self::authorize_runtime(
                 server,
                 issuer,
                 (controller, controller_account),
@@ -537,14 +537,14 @@ impl AgentRuntimeSession {
         .await
     }
 
-    async fn establish_direct_paired(
+    async fn authorize_runtime(
         server: &ArkretServer,
         _issuer: &AgentSessionIssuer<'_>,
         (controller, controller_account): (&TestActorClient, &AccountId),
         label: &str,
         scope: AgentKeyScope,
         mut evidence: Option<&mut provision_evidence::ProvisionEvidence>,
-    ) -> Result<AgentPairedPrincipal> {
+    ) -> Result<AuthorizedAgentPrincipal> {
         let principal = controller
             .principal
             .as_ref()
@@ -700,7 +700,7 @@ impl AgentRuntimeSession {
         }
         let backup_recipient_public =
             approved_recipient(controller, controller_account, &bound.recovery_recipient).await?;
-        Ok(AgentPairedPrincipal {
+        Ok(AuthorizedAgentPrincipal {
             recovery_recipient: bound.recovery_recipient,
             backup_recipient_public,
             controller_account: controller_account.clone(),
@@ -725,7 +725,7 @@ impl AgentRuntimeSession {
         scope: AgentKeyScope,
         evidence: Option<&mut provision_evidence::ProvisionEvidence>,
     ) -> Result<Self> {
-        let paired = Box::pin(Self::establish_paired_observed(
+        let authorized = Box::pin(Self::authorize_observed(
             server,
             &issuer,
             controller,
@@ -735,15 +735,15 @@ impl AgentRuntimeSession {
             evidence,
         ))
         .await?;
-        crate::harness::heap_future(|| Self::issue_paired(server, issuer, paired)).await
+        crate::harness::heap_future(|| Self::issue_authorized(server, issuer, authorized)).await
     }
 
-    async fn issue_paired(
+    async fn issue_authorized(
         server: &ArkretServer,
         issuer: AgentSessionIssuer<'_>,
-        paired: AgentPairedPrincipal,
+        authorized: AuthorizedAgentPrincipal,
     ) -> Result<Self> {
-        let AgentPairedPrincipal {
+        let AuthorizedAgentPrincipal {
             recovery_recipient,
             backup_recipient_public,
             controller_account,
@@ -756,7 +756,7 @@ impl AgentRuntimeSession {
             verification_method,
             key_authorization,
             authorization,
-        } = paired;
+        } = authorized;
         let station = server.service_id().clone();
         let agent_id = agent_account.principal_id.clone();
         let operations: Vec<&str> = authorization

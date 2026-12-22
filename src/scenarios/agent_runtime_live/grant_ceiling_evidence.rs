@@ -63,7 +63,7 @@ pub async fn run_agent_key_grant_ceiling_boundary() -> Result<()> {
     mandatory.constraint_subkind = Some(GrantConstraintSubkind::Approval);
     mandatory.approval_required = Some(true);
     scope.constraints.make_present().push(mandatory.clone());
-    let agent = AgentRuntimeSession::establish_paired_observed(
+    let agent = AgentRuntimeSession::authorize_observed(
         station,
         &AgentSessionIssuer::Fixture(&coauth),
         &controller,

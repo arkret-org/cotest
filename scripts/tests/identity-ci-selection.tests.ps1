@@ -111,7 +111,7 @@ Assert-Contains $selectionGate 'Playwright selected zero tests' "joint runner ha
 Assert-Contains $runner '"encryption/key-backup"' "joint-smoke does not require fresh-browser Recovery Key restore evidence"
 # The Contact lineage lifecycle no longer has a Playwright spec: the API-only
 # migration removed identity/contact-graph.spec.ts and handed its coverage to
-# three Rust symbols (see api-only-migration.json). The runner must therefore
+# three Rust symbols (see config/api-test-selection.json). The runner must therefore
 # NOT require that scenario — an unfiltered joint-smoke would fail its selection
 # gate on evidence no run can produce. This guard used to read the deleted spec
 # at load time and crashed before any assertion ran, which is why the stale

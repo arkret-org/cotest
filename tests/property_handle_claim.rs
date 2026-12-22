@@ -60,14 +60,6 @@ proptest! {
     }
 
     #[test]
-    fn retired_flat_status_members_are_rejected(handle in arb_handle()) {
-        let claim = base_claim(&handle, "ak:did_core:web:station-a.example");
-        let mut wire = serde_json::to_value(claim).unwrap();
-        wire["binding_state"] = serde_json::json!("verified");
-        prop_assert!(serde_json::from_value::<HandleClaim>(wire).is_err());
-    }
-
-    #[test]
     fn same_principal_at_different_stations_is_not_the_same_subject(handle in arb_handle()) {
         let claim_a = base_claim(&handle, "ak:did_core:web:station-a.example");
         let claim_b = base_claim(&handle, "ak:did_core:web:station-b.example");

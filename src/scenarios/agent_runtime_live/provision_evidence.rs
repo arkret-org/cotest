@@ -493,10 +493,9 @@ impl ProvisionEvidence {
                     == genesis.require_realm_id().expect("Realm event").as_str(),
             "accepted provision does not declare the exact frozen genesis"
         );
-        let wire = serde_json::to_value(outcome)?;
         ensure!(
-            wire.get("pairing_request_id").is_none() && wire.get("pairing_code").is_none(),
-            "provision exposed runtime pairing material"
+            outcome.agent_account_id.principal_id == outcome.agent_id,
+            "provision returned an account for a different Agent"
         );
         self.forward_assertions += 2;
         ensure!(
@@ -616,7 +615,7 @@ impl ProvisionEvidence {
         let before = self.snapshot().await?;
         let replay = provision(controller, &recovered, &self.key, StatusCode::OK).await?;
         ensure!(
-            serde_json::to_value(replay)? == wire,
+            serde_json::to_value(replay)? == serde_json::to_value(outcome)?,
             "provision replay changed its first outcome"
         );
         ensure!(
@@ -1034,7 +1033,7 @@ async fn run_agent_provision_cases(
         required.approval_required = Some(true);
         scope.constraints.make_present().push(required);
     }
-    AgentRuntimeSession::establish_paired_observed(
+    AgentRuntimeSession::authorize_observed(
         station,
         &AgentSessionIssuer::Fixture(&coauth),
         &controller,

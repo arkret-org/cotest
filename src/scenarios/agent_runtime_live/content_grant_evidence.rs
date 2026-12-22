@@ -675,7 +675,7 @@ pub async fn run_agent_content_grant_production() -> Result<crate::conformance::
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires independent Coland and Coauth processes and a paired Agent"]
+#[ignore = "requires independent Coland and Coauth processes and a authorized Agent"]
 async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()> {
     use crate::scenarios::session_budget_live::{SessionBudgetOperation, observation};
     let scene = GrantFixture::establish().await?;

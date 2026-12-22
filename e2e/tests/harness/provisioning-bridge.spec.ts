@@ -1,16 +1,4 @@
-// The Playwright suite founding a principal through the Rust provisioning
-// bridge.
-//
-// This is the seam 1725's P2 exists to create: the canonical registration chain
-// lives once, in Rust, and the TypeScript suite calls it rather than carrying a
-// second implementation. The assertions here are about that seam working — the
-// chain's own correctness is asserted in `provisioning_live.rs`, against the
-// same code, without a process boundary in the way.
-//
-// Browserless by construction: it drives a subprocess and reads JSON. It is in
-// `api-only-migration.json`'s specialized lanes rather than pending migration
-// because it has nowhere to migrate to — it *is* the Rust path.
-
+// Exercise the browserless Rust provisioning bridge through its subprocess API.
 import { expect, test } from "../../helpers/provisioning-fixture";
 
 test.describe("provisioning bridge @fully-implemented", () => {

@@ -1,5 +1,5 @@
 //! `ak.vector.sync.device_message_send_admission.v1` — DeviceMessage send
-//! admission after decision 0106.
+//! admission under the current admission window.
 //!
 //! `device-lifecycle.md` §7 fixes three rules this module executes:
 //!

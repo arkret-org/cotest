@@ -68,7 +68,7 @@ pub async fn run_agent_human_approval_production()
     scope.resources.push(serde_json::from_value(
         json!({"kind":"strand","realm_id":realm,"resource_ref":strand}),
     )?);
-    let agent = AgentRuntimeSession::establish_paired_observed(
+    let agent = AgentRuntimeSession::authorize_observed(
         station,
         &AgentSessionIssuer::Coauth {
             base: deployment.coauth.base_url(),
