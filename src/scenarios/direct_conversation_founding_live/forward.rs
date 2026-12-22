@@ -244,12 +244,30 @@ pub(crate) async fn verify_forward(
             body[FORWARD]["producer_agent_evidence"].is_object()
                 && body.get("service_resolutions").is_none()
         );
+        let carrier: arkret_models_identity::AgentProducerEvidence =
+            serde_json::from_value(body[FORWARD]["producer_agent_evidence"].clone())?;
+        let evidence = &carrier.agent_authority_state_evidence;
+        let state = evidence.state.as_ref().context("Agent source state")?;
+        let signer = &carrier.authenticated_signer_evidence;
+        let head = state.commits.last().context("Agent PCR head")?;
+        ensure!(
+            head.commit_id != state.authorization.accepted_commit_id
+                && head.commit_id == state.source_commit_id
+                && signer.authority_commit_id == head.commit_id
+                && signer.resolved_at >= head.committed_at
+                && signer.resolved_at <= evidence.attestation.issued_at,
+            "Agent forwarding must resolve the post-Contact PCR head"
+        );
+        let mut stale = body.clone();
+        stale[FORWARD]["producer_agent_evidence"]["authenticated_signer_evidence"]["authority_commit_id"] =
+            json!(state.authorization.accepted_commit_id);
         let mut mixed = body.clone();
         mixed[FORWARD]["unit"]["events"][2]["event"]["producer_proof"]["verification_method"] =
             json!("did:web:other.example#runtime");
         let mut dictionary = body.clone();
         dictionary["service_resolutions"] = json!([]);
         vec![
+            ("agent_stale_authorization_cut", stale),
             ("agent_mixed_methods", mixed),
             ("agent_resolution_dictionary", dictionary),
         ]
