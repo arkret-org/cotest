@@ -29,6 +29,8 @@ async fn footprint(url: &str, realm: &RealmId) -> Result<Value> {
         Ok(db.query_one("SELECT jsonb_build_object(
            'admissions',(SELECT jsonb_agg(to_jsonb(a) ORDER BY a.idempotency_key) FROM direct_forward_admissions a),
            'commits',(SELECT jsonb_agg(commit_json::jsonb ORDER BY stream_position) FROM stream_commits WHERE realm_id=$1),
+           'facts',(SELECT jsonb_agg(k.producer_source_fact ORDER BY c.stream_position)
+                     FROM stream_commits c JOIN producer_signer_keys k USING (commit_id) WHERE c.realm_id=$1),
            'slot',(SELECT to_jsonb(s) FROM direct_conversation_founding_slots s WHERE s.realm_id=$1),
            'events',(SELECT count(*) FROM canonical_events WHERE realm_id=$1))",&[&realm])?.get(0))
     }).await?
@@ -177,6 +179,14 @@ pub(crate) async fn verify_forward(
             && row["request_digest"] == canonical_sha256(&body)?
     );
     let cases = if body[FORWARD].get(EVIDENCE).is_some() {
+        let facts: [arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact; 4] =
+            serde_json::from_value(before["facts"].clone()).context("four original Device facts")?;
+        for (fact, commit) in facts.iter().zip(&outcome.commits) {
+            ensure!(
+                Some(fact.digest()?) == commit.producer_signer_fact_digest,
+                "forwarded Device fact does not match its founding Commit"
+            );
+        }
         let proof = &body[FORWARD][EVIDENCE];
         let auth = &proof[AUTH];
         ensure!(

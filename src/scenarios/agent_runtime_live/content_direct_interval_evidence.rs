@@ -544,7 +544,7 @@ pub async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
             outcome: ContactAcceptedResponseBody::Request { .. }
         }
     ));
-    contact(
+    let pending = contact(
         &foreign.controller,
         &ActorId::account(agent.agent_account.clone()),
         ContactState::PendingIncoming,
@@ -552,6 +552,14 @@ pub async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
         "foreign_pending",
     )
     .await?;
+    ensure!(
+        pending.peer
+            == (ContactPeer::Agent {
+                actor_id: ActorId::account(agent.agent_account.clone()),
+                controller_account_id: local.account.clone(),
+            }),
+        "foreign Contact list lost the requesting Agent's controller binding"
+    );
     foreign.controller.accept_contact(&agent.runtime).await?;
     contact(
         &agent.runtime,
