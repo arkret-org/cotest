@@ -202,6 +202,11 @@ test.describe("personal blocklist", () => {
         },
       );
 
+      // Verify the same sender and mention are visible before applying the filter.
+      const control = `S31 control ${stamp}`;
+      await sendMessageApi(request, bobToken, realmId, control, { mentions: [alice.id] });
+      await alicePage.gotoNotifications();
+      await alicePage.waitForNotification(control);
       await alicePage.page.goto("/settings/blocked-users", {
         waitUntil: "domcontentloaded",
       });
@@ -261,11 +266,9 @@ test.describe("personal blocklist", () => {
         timeout: 30_000,
       });
 
-      await alicePage.page.goto("/notifications", {
-        waitUntil: "domcontentloaded",
-      });
+      await alicePage.gotoNotifications();
       await expect(
-        alicePage.page.locator(".notification-item").filter({ hasText: m2 }),
+        alicePage.page.locator(".navigation-notice").filter({ hasText: m2 }),
       ).toHaveCount(0);
       await stepShot(alicePage.page, testInfo, "alice-timeline-after-block");
 

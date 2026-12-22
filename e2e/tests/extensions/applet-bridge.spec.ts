@@ -398,7 +398,18 @@ test.describe("applet bridge", () => {
       const realmId = await client.createRealm({ title: `configuration ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
       // This package deliberately has no configuration endpoint. A real Station
       // rejection must leave the browser's original intent recoverable.
-      const signed = await signPackage(request, requireMockAppletRegistry(), { package_id: `package:configuration:${stamp}`, namespace: `configuration.${stamp}`, capabilities: ["ak.applet.bot.provision"] });
+      const signed = await signPackage(request, requireMockAppletRegistry(), {
+        package_id: `package:configuration:${stamp}`,
+        namespace: `configuration.${stamp}`,
+        capabilities: ["ak.applet.bot.provision"],
+        endpoint_policy: {
+          endpoints: [{
+            method: "POST",
+            path: "/_arkret/edge/applets/transactions",
+            authentication_kind: "webhook_signature",
+          }],
+        },
+      });
       const installed = await rawInstallApplet(request, token, signed, realmId, `configuration-${stamp}`, undefined, { exerciseAuthoringKats: false });
       expect(installed.response.status(), await installed.response.text()).toBe(201);
       await client.gotoTimelineRealm(realmId);
@@ -418,7 +429,7 @@ test.describe("applet bridge", () => {
       await expect(cursor).not.toHaveText(previousCursor!, { timeout: 90_000 });
       await expect(name).toHaveValue(`Durable Bot ${stamp}`);
       const before = await queryRealmEventsApi(request, token, realmId);
-      const endpoint = `/_arkret/self/applets/${signed.applet_package.applet_id}/configuration`;
+      const endpoint = `/_arkret/self/applets/${signed.applet_package.applet_id}/configurations`;
       const responseForClick = async (testId: string) => {
         const received = client.page.waitForResponse(response => decodeURIComponent(new URL(response.url()).pathname) === endpoint && response.request().method() === "POST");
         await row.locator('[class~="' + testId + '"]').click();

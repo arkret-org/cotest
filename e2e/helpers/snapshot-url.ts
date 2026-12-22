@@ -2,7 +2,8 @@ import type { Request } from "@playwright/test";
 
 export function snapshotBody(realmId: string) {
   // Audited Self reads must request the original authority proof on first observation.
-  return { stream_ref: { kind: "realm", realm_id: realmId }, include_authority_signatures: true };
+  // Playwright stringifies this fixed shape in insertion order. Keep both levels in JCS order.
+  return { include_authority_signatures: true, stream_ref: { kind: "realm", realm_id: realmId } };
 }
 
 export function requestedSnapshotRealm(request: Request): string | undefined {

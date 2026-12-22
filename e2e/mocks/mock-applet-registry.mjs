@@ -570,7 +570,7 @@ async function submitSignedAppletTransaction({
   idempotencyKey,
   controlCreation = false,
 }) {
-  const target = `${String(colandBase).replace(/\/$/, "")}${controlCreation ? "/_arkret/self/events" : "/_arkret/edge/applet/transactions"}`;
+  const target = `${String(colandBase).replace(/\/$/, "")}${controlCreation ? "/_arkret/self/events" : "/_arkret/edge/applets/transactions"}`;
   const targetUrl = new URL(target);
   const transaction = controlCreation ? {event} : {
     applet_id: packageInfo.appletId,
@@ -735,18 +735,18 @@ function prepareSignedPackage(body) {
         },
         {
           method: "POST",
-          path: "/_arkret/edge/applet/transactions",
+          path: "/_arkret/edge/applets/transactions",
+          authentication_kind: "webhook_signature",
+        },
+        {
+          method: "POST",
+          path: "/_arkret/edge/applets/actors/resolve",
           authentication_kind: "webhook_signature",
         },
         {
           method: "GET",
-          path: "/_arkret/edge/applet/actors/{actor_id}",
-          authentication_kind: "bearer",
-        },
-        {
-          method: "GET",
-          path: "/_arkret/edge/applet/realms/{realm_id_or_alias}",
-          authentication_kind: "bearer",
+          path: "/_arkret/edge/applets/realms/{realm_id_or_alias}",
+          authentication_kind: "webhook_signature",
         },
       ],
     },

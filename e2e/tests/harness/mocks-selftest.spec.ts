@@ -348,6 +348,15 @@ test.describe("harness mocks selftest @fully-implemented", () => {
       path: "/_arkret/edge/applets/configurations/execute",
       authentication_kind: "webhook_signature",
     });
+    for (const [method, path] of [
+      ["POST", "/_arkret/edge/applets/transactions"],
+      ["POST", "/_arkret/edge/applets/actors/resolve"],
+      ["GET", "/_arkret/edge/applets/realms/{realm_id_or_alias}"],
+    ]) {
+      expect(body.applet_package.endpoint_policy.endpoints).toContainEqual({
+        method, path, authentication_kind: "webhook_signature",
+      });
+    }
     expect(body.applet_package.endpoint_set).toBeUndefined();
     expect(body.applet_package.signals_subscribed).toBe(false);
     expect(body.applet_package.receive_ephemeral).toBeUndefined();
