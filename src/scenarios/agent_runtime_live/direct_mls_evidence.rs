@@ -482,8 +482,6 @@ pub(super) async fn join(
     let mut agent =
         ArkretMlsGroup::join_from_verified_welcome_delivery(restored, &welcome, &accepted)?;
     let roster = arkret::MlsMemberRosterAuthorityReadRequestBody {
-        installation_nonce: None,
-        full_manifest_digest: None,
         effective_scope: scope.clone(),
         target_commit_event_ref: commit.event_id.clone(),
         target_epoch: 1,

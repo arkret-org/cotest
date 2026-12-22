@@ -244,7 +244,7 @@ async fn fixed_station_footprint(
              'forward_intents',(SELECT COALESCE(jsonb_agg(jsonb_build_object(\
                  'event_pk',f.event_pk,'status',f.status,'reason_code',f.reason_code,\
                  'original_submission_json',f.original_submission_json,'peer_request_json',f.peer_request_json,\
-                 'accepted_commit_json',f.accepted_commit_json)\
+                 'terminal_outcome_json',f.terminal_outcome_json)\
                  ORDER BY f.event_pk),'[]'::jsonb) FROM authority_forward_attempts f \
                  JOIN canonical_events e ON e.pk=f.event_pk WHERE e.envelope->>'event_id'=$3),\
              'claims',(SELECT COALESCE(jsonb_agg(to_jsonb(c) ORDER BY source_id,claim_request_token),'[]'::jsonb) FROM peer_keypackage_claims c WHERE source_id=$4 AND claim_request_token=$2),\
@@ -834,6 +834,33 @@ pub async fn cross_station_missing_contact_dependency_is_atomic() -> Result<()> 
 
 pub async fn blocklist_dm_binding_snapshot_live() -> Result<()> {
     run(false, false, true, false, false, None).await
+}
+
+/// Resolving a newly accepted remote round may enqueue a current-proof
+/// refresh. Only the protocol's explicit transient outcome is retryable.
+pub(crate) async fn resolve_after_contact(
+    client: &crate::harness::TestActorClient,
+    peer: arkret::contact_operations::ContactPeer,
+) -> Result<DirectConversationResolveResponseBody> {
+    let request = DirectConversationResolveRequestBody { peer };
+    tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            let resolution = client.sdk().direct_conversation_resolve(&request).await?;
+            match resolution {
+                DirectConversationResolveResponseBody::TemporarilyUnavailable {
+                    retry_after_ms,
+                } => {
+                    tokio::time::sleep(Duration::from_millis(
+                        retry_after_ms.unwrap_or(250).max(250),
+                    ))
+                    .await;
+                }
+                other => return Ok(other),
+            }
+        }
+    })
+    .await
+    .context("Direct Contact current proofs did not converge")?
 }
 
 async fn post_founding(
@@ -1468,24 +1495,20 @@ pub async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
     wait_contact_state(&second, &first.account, arkret::ContactState::Accepted).await?;
     assert_peer_endpoint(&first, &second, Some(&second_request.event_id)).await?;
     assert_peer_endpoint(&second, &first, Some(&first_request.event_id)).await?;
-    let first_resolution = first
-        .client
-        .sdk()
-        .direct_conversation_resolve(&DirectConversationResolveRequestBody {
-            peer: arkret::contact_operations::ContactPeer::Human {
-                account_id: second.account.clone(),
-            },
-        })
-        .await?;
-    let second_resolution = second
-        .client
-        .sdk()
-        .direct_conversation_resolve(&DirectConversationResolveRequestBody {
-            peer: arkret::contact_operations::ContactPeer::Human {
-                account_id: first.account.clone(),
-            },
-        })
-        .await?;
+    let first_resolution = resolve_after_contact(
+        &first.client,
+        arkret::contact_operations::ContactPeer::Human {
+            account_id: second.account.clone(),
+        },
+    )
+    .await?;
+    let second_resolution = resolve_after_contact(
+        &second.client,
+        arkret::contact_operations::ContactPeer::Human {
+            account_id: first.account.clone(),
+        },
+    )
+    .await?;
     let (
         DirectConversationResolveResponseBody::CreationRequired {
             next_founding_input: first_input,
@@ -1830,8 +1853,10 @@ async fn run(
             },
         );
         request.validate()?;
-        let body = arkret_canonical::canonical_json_bytes(&request)?;
-        let idempotency_key = format!("direct-conversation-founding:{}", plan.founding_unit_digest);
+        // Registered-unit replication carries committed originals, not the
+        // authoring branch's transport idempotency key.
+        ensure!(request.http_idempotency_key().is_none());
+        let body = arkret_canonical::canonical_json_bytes(&request.http_body())?;
         for _ in 0..2 {
             let (status, answer) = peer_server
                 .signed_peer_post_with_idempotency_key(
@@ -1839,7 +1864,7 @@ async fn run(
                     "/_arkret/peer/events",
                     &body,
                     peer_server.service_id(),
-                    Some(&idempotency_key),
+                    None,
                 )
                 .await?;
             ensure!(
@@ -2155,17 +2180,11 @@ async fn run(
     let mut bob_group =
         ArkretMlsGroup::join_from_verified_welcome_delivery(bob_identity, &welcome, &accepted_add)?;
     ensure!(bob_group.epoch() == 1, "Bob did not join at epoch 1");
-    if observe_dm_receipt {
-        crate::scenarios::message_mls_cross_station_live::install_bindings(
-            &mut alice_group,
-            &[&alice, &bob],
-        )
-        .await?;
-        crate::scenarios::message_mls_cross_station_live::install_bindings(
-            &mut bob_group,
-            &[&alice, &bob],
-        )
-        .await?;
+    // Add changes the occupied leaf set for both participants. Verify each
+    // device authorization before either client can seal or open content.
+    for group in [&mut alice_group, &mut bob_group] {
+        crate::scenarios::message_mls_cross_station_live::install_bindings(group, &[&alice, &bob])
+            .await?;
     }
     bob.client
         .post("/_arkret/self/device-messages/ack")

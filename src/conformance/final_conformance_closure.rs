@@ -66,7 +66,7 @@ pub const ALL_FINAL_CONFORMANCE_CLOSURE_VECTOR_IDS: &[&str] = &[
 ];
 
 const FINAL_CONFORMANCE_CLOSURE_FIXTURE_FILE: &str = "final-conformance-closure-fixture.json";
-const APPLET_TRANSACTION_DEFAULT_DIRECTION: &str = "applet_to_arkret_inbound";
+const APPLET_TRANSACTION_INBOUND_DIRECTION: &str = "applet_to_arkret_inbound";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -322,6 +322,26 @@ fn run_applet_transaction_delivery_authentication_record_digest_case(case: &Valu
             &mut identity_by_name,
         )?;
         assert_expected_subset(name, expected(transaction)?, &observed)?;
+        if let Some(record) = observed.get("delivery_authentication_record") {
+            ensure!(
+                record == &expected(transaction)?["delivery_authentication_record"],
+                "closed authentication record mismatch"
+            );
+            let digest = delivery_authentication_record_digest(record)?;
+            let mut retry = record.clone();
+            for field in ["created", "expires"] {
+                retry[field] = json!(required_u64(record, field)? + 1);
+            }
+            ensure!(
+                delivery_authentication_record_digest(&retry)? == digest,
+                "signature times changed stable replay binding"
+            );
+            retry["verification_key_digest"] = json!(format!("sha256:{}", "0".repeat(64)));
+            ensure!(
+                delivery_authentication_record_digest(&retry)? != digest,
+                "replay binding failed to bind the verification key"
+            );
+        }
         record_step(
             VECTOR_ID_APPLET_TRANSACTION_DELIVERY_AUTHENTICATION_RECORD_DIGEST,
             name,
@@ -466,15 +486,12 @@ fn evaluate_applet_transaction(
     let idempotency_key = required_str(transaction, "idempotency_key")?;
     let body_digest = required_str(transaction, "body_digest")?;
     let record = derive_delivery_authentication_record(active_install, transaction)?;
-    let record_bytes = arkret_canonical::canonical_json_bytes(&record)?;
+    let binding = stable_delivery_authentication_binding(&record)?;
+    let record_bytes = arkret_canonical::canonical_json_bytes(&binding)?;
     let delivery_authentication_record_digest = delivery_authentication_record_digest(&record)?;
     let delivery_authentication_record_digest = delivery_authentication_record_digest.as_str();
-    let replay_identity = applet_transaction_replay_identity(
-        transaction,
-        source_header,
-        destination_header,
-        idempotency_key,
-    )?;
+    let replay_identity =
+        applet_transaction_replay_identity(source_header, destination_header, idempotency_key);
     if let Some(record) = cache.get(&replay_identity) {
         if record.body_digest == body_digest
             && record.delivery_authentication_record_digest == delivery_authentication_record_digest
@@ -530,13 +547,11 @@ fn derive_delivery_authentication_record(
     active_install: &Map<String, Value>,
     transaction: &Value,
 ) -> Result<Value> {
-    let operation_id = required_str(transaction, "arkret_operation")?;
-    if operation_id != arkret_wire::ServiceOperationId::EDGE_APPLET_TRANSACTION_COMMAND_SUBMIT_V1 {
-        bail!("applet transaction selected operation {operation_id}");
-    }
+    // This receiver serves the inbound transaction route. Neither coordinate
+    // is selected by the request body or by an Arkret-Operation header.
     Ok(json!({
-        "operation_id": operation_id,
-        "direction": APPLET_TRANSACTION_DEFAULT_DIRECTION,
+        "operation_id": arkret_wire::ServiceOperationId::EDGE_APPLET_TRANSACTION_COMMAND_SUBMIT_V1,
+        "direction": APPLET_TRANSACTION_INBOUND_DIRECTION,
         "source_id": required_str(transaction, "source_id_header")?,
         "destination_id": required_str(transaction, "destination_id_header")?,
         "signature_label": required_str(transaction, "signature_label")?,
@@ -552,35 +567,40 @@ fn derive_delivery_authentication_record(
     }))
 }
 
+// Retain signature times in the audit record. Only the replay binding
+// excludes them, so changing any other authenticated field invalidates it.
+fn stable_delivery_authentication_binding(record: &Value) -> Result<Value> {
+    required_u64(record, "created")?;
+    required_u64(record, "expires")?;
+    Ok(arkret_canonical::canonical::unsigned_value(
+        record,
+        &["created", "expires"],
+    )?)
+}
+
 fn delivery_authentication_record_digest(record: &Value) -> Result<String> {
     use sha2::{Digest as _, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(DELIVERY_AUTHENTICATION_RECORD_DOMAIN);
-    hasher.update(arkret_canonical::canonical_json_bytes(record)?);
+    hasher.update(arkret_canonical::canonical_json_bytes(
+        &stable_delivery_authentication_binding(record)?,
+    )?);
     Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
 }
 
 fn applet_transaction_replay_identity(
-    transaction: &Value,
     source_id: &str,
     destination_id: &str,
     idempotency_key: &str,
-) -> Result<AppletTransactionReplayIdentity> {
-    Ok(AppletTransactionReplayIdentity {
-        operation_id: transaction
-            .get("operation_id")
-            .and_then(Value::as_str)
-            .unwrap_or(arkret_wire::ServiceOperationId::EDGE_APPLET_TRANSACTION_COMMAND_SUBMIT_V1)
+) -> AppletTransactionReplayIdentity {
+    AppletTransactionReplayIdentity {
+        operation_id: arkret_wire::ServiceOperationId::EDGE_APPLET_TRANSACTION_COMMAND_SUBMIT_V1
             .to_owned(),
-        direction: transaction
-            .get("direction")
-            .and_then(Value::as_str)
-            .unwrap_or(APPLET_TRANSACTION_DEFAULT_DIRECTION)
-            .to_owned(),
+        direction: APPLET_TRANSACTION_INBOUND_DIRECTION.to_owned(),
         source_id: source_id.to_owned(),
         destination_id: destination_id.to_owned(),
         idempotency_key: idempotency_key.to_owned(),
-    })
+    }
 }
 
 fn covered_components_include_all(
@@ -763,12 +783,55 @@ fn latency_diff(values: &[u64]) -> u64 {
     max.saturating_sub(min)
 }
 
-/// Typed results whose change moves the MLS key-access revision: they change
-/// which leaves may hold the group's keys. Ordinary governance, message
-/// metadata, grants and roster display never do.
-/// Only a membership change on the scope's own stream advances the
-/// key-access revision; endpoint key revocations are refused at the send gate.
-const KEY_ACCESS_BEARING_RESULTS: &[&str] = &["member_key_access"];
+// A membership exclusion can advance the revision. A device exclusion
+// can leave an exposed leaf at the same revision. Either blocks new sends.
+fn assess_key_access(scenario: &Value) -> Result<(bool, bool)> {
+    let mut advanced = false;
+    let mut exposed = scenario
+        .get("scope_exclusion_outstanding")
+        .map(|_| required_bool(scenario, "scope_exclusion_outstanding"))
+        .transpose()?
+        .unwrap_or(false);
+    if scenario.get("changed_results").is_some() {
+        for change in string_vec(scenario, "changed_results")? {
+            match change.as_str() {
+                "membership_ends_current_key_holder_access"
+                | "membership_ends_after_accepted_add_before_ack" => advanced = true,
+                "old_device_leaf_present_after_scope_exclusion" => exposed = true,
+                "message_metadata"
+                | "capability_grant"
+                | "realm_membership_display_order"
+                | "device_key"
+                | "agent_key"
+                | "joined_no_current_epoch_key"
+                | "never_current_leaf_and_old_admissions_fenced"
+                | "winning_remove_verified_and_old_admissions_fenced" => {}
+                other => bail!("unknown scope key-access result {other}"),
+            }
+        }
+    }
+
+    let realm = RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x47; 32]));
+    let binding = MlsGovernanceBindingPayload::realm(
+        realm.clone(),
+        Some(EventId::from_digest(DigestSuite::Sha256, [0x48; 32])),
+        0,
+        1,
+        4,
+    )?;
+    let current = MlsCurrentSendState::new(
+        ScopeRef::Realm { realm_id: realm },
+        1,
+        if advanced { 5 } else { 4 },
+    );
+    let stale = match verify_current_send_governance_binding(&binding, &current) {
+        Ok(_) => false,
+        Err(MlsGovernanceBindingRejection::EpochUpdateRequired) => true,
+        Err(reason) => bail!("unexpected MLS binding rejection: {reason:?}"),
+    };
+    ensure!(stale == advanced, "scope revision mismatch");
+    Ok((advanced, stale || exposed))
+}
 
 /// Send-gate refusal of a revoked endpoint's own encrypted send, per
 /// revoked key kind (encryption-and-audit.md §2.5.2).
@@ -784,18 +847,6 @@ fn revoked_endpoint_send_code(scenario: &Value) -> Result<&'static str> {
         ["agent_key"] => Ok("capability_denied"),
         other => bail!("endpoint revoke case must change exactly one endpoint key: {other:?}"),
     }
-}
-
-fn key_access_revision_changed(scenario: &Value) -> Result<bool> {
-    let changed = scenario
-        .get("changed_results")
-        .map(|_| required_array(scenario, "changed_results"))
-        .transpose()?
-        .unwrap_or_default();
-    Ok(changed
-        .iter()
-        .filter_map(Value::as_str)
-        .any(|result| KEY_ACCESS_BEARING_RESULTS.contains(&result)))
 }
 
 fn run_mls_key_access_revision_cases(fixture: &FinalConformanceClosureFixture) -> Result<()> {
@@ -816,7 +867,7 @@ fn run_mls_key_access_revision_cases(fixture: &FinalConformanceClosureFixture) -
         for scenario in scenarios {
             let name = required_str(scenario, "name")?;
             seen.insert(name.to_owned());
-            let changed = key_access_revision_changed(scenario)?;
+            let (changed, paused) = assess_key_access(scenario)?;
             let observed = match name {
                 "valid_key_access_revision_commit" => {
                     let current = scenario
@@ -846,13 +897,22 @@ fn run_mls_key_access_revision_cases(fixture: &FinalConformanceClosureFixture) -
                         json!({"decision": "accept", "key_access_revision_changed": false})
                     }
                 }
+                "pure_join_before_welcome_preserves_existing_member_send"
+                | "leave_before_receiving_or_being_offered_a_key"
+                | "accepted_welcome_unacknowledged_still_exposes_current_epoch"
+                | "scope_fenced_after_safe_remove_personal_backup_still_pending"
+                | "accepted_scope_device_exclusion_with_old_leaf" => json!({
+                    "key_access_revision_changed": changed,
+                    "other_member_send_decision": if paused { "reject" } else { "accept" },
+                    "self_heal_commit_required": paused,
+                }),
                 "device_revoke_refuses_only_the_revoked_sender"
                 | "agent_key_revoke_refuses_only_the_revoked_sender" => json!({
                     "key_access_revision_changed": changed,
-                    "other_member_send_decision": if changed { "reject" } else { "accept" },
+                    "other_member_send_decision": if paused { "reject" } else { "accept" },
                     "revoked_endpoint_send_decision": "reject",
                     "revoked_endpoint_send_code": revoked_endpoint_send_code(scenario)?,
-                    "self_heal_commit_required": changed,
+                    "self_heal_commit_required": paused,
                 }),
                 // Authorization is decided by current membership, never by the
                 // key-access revision, and a membership rejection is not an
@@ -883,6 +943,11 @@ fn run_mls_key_access_revision_cases(fixture: &FinalConformanceClosureFixture) -
         "valid_key_access_revision_commit",
         "unrelated_governance_and_new_commit_ref",
         "membership_change_pauses_sending",
+        "pure_join_before_welcome_preserves_existing_member_send",
+        "leave_before_receiving_or_being_offered_a_key",
+        "accepted_welcome_unacknowledged_still_exposes_current_epoch",
+        "scope_fenced_after_safe_remove_personal_backup_still_pending",
+        "accepted_scope_device_exclusion_with_old_leaf",
         "device_revoke_refuses_only_the_revoked_sender",
         "agent_key_revoke_refuses_only_the_revoked_sender",
         "membership_change_without_key_access_effect",
@@ -1216,9 +1281,13 @@ fn sign_and_verify_device_revision(
         actor_core,
         DidCoreId::new("ak:did_core:web:home.example")?,
         json!({
-            "realm_id": realm_id,
-            "target_event_id": EventId::from_digest(DigestSuite::Sha256, [0x60; 32]),
-            "body": format!("revise-{pos}"),
+            "message_id": arkret_wire::MessageId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x60; 32])),
+            "creation_context": arkret_wire::MessageCreationContext {
+                strand_id: arkret_wire::StrandId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x65; 32])),
+                created_by: ActorId::account(AccountId::new(arkret_identifiers::project_did_to_core_id(signer_did)?, DidCoreId::new("ak:did_core:web:home.example")?)),
+                created_at: "2026-12-12T02:00:00.000Z".parse()?,
+            },
+            "content": ContentBlock::text(&format!("revise-{pos}")),
         }),
         created_at,
     )?;
@@ -1276,9 +1345,40 @@ fn run_direct_revision_device_recognition_case(case: &Value) -> Result<()> {
 
     for sample in required_array(case, "samples")? {
         let name = required_str(sample, "variant_id")?;
-        let cut = required_u64(sample, "cut")?;
-        let observed = if let Some(verified_device) =
-            sample.get("verified_device").and_then(Value::as_str)
+        let cut = required_u64(
+            sample,
+            if name == "pending_gap" {
+                "contiguous"
+            } else {
+                "cut"
+            },
+        )?;
+        let observed = if let Some(selected) =
+            sample.get("profile_selected").and_then(Value::as_bool)
+        {
+            let verified = |field: &str| {
+                sample
+                    .get(field)
+                    .and_then(Value::as_bool)
+                    .ok_or_else(|| anyhow!("{name} missing {field}"))
+            };
+            let signer = required_str(sample, "actual_signer")?;
+            let mark = if !selected
+                || !verified("comparison_verified")?
+                || required_u64(sample, "position")? <= cut
+            {
+                "unverified"
+            } else if signer == required_str(sample, "comparison_peer")? {
+                "independent"
+            } else if signer == required_str(sample, "candidate")?
+                && verified("introduction_and_approval_verified")?
+            {
+                "directly_confirmed"
+            } else {
+                "unverified"
+            };
+            json!({"mark": mark})
+        } else if let Some(verified_device) = sample.get("verified_device").and_then(Value::as_str)
         {
             ensure!(verified_device == "A", "{name} expected device A baseline");
             let versions = required_array(sample, "versions")?;
@@ -1410,15 +1510,20 @@ fn run_independent_comparison_and_one_introduction_case(case: &Value) -> Result<
         ],
     )?;
     let samples = required_array(case, "samples")?;
-    ensure!(samples.len() == 1, "expected 1 contact verification sample");
-    let sample = &samples[0];
+    let sample = samples
+        .iter()
+        .find(|row| {
+            row["variant_id"] == "two_accounts_two_stations_three_device_signature_transcripts"
+        })
+        .ok_or_else(|| anyhow!("missing signed comparison transcript"))?;
     let name = required_str(sample, "variant_id")?;
 
     let comparison =
         ContactComparison::from_canonical_bytes(&canonical_json_bytes(&sample["comparison"])?)?;
     verify_contact_comparison(&comparison)?;
 
-    let mut candidate_is_peer = None;
+    let mut introduction = None;
+    let mut requested = None;
     for field in ["request", "response"] {
         let block =
             ContactVerificationBlock::from_canonical_bytes(&canonical_json_bytes(&sample[field])?)?;
@@ -1430,6 +1535,8 @@ fn run_independent_comparison_and_one_introduction_case(case: &Value) -> Result<
         );
         match &block.verification {
             ContactVerification::Request(request) => {
+                ensure!(field == "request");
+                requested = Some(request.clone());
                 request.validate_at(
                     request.expires_at - jiff::SignedDuration::from_mins(3),
                     request.expires_at - jiff::SignedDuration::from_secs(10),
@@ -1437,14 +1544,44 @@ fn run_independent_comparison_and_one_introduction_case(case: &Value) -> Result<
             }
             ContactVerification::Introduction(proof) => {
                 verify_contact_introduction(proof)?;
-                candidate_is_peer =
-                    Some(proof.core.candidate.device_id == comparison.core.request.peer.device_id);
+                let request = &proof.core.request;
+                let compared = &comparison.core.request;
+                ensure!(
+                    request.realm_id == compared.realm_id
+                        && request.contact_round_id == compared.contact_round_id
+                        && request.reader == compared.reader
+                        && request.peer == compared.peer
+                        && request.challenge != compared.challenge,
+                    "{name} replacement must use a fresh challenge for the independently compared pair"
+                );
+                let mut swapped = proof.clone();
+                std::mem::swap(
+                    &mut swapped.approver_signature,
+                    &mut swapped.candidate_signature,
+                );
+                ensure!(
+                    verify_contact_introduction(&swapped).is_err(),
+                    "{name} accepted signatures in the wrong roles"
+                );
+                let mut transitive = proof.clone();
+                transitive.core.request.peer = proof.core.candidate.clone();
+                transitive.core.candidate = request.peer.clone();
+                ensure!(
+                    verify_contact_introduction(&transitive).is_err(),
+                    "{name} accepted a replacement as the independent approver"
+                );
+                ensure!(
+                    field == "response" && requested.as_ref() == Some(request),
+                    "mismatched request"
+                );
+                introduction = Some(proof.clone());
             }
         }
     }
 
+    let proof = introduction.ok_or_else(|| anyhow!("missing countersigned introduction"))?;
     ensure!(
-        candidate_is_peer == Some(false),
+        proof.core.candidate.device_id != comparison.core.request.peer.device_id,
         "{name} introduced candidate must be distinct from already-verified peer"
     );
     let observed = json!({
@@ -1459,5 +1596,109 @@ fn run_independent_comparison_and_one_introduction_case(case: &Value) -> Result<
         sample,
         &observed,
     );
+    let request = &proof.core.request;
+    let created = request.expires_at - jiff::SignedDuration::from_mins(3);
+    let now = request.expires_at - jiff::SignedDuration::from_secs(10);
+    let mut seen = BTreeSet::new();
+    for row in samples {
+        let variant = required_str(row, "variant_id")?;
+        ensure!(
+            seen.insert(variant),
+            "duplicate contact verification sample {variant}"
+        );
+        let observed = match variant {
+            "two_accounts_two_stations_three_device_signature_transcripts" => continue,
+            "local_challenge" => {
+                let mut verified = false;
+                let mut committed = BTreeMap::<String, u64>::new();
+                let mut accepted = 0;
+                let challenge = request.challenge.as_str();
+                for step in string_vec(row, "steps")? {
+                    match step.as_str() {
+                        "verify" => {
+                            request.validate_at(created, now)?;
+                            verify_contact_introduction(&proof)?;
+                            verified = true;
+                        }
+                        "commit_with_cut" => {
+                            ensure!(verified);
+                            if committed.insert(challenge.to_owned(), 50).is_none() {
+                                accepted += 1;
+                            }
+                        }
+                        "restart" => {
+                            verified = false;
+                            committed = serde_json::from_slice(&canonical_json_bytes(&committed)?)?;
+                        }
+                        "redeliver" => {
+                            verify_contact_introduction(&proof)?;
+                            if !committed.contains_key(challenge) {
+                                accepted += 1;
+                            }
+                        }
+                        other => bail!("unexpected challenge step {other}"),
+                    }
+                }
+                ensure!(!verified && committed.get(challenge) == Some(&50));
+                json!({"accepted_confirmations": accepted})
+            }
+            "recognition_boundary" => {
+                let mut recognized = false;
+                for mutation in string_vec(row, "independent_cases")? {
+                    let mut altered = proof.clone();
+                    let mut check_at = now;
+                    match mutation.as_str() {
+                        "different_approver" => {
+                            altered.core.request.peer = proof.core.candidate.clone()
+                        }
+                        "directory_substitution" => {
+                            altered.core.candidate.public_key_base64url =
+                                request.peer.public_key_base64url.clone()
+                        }
+                        "other_round" => {
+                            altered.core.request.contact_round_id =
+                                arkret_wire::Hash::new(format!("sha256:{}", "7".repeat(64)))?
+                        }
+                        "expired_request" => check_at = request.expires_at,
+                        "changed_body" => {
+                            altered.core.request.challenge =
+                                comparison.core.request.challenge.clone()
+                        }
+                        other => bail!("unexpected recognition boundary {other}"),
+                    }
+                    let signed = verify_contact_introduction(&altered).is_ok();
+                    recognized |= signed
+                        && &altered.core.request == request
+                        && request.validate_at(created, check_at).is_ok();
+                }
+                json!({"recognized": recognized})
+            }
+            "undisclosed_revocation" => {
+                // These signatures remain valid after expiry, so they cannot
+                // establish the current status of the authorization.
+                verify_contact_introduction(&proof)?;
+                ensure!(request.validate_at(created, request.expires_at).is_err());
+                json!({"proves_freshness": false})
+            }
+            other => bail!("unexpected verification variant {other}"),
+        };
+        assert_expected_subset(variant, expected(row)?, &observed)?;
+        record_step(
+            VECTOR_ID_CONTACT_DEVICE_VERIFICATION,
+            variant,
+            row,
+            &observed,
+        );
+    }
+    for required in [
+        "local_challenge",
+        "recognition_boundary",
+        "undisclosed_revocation",
+    ] {
+        ensure!(
+            seen.contains(required),
+            "missing verification variant {required}"
+        );
+    }
     Ok(())
 }

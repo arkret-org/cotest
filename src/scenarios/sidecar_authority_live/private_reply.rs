@@ -489,8 +489,6 @@ async fn admit_and_consume(
         ),
     ] {
         let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
-            installation_nonce: None,
-            full_manifest_digest: None,
             effective_scope: scope.clone(),
             target_commit_event_ref: event.event_id.clone(),
             target_epoch,

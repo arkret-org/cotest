@@ -109,6 +109,39 @@ async fn command<T: Serialize>(holder: &TestActorClient, path: &str, body: &T) -
     Ok(request.canonical_json(body)?.send().await?)
 }
 
+async fn manageable(holder: &TestActorClient) -> Result<Vec<InviteLocatorListEntry>> {
+    let mut rows: Vec<InviteLocatorListEntry> = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut get = holder
+            .get("/_arkret/self/invite-locators")
+            .query(&[("limit", 1)]);
+        if let Some(key) = &cursor {
+            get = get.query(&[("cursor", key)]);
+        }
+        // Closed SDK decode rejects extra fields, including tokens and their digests.
+        let page: InviteLocatorListResponseBody = private_json(get.send().await?).await?;
+        page.validate(1)?;
+        for entry in page.locators {
+            ensure!(
+                rows.last()
+                    .is_none_or(|last| (last.expires_at, last.locator_id.as_str())
+                        < (entry.expires_at, entry.locator_id.as_str())),
+                "locator continuation repeated its boundary"
+            );
+            rows.push(entry);
+        }
+        if !page.has_more {
+            return Ok(rows);
+        }
+        ensure!(
+            page.next_cursor != cursor,
+            "locator cursor failed to advance"
+        );
+        cursor = page.next_cursor;
+    }
+}
+
 pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -> Result<()> {
     let issue_path = "/_arkret/self/invite-locators";
     let revoke_path = "/_arkret/self/invite-locators/revoke";
@@ -131,6 +164,15 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
         .await?,
     )
     .await?;
+    ensure!(
+        manageable(holder)
+            .await?
+            .iter()
+            .any(|row| row.locator_id == issued.locator_id
+                && row.state == InviteLocatorListState::Active
+                && row.display_hint.as_ref() == Some(&hint)),
+        "missing active locator"
+    );
     ensure!(
         issued.locator_token.len() == 32
             && arkret_canonical::base64url_decode(&issued.locator_token)?.len() == 24
@@ -224,7 +266,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
         "rotation lost retained display hint"
     );
     let revoke = InviteLocatorRevokeRequestBody {
-        locator_id: rotated.locator_id,
+        locator_id: rotated.locator_id.clone(),
     };
     let first: InviteLocatorRevokeResponseBody = command(holder, revoke_path, &revoke)
         .await?
@@ -302,6 +344,18 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
     let success = if a.status() == StatusCode::OK { a } else { b };
     let one_locator: PrincipalLocator = success.json().await?;
     verify(station, holder, &one, &one_locator)?;
+    let entries = manageable(holder).await?;
+    ensure!(
+        entries
+            .iter()
+            .all(|row| row.locator_id != rotated.locator_id && row.locator_id != issued.locator_id),
+        "revoked or replaced locator listed"
+    );
+    ensure!(
+        entries.iter().any(|row| row.locator_id == one.locator_id
+            && row.state == InviteLocatorListState::ConsumedRevocable),
+        "unbound consumed locator missing"
+    );
     ensure!(
         one_locator.display_hint.is_none(),
         "explicit null did not clear locator display hint"
@@ -422,6 +476,17 @@ pub(super) async fn dispatch(
     ensure!(
         binding_count(station, &issued).await? == 1 && binding_count(station, &other).await? == 0,
         "cross-station dispatch failed to bind the exact one-time code"
+    );
+    let entries = manageable(holder).await?;
+    ensure!(
+        entries
+            .iter()
+            .all(|entry| entry.locator_id != issued.locator_id)
+            && entries
+                .iter()
+                .any(|entry| entry.locator_id == other.locator_id
+                    && entry.state == InviteLocatorListState::ConsumedRevocable),
+        "management page did not distinguish bound and unbound codes"
     );
     Ok(())
 }

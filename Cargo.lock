@@ -2436,6 +2436,7 @@ dependencies = [
  "arkret-schema",
  "arkret-server",
  "arkret-signatures",
+ "arkret-test-kit",
  "arkret-wire",
  "async-trait",
  "base64 0.23.1",

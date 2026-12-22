@@ -1208,7 +1208,6 @@ struct AccountHandoffRequestFixtureInput {
     nonce: String,
     authorization_code: String,
     code_verifier: String,
-    dpop_seed_b64url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1874,25 +1873,18 @@ pub fn webvh_genesis(input: Value) -> Result<Value> {
 pub fn account_handoff_request(input: Value) -> Result<Value> {
     let input: AccountHandoffRequestFixtureInput =
         serde_json::from_value(input).context("parse account-handoff request input")?;
-    let signing_key = signing_key_from_seed(&input.dpop_seed_b64url)?;
-    let request = garth::oidc_account_handoff_request(
-        garth::OidcAccountHandoffInput {
-            request_id: arkret::RequestId::new(input.request_id)
-                .context("parse account-handoff request id")?,
-            audience_id: input.audience_id,
-            issuer_uri: input.oidc_issuer_uri,
-            client_id: input.client_id,
-            redirect_uri: input.redirect_uri,
-            state: input.state,
-            nonce: input.nonce,
-            authorization_code: input.authorization_code,
-            code_verifier: input.code_verifier,
-        },
-        |bytes| {
-            Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .encode(signing_key.sign(bytes).to_bytes()))
-        },
-    )
+    let request = garth::oidc_account_handoff_request(garth::OidcAccountHandoffInput {
+        request_id: arkret::RequestId::new(input.request_id)
+            .context("parse account-handoff request id")?,
+        audience_id: input.audience_id,
+        issuer_uri: input.oidc_issuer_uri,
+        client_id: input.client_id,
+        redirect_uri: input.redirect_uri,
+        state: input.state,
+        nonce: input.nonce,
+        authorization_code: input.authorization_code,
+        code_verifier: input.code_verifier,
+    })
     .context("build account-handoff request")?;
     serde_json::to_value(request).context("serialize account-handoff request")
 }

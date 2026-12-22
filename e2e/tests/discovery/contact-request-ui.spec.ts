@@ -27,6 +27,38 @@ async function expectFrozenResponse(committed: Response, requested: Response, re
     revision:unsigned.payload.revision,acceptance_receipt_digest:expect.stringMatching(/^sha256:[0-9a-f]{64}$/)});
 }
 
+test("manage a previously issued locator without redisplaying the token @fully-implemented", async ({ browser, request }) => {
+  test.setTimeout(300_000);
+  const flow = await openRegisteredUserPage(browser, request, `locator-owner-${Date.now()}`);
+  const page = flow.page.page;
+  const endpoint = "/_arkret/self/invite-locators";
+  try {
+    await page.goto("/settings/account");
+    const issued = page.waitForResponse(r => new URL(r.url()).pathname === endpoint && r.request().method() === "POST");
+    await page.locator(".settings-invite-locator-refresh").click();
+    const id = (await (await issued).json()).locator_id;
+    expect(id).toMatch(/^ak:invite_locator:/);
+    const item = page.locator(".locator-list-entry").filter({ hasText: id });
+    await expect(item).toBeVisible();
+    await page.reload();
+    const listed = page.waitForResponse(r => new URL(r.url()).pathname === endpoint && r.request().method() === "GET");
+    await page.locator(".locator-list-refresh").click();
+    const response = await listed;
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toBe("private, no-store");
+    expect(/"(?:locator_token|token_digest|locator_ref_digest)"\s*:/.test(await response.text())).toBe(false);
+    await expect(item).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Invite locator URL", exact: true })).toHaveCount(0);
+    await item.locator(".locator-list-revoke").click();
+    await expect(item).toHaveCount(0);
+    await page.locator(".locator-list-refresh").click();
+    await expect(page.locator(".locator-list-refresh")).toBeEnabled();
+    await expect(item).toHaveCount(0);
+  } finally {
+    await flow.page.close();
+  }
+});
+
 for (const coldRecipient of [false, true]) {
 test(`cold requester signs a real locator Contact request; recipient=${coldRecipient ? "cold" : "established"} @fully-implemented`, async ({ browser, request }) => {
   test.setTimeout(600_000);

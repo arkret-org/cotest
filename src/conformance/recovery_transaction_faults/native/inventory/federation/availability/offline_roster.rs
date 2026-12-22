@@ -13,8 +13,6 @@ async fn offline_bindings(
     entry: &KeyPackageClaimRecord,
 ) -> Result<()> {
     let selector = MlsMemberRosterAuthorityReadRequestBody {
-        installation_nonce: None,
-        full_manifest_digest: None,
         effective_scope: cut.effective_scope.clone(),
         target_epoch: cut.epoch,
         target_commit_event_ref: cut.current_mls_commit_event_ref.clone(),

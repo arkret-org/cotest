@@ -197,8 +197,11 @@ impl FoundingDeviceKey {
         self.signing_key.clone()
     }
 
-    fn dpop_header(&self, method: &str, url: &str) -> Result<String> {
-        let request = arkret_http_client::DpopProofRequest::new(method, url);
+    fn dpop_header(&self, method: &str, url: &str, body: &Value) -> Result<String> {
+        let request = arkret_http_client::DpopProofRequest::new(method, url)
+            .canonical_request_digest(arkret_identifiers::Hash::new(
+                arkret_canonical::canonical_sha256(body)?,
+            )?);
         garth::session::dpop::build_http_dpop_proof(request, &self.signing_key)
             .map_err(|error| anyhow::anyhow!("build DPoP proof for {method} {url}: {error}"))
     }
@@ -287,7 +290,6 @@ async fn exchange_account_handoff(
         "nonce": authorization.nonce,
         "authorization_code": authorization.authorization_code,
         "code_verifier": authorization.code_verifier,
-        "dpop_seed_b64url": device_key.seed_b64url,
     }))
     .context("build the account handoff request body")?;
 
@@ -297,7 +299,7 @@ async fn exchange_account_handoff(
     );
     let request = http
         .post(&url)
-        .header("DPoP", device_key.dpop_header("POST", &url)?)
+        .header("DPoP", device_key.dpop_header("POST", &url, &body)?)
         .json(&body);
     let observed_request = crate::operation_observation::freeze_request(&request)?;
     let response = request

@@ -37,6 +37,7 @@ pub fn run_content_history_fixture_suite() -> Result<()> {
     verify_recovery_inventory_and_cleanup(&f)?;
     verify_kat_exporter_body_and_metadata(&f)?;
     verify_hpke_grants(&f)?;
+    verify_hpke_surfaces(&f)?;
     verify_closed_models(&f)?;
     verify_root_backup_keybag(&f)?;
     Ok(())
@@ -355,4 +356,108 @@ impl SigningKeyBytes {
     fn verifying_key(&self) -> VerifyingKey {
         VerifyingKey::from(&self.0)
     }
+}
+
+/// Bind every registered surface to a published ciphertext, independent of
+/// the production encoder. Equal-input substitution must fail on split inputs.
+fn verify_hpke_surfaces(personal: &Value) -> Result<()> {
+    use arkret_crypto::hpke::open_x25519_chacha20poly1305 as open;
+    use arkret_wire::{HPKE_SURFACES, HpkeSuiteId, HpkeSurfaceId as Surface};
+    let native = load_fixture_value("realm-actor-content-backup-fixture.json")?;
+    let files = load_fixture_value("hpke-suite-fixture.json")?;
+    let field = |v: &Value| {
+        v.as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| anyhow!("missing HPKE input"))
+    };
+    let bytes = |v: &Value| -> Result<Vec<u8>> { Ok(hex::decode(field(v)?)?) };
+    let pack = |enc: &Value, cipher: &Value| -> Result<String> {
+        let mut combined = base64url_decode(&field(enc)?)?;
+        combined.extend(base64url_decode(&field(cipher)?)?);
+        Ok(base64url_encode(combined))
+    };
+    ensure!(HPKE_SURFACES.len() == Surface::ALL.len());
+    for id in Surface::ALL {
+        let profile = HPKE_SURFACES
+            .iter()
+            .find(|row| row.id == *id)
+            .ok_or_else(|| anyhow!("unregistered HPKE surface"))?;
+        let default = HpkeSuiteId::X25519AeadChacha20poly1305V1;
+        ensure!(profile.default_hpke_suite == default);
+        if *id == Surface::KeyBackupRecoveryPublicKey {
+            ensure!(profile.allowed_hpke_suites == [default, HpkeSuiteId::X25519AeadAes256gcmV1]);
+        } else {
+            ensure!(profile.allowed_hpke_suites == [default]);
+        }
+        let (secret, sealed, info, aad) = match id {
+            Surface::FileTransferKeyEnvelope => {
+                let case = &files["surface_cases"]["file_transfer_key_envelope"];
+                let header = canonical_json_bytes(&case["header"])?;
+                (
+                    bytes(&files["vectors"][0]["skRm_hex"])?,
+                    base64url_encode(bytes(&case["sealed_hex"])?),
+                    header.clone(),
+                    header,
+                )
+            }
+            Surface::MlsHistoryGrant => {
+                let grant = &personal["hpke_grant"];
+                let header = bytes(&grant["entries"][0]["info_hex"])?;
+                (
+                    bytes(&grant["recipient_private_hex"])?,
+                    field(&grant["grant"]["entries"][0]["sealed_key_base64url"])?,
+                    header.clone(),
+                    header,
+                )
+            }
+            Surface::KeyBackupRealmActorRecovery | Surface::KeyBackupRecoveryPublicKey => {
+                let (private, kat, packet) = if *id == Surface::KeyBackupRealmActorRecovery {
+                    (
+                        &native["test_material"]["archive_private_hex"],
+                        &native["kat"],
+                        &native["native_packet"],
+                    )
+                } else {
+                    (
+                        &personal["hpke_grant"]["recipient_private_hex"],
+                        &personal["root_backup"],
+                        &personal["root_backup"]["envelope"],
+                    )
+                };
+                (
+                    bytes(private)?,
+                    pack(&packet["encryption"]["aead"]["enc"], &packet["ciphertext"])?,
+                    bytes(&kat["info_hex"])?,
+                    bytes(&kat["aad_hex"])?,
+                )
+            }
+            Surface::RealmActorContentBackupSealedHandover => {
+                let kat = &native["private_handover"];
+                let packet = &kat["sealed"];
+                (
+                    bytes(&native["test_material"]["next_archive_private_hex"])?,
+                    pack(&packet["enc"], &packet["ciphertext_base64url"])?,
+                    bytes(&kat["info_hex"])?,
+                    bytes(&kat["aad_hex"])?,
+                )
+            }
+        };
+        ensure!(profile.info_equals_aad == (info == aad));
+        ensure!(!open(&secret, &sealed, &info, &aad)?.is_empty());
+        if !profile.info_equals_aad {
+            for duplicate in [&info, &aad] {
+                ensure!(open(&secret, &sealed, duplicate, duplicate).is_err());
+            }
+        }
+        let mut altered = aad.clone();
+        altered.push(0);
+        ensure!(open(&secret, &sealed, &info, &altered).is_err());
+        ensure!(open(&secret, &sealed, &altered, &aad).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn every_registered_hpke_surface_opens_its_vector_only_with_the_bound_inputs() -> Result<()> {
+    verify_hpke_surfaces(&load_fixture_value(FIXTURE_FILE)?)
 }

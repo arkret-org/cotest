@@ -22,7 +22,6 @@ import {
   dpopDeviceSeedB64url,
   dpopDeviceKeyFromSeedB64url,
   generateDpopDeviceKey,
-  kickoffDpopHeaders,
   mintDpopProof,
   type DpopBoundGrant,
   type DpopDeviceKey,
@@ -323,13 +322,15 @@ export async function createCanonicalAccountHandoff(
     nonce: authorization.nonce,
     authorization_code: authorization.authorizationCode,
     code_verifier: authorization.codeVerifier,
-    dpop_seed_b64url: dpopDeviceSeedB64url(deviceKey),
   });
   const url = `${coauthBase}/_arkret/gate/account/authentication-handoffs`;
   const outcome = await responseJsonRecord(
     await request.post(url, {
       data: body,
-      headers: kickoffDpopHeaders({ deviceKey, method: "POST", url }),
+      headers: { dpop: mintDpopProof({
+        deviceKey, method: "POST", url, includeAth: false,
+        canonicalRequestDigest: "sha256:" + createHash("sha256").update(canonicalJson(body)).digest("hex"),
+      }) },
     }),
     "canonical account handoff",
   );

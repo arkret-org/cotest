@@ -72,6 +72,7 @@ pub fn run_sync_fixture_suite() -> Result<()> {
     verify_tails_commit_exactly_when_continuous(&tails)?;
     verify_broken_tail_stops_only_its_own_stream(&tails)?;
 
+    verify_segment_boundaries()?;
     verify_checkpoint_never_outruns_projection(&fixture)?;
     run_sidecar_checkpoint_consumers(&fixture)?;
     verify_reconnect_resets_only_the_failed_surface(&fixture)?;
@@ -1147,4 +1148,131 @@ fn verify_stored_cursors_are_opaque(fixture: &Value) -> Result<()> {
 
     ensure!(checked >= 7, "every fixture cursor must be exercised");
     Ok(())
+}
+
+/// Exercise delivery boundaries without treating the synthetic signature as
+/// proof of authorship. Cryptographic admission has its own authority fixtures.
+fn verify_segment_boundaries() -> Result<()> {
+    use arkret_models_collaboration::sync_frames::account_subscribe::{
+        AccountSubscribeFrame, AccountSubscribeRealms, RealmSyncEntry, SidecarSyncEntry,
+    };
+    use arkret_models_collaboration::sync_frames::committed_event_subscribe::{
+        CommittedEventStreamTrace, CommittedEventSubscribeFrame, SegmentAnchors, SelfReadCommit,
+        project_delta, segment_projection,
+    };
+    use arkret_wire::{CommittedEventFullView, CommittedEventView};
+    let realm = fixture_realm_id()?;
+    let scope = ScopeRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let mut rows = Vec::new();
+    let mut previous = derived_commit_id("before", 41);
+    let mut anchors = SegmentAnchors::default();
+    let mut commit = sample_commit()?;
+    for position in 42..46 {
+        let event = producer_event(
+            &scope,
+            &DeclaredCommit {
+                stream_position: position,
+                commit_id: derived_commit_id("tail", position),
+                previous_commit_ref: Some(previous.clone()),
+            },
+        )?;
+        commit.stream_position = position;
+        commit.previous_commit_ref = Some(previous);
+        commit.event_ref = event.event_id.clone();
+        if position == 44 {
+            commit.governance_generation += 1;
+            commit.authority_ref =
+                StreamCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone());
+        }
+        commit.commit_id = StreamCommitId::from_digest(arkret_canonical::canonical::sha256_bytes(
+            commit.canonical_id_bytes()?,
+        ));
+        previous = commit.commit_id.clone();
+        let row = CommittedEventView::Full(CommittedEventFullView {
+            event,
+            commit: commit.clone(),
+        });
+        anchors.observe(&row);
+        rows.push(row);
+    }
+    ensure!(segment_projection(&rows) == [true, false, true, false]);
+    let descending = rows.iter().rev().cloned().collect::<Vec<_>>();
+    ensure!(segment_projection(&descending) == [false, true, false, true]);
+    let mut gap = rows[1].clone();
+    if let CommittedEventView::Full(full) = &mut gap {
+        full.commit.stream_position += 1;
+    }
+    ensure!(segment_projection(&[gap.clone(), rows[0].clone()]) == [false, false]);
+    if let CommittedEventView::Full(full) = &mut gap {
+        full.commit.stream_position -= 1;
+        full.commit.previous_commit_ref = Some(derived_commit_id("other", 42));
+    }
+    ensure!(segment_projection(&[rows[0].clone(), gap]) == [false, false]);
+    let signed = anchors
+        .take()
+        .ok_or_else(|| anyhow!("missing segment anchors"))?;
+    ensure!(
+        signed.len() == 2 && signed[0].stream_position == 43 && signed[1].stream_position == 45
+    );
+    let mut frame: AccountSubscribeFrame =
+        serde_json::from_value(json!({"kind":"delta","cursor":"ak:cursor:dmVyaWZpZWQ"}))?;
+    let key = realm.to_string();
+    frame.realms_page = Some(AccountSubscribeRealms {
+        entries: BTreeMap::from([(
+            key.clone(),
+            RealmSyncEntry {
+                committed_events: Some(rows.clone()),
+                ..Default::default()
+            },
+        )]),
+    });
+    frame.sidecar_windows = Some(vec![SidecarSyncEntry {
+        window: serde_json::from_value(
+            json!({"stream_ref":rows[1].commit().stream_ref,"head_commit_id":rows[1].commit().commit_id,
+            "next_position":44,"limited":false,"max_window_event_count":2,"complete":true}),
+        )?,
+        committed_events: rows[..2].to_vec(),
+        audience_state: None,
+    }]);
+    let projected = project_delta(&frame)?;
+    for window in [
+        &projected["realms_page"][&key],
+        &projected["sidecar_windows"][0],
+    ] {
+        let events = window["committed_events"]
+            .as_array()
+            .ok_or_else(|| anyhow!("missing events"))?;
+        for (i, row) in events.iter().enumerate() {
+            ensure!(row["commit"].get("signature").is_some() == (i % 2 == 1));
+        }
+    }
+    let start = Some("ak:cursor:dmVyaWZpZWQ".to_owned());
+    let mut interrupted = CommittedEventStreamTrace::new(true, start.clone());
+    let preview = |original: &StreamCommit| -> Result<CommittedEventSubscribeFrame> {
+        Ok(serde_json::from_value(
+            json!({"kind":"committed_event","payload":{"commit":SelfReadCommit::from(original),"event_disclosure":{"status":"withheld"}}}),
+        )?)
+    };
+    interrupted.push(&preview(rows[0].commit())?)?;
+    ensure!(interrupted.finish().is_err() && interrupted.resume_cursor() == start.as_deref());
+    let mut resumed = CommittedEventStreamTrace::new(true, start);
+    let mut alternate = rows[0].commit().clone();
+    alternate.event_ref = rows[1].commit().event_ref.clone();
+    alternate.commit_id = StreamCommitId::from_digest(arkret_canonical::canonical::sha256_bytes(
+        alternate.canonical_id_bytes()?,
+    ));
+    ensure!(alternate.commit_id != rows[0].commit().commit_id);
+    resumed.push(&serde_json::from_value(json!({"kind":"committed_event","payload":{"commit":alternate,"event_disclosure":{"status":"withheld"}}}))?)?;
+    resumed.push(&serde_json::from_value(
+        json!({"kind":"catchup_complete","cursor":"ak:cursor:Y29uZmlybWVk"}),
+    )?)?;
+    resumed.finish()?;
+    Ok(())
+}
+
+#[test]
+fn account_and_events_preserve_tenures_and_unconfirmed_disconnects() -> Result<()> {
+    verify_segment_boundaries()
 }

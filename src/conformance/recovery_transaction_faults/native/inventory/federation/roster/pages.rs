@@ -331,11 +331,10 @@ pub(in super::super) async fn run(
         .is_err()
             && replacement_group.verified_leaf_bindings().is_err()
     );
-    crate::scenarios::mls_roster_modes::verify_two_phase_installation(
+    crate::scenarios::mls_roster_installation::verify_full_installation(
         replacement,
         replacement_group,
         &selector,
-        false,
     )
     .await?;
     arkret::install_verified_mls_self_roster_bindings_with_recovery(
@@ -427,12 +426,10 @@ pub(in super::super) async fn run(
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         }
         let past_cut = request(replacement, &head)?;
-        crate::scenarios::mls_roster_modes::measure_full_roster(replacement, &past_cut).await?;
-        crate::scenarios::mls_roster_modes::verify_two_phase_installation(
+        crate::scenarios::mls_roster_installation::verify_full_installation(
             replacement,
             replacement_group,
             &past_cut,
-            true,
         )
         .await?;
         ensure!(replacement_group.verified_leaf_bindings()?.len() == members.len() - 3);

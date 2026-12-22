@@ -627,7 +627,10 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
     open(
         &mut socket,
         "account-1",
-        WebSocketOpenParameters::Account(Default::default()),
+        WebSocketOpenParameters::Account(WebSocketAccountOpenParameters {
+            include_authority_signatures: Some(true),
+            ..Default::default()
+        }),
         account,
     )
     .await?;
@@ -703,7 +706,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
     .await?;
     until(&mut socket, |frame| {
         matches!(frame,WebSocketServerFrame::ChannelError {channel_id,error,..}
-        if channel_id=="bad-cursor" && error.code==arkret_wire::ErrorCode::ParamInvalid)
+        if channel_id=="bad-cursor" && error.code==arkret_wire::ErrorCode::CursorInvalid)
     })
     .await?;
     until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_id,..} if channel_id=="bad-cursor")).await?;
@@ -764,11 +767,9 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
     } else {
         until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Data {channel_id,payload:WebSocketDataPayload::Events(_)} if channel_id=="events-2")).await.context("committed tail after member admission")?
     };
-    let tail_cursor =
-        cursor(&data, "events-2").context("formal committed Event carries continuation")?;
     ensure!(
-        tail_cursor != events_cursor,
-        "accepted tail advances only its own progress"
+        cursor(&data, "events-2").is_none(),
+        "data must not advance a checkpoint"
     );
     if let WebSocketServerFrame::Data {
         payload: WebSocketDataPayload::Events(frame),
@@ -794,7 +795,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
     open(
         &mut replay,
         "redelivery",
-        events(&realm, Some(events_cursor))?,
+        events(&realm, Some(events_cursor.clone()))?,
         committed,
     )
     .await?;
@@ -811,33 +812,198 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
         .commit()
         .event_ref
         .clone();
-    tokio::time::timeout(WAIT,async {
-        let mut observed=0;
+    // Membership admission can emit an invite and its acceptance. The
+    // interrupted socket may have seen just the first of those commits.
+    let (tail_cursor, position) = tokio::time::timeout(WAIT, async {
+        use arkret_models_collaboration::sync_frames::committed_event_subscribe::{
+            CommittedEventStreamTrace, CommittedEventSubscribeFrameKind as Kind,
+        };
+        let mut trace = CommittedEventStreamTrace::for_selection(
+            true,
+            Some(events_cursor.clone()),
+            vec![
+                original
+                    .committed_event()
+                    .context("original event")?
+                    .commit()
+                    .stream_ref
+                    .clone(),
+            ],
+        )
+        .with_authority_signatures(true);
+        let mut observed = 0;
+        let mut last_position = None;
         loop {
             match next(&mut replay).await? {
-                WebSocketServerFrame::Data {channel_id,payload:WebSocketDataPayload::Events(frame)}
-                    if channel_id=="redelivery" => {
-                        if frame.committed_event().context("replayed event")?.commit().event_ref==expected {
-                            observed+=1;
-                        }
+                WebSocketServerFrame::Data {
+                    channel_id,
+                    payload: WebSocketDataPayload::Events(frame),
+                } if channel_id == "redelivery" => {
+                    trace.push(&frame)?;
+                    let commit = frame.committed_event().context("replayed event")?.commit();
+                    if commit.event_ref == expected {
+                        observed += 1;
                     }
-                WebSocketServerFrame::ChannelControl {channel_id,payload:WebSocketChannelControlPayload::Events(frame),..}
-                    if channel_id=="redelivery" && frame.kind==arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind::CatchupComplete => break,
-                WebSocketServerFrame::ChannelError {error,..}=>bail!("replay failed: {}",error.code),
-                _=>{}
+                    last_position = Some(commit.stream_position);
+                }
+                WebSocketServerFrame::ChannelControl {
+                    channel_id,
+                    payload: WebSocketChannelControlPayload::Events(frame),
+                } if channel_id == "redelivery" => {
+                    trace.push(&frame)?;
+                    ensure!(
+                        frame.anchored_stream_commits.is_none(),
+                        "full replay must omit anchors"
+                    );
+                    if frame.kind == Kind::CatchupComplete {
+                        break;
+                    }
+                }
+                WebSocketServerFrame::ChannelError { error, .. } => {
+                    bail!("replay failed: {}", error.code)
+                }
+                _ => {}
             }
         }
-        ensure!(observed==1,"interrupted delivery was not replayed exactly once in catchup");
-        Ok::<_,anyhow::Error>(())
-    }).await??;
+        trace.finish()?;
+        ensure!(
+            observed == 1,
+            "interrupted delivery was not replayed exactly once in catchup"
+        );
+        Ok::<_, anyhow::Error>((
+            trace
+                .resume_cursor()
+                .context("replayed data lacks checkpoint")?
+                .to_owned(),
+            last_position.context("missing replayed position")?,
+        ))
+    })
+    .await??;
+    ensure!(tail_cursor != events_cursor, "replay did not advance");
     finish(&mut replay).await?;
     drop(replay);
+    let strand = alice.default_strand_id(&realm)?;
+    let prefix = alice
+        .send_message(&realm, &strand, "segment prefix")
+        .await?;
+    let terminal = alice.send_message(&realm, &strand, "segment tail").await?;
+    let request = arkret_wire::StreamScanRequestBody {
+        stream_ref: arkret_wire::StreamRef::Realm {
+            realm_id: arkret_wire::RealmId::new(&realm)?,
+        },
+        direction: arkret_wire::StreamScanDirection::After(Some(position)),
+        limit: 2,
+    };
+    let originals = alice.sdk().scan_commit_stream(&request).await?;
+    ensure!(originals.committed_events.len() == 2);
+    for (event, row) in [&prefix, &terminal]
+        .into_iter()
+        .zip(&originals.committed_events)
+    {
+        ensure!(
+            row.commit().event_ref == crate::harness::submitted_event_id(event)?,
+            "scan after replay position {position} returned an unexpected commit at {}",
+            row.commit().stream_position
+        );
+    }
+    let page = alice
+        .post("/_arkret/self/streams/scan")
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(arkret_canonical::canonical_json_bytes(&request)?)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<serde_json::Value>()
+        .await?;
+    let mut expected_page = serde_json::to_value(&originals)?;
+    expected_page["committed_events"][0]["commit"]
+        .as_object_mut()
+        .context("segment prefix")?
+        .remove("signature")
+        .context("original signature")?;
+    ensure!(
+        page["committed_events"] == expected_page["committed_events"],
+        "scan must sign the exact segment tail"
+    );
+    let (mut projected, _) = authenticated(&server, &alice).await?;
+    let mut parameters = events(&realm, Some(tail_cursor.clone()))?;
+    if let WebSocketOpenParameters::Events(p) = &mut parameters {
+        p.include_authority_signatures = None;
+    }
+    open(&mut projected, "projected", parameters, committed).await?;
+    tokio::time::timeout(WAIT, async {
+        use arkret_models_collaboration::sync_frames::committed_event_subscribe::{
+            CommittedEventStreamTrace, CommittedEventSubscribeFrameKind as Kind, SelfReadCommit,
+        };
+        let mut trace = CommittedEventStreamTrace::for_selection(
+            true,
+            Some(tail_cursor.clone()),
+            vec![request.stream_ref.clone()],
+        );
+        let mut observed = 0usize;
+        let mut anchored = false;
+        loop {
+            match next(&mut projected).await? {
+                WebSocketServerFrame::Data {
+                    payload: WebSocketDataPayload::Events(frame),
+                    ..
+                } => {
+                    trace.push(&frame)?;
+                    let core = frame
+                        .read_projection(false)?
+                        .context("expected unsigned projection")?
+                        .commit();
+                    let original = originals
+                        .committed_events
+                        .get(observed)
+                        .context("extra delivery")?
+                        .commit();
+                    ensure!(
+                        core == &SelfReadCommit::from(original),
+                        "projected commit {} at {} differs from scan {} at {}",
+                        core.commit_id,
+                        core.stream_position,
+                        original.commit_id,
+                        original.stream_position
+                    );
+                    observed += 1;
+                }
+                WebSocketServerFrame::ChannelControl {
+                    payload: WebSocketChannelControlPayload::Events(frame),
+                    ..
+                } => {
+                    trace.push(&frame)?;
+                    if let Some(anchors) = &frame.anchored_stream_commits {
+                        ensure!(!anchored && observed == 2 && anchors.len() == 1);
+                        let tail = originals.committed_events[1].commit();
+                        ensure!(&anchors[0].bind(&SelfReadCommit::from(tail))? == tail);
+                        anchored = true;
+                    }
+                    if frame.kind == Kind::CatchupComplete {
+                        break;
+                    }
+                }
+                WebSocketServerFrame::ChannelError { error, .. } => {
+                    bail!("projection failed: {}", error.code)
+                }
+                _ => {}
+            }
+        }
+        trace.finish()?;
+        ensure!(anchored, "projection lacked the original segment tail");
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    eprintln!("[websocket-live] self_scan_tail=1 checkpoint_anchor=1 projected_events=2");
+    finish(&mut projected).await?;
+    drop(projected);
     let (mut resumed, _) = authenticated(&server, &alice).await?;
     open(
         &mut resumed,
         "account-resume",
         WebSocketOpenParameters::Account(WebSocketAccountOpenParameters {
             after: Some(account_cursor),
+            include_authority_signatures: Some(true),
             catchup: Some(true),
             ..Default::default()
         }),

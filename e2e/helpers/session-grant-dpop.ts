@@ -182,6 +182,7 @@ export function mintDpopProof(args: {
   includeAth?: boolean;
   /// Override the `ath` claim (negative tests: a wrong/absent grant binding).
   athOverride?: string;
+  canonicalRequestDigest?: string;
 }): string {
   const header = {
     typ: "dpop+jwt",
@@ -195,6 +196,7 @@ export function mintDpopProof(args: {
     htu: string;
     iat: number;
     ath?: string;
+    canonical_request_digest?: string;
   } = {
     jti: args.jti ?? randomUUID(),
     htm: args.method.toUpperCase(),
@@ -203,6 +205,7 @@ export function mintDpopProof(args: {
     htu: args.url.split("#")[0].split("?")[0],
     iat,
   };
+  if (args.canonicalRequestDigest) claims.canonical_request_digest = args.canonicalRequestDigest;
   if (args.includeAth !== false) {
     if (!args.grantJwt && args.athOverride === undefined) {
       throw new Error(

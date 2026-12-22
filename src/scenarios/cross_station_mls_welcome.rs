@@ -1093,22 +1093,14 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
     // Read the same actual winning roster through the account Station before
     // any later recovery or message flow can obscure the initial read cost.
     let selector = MlsMemberRosterAuthorityReadRequestBody {
-        installation_nonce: None,
-        full_manifest_digest: None,
         effective_scope: second_accepted.event.scope_ref.clone(),
         target_commit_event_ref: second_accepted.event.event_id.clone(),
         target_epoch: 2,
         caller_actor_id: dave.actor.clone(),
         cursor: None,
     };
-    super::mls_roster_modes::measure_full_roster(&dave, &selector).await?;
-    super::mls_roster_modes::verify_two_phase_installation(
-        &dave,
-        &mut dave_group,
-        &selector,
-        false,
-    )
-    .await?;
+    super::mls_roster_installation::verify_full_installation(&dave, &mut dave_group, &selector)
+        .await?;
 
     // (4) Carol sends an encrypted MIMI Event at the accepted epoch.
     let evidence = super::native_operation_contracts::mimi_message::exercise_cross_station_device(
@@ -1370,8 +1362,6 @@ async fn roster_authority_http_round_trip(
     recipient: &Member,
 ) -> Result<()> {
     let request = MlsMemberRosterAuthorityReadRequestBody {
-        installation_nonce: None,
-        full_manifest_digest: None,
         effective_scope: scope.clone(),
         target_commit_event_ref: commit_event.event_id.clone(),
         target_epoch: 1,
@@ -1503,10 +1493,9 @@ async fn roster_authority_http_round_trip(
         &invalid_cursor,
     )
     .await?;
+    let malformed = arkret_wire::ErrorCode::CursorInvalid;
     ensure!(
-        status == StatusCode::BAD_REQUEST
-            && body["type"] == "https://arkret.org/problems/param_invalid"
-            && body["reason_code"] == "invalid_cursor",
+        status.as_u16() == malformed.http_status() && body["type"] == malformed.type_uri(),
         "malformed roster cursor reached the wrong rejection: {status} {body}"
     );
     Ok(())

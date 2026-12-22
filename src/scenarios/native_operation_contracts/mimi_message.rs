@@ -327,6 +327,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         &[
             arkret_signatures::http_signature::Component::Header("provider-id".into()),
             arkret_signatures::http_signature::Component::Header("mimi-room-uri".into()),
+            arkret_signatures::http_signature::Component::Header("idempotency-key".into()),
         ],
     )?;
     ensure!(

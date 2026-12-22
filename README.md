@@ -42,6 +42,14 @@ native admission and transport fixture and provide their own model provider,
 reply publication, MLS epoch change, worker restart and deduplication checks.
 The server and its own tests do not link the Agent runtime.
 
+To test both Savfox adapters against the current local SDK, Garth and
+Bridges before publishing Git revisions, run
+`python -B scripts/test_savfox_local.py`. This runs the Arkret library
+tests in `savfox-channels` and `savfox-gateway-server`. The script copies
+Savfox into a temporary directory, replaces only the three Arkret Git
+sources there and reuses the Cargo target reported by the original
+checkout. It leaves the tracked Savfox manifest and lockfile unchanged.
+
 For a local project exercise, `scripts/run-joint-e2e.ps1 -StartSavfox
 -SavfoxCodexCommand <absolute-codex-executable>` configures the addressed
 gateway's default Agent as a real Codex `app-server` terminal runtime. It

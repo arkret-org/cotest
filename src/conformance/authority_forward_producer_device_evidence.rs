@@ -283,18 +283,22 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
         {
             let properties =
                 &operations["$defs"]["direct_conversation_founding_forward"]["properties"];
-            let rows = &properties["producer_device_evidences"];
+            let ids = &operations["$defs"]["founding_unit_device_authorization"]["properties"]["event_ids"];
             ensure!(
                 !direct
                     && forbids(EVIDENCE_MEMBER)
                     && !forbids("service_resolutions")
                     && !forbids("endpoint_auth_bundles")
-                    && properties.get(EVIDENCE_MEMBER).is_none()
-                    && rows["type"] == "array"
-                    && rows["minItems"] == 4
-                    && rows["maxItems"] == 4
-                    && rows["items"]["$ref"] == request["properties"][EVIDENCE_MEMBER]["$ref"],
-                "Direct forwarding requires exactly four indexed Device proofs and request-level dictionaries"
+                    && properties[EVIDENCE_MEMBER]["$ref"]
+                        == "#/$defs/founding_unit_device_evidence"
+                    && operations["$defs"]["founding_unit_device_evidence"]["properties"]["service_resolution_index"]
+                        ["const"]
+                        == 0
+                    && ids["type"] == "array"
+                    && ids["minItems"] == 4
+                    && ids["maxItems"] == 4
+                    && ids["uniqueItems"] == true,
+                "Direct forwarding requires one Device proof for the four ordered Event IDs"
             );
             direct = true;
             continue;

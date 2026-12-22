@@ -230,6 +230,22 @@ pub(crate) async fn signed_post_from(
         Component, ContentDigest, ContentDigestAlgorithm, SignedRequestParts, canonical_message,
         format_signature_input_component_list, parse_signature_input, sign_message,
     };
+    // As in Client::mimi_submit_message, exact resends share the outer
+    // transport key while a changed evidence body has a distinct key.
+    // Derive this from JSON so malformed evidence reaches real admission.
+    let message_key = if let Some(strand) = path
+        .strip_prefix("/_arkret/peer/mimi/strands/")
+        .and_then(|suffix| suffix.strip_suffix("/messages"))
+    {
+        Some(arkret_canonical::canonical_sha256(&(
+            server.service_id(),
+            strand,
+            room.context("MIMI submission room")?,
+            body,
+        ))?)
+    } else {
+        None
+    };
     let mut body = arkret_canonical::canonical_json_bytes(body)?;
     match tamper {
         Some("wire-whitespace-resigned") => body.insert(0, b' '),
@@ -272,7 +288,10 @@ pub(crate) async fn signed_post_from(
     if room.is_some() {
         covered.push(Component::Header("mimi-room-uri".into()));
     }
-    if path == "/_arkret/peer/mimi/key-material/request" {
+    if let Some(key) = message_key {
+        headers.push(("idempotency-key".into(), key));
+        covered.push(Component::Header("idempotency-key".into()));
+    } else if path == "/_arkret/peer/mimi/key-material/request" {
         let claim: arkret_models_crypto::KeyPackagesClaimRequestBody =
             serde_json::from_slice(&body)?;
         headers.push((

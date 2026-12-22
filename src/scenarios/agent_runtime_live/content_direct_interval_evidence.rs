@@ -563,11 +563,11 @@ pub async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
     .await?;
     let DirectConversationResolveResponseBody::CreationRequired {
         next_founding_input,
-    } = agent
-        .runtime
-        .sdk()
-        .direct_conversation_resolve(&DirectConversationResolveRequestBody { peer })
-        .await?
+    } = crate::scenarios::direct_conversation_founding_live::resolve_after_contact(
+        &agent.runtime,
+        peer,
+    )
+    .await?
     else {
         bail!("authorized remote Agent cannot author Direct founding")
     };
