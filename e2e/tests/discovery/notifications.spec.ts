@@ -650,14 +650,18 @@ test.describe("notifications", () => {
           const submitted = response.request();
           if (submitted.method() !== "POST" ||
               new URL(response.url()).pathname !== "/_arkret/self/actor-private-events") return false;
-          const event = submitted.postDataJSON()?.event;
+          // ActorPrivateEventSubmitRequestBody is the signed Event itself.
+          const event = submitted.postDataJSON();
           return event?.kind === "ak.read_cursor.advance" && event.payload?.position?.event_id === sent.event_id;
         }, { timeout: 30_000 }),
         mark.click({ timeout: 20_000 }),
       ]);
       expect(advance.ok(), "device 2 submitted a read cursor").toBe(true);
-      const { event } = advance.request().postDataJSON();
+      const event = advance.request().postDataJSON();
+      expect(event).not.toHaveProperty("event");
       expect(event.actor_id).toEqual({ kind: "account", account_id: bobDevice1Session.session.accountId });
+      expect(event.scope_ref).toEqual({ kind: "realm", realm_id: realmId });
+      expect(Object.keys(event.payload).sort()).toEqual(["position", "read_scope"]);
       expect(event.payload).not.toHaveProperty("updated_at");
       const accepted = await advance.json();
       expect(accepted).toMatchObject({
