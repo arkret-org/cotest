@@ -10,6 +10,8 @@
 // kanban-driven onboarding tasks live in workflows/kanban-week.
 
 import { expect, test } from "../../helpers/arkret-test";
+import { assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
+import { decodeIngressEvents } from "../../helpers/event-ingress";
 import { stepShot } from "../../helpers/screenshots";
 import { openDpopUserPage } from "../../helpers/users";
 
@@ -170,6 +172,22 @@ test.describe("workflow: team onboarding", () => {
       const pinButton = meiMessage.locator(".message-shared-pin-button");
       await expect(pinButton).toBeVisible({ timeout: 30_000 });
       await pinButton.click();
+      // Plaintext Chats review the optional note before publishing the shared pin.
+      const review = meiMessage.locator(".chat-pin-note-review");
+      await expect(review).toBeVisible();
+      const [published] = await Promise.all([
+        meiPage.page.waitForResponse(response => response.request().method() === "POST"
+          && new URL(response.url()).pathname === "/_arkret/self/events"
+          && decodeIngressEvents(response.request().postData()).some(event => event.kind === "ak.pin.add"),
+          { timeout: 90_000 }),
+        review.getByRole("button", { name: "Share pin", exact: true }).click(),
+      ]);
+      expect(published.ok()).toBe(true);
+      const pin = decodeIngressEvents(published.request().postData()).find(event => event.kind === "ak.pin.add")!;
+      expect(pin.scope_ref).toEqual({ kind: "realm", realm_id: realmId });
+      const outcome = await published.json();
+      expect(outcome.status).toBe("committed");
+      assertAuthoritySubmitOutcome(outcome, pin, "Mei's shared welcome pin");
 
       const meiPinnedBar = meiPage.page.locator(".pinned-bar");
       await expect(meiPinnedBar.locator(".pinned-bar-item")).toContainText(
