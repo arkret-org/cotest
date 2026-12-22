@@ -8,7 +8,7 @@ import {
   prepareSignedEventSubmissionApi, principalControlRealmForId,
   principalControlRootAuthorizationRefForId, registeredEventSigningSeedB64url,
   registeredEventVerificationMethod, rawSignedEventEnvelope, signedEventEnvelope, sdkMimiConsentProof,
-  sdkMimiRequestConsentProof, typedId,
+  sdkMimiRequestConsentProof, typedId, uuidV7,
 } from "../../helpers/coland-api";
 import {
   consentExpectedCommitId, consentPermissions, consentReplacementEvent,
@@ -309,6 +309,7 @@ test.describe("MIMI complete Consent", () => {
       describe.service_id,
       `${colandBaseUrl()}/_arkret/peer/mimi/consents/request`,
       { ...openUnsigned, proofs: [openProof] },
+      { idempotencyKey: uuidV7() },
     );
     const openText = await open.text();
     expect(open.status(), openText).toBe(200);
@@ -347,12 +348,15 @@ test.describe("MIMI complete Consent", () => {
     });
 
     const signedUpdate = { ...unsignedUpdate, signature };
+    // Repeat the same command key while signing each delivery with a fresh nonce.
+    const updateTransport = { idempotencyKey: uuidV7() };
     const update = await postSignedMimiProviderRequest(
       request,
       provider,
       describe.service_id,
       updateUrl,
       signedUpdate,
+      updateTransport,
     );
     const updateText = await update.text();
     expect(update.status(), updateText).toBe(200);
@@ -368,6 +372,7 @@ test.describe("MIMI complete Consent", () => {
       describe.service_id,
       updateUrl,
       signedUpdate,
+      updateTransport,
     );
     expect(replay.status()).toBe(200);
     const replayBody = await replay.json();
@@ -379,6 +384,7 @@ test.describe("MIMI complete Consent", () => {
     const later = await readConsentCurrentApi(request, aliceToken, alice.id, peer);
     const historicalReplay = await postSignedMimiProviderRequest(
       request, provider, describe.service_id, updateUrl, signedUpdate,
+      updateTransport,
     );
     expect(await expectJsonOk(historicalReplay, "MIMI historical exact replay")).toEqual(updateBody);
     expect((await readConsentCurrentApi(request, aliceToken, alice.id, peer)).current).toEqual(later.current);
@@ -411,6 +417,7 @@ test.describe("MIMI complete Consent", () => {
       describe.service_id,
       updateUrl,
       conflictingBody,
+      { idempotencyKey: uuidV7() },
     );
     expect(conflicting.status()).toBe(422);
     const conflictingOutcome = await conflicting.json();
@@ -449,6 +456,7 @@ test.describe("MIMI complete Consent", () => {
       describe.service_id,
       updateUrl,
       invisibleBody,
+      { idempotencyKey: uuidV7() },
     );
 
     const unknownConsentId = typedId("consent");
@@ -471,6 +479,7 @@ test.describe("MIMI complete Consent", () => {
       describe.service_id,
       updateUrl,
       unknownBody,
+      { idempotencyKey: uuidV7() },
     );
     expect(unknown.status()).toBe(invisible.status());
     const invisibleOutcome = await invisible.json();

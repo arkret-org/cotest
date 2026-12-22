@@ -17,6 +17,7 @@ import {
   expectJsonOk,
   registeredEventSigningSeedB64url,
   registeredEventVerificationMethod,
+  signWithRegisteredEventSigner,
 } from "../../helpers/coland-api";
 import { sdkKeyBackupAuthSignature } from "../../helpers/coland-api/wire-client";
 import {
@@ -48,14 +49,6 @@ function uuidv7Like(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/**
- * Build a schema-conforming `secret_storage` key-backup envelope
- * (`ak.schema.key_backup.v1`) for `recipient_kind=passphrase_kdf`. Every
- * cross-field constraint coland's decode path enforces (ciphertext_digest over
- * the ciphertext bytes, domain-separation subdomain, genesis series shape) is
- * satisfied so the test exercises the *profile* gate rather than tripping a
- * generic schema_violation first.
- */
 type BackupDeviceSigner = {
   deviceId: string;
   // `signature_proof.verification_method` is the accepted device method: the
@@ -98,6 +91,7 @@ async function sessionBackupSigner(
   return { deviceId, verificationMethod, deviceAuthorizeEventId, signingSeedB64url };
 }
 
+// Exercise the same base Argon2id floor with and without the mixed flag.
 function secretStorageEnvelope(opts: {
   actorId: string;
   signer: BackupDeviceSigner;
@@ -109,7 +103,7 @@ function secretStorageEnvelope(opts: {
   const createdAt = new Date().toISOString();
   const itemTypes = ["mls_group_secrets_backup_key"];
   const ciphertext = randomBytes(48);
-  const envelope: Record<string, unknown> = {
+  const envelope = {
     backup_id: backupId,
     actor_id: accountActorId(opts.actorId),
     device_id: opts.signer.deviceId,
@@ -150,13 +144,31 @@ function secretStorageEnvelope(opts: {
       device_authorize_event_id: opts.signer.deviceAuthorizeEventId,
     },
   };
-  return {
-    backupId,
-    envelope: sdkKeyBackupAuthSignature({
-      envelope,
-      signingSeedB64url: opts.signer.signingSeedB64url,
-    }),
+  // The SDK rejects weak mixed backups before signing. To exercise the
+  // receiver too, sign the negative vector with the authorized device over
+  // the exact §7.2 transcript. Check this construction against the SDK
+  // on the accepted control, including its explicit false member.
+  const signature = signWithRegisteredEventSigner(
+    opts.actorId,
+    opts.signer.verificationMethod,
+    `ak.key_backup_signature.v1\n${canonicalJson(envelope)}`,
+  );
+  if (!signature) {
+    throw new Error("missing registered backup device signer");
+  }
+  const signed = {
+    ...envelope,
+    signature_proof: { ...envelope.signature_proof, signature },
   };
+  if (opts.mixed) {
+    return { backupId, envelope: signed };
+  }
+  const control = sdkKeyBackupAuthSignature({
+    envelope,
+    signingSeedB64url: opts.signer.signingSeedB64url,
+  });
+  expect(control).toEqual(signed);
+  return { backupId, envelope: control };
 }
 
 async function putBackup(
@@ -382,6 +394,7 @@ test.describe("account recovery", () => {
       weakResp.status(),
       `secret_storage_mixed below the hardened Argon2id floor must be rejected: ${await weakResp.text()}`,
     ).toBeGreaterThanOrEqual(400);
+    expect(weakResp.status()).toBeLessThan(500);
 
     // Control: a NON-mixed secret_storage envelope at the base floor is the
     // baseline accepted shape (proves the rejections above are floor/profile

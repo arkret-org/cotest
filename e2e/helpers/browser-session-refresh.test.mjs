@@ -8,14 +8,24 @@ import { observeBrowserSessionRefresh } from "./browser-session-refresh.ts";
 const accountId = { principal_id: "alice", station_id: "station" };
 const holderJwk = { kty: "OKP", crv: "Ed25519", x: "holder" };
 const options = { issuerUrl: "https://issuer.test", accountId, deviceId: "device",
-  audience: "station", grantedScope: ["read", "write"], holderJwk,
+  audience: "station", grantedScope: ["read", "write"], holderJwk, holderJkt: "holder-thumbprint",
   initialCredential: "initial", initialGrantId: "grant-0" };
 const expiry = new Date(Date.now() + 3600000).toISOString();
 function setup() {
   const page = new EventEmitter(); return { page, tracker: observeBrowserSessionRefresh(page, options) };
 }
 function emit(page, predecessor = "initial", credential = "next", extra = {}) {
-  const input = { session_grant: predecessor, device_id: "device", audience_id: "station", ...extra.input };
+  const input = {
+    device_id: "device", audience_id: "station",
+    accepted_device_possession_proof: {
+      context: "ak.session_grant_accepted_device_possession_proof.v1",
+      purpose: "session_grant_refresh", account_id: accountId,
+      device_id: "device", audience_id: "station", holder_jkt: options.holderJkt,
+      predecessor_session_grant_ref: { issuer_id: "station", id: predecessor === "next" ? "grant-1" : "grant-0" },
+      ...extra.proof,
+    },
+    ...extra.input,
+  };
   const body = { account_id: accountId, issuer_id: "station", device_id: "device", audience_id: "station",
     granted_scope: ["read", "write"], session_public_key: JSON.stringify(holderJwk),
     session_grant: credential, session_grant_id: "grant-1", previous_session_grant_id: "grant-0",
@@ -23,7 +33,11 @@ function emit(page, predecessor = "initial", credential = "next", extra = {}) {
   page.emit("request", {
     method: () => "POST", url: () => `${extra.origin ?? options.issuerUrl}/_arkret/gate/account/session-grants/refresh`,
     postDataJSON: () => input,
-    allHeaders: async () => ({ authorization: `DPoP ${predecessor}` }),
+    headersArray: async () => [
+      { name: "Authorization", value: extra.authorization ?? `DPoP ${predecessor}` },
+      { name: "DPoP", value: extra.dpop ?? "proof" },
+      ...extra.headers ?? [],
+    ],
     response: async () => ({ status: () => extra.status ?? 200, json: () => extra.body ?? Promise.resolve(body) }),
   });
   return body;
@@ -72,7 +86,7 @@ test("Account, Device, audience, scope and holder changes are refused", async ()
 
 test("retired grant_jwt refresh input cannot advance the observed chain", async () => {
   const { page, tracker } = setup();
-  emit(page, "initial", "next", { input: { session_grant: undefined, grant_jwt: "initial" } });
+  emit(page, "initial", "next", { input: { grant_jwt: "initial" } });
   await setImmediate();
   assert.equal(tracker.credential(), "initial");
   assert.equal(tracker.refreshCount(), 0);
@@ -102,4 +116,43 @@ test("close discards pending credentials and stops delayed responses", async () 
   const body = new Promise(resolve => { release = resolve; });
   const outcome = emit(page, "initial", "next", { body }); page.emit("close"); release(outcome); await setImmediate();
   assert.equal(page.listenerCount("request"), 0); assert.throws(() => tracker.credential(), /unavailable/);
+});
+
+test("refresh requires one unambiguous DPoP presentation and no secret in the body", async () => {
+  for (const extra of [
+    { input: { session_grant: "initial" } }, { authorization: "" },
+    { authorization: "Bearer initial" }, { authorization: "DPoP initial,DPoP initial" },
+    { dpop: "" }, { dpop: "proof,proof" },
+    { headers: [{ name: "authorization", value: "DPoP initial" }] },
+    { headers: [{ name: "dpop", value: "proof" }] },
+  ]) {
+    const { page, tracker } = setup();
+    emit(page, "initial", "next", extra);
+    assert.equal((await tracker.settledGrant()).grantJwt, "initial");
+    assert.equal(tracker.refreshCount(), 0);
+  }
+});
+test("refresh binds the accepted device, account, issuer, audience and original holder", async () => {
+  for (const proof of [
+    { predecessor_session_grant_ref: { issuer_id: "other", id: "grant-0" } },
+    { context: "other" }, { purpose: "session_grant_issue" },
+    { account_id: { ...accountId, principal_id: "other" } }, { device_id: "other" },
+    { audience_id: "other" }, { holder_jkt: "other" },
+  ]) {
+    const { page, tracker } = setup();
+    emit(page, "initial", "next", { proof });
+    assert.equal((await tracker.settledGrant()).grantJwt, "initial");
+  }
+});
+test("the proof and issuer must name the same predecessor", async () => {
+  const { page, tracker } = setup();
+  emit(page, "initial", "next", { proof: { predecessor_session_grant_ref: { issuer_id: "station", id: "other" } } });
+  await assert.rejects(tracker.settledGrant(), /unavailable/);
+});
+test("a later rotation cannot reuse a retired grant id with a new secret", async () => {
+  const { page, tracker } = setup();
+  emit(page);
+  await tracker.settledGrant();
+  emit(page, "next", "latest", { outcome: { previous_session_grant_id: "grant-1", session_grant_id: "grant-0" } });
+  await assert.rejects(tracker.settledGrant(), /unavailable/);
 });

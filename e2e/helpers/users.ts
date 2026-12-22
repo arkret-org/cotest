@@ -266,13 +266,15 @@ export class JointUserPage {
     const grant = session.grant;
     if (grant?.issuerUrl && grant.grantedScope && grant.grantId &&
         grant.audience === grant.accountId.station_id) {
+      const holder = dpopDeviceKeyFromSeedB64url(grant.dpopSeedB64url);
       this.browserRefresh = observeBrowserSessionRefresh(session.page, {
         issuerUrl: grant.issuerUrl,
         accountId: grant.accountId,
         deviceId: user.deviceId,
         audience: grant.audience,
         grantedScope: grant.grantedScope,
-        holderJwk: dpopDeviceKeyFromSeedB64url(grant.dpopSeedB64url).publicJwk,
+        holderJwk: holder.publicJwk,
+        holderJkt: holder.thumbprint,
         initialCredential: grant.grantJwt,
         initialGrantId: grant.grantId,
       });
@@ -2607,7 +2609,9 @@ export async function openDpopUserPageFromSession(
     }
     // Lower only local metadata through the existing boot test seam. The
     // issuer's opaque grant and its real validity are never changed here.
-    localExpiry = new Date(Math.min(acceptedExpiry, Date.now() + 5_000)).toISOString();
+    // Garth rotates within 60s. Keep enough validity for a cold WASM boot
+    // and its first refresh poll without turning this into an expired grant.
+    localExpiry = new Date(Math.min(acceptedExpiry, Date.now() + 45_000)).toISOString();
   }
   const page = await openUserPage(browser, session.user, {
     server: opts.server,

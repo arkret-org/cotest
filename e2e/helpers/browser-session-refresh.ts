@@ -13,6 +13,7 @@ export function observeBrowserSessionRefresh(
     audience: string;
     grantedScope: string[];
     holderJwk: Ed25519PublicJwk;
+    holderJkt: string;
     initialCredential: string;
     initialGrantId: string;
   },
@@ -25,6 +26,7 @@ export function observeBrowserSessionRefresh(
   const issuerOrigin = new URL(options.issuerUrl).origin;
   const successors = new Map<string, { credential: string; id: string; previous: string; expiresAt: string }>();
   const retired = new Set<string>();
+  const retiredIds = new Set<string>();
   let credential = options.initialCredential;
   let grantId = options.initialGrantId;
   let expiresAt: string | undefined;
@@ -37,10 +39,27 @@ export function observeBrowserSessionRefresh(
       const response = await request.response();
       if (!response || response.status() !== 200) return;
       const input = request.postDataJSON();
-      const authorization = (await request.allHeaders()).authorization;
+      // The predecessor secret is carried only by Authorization. The issuer
+      // verifies the two proofs; the observer binds that exchange to this fixture.
+      const headers = await request.headersArray();
+      const single = (field: string) => {
+        const values = headers.filter(({ name }) => name.toLowerCase() === field);
+        return values.length === 1 ? values[0].value : "";
+      };
+      const predecessor = /^DPoP ([^\s,]+)$/.exec(single("authorization"))?.[1];
+      const proof = input?.accepted_device_possession_proof;
+      const ref = proof?.predecessor_session_grant_ref;
+      if (!predecessor || !/^[^\s,]+$/.test(single("dpop")) ||
+          !input || Object.keys(input).some(key => !["device_id", "audience_id", "accepted_device_possession_proof"].includes(key)) ||
+          proof?.context !== "ak.session_grant_accepted_device_possession_proof.v1" ||
+          proof.purpose !== "session_grant_refresh" ||
+          proof.account_id?.principal_id !== options.accountId.principal_id ||
+          proof.account_id?.station_id !== options.accountId.station_id ||
+          proof.device_id !== options.deviceId || proof.audience_id !== options.audience ||
+          proof.holder_jkt !== options.holderJkt || ref?.issuer_id !== options.accountId.station_id ||
+          typeof ref.id !== "string" || !ref.id) return;
       const outcome = await response.json();
-      if (closed || typeof input?.session_grant !== "string" || authorization !== `DPoP ${input.session_grant}` ||
-          input.device_id !== options.deviceId ||
+      if (closed || input.device_id !== options.deviceId ||
           (input.audience_id !== undefined && input.audience_id !== options.audience) ||
           outcome?.account_id?.principal_id !== options.accountId.principal_id ||
           outcome?.account_id?.station_id !== options.accountId.station_id ||
@@ -57,24 +76,29 @@ export function observeBrowserSessionRefresh(
           key?.x !== options.holderJwk.x) return;
       const next = { credential: outcome.session_grant, id: outcome.session_grant_id,
         previous: outcome.previous_session_grant_id, expiresAt: outcome.expires_at };
-      const known = successors.get(input.session_grant);
+      if (ref.id !== next.previous) {
+        conflict = true;
+        return;
+      }
+      const known = successors.get(predecessor);
       if (known && (known.credential !== next.credential || known.id !== next.id ||
           known.previous !== next.previous || known.expiresAt !== next.expiresAt)) {
         conflict = true;
         return;
       }
-      successors.set(input.session_grant, next);
+      successors.set(predecessor, next);
       // A later response may finish decoding first. Join only the exact chain
       // rooted at this fixture's original credential and grant id.
       for (;;) {
         const successor = successors.get(credential);
         if (!successor) return;
-        if (successor.previous !== grantId || successor.id === grantId ||
+        if (successor.previous !== grantId || successor.id === grantId || retiredIds.has(successor.id) ||
             successor.credential === credential || retired.has(successor.credential)) {
           conflict = true;
           return;
         }
         retired.add(credential);
+        retiredIds.add(grantId);
         credential = successor.credential;
         grantId = successor.id;
         expiresAt = successor.expiresAt;
@@ -101,6 +125,7 @@ export function observeBrowserSessionRefresh(
     credential = "";
     successors.clear();
     retired.clear();
+    retiredIds.clear();
     pending.clear();
     page.off("request", onRequest);
     page.off("close", dispose);

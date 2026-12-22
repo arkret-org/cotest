@@ -21,8 +21,10 @@ async function expectFrozenResponse(committed: Response, requested: Response, re
     request_event_id:original.event_id,request_acceptance_receipt_digest:receipt.acceptance_receipt_digest});
   expect(committed.status()).toBe(200);
   const accepted=await committed.json() as ContactOperationResponseBody;
+  expect(unsigned.payload.revision).toBe(1);
+  expect(unsigned.payload).not.toHaveProperty("version");
   expect(accepted).toEqual({status:"accepted",operation_kind:"response",head_event_id:event_id,
-    version:unsigned.payload.version,acceptance_receipt_digest:expect.stringMatching(/^sha256:[0-9a-f]{64}$/)});
+    revision:unsigned.payload.revision,acceptance_receipt_digest:expect.stringMatching(/^sha256:[0-9a-f]{64}$/)});
 }
 
 for (const coldRecipient of [false, true]) {

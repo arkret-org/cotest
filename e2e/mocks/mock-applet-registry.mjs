@@ -286,10 +286,10 @@ function registrationEpochHash(packageBase, evidence) {
       const method =
         methodOrder.get(left.method) - methodOrder.get(right.method);
       if (method !== 0) return method;
-      const path = left.path.localeCompare(right.path);
+      const path = Buffer.compare(Buffer.from(left.path), Buffer.from(right.path));
       if (path !== 0) return path;
       return (
-        (authOrder.get(left.auth) ?? -1) - (authOrder.get(right.auth) ?? -1)
+        (authOrder.get(left.authentication_kind) ?? -1) - (authOrder.get(right.authentication_kind) ?? -1)
       );
     },
   );
@@ -298,7 +298,7 @@ function registrationEpochHash(packageBase, evidence) {
       kind,
       [...entries].sort(
         (left, right) =>
-          left.pattern.localeCompare(right.pattern) ||
+          Buffer.compare(Buffer.from(left.pattern), Buffer.from(right.pattern)) ||
           Number(left.exclusive) - Number(right.exclusive),
       ),
     ]),
@@ -622,7 +622,7 @@ function requestedScopesFromBody(body) {
   const input = body.requested_scopes ??
     body.requested_capabilities ??
     body.capabilities ?? ["ak.message.create"];
-  return Array.from(new Set(input.map(String)));
+  return Array.from(new Set(input.map(String))).sort();
 }
 
 function serverBaseUrl() {
@@ -665,33 +665,43 @@ function prepareSignedPackage(body) {
   const webhookPublicJwk =
     body.service_signing_public_jwk ??
     developmentAppletPublicJwk(webhookAuth.key_ref);
-  const webhookPublicKeyMaterial = canonicalJson(webhookPublicJwk);
+  const webhookPublicKeyMaterial = encodeEd25519PubkeyMultibase(
+    rawEd25519PublicKey(createPublicKey({ key: webhookPublicJwk, format: "jwk" })),
+  );
   const serviceIdDocument = body.service_id_document ?? {
     id: serviceDid,
-    verificationMethod: {
-      [webhookAuth.key_ref]: webhookPublicKeyMaterial,
-    },
+    verificationMethod: [{
+      id: webhookAuth.key_ref,
+      type: "Multikey",
+      controller: serviceDid,
+      publicKeyMultibase: webhookPublicKeyMaterial,
+    }],
+    assertionMethod: [webhookAuth.key_ref],
     updated: createdAt,
   };
-  const acceptedKeyMaterial = serviceIdDocument.verificationMethod?.[webhookAuth.key_ref];
-  if (typeof acceptedKeyMaterial !== "string") {
-    throw new Error("Applet service DID document is missing its webhook signing key");
+  const methods = serviceIdDocument.verificationMethod;
+  if (!Array.isArray(methods) || methods.length !== 1 ||
+      methods[0]?.id !== webhookAuth.key_ref || methods[0].controller !== serviceDid ||
+      methods[0].type !== "Multikey" || methods[0].publicKeyMultibase !== webhookPublicKeyMaterial ||
+      !Array.isArray(serviceIdDocument.assertionMethod) ||
+      !serviceIdDocument.assertionMethod.includes(webhookAuth.key_ref)) {
+    throw new Error("Applet service DID document must authorize the exact fixture webhook key");
+  }
+  const acceptedKeyMaterial = methods[0].publicKeyMultibase;
+  const methodVersion = body.service_id_method_version_evidence ??
+    (body.service_id_document === undefined
+      ? { method: "did:webvh", version_created_at: createdAt, unversioned_refetch_performed: false }
+      : undefined);
+  if (!methodVersion || methodVersion.unversioned_refetch_performed !== false ||
+      !serviceDid.startsWith(methodVersion.method + ":") ||
+      !["did:webvh", "did:key"].includes(methodVersion.method) ||
+      !(methodVersion.version_id || (methodVersion.method === "did:webvh" && methodVersion.version_created_at))) {
+    throw new Error("Applet service requires stable DID method version evidence");
   }
   const registrationEpochEvidence = {
     did: serviceIdDocument.id,
     document_digest: runCotestWire("did-document-digest", serviceIdDocument),
-    method_version_evidence:
-      body.service_id_method_version_evidence ??
-      (serviceDid.startsWith("did:webvh:")
-        ? {
-            method: "did:webvh",
-            version_created_at: createdAt,
-            unversioned_refetch: false,
-          }
-        : {
-            method: serviceDid.split(":").slice(0, 2).join(":"),
-            unversioned_refetch: true,
-          }),
+    method_version_evidence: methodVersion,
     accepted_signing_keys: [
       {
         key_ref: webhookAuth.key_ref,

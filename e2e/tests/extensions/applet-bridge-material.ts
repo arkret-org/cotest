@@ -117,11 +117,15 @@ export function appletRegistrationPayload(
   if (typeof verificationMethod !== "string") {
     throw new Error("Applet package webhook auth has no verification method");
   }
-  const verificationMethods = operation.didDocument.verificationMethod as Record<string, string>;
-  const publicKeyMaterial = verificationMethods[verificationMethod];
-  if (typeof publicKeyMaterial !== "string") {
-    throw new Error("Applet service DID document has no webhook signing key");
+  const methods = operation.didDocument.verificationMethod;
+  const assertions = operation.didDocument.assertionMethod;
+  if (!Array.isArray(methods) || methods.length !== 1 ||
+      methods[0]?.id !== verificationMethod || methods[0].controller !== operation.did ||
+      methods[0].type !== "Multikey" || typeof methods[0].publicKeyMultibase !== "string" ||
+      !Array.isArray(assertions) || !assertions.includes(verificationMethod)) {
+    throw new Error("Applet service DID document must authorize the exact fixture webhook key");
   }
+  const publicKeyMaterial = methods[0].publicKeyMultibase;
   const manifest: Record<string, unknown> = {
     claimed_profiles: pkg.claimed_profiles,
     limits: pkg.limits,

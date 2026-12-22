@@ -2443,6 +2443,58 @@ async function readCommitStreamCut(
   }
 }
 
+// Discovering absence requires the entire Strand projection. In particular,
+// a default on a later page must never trigger another create-and-set.
+export async function readStrandProjection(
+  request: APIRequestContext,
+  url: string,
+  realmId: string,
+  headers: (url: string) => Record<string, string>,
+  pending = false,
+) {
+  const ids = new Set<string>();
+  const cursors = new Set<string>();
+  let defaultId: string | undefined;
+  let total: number | undefined;
+  const target = new URL(url);
+  for (;;) {
+    const response = await request.get(target.href, { headers: headers(target.href), maxRedirects: 0 });
+    if (pending && ([403, 404].includes(response.status()) ||
+      (response.status() === 503 && wireErrCode(await response.json()) === "temporarily_unavailable"))) {
+      return undefined;
+    }
+    if (response.status() !== 200) throw new Error(`Strand projection returned ${response.status()}`);
+    const page = await response.json() as {
+      strands: Array<{ realm_id: string; strand_id: string; is_default_strand: boolean }>;
+      total_count: number; has_more: boolean; next_cursor?: string;
+    };
+    total ??= page.total_count;
+    if (!Number.isSafeInteger(total) || total !== page.total_count || !Array.isArray(page.strands)
+      || page.has_more !== ("next_cursor" in page)) throw new Error("Invalid Strand projection page");
+    for (const row of page.strands) {
+      if (row.realm_id !== realmId || typeof row.strand_id !== "string" || !row.strand_id
+        || ids.has(row.strand_id) || typeof row.is_default_strand !== "boolean") {
+        throw new Error("Invalid or repeated Strand projection row");
+      }
+      ids.add(row.strand_id);
+      if (row.is_default_strand) {
+        if (defaultId) throw new Error("Multiple default Strands in one Realm");
+        defaultId = row.strand_id;
+      }
+    }
+    if (!page.has_more) {
+      if (ids.size !== total) throw new Error("Incomplete Strand projection");
+      return { ids, defaultId };
+    }
+    const cursor = page.next_cursor;
+    if (!cursor || typeof cursor !== "string" || cursors.has(cursor) || !page.strands.length || ids.size >= total) {
+      throw new Error("Invalid Strand projection continuation");
+    }
+    cursors.add(cursor);
+    target.searchParams.set("cursor", cursor);
+  }
+}
+
 export async function createDiscussionStrandApi(
   request: APIRequestContext,
   token: string,
@@ -2496,16 +2548,9 @@ export async function createDiscussionStrandApi(
   await expect
     .poll(
       async () => {
-        const response = await request.get(strandsUrl, {
-          headers: authHeaders(token, "GET", strandsUrl),
-        });
-        if (!response.ok()) return false;
-        const body = (await response.json()) as {
-          strands?: Array<{ strand_id?: string }>;
-        };
-        return (body.strands ?? []).some(
-          (strand) => strand.strand_id === strandId,
-        );
+        const projection = await readStrandProjection(request, strandsUrl, realmId,
+          url => authHeaders(token, "GET", url), true);
+        return projection?.ids.has(strandId) ?? false;
       },
       {
         message: `discussion Strand ${strandId} reaches the accepted projection`,
@@ -2521,7 +2566,7 @@ export async function createDiscussionStrandApi(
 // Realm and Strand identities are independent Event-derived tokens; neither can
 // be retyped from the other's token. The spec-faithful source of truth
 // is the accepted default Strand, exposed by the navigation projection's
-// `default_strand` marker.
+// `is_default_strand` marker.
 export async function resolveDefaultStrandId(
   request: APIRequestContext,
   token: string,
@@ -2536,54 +2581,30 @@ export async function resolveDefaultStrandId(
   const controller = realmAuthorityControllers.get(
     realmAuthorityControllerKey(opts.server, realmId),
   );
+  const projection = (pending: boolean) => readStrandProjection(request, strandsUrl, realmId,
+    url => authHeaders(token, "GET", url), pending);
   if (opts.authorityRootController === undefined &&
       canonicalJson(controller ?? null) !== canonicalJson(accountActorId(actorId, opts.server))) {
     let observed: string | undefined;
     await expect.poll(async () => {
-      const responseStrands = await request.get(strandsUrl, {
-        headers: authHeaders(token, "GET", strandsUrl),
-      });
-      if (responseStrands.status() === 503 &&
-          wireErrCode(await responseStrands.json()) === "temporarily_unavailable") {
-        return false;
-      }
-      if (![200, 403, 404].includes(responseStrands.status())) {
-        throw new Error(`default Strand projection returned ${responseStrands.status()}`);
-      }
-      if (responseStrands.ok()) {
-        const projection = await responseStrands.json() as {
-          strands?: Array<{ strand_id?: string; default_strand?: boolean }>;
-        };
-        observed = projection.strands?.find((strand) => strand.default_strand)?.strand_id;
-      }
+      observed = (await projection(true))?.defaultId;
       return observed !== undefined;
     }, { timeout: 45_000, intervals: [100, 250, 500, 1_000],
       message: `accepted default Strand reaches member Station for ${realmId}` }).toBe(true);
     return observed!;
   }
 
-  const flowsResp = await request.get(strandsUrl, {
-    headers: authHeaders(token, "GET", strandsUrl),
-  });
-  expect(
-    flowsResp.ok(),
-    `resolveDefaultStrandId: strand projection for ${realmId} returned ${flowsResp.status()}`,
-  ).toBeTruthy();
-  const body = (await flowsResp.json()) as {
-    strands?: Array<{ strand_id?: string; default_strand?: boolean }>;
-  };
-  const strands = body.strands ?? [];
-  const def = strands.find((strand) => strand.default_strand === true);
-  if (def?.strand_id) {
-    return def.strand_id;
-  }
+  const current = await projection(false);
+  if (!current) throw new Error("Default Strand projection unavailable");
+  if (current.defaultId) return current.defaultId;
   const strandId = await createDiscussionStrandApi(request, token, realmId, actorId, opts);
   const setDefault = signedEventEnvelope({
     actorId,
     realmId,
     kind: "ak.realm.default_strand.set",
     server: opts.server,
-    payload: { strand_id: strandId },
+    // An empty projection cannot distinguish a cleared pointer from a first write.
+    payload: { strand_id: strandId, expected_default_strand_id: null },
   });
   await submitSignedEventApi(request, token, setDefault, {
     server: opts.server,
@@ -2591,22 +2612,7 @@ export async function resolveDefaultStrandId(
   });
   await expect
     .poll(
-      async () => {
-        const response = await request.get(strandsUrl, {
-          headers: authHeaders(token, "GET", strandsUrl),
-        });
-        if (!response.ok()) return false;
-        const body = (await response.json()) as {
-          strands?: Array<{
-            strand_id?: string;
-            default_strand?: boolean;
-          }>;
-        };
-        return (body.strands ?? []).some(
-          (strand) =>
-            strand.strand_id === strandId && strand.default_strand === true,
-        );
-      },
+      async () => (await projection(true))?.defaultId === strandId,
       {
         message: `Realm ${realmId} projects default Strand ${strandId}`,
         timeout: 30_000,

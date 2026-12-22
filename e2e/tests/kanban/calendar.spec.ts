@@ -69,7 +69,13 @@ test("@fully-implemented calendar schedule and RSVP survive the canonical Strand
   const location = `Room ${stamp}`;
 
   try {
-    await page.waitForSessionGrantRefresh();
+    await page.waitForSessionGrantRefresh().catch(error => {
+      console.info("Calendar session bootstrap", bootResponses.join(", "));
+      throw error;
+    });
+    const rotated = await page.currentSessionGrantOptions();
+    expect(rotated.grantId !== session.grantId && rotated.grantJwt !== session.grantJwt,
+      "the browser must install a distinct issuer-confirmed successor").toBe(true);
     const realmId = await page.createRealm({
       title: `Calendar Realm ${stamp}`,
       discoverability: "listed",

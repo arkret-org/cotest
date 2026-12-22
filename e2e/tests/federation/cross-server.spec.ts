@@ -1,3 +1,4 @@
+import { snapshotBody } from "../../helpers/snapshot-url";
 import { verifiedSnapshot } from "../../helpers/snapshot-pages";
 // Cross-server federation
 // Contract: e2e/scenarios/federation/cross-server.md
@@ -496,7 +497,7 @@ test.describe("cross-server federation", () => {
         .poll(
           async () => {
             const response = await request.post(server1RealmUrl, {
-              data: { stream_ref: { kind: "realm", realm_id: realmId } },
+              data: snapshotBody(realmId),
               headers: selfPathHeadersForDpopSession(
                 aliceFlow.session,
                 "POST",

@@ -2583,6 +2583,12 @@ pub fn mimi_consent_proof(input: Value) -> Result<Value> {
         .unsigned()
         .finalize(signature)
         .context("finalize MIMI consent signature")?;
+    // MIMI signs the unsigned-body digest but omits it from wire metadata.
+    request.signature.payload_digest = None;
+    anyhow::ensure!(
+        request.signature_binding_bytes()? == binding,
+        "MIMI update-consent wire binding changed"
+    );
     serde_json::to_value(request.signature).context("serialize MIMI consent proof")
 }
 
@@ -2631,9 +2637,14 @@ pub fn mimi_request_consent_proof(input: Value) -> Result<Value> {
         None => arkret_test_kit::development_signing_key(&input.verification_method),
     };
     let signature = arkret_signatures::sign_native_ed25519(&signing_key, &binding);
-    let proof = proof
+    let mut proof = proof
         .finalize(signature)
         .context("finalize MIMI request-consent proof")?;
+    proof.payload_digest = None;
+    anyhow::ensure!(
+        request.proof_binding_bytes(&proof)? == binding,
+        "MIMI request-consent wire binding changed"
+    );
     serde_json::to_value(proof).context("serialize MIMI request-consent proof")
 }
 
@@ -3073,26 +3084,37 @@ mod tests {
         let proof: PayloadProof =
             serde_json::from_value(mimi_request_consent_proof(input).unwrap()).unwrap();
         let mut request: MimiRequestConsentRequestBody = serde_json::from_value(body).unwrap();
+        assert!(proof.payload_digest.is_none());
         let bytes = request.proof_binding_bytes(&proof).unwrap();
+        let digest = request.payload_digest().unwrap();
         assert_eq!(
             bytes,
             request
-                .unsigned_proof_binding_bytes(&proof.unsigned())
+                .unsigned_proof_binding_bytes(&proof.unsigned_with_digest(digest.clone()))
                 .unwrap()
         );
+        let mut redundant = proof.clone();
+        redundant.payload_digest = Some(digest);
+        assert!(request.proof_binding_bytes(&redundant).is_err());
         let key = SigningKey::from_bytes(&[27; 32]);
         let signature = proof.signature.as_deref().unwrap();
-        arkret_signatures::verify_ed25519_raw_transcript_signature(
-            &bytes,
-            signature,
-            &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-                bytes: key.verifying_key().to_bytes().to_vec(),
-            },
-        )
-        .unwrap();
+        let public_key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+            bytes: key.verifying_key().to_bytes().to_vec(),
+        };
+        arkret_signatures::verify_ed25519_raw_transcript_signature(&bytes, signature, &public_key)
+            .unwrap();
         request.holder_account_id.principal_id =
             DidCoreId::new("ak:did_core:web:mallory.example").unwrap();
-        assert!(request.proof_binding_bytes(&proof).is_err());
+        let tampered = request.proof_binding_bytes(&proof).unwrap();
+        assert_ne!(bytes, tampered);
+        assert!(
+            arkret_signatures::verify_ed25519_raw_transcript_signature(
+                &tampered,
+                signature,
+                &public_key,
+            )
+            .is_err()
+        );
         let mut malformed = proof;
         malformed.signature = None;
         malformed.jws = Some("pending".to_owned());

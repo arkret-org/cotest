@@ -361,6 +361,14 @@ test.describe("harness mocks selftest @fully-implemented", () => {
     // caller-signed registration Event manifest.
     expect(body.registration_epoch_evidence).toBeUndefined();
     expect(projectDidToCoreId(body.service_id_document.id)).toBe(body.applet_package.service_id);
+    const keyRef = body.applet_package.webhook_signature_policy.key_ref;
+    expect(body.service_id_document.verificationMethod).toEqual([{
+      id: keyRef,
+      controller: body.service_id_document.id,
+      type: "Multikey",
+      publicKeyMultibase: expect.stringMatching(/^z6Mk[1-9A-HJ-NP-Za-km-z]+$/),
+    }]);
+    expect(body.service_id_document.assertionMethod).toEqual([keyRef]);
 
     const identity = await (await request.get(`${baseUrl}/identity`)).json();
     expect(typeof identity.did).toBe("string");

@@ -1432,8 +1432,8 @@ test.describe("applet inbound transaction push — per-delivery source signature
     // Station signature joins the Event proof model.
     const producerProof = accepted?.producer_proof as Record<string, unknown>;
     expect(producerProof).toEqual(body.events[0].producer_proof);
-    expect(producerProof.jws).toMatch(/^[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]{86}$/);
-    expect(producerProof).not.toHaveProperty("signature");
+    expect(producerProof.signature).toMatch(/^[A-Za-z0-9_-]{86}$/);
+    expect(producerProof).not.toHaveProperty("jws");
     expect(producerProof).not.toHaveProperty("kind");
     expect(producerProof).not.toHaveProperty("signer_resolution_evidence_ref");
     expect(accepted).not.toHaveProperty("proofs");
@@ -1457,8 +1457,8 @@ test.describe("applet inbound transaction push — per-delivery source signature
     // The accepted Event ID is bound to its original bytes, including the
     // producer proof. A changed envelope conflicts during delivery preflight.
     const { producer_proof: originalProducer, ...previousUnsigned } = body.events[0];
-    const [protectedHeader, signature] = String(originalProducer.jws).split("..");
-    const replaced = Buffer.from(signature!, "base64url");
+    const replaced = Buffer.from(String(originalProducer.signature), "base64url");
+    expect(replaced).toHaveLength(64);
     replaced[0] ^= 1;
     for (const [label, submittedProof] of [
       [
@@ -1471,7 +1471,7 @@ test.describe("applet inbound transaction push — per-delivery source signature
       ],
       [
         "replaced-producer",
-        { ...originalProducer, jws: `${protectedHeader}..${replaced.toString("base64url")}` },
+        { ...originalProducer, signature: replaced.toString("base64url") },
       ],
     ] as const) {
       const forbidden = { ...body, events: [{ ...previousUnsigned, producer_proof: submittedProof }] };

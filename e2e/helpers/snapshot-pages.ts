@@ -37,7 +37,7 @@ function cursorValue(value: unknown, seen: Set<string>) {
 }
 
 export function snapshotByIdUrl(baseUrl: string, snapshotId: string) {
-  return `${baseUrl}${path}${encodeURIComponent(snapshotId)}`;
+  return `${baseUrl}${path}${encodeURIComponent(snapshotId)}?include_authority_signatures=true`;
 }
 
 // Keep the original first response intact. Only follow opaque cursors at the
@@ -47,6 +47,8 @@ export async function downloadSnapshot(request: APIRequestContext, baseUrl: stri
   const snapshot = first as Json;
   const manifest = snapshot?.manifest;
   checkManifest(manifest, realm);
+  check(typeof manifest.signature?.verification_method === "string"
+    && typeof manifest.signature.signature === "string", "missing requested authority signature");
   check(("page" in snapshot) !== ("next_cursor" in snapshot), "invalid first response");
   const pages: Json[] = [];
   const seen = new Set<string>();

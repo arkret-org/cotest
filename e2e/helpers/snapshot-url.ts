@@ -1,7 +1,8 @@
 import type { Request } from "@playwright/test";
 
 export function snapshotBody(realmId: string) {
-  return { stream_ref: { kind: "realm", realm_id: realmId } };
+  // Audited Self reads must request the original authority proof on first observation.
+  return { stream_ref: { kind: "realm", realm_id: realmId }, include_authority_signatures: true };
 }
 
 export function requestedSnapshotRealm(request: Request): string | undefined {

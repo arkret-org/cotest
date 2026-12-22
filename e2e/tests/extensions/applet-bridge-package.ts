@@ -28,9 +28,12 @@ export async function signPackage(
     document: (did) => ({
       "@context": ["https://www.w3.org/ns/did/v1"],
       id: did,
-      verificationMethod: {
-        [`${did}#applet-service-key`]: encodeEd25519PubkeyMultibase(serviceSigningKey.publicKey),
-      },
+      verificationMethod: [{
+        id: `${did}#applet-service-key`,
+        type: "Multikey",
+        controller: did,
+        publicKeyMultibase: encodeEd25519PubkeyMultibase(serviceSigningKey.publicKey),
+      }],
       assertionMethod: [`${did}#applet-service-key`],
       service: [{
         id: `${did}#applet`,

@@ -8,6 +8,7 @@ import {
   accountActorId,
   canonicalJson,
   grantCapabilityEventApi,
+  readStrandProjection,
   retypeEventDerivedId,
   signedEventEnvelope,
   type SignedEvent,
@@ -501,7 +502,7 @@ async function listInvitesForDpop(
 // COT-06-004: discover the default Strand via projection rather than deriving it
 // from the Realm identity token. This joint harness submits against an explicit serverUrl
 // (true coland process), so it cannot reuse the shared colandBaseUrl-bound
-// helper. Use the Strand projection's `default_strand` marker.
+// helper. Use the Strand projection's `is_default_strand` marker.
 async function resolveDefaultStrandId(
   request: APIRequestContext,
   session: DpopUserSession,
@@ -509,21 +510,9 @@ async function resolveDefaultStrandId(
   realmId: string,
 ): Promise<string> {
   const flowsUrl = `${serverUrl}/_arkret/self/realms/${encodeURIComponent(realmId)}/strands`;
-  const flowsResp = await request.get(flowsUrl, {
-    headers: selfPathHeadersForDpopSession(session, "GET", flowsUrl),
-  });
-  expect(
-    flowsResp.ok(),
-    `resolveDefaultStrandId: strand projection for ${realmId} returned ${flowsResp.status()}`,
-  ).toBeTruthy();
-  const body = (await flowsResp.json()) as {
-    strands?: Array<{ strand_id?: string; default_strand?: boolean }>;
-  };
-  const strands = body.strands ?? [];
-  const def = strands.find((strand) => strand.default_strand === true);
-  if (def?.strand_id) {
-    return def.strand_id;
-  }
+  const projection = await readStrandProjection(request, flowsUrl, realmId,
+    url => selfPathHeadersForDpopSession(session, "GET", url));
+  if (projection?.defaultId) return projection.defaultId;
   throw new Error(
     `resolveDefaultStrandId: accepted projections for ${realmId} expose no default Strand`,
   );

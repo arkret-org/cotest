@@ -326,7 +326,7 @@ test.describe("notifications", () => {
             });
             if (!response.ok()) return `http-${response.status()}`;
             storedDnd = await response.json();
-            return isEncryptedDndAccountData(storedDnd.content);
+            return storedDnd.account_data_key === "ak.dnd_schedule" && isEncryptedDndAccountData(storedDnd.content);
           },
           { timeout: 30_000 },
         )
@@ -674,16 +674,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isEncryptedDndAccountData(value: unknown): boolean {
-  if (!isRecord(value) || !isRecord(value.aad)) return false;
+  if (!isRecord(value)) return false;
   return (
     value.schema === "ak.schema.account_data_encrypted_value.v1" &&
     value.version === "1.0" &&
     value.aead_profile === "ak.aead.xchacha20_poly1305.v1" &&
-    value.aad.schema === "ak.schema.account_data_encrypted_value.v1" &&
-    value.aad.account_data_key === "ak.dnd_schedule" &&
+    Object.keys(value).sort().join(",") === "aead_profile,ciphertext,key_ref,nonce,schema,version" &&
+    typeof value.key_ref === "string" &&
+    /^sha256:[0-9a-f]{64}$/.test(value.key_ref) &&
     typeof value.ciphertext === "string" &&
     value.ciphertext.length > 0 &&
     typeof value.nonce === "string" &&
-    value.nonce.length > 0
+    /^[A-Za-z0-9_-]{32}$/.test(value.nonce)
   );
 }

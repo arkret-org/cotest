@@ -136,14 +136,24 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
           .fill(recoveryKey);
 
         let interruptedRecoveryPolicyPublish = false;
-        const registrationAttempts: Array<{ body: string; at: number }> = [];
-        const registrationRetryAfterMs = 1_000;
+        const registrationAttempts: Array<{ body: Buffer; at: number; holder: string; jti: string }> = [];
+        // Above the SDK's first 1s + 0–20% jitter, so a local-only delay cannot pass.
+        const registrationRetryAfterMs = 2_000;
         await page.route("**/_arkret/gate/account/register", async (route) => {
           if (route.request().method() !== "POST") {
             await route.continue();
             return;
           }
-          registrationAttempts.push({ body: route.request().postData() ?? "", at: Date.now() });
+          const at = performance.now();
+          const [header, claims] = (route.request().headers().dpop ?? "").split(".");
+          if (!header || !claims) throw new Error("registration omitted its DPoP proof");
+          // Inspect only continuity metadata. The live authority verifies the submitted proof.
+          const holder = JSON.parse(Buffer.from(header, "base64url").toString("utf8")).jwk?.x;
+          const jti = JSON.parse(Buffer.from(claims, "base64url").toString("utf8")).jti;
+          if (typeof holder !== "string" || !holder || typeof jti !== "string" || !jti) {
+            throw new Error("registration omitted DPoP holder or proof identity");
+          }
+          registrationAttempts.push({ body: route.request().postDataBuffer() ?? Buffer.alloc(0), at, holder, jti });
           if (injectRegistrationRateLimit && registrationAttempts.length === 1) {
             await route.fulfill({
               status: 429,
@@ -151,7 +161,8 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
               headers: {
                 "access-control-allow-origin": new URL(page.url()).origin,
                 "access-control-allow-credentials": "true",
-                "retry-after": "1",
+                "access-control-expose-headers": "Retry-After",
+                "retry-after": String(registrationRetryAfterMs / 1_000),
               },
               json: {
                 type: "https://arkret.org/problems/rate_limited",
@@ -190,7 +201,13 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
         await page.locator("button.onboarding-bind-identity").click();
 
         if (injectRegistrationRateLimit) {
-          await expect(page.getByText(/The Account Authority asked this device to wait/)).toBeVisible();
+          const progress = page.locator(".account-handoff-status");
+          await expect(progress).toHaveText(
+            "The Account Authority asked this device to wait 2 seconds. Retrying automatically…",
+            { timeout: 120_000 },
+          );
+          await expect(progress).toBeVisible();
+          await expect(page.locator("button.onboarding-bind-identity")).toBeDisabled();
         }
 
         await expect(
@@ -208,10 +225,13 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
         }
         expect(registrationAttempts[0].body.length).toBeGreaterThan(0);
         expect(
-          registrationAttempts.every((attempt) => attempt.body === registrationAttempts[0].body),
+          registrationAttempts.every((attempt) =>
+            attempt.body.equals(registrationAttempts[0].body) && attempt.holder === registrationAttempts[0].holder),
           "429 retries must retain the exact registration request and device binding",
         ).toBe(true);
         if (injectRegistrationRateLimit) {
+          expect(new Set(registrationAttempts.map(({ jti }) => jti)).size,
+            "every retry must mint a fresh DPoP proof").toBe(registrationAttempts.length);
           expect(registrationAttempts[1].at - registrationAttempts[0].at).toBeGreaterThanOrEqual(registrationRetryAfterMs);
         }
         const creationRequestCountAtInterruption =

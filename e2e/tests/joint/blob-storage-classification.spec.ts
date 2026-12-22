@@ -88,6 +88,7 @@ test("Chat file drop freezes structured plaintext and encrypted attachments", as
         await expect(page.locator(".compose-upload-progress")).toContainText("1 attachment(s) ready");
         await expect(page.locator(".compose-attachment")).toHaveCount(1);
         expect(uploadRequests).toHaveLength(1);
+        expect(await uploadRequests[0].headerValue("idempotency-key")).toMatch(/\S/);
         await expect(page.locator(".chat-input")).toHaveValue("");
         const base = colandBaseUrl();
         const downloadUrl = `${base}/_arkret/self/blobs/${encodeURIComponent(expectedRef)}`;
@@ -260,7 +261,9 @@ test("Blob storage classification survives multipart, tus and a real Station res
   expect(retry.headers().location).toBe(created.headers().location);
   const conflict = await create(tusBytes.length + 1);
   expect(conflict.status()).toBe(409);
-  expect((await conflict.json()).code).toBe("duplicate_conflict");
+  const conflictProblem = await conflict.json();
+  expect(conflictProblem.type).toBe("https://arkret.org/problems/duplicate_conflict");
+  expect(conflictProblem.status).toBe(conflict.status());
   const location = new URL(created.headers().location, base).toString();
   const resource = new URL(location);
   expect(resource.origin).toBe(endpoint.origin);
