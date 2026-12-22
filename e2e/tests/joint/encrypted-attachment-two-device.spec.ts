@@ -698,8 +698,10 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     }
     for (const page of [alice.page, bob.page]) {
       await page.bringToFront();
-      const open = page.getByRole("button", {name: "Read full text", exact: true});
-      await open.scrollIntoViewIfNeeded();
+      // Re-resolve the canonical row while foreground reconciliation replaces DOM nodes.
+      const open = page.locator(".chat-message.is-canonical-message")
+        .getByRole("button", {name: "Read full text", exact: true});
+      await open.click({trial: true});
       await expect(open).toBeInViewport();
       await open.click();
       await expect(page.locator(".verified-long-text-viewport")).toContainText(`${marker} long text`, {timeout: 120_000});
