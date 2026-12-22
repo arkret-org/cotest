@@ -6,6 +6,7 @@ import { expect, test } from "../../helpers/arkret-test";
 import { stepShot } from "../../helpers/screenshots";
 import {
   accountSubscribeDeltaApi,
+  authHeaders,
   createRealmApi,
   grantCapabilityEventApi,
   joinRealmMemberByInviteApi,
@@ -30,7 +31,6 @@ import {
   openDpopUserPage,
   openDpopUserPageForAccount,
   openUserPage,
-  selfPathHeadersForDpopSession,
   uniqueUser,
 } from "../../helpers/users";
 import { selectProductOptionByLabel, selectProductOptionByReference } from "../../helpers/product-select";
@@ -259,14 +259,11 @@ test.describe("notifications", () => {
       test.skip(true, "coauth DPoP session-grant login is unavailable");
       return;
     }
-    const alice = aliceSession.user;
     const alicePage = aliceSession.page;
     const bob = bobDeviceASession.user;
     const bobDeviceA = bobDeviceASession.page;
-    const aliceToken = await issueUserSession(request, alice);
     const suppressedSuffix = `DND suppressed ${stamp}`;
     const resumedSuffix = `DND resumed ${stamp}`;
-    const apiActorSeq = 8_000_000_000_000_000 + (stamp % 100_000);
     let suppressedMsg = "";
     let resumedMsg = "";
 
@@ -318,11 +315,7 @@ test.describe("notifications", () => {
         .poll(
           async () => {
             const response = await request.get(accountDataUrl, {
-              headers: selfPathHeadersForDpopSession(
-                bobDeviceASession.session,
-                "GET",
-                accountDataUrl,
-              ),
+              headers: authHeaders(await bobDeviceA.currentSessionGrant(), "GET", accountDataUrl),
             });
             if (!response.ok()) return `http-${response.status()}`;
             storedDnd = await response.json();
@@ -337,7 +330,7 @@ test.describe("notifications", () => {
       expect(storedWire).not.toContain('"dnd"');
 
       suppressedMsg = suppressedSuffix;
-      await sendMessageApi(request, aliceToken, realmId, suppressedMsg, {
+      await sendMessageApi(request, await alicePage.currentSessionGrant(), realmId, suppressedMsg, {
         mentions: [bob.id],
       });
       await bobDeviceA.gotoNotifications();
@@ -356,7 +349,7 @@ test.describe("notifications", () => {
       );
       await expect(dndStatus).toHaveText("DND disabled.", { timeout: 30_000 });
       resumedMsg = resumedSuffix;
-      await sendMessageApi(request, aliceToken, realmId, resumedMsg, {
+      await sendMessageApi(request, await alicePage.currentSessionGrant(), realmId, resumedMsg, {
         mentions: [bob.id],
       });
       await bobDeviceA.gotoNotifications();
@@ -628,13 +621,12 @@ test.describe("notifications", () => {
         history_access: "all_history_for_current_members",
         mls_activated: false,
       });
-      const bobToken = await issueUserSession(request, bob);
       await joinRealmMemberByInviteApi(request, aliceToken, realmId, {
         id: bob.id,
-        token: bobToken,
+        token: await bobDevice1.currentSessionGrant(),
       });
       const msg = `cross-device unread ${stamp}`;
-      await sendMessageApi(request, aliceToken, realmId, msg, {
+      const sent = await sendMessageApi(request, aliceToken, realmId, msg, {
         mentions: [bob.id],
       });
 
@@ -647,8 +639,41 @@ test.describe("notifications", () => {
       await expect(device1Row.getByRole("button", { name: "Mark as read", exact: true })).toBeVisible();
 
       await bobDevice2Page.gotoNotifications();
+      // Finish prompt handling before expanding the activity. The click
+      // must produce a signed advance for this exact source.
+      await bobDevice2Page.dismissPassiveBlockingPrompts();
       const device2Row = await bobDevice2Page.waitForNotification(msg);
-      await bobDevice2Page.clickWithPassivePromptRetry(device2Row.getByRole("button", { name: "Mark as read", exact: true }));
+      const mark = device2Row.getByRole("button", { name: "Mark as read", exact: true });
+      await expect(mark).toBeVisible();
+      const [advance] = await Promise.all([
+        bobDevice2Page.page.waitForResponse(response => {
+          const submitted = response.request();
+          if (submitted.method() !== "POST" ||
+              new URL(response.url()).pathname !== "/_arkret/self/actor-private-events") return false;
+          const event = submitted.postDataJSON()?.event;
+          return event?.kind === "ak.read_cursor.advance" && event.payload?.position?.event_id === sent.event_id;
+        }, { timeout: 30_000 }),
+        mark.click({ timeout: 20_000 }),
+      ]);
+      expect(advance.ok(), "device 2 submitted a read cursor").toBe(true);
+      const { event } = advance.request().postDataJSON();
+      expect(event.actor_id).toEqual({ kind: "account", account_id: bobDevice1Session.session.accountId });
+      expect(event.payload).not.toHaveProperty("updated_at");
+      const accepted = await advance.json();
+      expect(accepted).toMatchObject({
+        event_kind: "ak.read_cursor.advance",
+        accepted_event_id: event.event_id,
+        marker: {
+          realm_id: realmId,
+          read_scope: event.payload.read_scope,
+          position: event.payload.position,
+          updated_at: event.created_at,
+        },
+      });
+      expect(accepted.marker.device_id).toMatch(/^ak:device:/);
+      expect(accepted.marker.device_id).not.toBe(bob.deviceId);
+      expect(event.producer_proof.verification_method).toBe(`${bob.did}#${accepted.marker.device_id}`);
+      expect(accepted.marker.winner_sequence).toMatch(/^[1-9][0-9]*$/);
       await expect(device2Row).toHaveCount(0, { timeout: 30_000 });
       await expect(bobDevice2Page.page.locator(".notice-activity-toggle")).toHaveCount(0);
       // Device 1 must consume the same Account cursor while it stays mounted.
