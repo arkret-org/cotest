@@ -326,7 +326,7 @@ test("three browser-owned members deliver a community event through encrypted di
       const coldBytes = await coldImage.evaluate(async (img: HTMLImageElement) => Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())));
       expect(createHash("sha256").update(Buffer.from(coldBytes)).digest("hex")).toBe(createHash("sha256").update(png).digest("hex"));
       await member.page.page.goto(boardPath);
-      await expect(member.page.page.locator(".board-select-menu-host")).toContainText(boardTitle, { timeout: 120_000 });
+      await expect(member.page.page.locator(".realm-context-bar .realm-content-selected-name")).toContainText(boardTitle, { timeout: 120_000 });
       await expect(member.page.page.locator(".kanban-column-title")).toHaveText(listTitle, { timeout: 120_000 });
       for (const task of tasks) {
         await member.page.page.locator(".kanban-card").filter({ hasText: task.title }).click();
@@ -393,7 +393,7 @@ test("three browser-owned members deliver a community event through encrypted di
     const mobile = carol.page.page;
     await mobile.setViewportSize({ width: 390, height: 844 });
     await expect(mobile.locator(".kanban-card")).toHaveCount(3);
-    await expect(mobile.locator(".board-select-menu-host")).toContainText(boardTitle);
+    await expect(mobile.locator(".realm-context-bar .realm-content-selected-name")).toContainText(boardTitle);
     await expect(mobile.locator(".kanban-column-title")).toHaveText(listTitle);
     await stepShot(mobile, testInfo, "delivered-project-board-mobile");
     await mobile.locator(".kanban-card").last().scrollIntoViewIfNeeded();

@@ -66,7 +66,10 @@ async function acceptPrivateRealmMembership(committer: JointUserPage, target: Jo
   await prepareMembership();
   await openAdmission(target, realm);
   const event = await step(target.page, "load_event", "Load the saved signed membership Event", [], "mls-member-event.json");
-  await committer.page.goto(`/realms/${realm}/members`, { waitUntil: "domcontentloaded" });
+  // Preserve the authenticated committer's live Account snapshot while
+  // selecting the verified group head for the private handoff.
+  await committer.page.bringToFront();
+  await committer.gotoAppPanel(`/realms/${encodeURIComponent(realm)}/members`, ".realm-members-panel");
   await committer.dismissPassiveBlockingPrompts();
   await expect(committer.page.locator(".mls-private-admission").getByRole("textbox", { name: "Realm ID", exact: true })).toHaveValue(realm);
   const settings = await step(committer.page, "settings", "Export my committer device and verified group state", [], "mls-reservation-settings.json");
