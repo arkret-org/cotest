@@ -272,6 +272,11 @@ export async function authorizeSavfoxRuntime(
   const proposal = JSON.parse(await verified.locator(".mono").filter({ hasText: /^\s*\{/ }).innerText());
   expect(proposal.candidate.account_id).toEqual(config.controller_account_id);
   expect(proposal.candidate.endpoint_subject.agent_id).toBe(pairing.agentId);
+  // Runtime-self is an exact operation on the signed key ceiling. Neither
+  // content-read capabilities nor a stream subscription can stand in for it.
+  const runtimeSelf = "ak.self.agent.resource.get.v1";
+  expect(proposal.agent_key_scope.actions).toContain(runtimeSelf);
+  expect(proposal.agent_key_scope.resources).toContainEqual({ kind: "operation", operation: runtimeSelf });
   const pairingCard = savfox.locator(".arkret-pairing");
   await pairingCard.locator("textarea").fill(canonicalJson(proposal));
   await pairingCard.getByRole("button", { name: "Confirm proposal and sign proof of possession", exact: true }).click();
@@ -345,7 +350,14 @@ export async function authorizeSavfoxRuntime(
     authority_commit_id: outcome.commit.commit_id, verification_method: payload.verification_method });
   await field("Approved connection").fill(canonicalJson(connection));
   await savfox.getByRole("button", { name: "Verify runtime-self & Save", exact: true }).click();
-  await expect(savfox.locator(".arkret-pairing")).toContainText("Agent runtime-self verified and channel saved", { timeout: 180_000 });
+  const saved = "Agent runtime-self verified and channel saved";
+  await expect.poll(async () => {
+    const problem = await savfox.locator(".error-message").allTextContents();
+    const status = await savfox.locator(".arkret-pairing").innerText();
+    return problem.some(message => message.trim()) || status.includes(saved);
+  }, { timeout: 180_000 }).toBe(true);
+  await expect(savfox.locator(".error-message").filter({ hasText: /\S/ })).toHaveCount(0);
+  await expect(savfox.locator(".arkret-pairing")).toContainText(saved);
   await savfox.getByRole("button", { name: "Back to channels", exact: true }).click();
   expect(submission.event.scope_ref.realm_id).toBe(config.principal_control_realm_id);
   return { authorized_event_id: submission.event.event_id, authority_commit_id: outcome.commit.commit_id, key_id: payload.key_id,
