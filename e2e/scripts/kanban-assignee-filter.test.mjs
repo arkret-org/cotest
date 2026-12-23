@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium, expect } from "@playwright/test";
-import { filterCardAssignee } from "../helpers/kanban-product-ui.ts";
+import { filterCardAssignee } from "../helpers/kanban-assignee-filter.ts";
 
 test("member filtering survives replacement of the input without selecting or saving an assignment", async () => {
   const browser = await chromium.launch();

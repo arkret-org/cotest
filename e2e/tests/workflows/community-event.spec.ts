@@ -17,6 +17,10 @@ import { stepShot } from "../../helpers/screenshots";
 test.use({ trace: "off", video: "off", screenshot: "off" });
 
 async function committed(page: Page, kind: string, realmId: string, action: () => Promise<unknown>): Promise<IngressEvent> {
+  return (await committedReceipt(page, kind, realmId, action)).event;
+}
+
+async function committedReceipt(page: Page, kind: string, realmId: string, action: () => Promise<unknown>) {
   const response = page.waitForResponse(response => {
     const request = response.request();
     return request.method() === "POST" && new URL(request.url()).pathname === "/_arkret/self/events"
@@ -28,7 +32,9 @@ async function committed(page: Page, kind: string, realmId: string, action: () =
   const event = decodeIngressEvents(accepted.request().postData()).find(event => event.kind === kind && eventIsInRealm(event, realmId))!;
   expect(outcome.status, `${kind} commits at the authority`).toBe("committed");
   assertAuthoritySubmitOutcome(outcome, event, `community project ${kind}`);
-  return event;
+  const commitId: string = outcome.commit.commit_id;
+  expect(commitId).toMatch(/^ak:stream_commit:[A-Za-z0-9_-]+$/);
+  return { event, commitId };
 }
 
 async function assertAssigned(page: Page, principalId: string): Promise<void> {
@@ -199,12 +205,12 @@ test("three browser-owned members deliver a community event through encrypted di
       { title: `Event poster ${stamp}`, owner: bob, body: `Poster approved: doors open at 14:00. ${stamp}` },
       { title: `Volunteer roster ${stamp}`, owner: carol, body: `Six volunteers confirmed for reception and cleanup. ${stamp}` },
     ];
-    const assignmentIds = new Map<string, string>();
+    const assignments = new Map<string, { strand: string; relationId: string; commitId: string }>();
     const acceptedAssignmentIds = new Set<string>();
     for (const task of tasks) {
       await expect(alice.page.page.locator(".card-detail-modal")).toHaveCount(0);
       await expect(alice.page.page).toHaveURL(url => url.pathname === boardPath);
-      await committed(alice.page.page, "ak.strand.create", realm!, () => submitProjectCard(column, task.title));
+      const created = await committed(alice.page.page, "ak.strand.create", realm!, () => submitProjectCard(column, task.title));
       const card = column.locator(".kanban-card").filter({ hasText: task.title });
       await expect(card).not.toHaveClass(/\bis-draft\b/, { timeout: 120_000 });
       await card.click();
@@ -225,10 +231,13 @@ test("three browser-owned members deliver a community event through encrypted di
       const option = await filterCardAssignee(alice.page.page, canonicalJson(expectedActor));
       await option.click();
       await expect(option).toHaveAttribute("aria-pressed", "true");
-      const assignment = await committed(alice.page.page, "ak.relation.create", realm!, () => detail.locator(".card-detail-assignee-save").click());
-      expect(assignment.payload?.relation).toMatchObject({ relation_kind: "assigned_to", to_ref: expectedActor });
-      assignmentIds.set(task.title, sdkEventDerivedObjectId(assignment));
-      acceptedAssignmentIds.add(sdkEventDerivedObjectId(assignment));
+      const { event: assignment, commitId } = await committedReceipt(alice.page.page, "ak.relation.create", realm!,
+        () => detail.locator(".card-detail-assignee-save").click());
+      const strand = sdkEventDerivedObjectId(created);
+      expect(assignment.payload?.relation).toMatchObject({ relation_kind: "assigned_to", from_ref: strand, to_ref: expectedActor });
+      const relationId = sdkEventDerivedObjectId(assignment);
+      assignments.set(task.title, { strand, relationId, commitId });
+      acceptedAssignmentIds.add(relationId);
       await assertAssigned(alice.page.page, task.owner.user.id);
       await stepShot(alice.page.page, testInfo, `assigned-deliverable-${tasks.indexOf(task)}`);
       await closeProjectCard(alice.page.page, boardPath!);
@@ -343,6 +352,18 @@ test("three browser-owned members deliver a community event through encrypted di
     // Returning must create a live edge after that actor's prior tombstone.
     const handoverTask = tasks[2];
     let previousOwner = carol;
+    const tombstones = new Map<string, string>();
+    const handovers = new Set<string>();
+    const acceptedHandovers: string[] = [];
+    const observeRelation = (request: import("@playwright/test").Request) => {
+      if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return;
+      for (const event of decodeIngressEvents(request.postData())) {
+        if (eventIsInRealm(event, realm) && event.kind?.startsWith("ak.relation.")) {
+          handovers.add(event.kind + "/" + event.event_id);
+        }
+      }
+    };
+    alice.page.page.on("request", observeRelation);
     for (const nextOwner of [alice, carol]) {
       const page = alice.page.page;
       await page.locator(".kanban-card").filter({ hasText: handoverTask.title }).click();
@@ -357,24 +378,26 @@ test("three browser-owned members deliver a community event through encrypted di
       await expect(option).toHaveAttribute("aria-pressed", "false");
       await option.click();
       await expect(option).toHaveAttribute("aria-pressed", "true");
-      const commitOrder: string[] = [];
-      const [removed, added] = await Promise.all([
-        committed(page, "ak.relation.tombstone", realm!, async () => {}).then(event => {
-          commitOrder.push("ak.relation.tombstone");
-          return event;
-        }),
-        committed(page, "ak.relation.create", realm!, () => detail.locator(".card-detail-assignee-save").click()).then(event => {
-          commitOrder.push("ak.relation.create");
-          return event;
-        }),
-      ]);
-      expect(commitOrder).toEqual(["ak.relation.tombstone", "ak.relation.create"]);
-      expect(removed.payload?.relation_id).toBe(assignmentIds.get(handoverTask.title));
-      expect(added.payload?.relation).toMatchObject({ relation_kind: "assigned_to", to_ref: accountActorId(nextOwner.user.id) });
-      const nextRelationId = sdkEventDerivedObjectId(added);
+      // Relation §6.3 binds the outgoing and incoming assignment in one
+      // StreamCommit. Returning to Carol must name that first tombstone.
+      const previous = assignments.get(handoverTask.title)!;
+      const { event, commitId } = await committedReceipt(page, "ak.relation.replace", realm!,
+        () => detail.locator(".card-detail-assignee-save").click());
+      const domain = { domain_kind: "tuple", relation_kind: "assigned_to", from_ref: previous.strand };
+      const nextActor = accountActorId(nextOwner.user.id);
+      expect(event.payload?.old_primary_conflict_domain).toEqual({ ...domain, to_ref: accountActorId(previousOwner.user.id) });
+      expect(event.payload?.new_primary_conflict_domain).toEqual({ ...domain, to_ref: nextActor });
+      expect(event.payload?.old_relation_id).toBe(previous.relationId);
+      expect(event.payload?.old_expected_commit_id).toBe(previous.commitId);
+      expect(event.payload?.new_expected_commit_id).toBe(tombstones.get(nextOwner.user.id) ?? null);
+      expect(event.payload?.relation).toMatchObject({ relation_kind: "assigned_to", from_ref: previous.strand, to_ref: nextActor });
+      expect(commitId).not.toBe(previous.commitId);
+      acceptedHandovers.push("ak.relation.replace/" + event.event_id);
+      const nextRelationId = sdkEventDerivedObjectId(event);
       expect(acceptedAssignmentIds.has(nextRelationId), "a handover never reuses any previously accepted RelationId").toBe(false);
       acceptedAssignmentIds.add(nextRelationId);
-      assignmentIds.set(handoverTask.title, nextRelationId);
+      tombstones.set(previousOwner.user.id, commitId);
+      assignments.set(handoverTask.title, { strand: previous.strand, relationId: nextRelationId, commitId });
       await closeProjectCard(page, boardPath!);
       for (const member of flows) {
         await member.page.page.reload({ waitUntil: "domcontentloaded" });
@@ -386,9 +409,11 @@ test("three browser-owned members deliver a community event through encrypted di
         await assertAssigned(member.page.page, nextOwner.user.id);
         await closeProjectCard(member.page.page, boardPath!);
       }
+      expect([...handovers], "only the committed atomic reassignment may be authored").toEqual(acceptedHandovers);
       checkpoint(`assignment handover accepted and retained by all members: ${previousOwner.user.name} to ${nextOwner.user.name}`);
       previousOwner = nextOwner;
     }
+    alice.page.page.off("request", observeRelation);
     await stepShot(alice.page.page, testInfo, "delivered-project-board-desktop");
     const mobile = carol.page.page;
     await mobile.setViewportSize({ width: 390, height: 844 });
