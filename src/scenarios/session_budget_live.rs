@@ -1,7 +1,6 @@
 //! Local Realm submission across independently restarted Station and issuer processes.
-use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use arkret_wire::{AccountId, DidCoreId, EventId, SessionGrantRef};
 
 /// Deployment-private operation binding. It contains no bearer credential.
@@ -13,13 +12,6 @@ pub(super) struct SessionBudgetOperation {
     pub event_id: EventId,
     pub event_kind: arkret_wire::EventKind,
 }
-
-use serde_json::json;
-
-use super::_helpers::canonical_api::CanonicalApiFixture;
-use super::_helpers::native_account::NativeAccountProvisioner;
-use crate::harness::ClientSession;
-use crate::harness::deployment::actual_agent_deployment_configured;
 
 pub(super) async fn observation(
     database: &str,
@@ -50,6 +42,16 @@ pub(super) async fn observation(
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires owned Coland and Coauth binaries, PostgreSQL and product onboarding"]
 async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Result<()> {
+    use std::time::Duration;
+
+    use anyhow::Context as _;
+    use serde_json::json;
+
+    use super::_helpers::canonical_api::CanonicalApiFixture;
+    use super::_helpers::native_account::NativeAccountProvisioner;
+    use crate::harness::ClientSession;
+    use crate::harness::deployment::actual_agent_deployment_configured;
+
     // The test issuer and verifier run on the same host. Use authenticated
     // samples with explicit uncertainty and lose them on every restart.
     let bounds = [
