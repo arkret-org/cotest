@@ -1406,7 +1406,7 @@ async function nativePublicMentionAndReply(page: Page, card: Locator, request: A
   await composer.fill("@");
   const account = { principal_id: agentId, station_id: stationId };
   const identity = canonicalJson(account);
-  const candidate = card.getByRole("button", { name: new RegExp(` — ${identity.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) });
+  const candidate = card.getByRole("listbox").getByRole("option", { name: new RegExp(` — ${identity.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) });
   await expect(candidate).toBeVisible({ timeout: 120_000 });
   await expect(candidate.locator(".mention-suggestion-agent-badge")).toBeVisible();
   await candidate.click();

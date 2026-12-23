@@ -1377,13 +1377,13 @@ export class JointUserPage {
     const input = this.page.locator(".chat-input");
     await this.fillWithPassivePromptRetry(input, "@");
     await expect(input).toHaveValue("@");
-    const picker = this.page.locator(".mention-suggestions");
+    const picker = this.page.locator(".mention-picker").and(this.page.getByRole("listbox"));
     await expect(picker).toBeVisible();
     const account = canonicalJson({ principal_id: principalId, station_id: stationId });
     const label = new RegExp(" — " + account.replace(/[^\w-]/g, "\\$&") + "$");
-    const suggestion = agentSlug
-      ? picker.locator(".mention-suggestion").filter({ hasText: agentSlug })
-      : picker.getByRole("button", { name: label });
+    // Inkson's web composer exposes the rendered candidate buttons as listbox options.
+    const recipient = picker.getByRole("option", { name: label });
+    const suggestion = agentSlug ? recipient.filter({ hasText: agentSlug }) : recipient;
     await expect(suggestion).toHaveCount(1);
     await expect(suggestion).toBeVisible({ timeout: 30_000 });
     await suggestion.click();
