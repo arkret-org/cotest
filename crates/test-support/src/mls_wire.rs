@@ -805,10 +805,13 @@ mod scope_tests {
         )
         .unwrap();
         let anchor = &entry.bundle.generation_entries[0].certificate;
-        let (did, _) = anchor.authority_proof.signer_kids[0]
-            .as_str()
-            .split_once('#')
-            .unwrap();
+        // Device methods belong to the account DID, not the root update key.
+        let arkret_wire::ResolutionMethodHistoryEvidence::WebvhLog { log_entries, .. } =
+            &entry.bundle.did_webvh_control_proof
+        else {
+            panic!("expected codec owner WebVH inception");
+        };
+        let did = log_entries[0]["state"]["id"].as_str().unwrap();
         json!({
             "endpoint_auth_bundle": entry,
             "actor_id": ActorId::account(entry.bundle.account_id.clone()),
