@@ -186,7 +186,7 @@ export async function pairManagedSavfoxAgent(
   await verifySavfoxListener(savfox);
 }
 
-type AuthorizedRuntime = { authorized_event_ref: string; key_id: string; verification_method: string };
+type AuthorizedRuntime = { authorized_event_ref: string; authority_commit_id: string; key_id: string; verification_method: string };
 
 export async function authorizeSavfoxRuntime(
   inkson: Page, savfox: Page, pairing: { agentId: string }, previous?: AuthorizedRuntime,
@@ -194,16 +194,26 @@ export async function authorizeSavfoxRuntime(
   const target = inkson.locator(".agent-runtime-target");
   const config = JSON.parse(await target.innerText());
   expect(config.agent_account_id.principal_id).toBe(pairing.agentId);
-  expect(config.authorized_event_ref).toBe(previous?.authorized_event_ref);
-  expect(config.verification_method).toBe(previous?.verification_method);
+  expect(Object.keys(config).sort()).toEqual([
+    "account_authority_base_url", "agent_account_id", "controller_account_id",
+    "principal_control_realm_id", "station_base_url",
+  ]);
+  const approved = inkson.locator(".agent-runtime-connection");
+  if (previous) {
+    await expect(approved).toBeVisible();
+    expect(JSON.parse(await approved.innerText())).toEqual({
+      ...config, authorized_event_id: previous.authorized_event_ref,
+      authority_commit_id: previous.authority_commit_id, verification_method: previous.verification_method,
+    });
+  } else {
+    await expect(approved).toHaveCount(0);
+  }
   const field = (name: string) => savfox.locator(".form-group.form-field")
     .filter({ has: savfox.getByText(name, { exact: true }) })
     .locator("input, textarea");
   await field("Arkret Base URL").fill(config.station_base_url);
   await field("Arkret Service DID").fill(config.agent_account_id.station_id);
-  await field("Agent Core ID").fill(pairing.agentId);
-  await field("Principal Control Realm ID").fill(config.principal_control_realm_id);
-  await field("Controller Account ID").fill(canonicalJson(config.controller_account_id));
+  await field("Trusted Agent target").fill(canonicalJson(config));
   await savfox.getByRole("button", { name: "Generate key & sign AgentRuntimeKeyClaim", exact: true }).click();
   const signed = savfox.locator(".arkret-pairing").getByText(/Signed AgentRuntimeKeyClaim/);
   await expect(signed).toBeVisible({ timeout: 120_000 });
@@ -255,24 +265,26 @@ export async function authorizeSavfoxRuntime(
   expect(submission).not.toHaveProperty("expected_commit_id");
   const payload = submission.event.payload;
   expect(payload.supersedes ?? []).toEqual(previous ? [{
-    key_id: previous.key_id, authorized_event_ref: previous.authorized_event_ref,
+    key_id: previous.key_id, authorized_event_id: previous.authorized_event_ref,
   }] : []);
   if (previous) {
     expect(submission.event.event_id).not.toBe(previous.authorized_event_ref);
     expect(payload.verification_method).not.toBe(previous.verification_method);
     expect(payload.key_id).not.toBe(previous.key_id);
   }
-  assertAuthoritySubmitOutcome(await response.json(), submission.event, "runtime authorization");
-  await expect(target).toContainText(submission.event.event_id, { timeout: 120_000 });
-  const connection = JSON.parse(await target.innerText());
-  expect(connection).toEqual({ ...config, authorized_event_ref: submission.event.event_id,
-    verification_method: submission.event.payload.verification_method });
-  await field("Runtime key DID URL").fill(connection.verification_method);
-  await field("Authorization event (internal)").fill(connection.authorized_event_ref);
+  const outcome = await response.json();
+  assertAuthoritySubmitOutcome(outcome, submission.event, "runtime authorization");
+  expect(outcome.commit.commit_id).toMatch(/^ak:stream_commit:/);
+  await expect(approved).toContainText(submission.event.event_id, { timeout: 120_000 });
+  expect(JSON.parse(await target.innerText())).toEqual(config);
+  const connection = JSON.parse(await approved.innerText());
+  expect(connection).toEqual({ ...config, authorized_event_id: submission.event.event_id,
+    authority_commit_id: outcome.commit.commit_id, verification_method: payload.verification_method });
+  await field("Approved connection").fill(canonicalJson(connection));
   await savfox.getByRole("button", { name: "Verify runtime-self & Save", exact: true }).click();
   await expect(savfox.locator(".arkret-pairing")).toContainText("Agent runtime-self verified and channel saved", { timeout: 180_000 });
   await savfox.getByRole("button", { name: "Back to channels", exact: true }).click();
-  return { authorized_event_ref: submission.event.event_id, key_id: payload.key_id,
+  return { authorized_event_ref: submission.event.event_id, authority_commit_id: outcome.commit.commit_id, key_id: payload.key_id,
     verification_method: payload.verification_method };
 }
 

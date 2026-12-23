@@ -106,7 +106,8 @@ async function confirm(page: Page, panel: Locator, realm: string, account: unkno
     expect(body.commit === undefined && body.commits === undefined).toBe(true);
     return retypeEventDerivedId(event.event_id!, "grant");
   }
-  expect(response.ok()).toBe(true);
+  const refusal = response.ok() ? undefined : await response.json();
+  expect(response.ok(), `owned grant ${response.status()} ${refusal?.reason_code ?? ""}`).toBe(true);
   expect(event.actor_id).toEqual({ kind: "account", account_id: account });
   const grant = event.payload!.grant as Record<string, unknown>;
   expect(grant.subject).toEqual({ kind: "account", account_id: agent });
@@ -421,42 +422,45 @@ test("administrator Policy stale CAS and ordinary member edits refuse without ef
   });
   let releaseStale!: () => void;
   const staleHold = new Promise<void>(resolve => { releaseStale = resolve; });
-  let staleFrozen!: () => void;
-  const frozen = new Promise<void>(resolve => { staleFrozen = resolve; });
   let originalStale: string | undefined;
-  const stalePattern = "**/_arkret/self/events";
-  await sibling!.page.page.route(stalePattern, async route => {
+  const stalePage = sibling!.page.page;
+  const stalePattern = (url: URL) => url.pathname === "/_arkret/self/events";
+  await stalePage.route(stalePattern, async route => {
+    if (route.request().method() !== "POST") return route.continue();
     const events = decodeIngressEvents(route.request().postData());
-    const policy = events.find(event => event.kind === "ak.policy.set" && event.payload?.policy_id === id);
+    const policy = events.find(event => event.kind === "ak.policy.set"
+      && eventIsInRealm(event, realm) && event.payload?.policy_id === id);
     if (!policy) { await route.continue(); return; }
     expect(policy.payload?.expected_commit_id).toBeNull();
     const raw = route.request().postData()!;
     if (originalStale === undefined) originalStale = raw;
     expect(raw === originalStale, "the delayed candidate keeps every original signed request byte").toBe(true);
-    staleFrozen();
     await staleHold;
     await route.continue();
   });
   try {
     const staleEditor = await loadPolicyEditor(sibling!.page, realm, id);
     await selectProductOptionByLabel(staleEditor.locator(".agent-policy-rules > .event").getByLabel("Effect", { exact: true }), "allow");
-    const staleResponse = sibling!.page.page.waitForResponse(response =>
-      response.request().method() === "POST" && new URL(response.url()).pathname === "/_arkret/self/events"
-      && decodeIngressEvents(response.request().postData()).some(event => event.payload?.policy_id === id));
-    const [refusal, { accepted, before }] = await Promise.all([
-      staleResponse,
-      (async () => {
-        await staleEditor.locator(".agent-policy-save").click();
-        await frozen;
-        // Freeze through normal authoring while its null CAS basis is valid.
-        // The other page commits before this original request reaches the Station.
-        const first = await savePolicyEditor(user, editor, realm);
-        const accepted = await assertPolicyCurrent(request, jointRealm.alicePage, realm, first);
-        const before = await footprint(realm, jointRealm.aliceSession.accountId.station_id);
-        releaseStale();
-        return { accepted, before };
-      })(),
-    ]);
+    const save = staleEditor.locator(".agent-policy-save");
+    await expect(save).toBeEnabled();
+    await save.click();
+    // Prove that the sibling has already authored and dispatched the original
+    // null CAS before the competing save. Its response cannot arrive while
+    // the route is held, so observe the response only when releasing it.
+    await expect.poll(() => originalStale !== undefined, {
+      timeout: 120_000, message: "the signed stale Policy must reach the held route",
+    }).toBe(true);
+    await user.page.bringToFront();
+    const first = await savePolicyEditor(user, editor, realm);
+    expect(first.event.payload?.expected_commit_id).toBeNull();
+    const accepted = await assertPolicyCurrent(request, user, realm, first);
+    const before = await footprint(realm, jointRealm.aliceSession.accountId.station_id);
+    await stalePage.bringToFront();
+    const staleResponse = stalePage.waitForResponse(response =>
+      response.request().method() === "POST" && stalePattern(new URL(response.url()))
+      && response.request().postData() === originalStale, { timeout: 180_000 });
+    releaseStale();
+    const refusal = await staleResponse;
     const body = await refusal.json();
     expect(refusal.status(), "stale null revision must not overwrite the accepted Policy").toBe(409);
     expect(wireErrCode(body) ?? body.reason_code).toBe("failed_precondition");
