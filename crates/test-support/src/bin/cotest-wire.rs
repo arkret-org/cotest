@@ -23,6 +23,7 @@ fn main() -> Result<()> {
         "signed-events" => wire::signed_events(input)?,
         "local-message-payload" => wire::local_message_payload(input)?,
         "event-derived-id" => wire::event_derived_id(input)?,
+        "stream-commit-signature-digest" => wire::stream_commit_signature_digest(input)?,
         "historical-human-signer-query" => wire::historical_human_signer_query(input)?,
         "historical-human-signer-fact" => wire::historical_human_signer_fact(input)?,
         "event-envelope-parse" => wire::event_envelope_parse(input)?,

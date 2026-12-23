@@ -726,6 +726,24 @@ struct CanonicalInput {
     value: Value,
 }
 
+/// Reconstruct the registered StreamCommit digest for the browser diagnostic.
+/// This checks the closed signature envelope and content address only. It
+/// cannot authenticate a Station without an independently trusted authority.
+pub fn stream_commit_signature_digest(input: Value) -> Result<Value> {
+    let commit: arkret_wire::StreamCommit = serde_json::from_value(input)?;
+    commit.validate_shape()?;
+    arkret_wire::detached_signature_service_id(&commit.signature)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(commit.signature.signature.as_str())?;
+    ensure!(bytes.len() == 64, "expected Ed25519 signature");
+    let unsigned = canonical::unsigned_value(&commit, &["signature"])?;
+    let digest = arkret_signatures::detached_object::detached_object_context_digest(
+        &unsigned,
+        arkret_wire::DetachedSignatureContext::StreamCommit,
+    )?;
+    Ok(json!({"digest": digest}))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HistoricalHumanQueryInput {
@@ -2701,6 +2719,44 @@ mod tests {
     use arkret_wire::EventId;
 
     use super::*;
+
+    #[test]
+    fn stream_commit_signature_digest_requires_closed_envelope_and_exact_core() {
+        let event = EventId::from_digest(canonical::DigestSuite::Sha256, [42; 32]);
+        let realm = arkret_wire::RealmId::from_event_id(&event);
+        let now = canonical::Timestamp::now().replace_nanosecond(0).unwrap();
+        let mut commit = json!({
+            "event_id":event,"stream_ref":{"kind":"realm","realm_id":realm},
+            "stream_position":0,"previous_commit_id":null,"governance_generation":"0",
+            "authority_ref":event,"committed_at":now
+        });
+        let bytes = canonical::canonical_json_bytes(&commit).unwrap();
+        commit["commit_id"] = json!(arkret_wire::StreamCommitId::from_digest(
+            canonical::sha256_bytes(&bytes)
+        ));
+        commit["signature"] = json!(
+            arkret_signatures::detached_object::sign_detached_object(
+                &commit,
+                arkret_wire::DetachedSignatureContext::StreamCommit,
+                DidUrl::new("did:web:station.example#service-key").unwrap(),
+                now,
+                &SigningKey::from_bytes(&[21; 32]),
+            )
+            .unwrap()
+        );
+        let digest = stream_commit_signature_digest(commit.clone()).unwrap();
+        assert_eq!(digest["digest"], canonical::sha256_digest(&bytes));
+        for key in ["signed_digest", "context", "signature_algorithm"] {
+            let mut expanded = commit.clone();
+            expanded["signature"][key] = json!("obsolete");
+            assert!(stream_commit_signature_digest(expanded).is_err());
+        }
+        let mut short = commit.clone();
+        short["signature"]["signature"] = json!("AQ");
+        assert!(stream_commit_signature_digest(short).is_err());
+        commit["governance_generation"] = json!("1");
+        assert!(stream_commit_signature_digest(commit).is_err());
+    }
 
     #[test]
     fn registered_content_backup_coverage_requires_exact_durable_root_coordinates() {

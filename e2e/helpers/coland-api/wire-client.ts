@@ -20,6 +20,7 @@ type CotestWireCommand =
   | "signed-events"
   | "event-derived-id"
   | "local-message-payload"
+  | "stream-commit-signature-digest"
   | "historical-human-signer-query"
   | "historical-human-signer-fact"
   | "project-committed-stream-scan"
