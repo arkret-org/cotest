@@ -272,9 +272,12 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     });
     const forbiddenReport = `Revoked dispatch instruction must never be accepted. ${stamp}`;
     await bob.page.page.bringToFront();
-    await expect(bob.page.page.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
-    await bob.page.page.locator(".chat-input").fill(forbiddenReport);
-    await submitOrdinaryComposerDraft(bob.page.page, forbiddenReport);
+    // Reload restores the accepted queue with an empty composer. Only a
+    // nonempty draft can expose the pre-revocation Send capability.
+    const composer = bob.page.page.locator(".chat-input");
+    await expect(composer).toHaveValue("", { timeout: 120_000 });
+    await composer.fill(forbiddenReport);
+    await submitOrdinaryComposerDraft(bob.page.page, forbiddenReport, { timeout: 120_000 });
     await expect.poll(() => heldEvent !== undefined, { timeout: 120_000 }).toBe(true);
     await captured;
     expect(JSON.stringify(heldEvent).includes(forbiddenReport)).toBe(false);
@@ -380,6 +383,13 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     await expect(carol.page.page.locator(".connection-status .status-label")).toHaveText("Online", { timeout: 120_000 });
     await expect(carol.page.page.locator(".connection-status .sync-cursor")).toContainText("ak:cursor:", { timeout: 120_000 });
     await expect.poll(() => transports.get("server3")!.stats().active_sockets, { timeout: 120_000 }).toBeGreaterThan(0);
+    // An empty composer is disabled even for an authorized writer. If the
+    // departed route still renders an editable draft, test it with content.
+    const departedComposer = carol.page.page.locator(".chat-input");
+    if (await departedComposer.isVisible() && await departedComposer.isEditable()) {
+      await departedComposer.fill("Departed auditor cannot publish.");
+      await expect(carol.page.page.locator(".chat-input-hint")).toHaveCount(0);
+    }
     await expect(carol.page.page.locator(".send-chat-button:enabled")).toHaveCount(0);
     await expect(carol.page.page.locator(".chat-message").filter({ hasText: final })).toHaveCount(0);
     expect(transports.get("server3")!.hasReceivedEvent(String(finalEvent.event_id)), "the departed client's observed WebSocket rails expose no post-leave Event, even as undecryptable ciphertext").toBe(false);
