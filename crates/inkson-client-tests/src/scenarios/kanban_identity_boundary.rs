@@ -76,13 +76,16 @@ pub async fn kanban_creates_keep_one_identity_across_receipt_backfill_and_retry(
     let (list_event_id, list_envelope) = submit_operation(&alice, &realm_id, &list).await?;
     let list_space_id = arkret::SpaceId::from_event_id(&list_event_id).to_string();
 
-    // ---- create the card, then place its accepted id -------------------------
+    // ---- create the card in the target list -------------------------
     // Before authoring, the write has no object id of its own to leak: the
     // holder-local handle is the operation id, and it is not an Arkret id.
     let card = inkson::operation::ak_ops::kanban_card_strand_create(
         &realm_id,
         &alice.actor,
         "Boundary card",
+        &board_space_id,
+        &list_space_id,
+        "a0",
     )
     .map_err(|error| anyhow!("inkson card builder: {error:#}"))?
     .build_sdk_event("cotest")
@@ -103,21 +106,6 @@ pub async fn kanban_creates_keep_one_identity_across_receipt_backfill_and_retry(
     );
     let (card_event_id, card_envelope) = submit_operation(&alice, &realm_id, &card).await?;
     let card_strand_id = arkret::StrandId::from_event_id(&card_event_id).to_string();
-    let card_move = inkson::operation::ak_ops::strand_position_update(
-        &realm_id,
-        &alice.actor,
-        "ak.strand.move",
-        &board_space_id,
-        &card_strand_id,
-        Value::Null,
-        json!({"list_space_id": list_space_id, "rank": "a0"}),
-    )
-    .map_err(|error| anyhow!("inkson card move builder: {error:#}"))?
-    .build_sdk_event("cotest")
-    .map_err(|error| anyhow!("inkson card move build: {error:#}"))?;
-    let (card_move_event_id, card_move_envelope) =
-        submit_operation(&alice, &realm_id, &card_move).await?;
-
     let placed = strand_row(&alice, &realm_id, &card_strand_id).await?;
     assert_eq!(placed["board_space_id"], board_space_id);
     assert_eq!(placed["list_space_id"], list_space_id);
@@ -207,7 +195,7 @@ pub async fn kanban_creates_keep_one_identity_across_receipt_backfill_and_retry(
     assert_eq!(strand_row(&alice, &realm_id, &card_strand_id).await?, moved);
     let scan = alice
         .sdk()
-        .scan_commit_stream_to_head(card_move_envelope.stream_ref()?, None, 1000)
+        .scan_commit_stream_to_head(card_envelope.stream_ref()?, None, 1000)
         .await?;
     assert!(
         scan.committed_events
@@ -259,12 +247,6 @@ pub async fn kanban_creates_keep_one_identity_across_receipt_backfill_and_retry(
         ("ak.space.create", &list_event_id, &list, &list_envelope),
         ("ak.strand.create", &card_event_id, &card, &card_envelope),
         (
-            "ak.strand.move",
-            &card_move_event_id,
-            &card_move,
-            &card_move_envelope,
-        ),
-        (
             "ak.strand.reorder",
             &card_reorder_event_id,
             &card_reorder,
@@ -314,16 +296,13 @@ pub async fn kanban_creates_keep_one_identity_across_receipt_backfill_and_retry(
     }
     assert_eq!(local_to_event.len(), 7);
 
-    // ---- placement references only the accepted Strand and containers -------
     let card_row = serde_json::to_value(&card_envelope)?;
-    assert!(
-        card_row["payload"]["object"]["metadata"]["fields"]
-            .get("list_space_id")
-            .is_none()
+    assert_eq!(
+        card_row["payload"]["initial_placement"],
+        json!({
+            "board_space_id":board_space_id, "target_space_id":list_space_id, "rank":"a0"
+        })
     );
-    let move_row = serde_json::to_value(&card_move_envelope)?;
-    assert_eq!(move_row["payload"]["strand_id"], card_strand_id);
-    assert_eq!(move_row["payload"]["target_space_id"], list_space_id);
     assert!(
         card_strand_id.starts_with("ak:strand:"),
         "the accepted Card id is retype(event_id) of its own create"

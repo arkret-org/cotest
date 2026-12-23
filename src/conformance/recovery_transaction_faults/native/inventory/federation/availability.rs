@@ -1,6 +1,6 @@
 //! Native three-Station exclusion, recovery and exact replay.
 mod admission;
-pub(crate) use admission::reserved_remote_claim;
+pub(crate) use admission::prepare_remote_claim;
 mod approval;
 mod concurrent;
 mod consent;
@@ -44,7 +44,7 @@ pub(super) async fn join_and_add(
     members: &[&Member],
 ) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
     let admission = admission::join(
-        (governor, governor),
+        governor,
         owner,
         owner,
         target,
@@ -61,7 +61,7 @@ pub(super) async fn join_and_add(
         group,
         base,
         members,
-        AdmissionBasis::Reserved(&admission, governor, None),
+        AdmissionBasis::Join(&admission, None),
     )
     .await
     .map(|(joined, accepted, _)| (joined, accepted))
@@ -69,11 +69,7 @@ pub(super) async fn join_and_add(
 
 pub(super) enum AdmissionBasis<'a> {
     Preactivation(&'a arkret_wire::StreamCommit),
-    Reserved(
-        &'a admission::Admission,
-        &'a ArkretServer,
-        Option<&'a std::path::Path>,
-    ),
+    Join(&'a admission::Admission, Option<&'a std::path::Path>),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -93,14 +89,12 @@ pub(super) async fn add_with_join(
 )> {
     let before = group.retained_verified_leaf_bindings()?;
     let retained = match &admission {
-        AdmissionBasis::Reserved(_, _, directory) => *directory,
+        AdmissionBasis::Join(_, directory) => *directory,
         _ => None,
     };
     let fresh = welcome::publish_one_retaining(target, retained).await?;
     let (claim, _, intent) = match admission {
-        AdmissionBasis::Reserved(a, ..) => {
-            admission::claim(owner, governor, target, site, a).await?
-        }
+        AdmissionBasis::Join(a, ..) => admission::claim(owner, governor, target, site, a).await?,
         AdmissionBasis::Preactivation(join) => {
             welcome::claim_first_leaf(owner, governor, site, target, base, join).await?
         }

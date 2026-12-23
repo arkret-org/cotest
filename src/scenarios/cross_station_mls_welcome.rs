@@ -357,7 +357,43 @@ async fn claim_allocated_leaf(
         request_id,
         ChronoDuration::from_mins(5),
     )?;
+    let initial = replaced_leaf.is_none();
     authorize_leaf_request(&mut request, requester, target, base, join, replaced_leaf)?;
+    if initial {
+        let leaf = request
+            .leaf_allocation
+            .take()
+            .context("missing signed first leaf")?;
+        let mut consent = arkret_wire::MlsFirstLeafRequestBody {
+            realm_id: base
+                .effective_scope
+                .realm_id()
+                .context("ordinary Realm")?
+                .clone(),
+            caller: leaf.target.clone(),
+            target_membership_commit_id: join.commit_id.clone(),
+            leaf_allocation: Some(leaf),
+        };
+        target.client.sdk().self_mls_first_leaf(&consent).await?;
+        consent.caller = arkret_wire::MlsJoinSigner {
+            actor_id: requester.actor.clone(),
+            endpoint: EndpointId::Device {
+                device_id: requester.device.clone(),
+            },
+            authorization_event_ref: requester.authorize_event_id.clone(),
+            verification_method: requester.method.clone(),
+        };
+        consent.leaf_allocation = None;
+        let discovered = requester.client.sdk().self_mls_first_leaf(&consent).await?;
+        ensure!(
+            discovered.target.actor_id == target.actor
+                && discovered.genesis_event_ref == base.genesis_event_ref,
+            "first-leaf target or Genesis changed"
+        );
+        request.leaf_allocation = Some(Box::new(discovered));
+        crate::scenarios::mls_lifecycle_live::sign_device_claim(requester, &mut request)?;
+        request.validate_shape()?;
+    }
     let deadline = Instant::now() + Duration::from_secs(240);
     loop {
         let (status, bytes) = post_claim(&requester.client, &request).await?;
@@ -425,7 +461,13 @@ pub(crate) fn authorize_leaf_request(
         target_membership_commit_id: join.commit_id.clone(),
         effective_scope: base.effective_scope.clone(),
         target: participant(target),
-        committer: participant(requester),
+        committer: if replaced_leaf.is_some() {
+            arkret_wire::MlsLeafCommitter::Exact(participant(requester))
+        } else {
+            arkret_wire::MlsLeafCommitter::Current(
+                arkret_wire::MlsScopeMember::AnyCurrentScopeMember,
+            )
+        },
         issued_at: arkret_canonical::normalize_timestamp_canonical(
             arkret_canonical::Timestamp::now(),
         ),
@@ -620,7 +662,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
     let base = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
     ensure!(base.epoch == 0);
     publish_one(&bob).await?;
-    let reservation = crate::conformance::recovery_transaction_faults::reserved_remote_claim(
+    let frozen = crate::conformance::recovery_transaction_faults::prepare_remote_claim(
         &source.station,
         &target.station,
         &alice,
@@ -629,7 +671,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
         ChronoDuration::from_secs(30),
     )
     .await?;
-    let request = reservation.request;
+    let request = frozen.request;
     let original = loop {
         let (status, bytes) = post_claim(&alice.client, &request).await?;
         if status == StatusCode::OK {

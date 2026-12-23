@@ -164,7 +164,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
     let AgentGetResponseBody::Controller(ctrl_view) = view else {
         bail!("expected controller Agent projection");
     };
-    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    let now = claim.proof_of_possession.created_at;
     let mut authorization = AgentKeyAuthorizePayload {
         endpoint_capability_certificate: None,
         agent_id: bound.agent_account.principal_id.clone(),

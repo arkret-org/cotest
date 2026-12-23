@@ -5,7 +5,7 @@ import { readOutboundVaults } from "./outbound-vault";
 export async function readCreatorRecords(page: Page, checkpointCoordinates = false): Promise<Record<string, any>[]> {
   return (await readOutboundVaults(page, false, checkpointCoordinates)).flatMap(vault =>
     (vault.state.creator_bootstrap_records ?? []).map((record: Record<string, any>) => ({
-      ...record, queue_items: vault.state.items, ready_index: vault.state.creator_ready_index ?? [],
+      ...record, ...record.disposition, queue_items: vault.state.items,
       vault_commit_position: vault.state.commit_position,
       ...(checkpointCoordinates ? { checkpoint_coordinates: vault.checkpoints } : {}),
     })));

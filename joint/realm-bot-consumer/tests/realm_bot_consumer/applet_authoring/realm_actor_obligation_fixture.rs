@@ -1196,7 +1196,6 @@ async fn realm_device_owned_query_prepared_guard_crosses_deadline(
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut request = KeyPackagesClaimRequestBody {
         leaf_allocation: None,
-        mls_join_admission_receipt: None,
         target_membership_commit_id: None,
         claim_request_token: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
             rand::random::<[u8; 32]>(),
@@ -1417,7 +1416,6 @@ async fn obligation_install_native_roster(
         MlsMemberRosterAuthorityReadRequestBody, MlsSelfRosterAuthorityReadResponseBody,
     };
     let request = MlsMemberRosterAuthorityReadRequestBody {
-
         effective_scope: accepted.event.scope_ref.clone(),
         target_commit_event_ref: accepted.event.event_id.clone(),
         target_epoch: group.epoch(),

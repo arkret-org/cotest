@@ -74,7 +74,7 @@ const realmMlsCreators = new Map<string, RealmMlsCreator>();
 const pendingJoins = new Map<string, PendingJoin>();
 const memberDevices = new Map<string, MlsDevice>();
 const joinedMembers = new Map<string, MlsMemberGroup>();
-const privateAdmissions = new Map<string, { event: Record<string, any>; issuer: Record<string, any>; receipt: Record<string, any>; claimRequestId: string; membershipCommitId?: string }>();
+const privateAdmissions = new Map<string, { event: Record<string, any>; claimRequestId: string; membershipCommitId?: string }>();
 
 const admissionKey = (realm: string, actor: unknown) => `${realm}\0${canonicalJson(actor)}`;
 
@@ -92,26 +92,14 @@ export async function prepareFixtureMlsMembership(request: APIRequestContext, ev
   const signer = (device: MlsDevice, authorization: string) => ({ actor_id: accountActorId(device.id, device.server),
     endpoint: { kind: "device", device_id: device.deviceId }, authorization_event_id: authorization,
     verification_method: deviceSigner(device).verificationMethod });
-  const group = await readScopeMlsGroupCurrentApi(request, owner.token, event.scope_ref.realm_id, undefined, owner.server);
-  if (!group) return undefined;
-  const reservation = cotestWire<Record<string, any>>("mls-join-reservation", {
-    event, group, governance_generation: String(governanceGeneration), admission_id: uuidV7(),
-    target: signer(target, await deviceAuthorizeEventId(request, target)),
-    committer: signer(owner, await deviceAuthorizeEventId(request, owner)),
+  const grant = cotestWire<Record<string, any>>("mls-join-grant", {
+    event, admission_id: uuidV7(), target: signer(target, await deviceAuthorizeEventId(request, target)),
     signing_seed_b64url: deviceSigner(target).signingSeedB64url,
   });
-  const issueUrl = `${colandBaseUrl(owner.server)}/_arkret/self/mls/join-receipts/issue`;
-  const issue = (body: unknown) => request.post(issueUrl, { headers: { ...authHeaders(owner.token, "POST", issueUrl), "content-type": "application/json" }, data: canonicalJson(body) });
-  const claimRequestId = randomBytes(16).toString("base64url");
-  const commitment = cotestWire<Record<string, any>>("mls-join-commitment", { reservation, signing_seed_b64url: deviceSigner(owner).signingSeedB64url });
-  const issued = await expectJsonOk<Record<string, any>>(await issue({ event, reservation, commitment, claim_request_token: claimRequestId }), "issue one-use private membership receipt");
-  if (!issued.admission_receipt) throw new Error("the issuing Station returned no signed receipt");
-  const issuerUrl = `${colandBaseUrl(owner.server)}/_arkret/open/services/${encodeURIComponent(colandServiceId(owner.server))}/resolution`;
-  const issuer = await expectJsonOk<Record<string, any>>(await request.get(issuerUrl), "resolve actual receipt issuer");
   const submission = cotestWire<Record<string, any>>("mls-join-membership", {
-    event, receipt: issued.admission_receipt, issuer, signing_seed_b64url: deviceSigner(target).signingSeedB64url,
+    event, grant, signing_seed_b64url: deviceSigner(target).signingSeedB64url,
   });
-  const pending = { event, issuer, receipt: issued.admission_receipt, claimRequestId, membershipCommitId: undefined as string | undefined };
+  const pending = { event, claimRequestId: randomBytes(16).toString("base64url"), membershipCommitId: undefined as string | undefined };
   privateAdmissions.set(admissionKey(event.scope_ref.realm_id, event.actor_id), pending);
   return { submission, accepted: (commitId: string) => { pending.membershipCommitId = commitId; } };
 }
@@ -409,7 +397,7 @@ export async function addRealmMlsMemberApi(
       destination_id: colandServiceId(member.server),
       claim_request_token: admission?.claimRequestId ?? randomBytes(16).toString("base64url"),
       lifetime_seconds: CLAIM_LIFETIME_SECONDS,
-      ...(admission ? { mls_join_admission_receipt: admission.receipt, target_membership_commit_id: admission.membershipCommitId } : {}),
+      ...(admission ? { target_membership_commit_id: admission.membershipCommitId } : {}),
       ...(opts.membershipCommitId && !admission ? {
         leaf_allocation: {
           genesis_event_id: allocationBase!.genesis_event_id,

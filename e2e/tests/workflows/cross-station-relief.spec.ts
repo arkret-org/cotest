@@ -181,7 +181,8 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     await expect.poll(async () => (await shared.inputValue()).includes("lt=invite"), { timeout: 90_000 }).toBe(true);
     const link = await shared.inputValue();
     for (const member of [bob, carol]) {
-      const { basis, event_id } = await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link);
+      const basis = cuts.get(realm)!;
+      const { event_id } = await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link);
       if (previousBasis) expect(basis.genesis).toBe(previousBasis.genesis);
       if (twoMemberCut) expect(BigInt(basis.epoch)).toBeGreaterThanOrEqual(BigInt(twoMemberCut.epoch));
       previousBasis = basis;

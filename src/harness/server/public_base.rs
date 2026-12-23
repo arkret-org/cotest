@@ -28,41 +28,6 @@ impl ArkretServer {
         })
     }
 
-    /// The claiming Station must resolve the governor itself and settle the
-    /// same package exactly once, even when the first reply is lost.
-    pub(crate) async fn settle_join_terminal(
-        &self,
-        admission_id: &str,
-        terminal: &arkret_wire::MlsJoinClaimTerminalReceipt,
-    ) -> Result<()> {
-        let file = tempfile::NamedTempFile::new()?;
-        serde_json::to_writer(
-            file.as_file(),
-            &serde_json::json!({ "admission_id": admission_id, "terminal": terminal }),
-        )?;
-        for _ in 0..2 {
-            let mut cmd = self.retained_operator_command()?;
-            cmd.args(["mls-join", "settle-terminal"]).arg(file.path());
-            let output = tokio::task::spawn_blocking(move || cmd.output()).await??;
-            ensure!(
-                output.status.success(),
-                "C failed to settle the governor receipt: {}",
-                output.status
-            );
-            let returned: arkret_wire::MlsJoinClaimTerminalReceipt = serde_json::from_str(
-                std::str::from_utf8(&output.stdout)?
-                    .lines()
-                    .last()
-                    .context("missing settlement result")?,
-            )?;
-            ensure!(
-                &returned == terminal,
-                "C returned a different terminal receipt"
-            );
-        }
-        Ok(())
-    }
-
     pub fn reserve_public_base_target(&mut self) -> Result<Url> {
         let mut port = reserve_port()?;
         let url = Url::parse(&format!("https://127.0.0.1:{}/", port.port()))?;

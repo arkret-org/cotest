@@ -404,6 +404,10 @@
       "native_case": null
     },
     {
+      "operation_id": "ak.peer.mls.first_leaf.command.reconcile.v1",
+      "native_case": null
+    },
+    {
       "operation_id": "ak.peer.mls.recovery_scope.command.reconcile.v1",
       "native_case": null
     },
@@ -452,7 +456,7 @@
       "native_case": null
     },
     {
-      "operation_id": "ak.self.mls.join_receipt.command.issue.v1",
+      "operation_id": "ak.self.mls.first_leaf.command.reconcile.v1",
       "native_case": null
     },
     {

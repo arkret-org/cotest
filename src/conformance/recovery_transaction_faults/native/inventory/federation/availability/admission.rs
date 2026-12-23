@@ -1,11 +1,10 @@
-//! Ordinary Human join after Genesis. Use all participant signatures and both real C stages.
+//! Ordinary Human join after Genesis. Bind a single-use target grant to its signed membership
+//! Event.
 use arkret_models_crypto::{KeyPackagesClaimRequestBody, KeyPackagesClaimResponseBody};
 use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{
-    AuthoritySourceId, AuthorizationRef, Base64UrlString, EndpointId, EventAdmissionSubmission,
-    Hash, KeyOperationSignature, MlsJoinAdmissionReceipt, MlsJoinClaimTerminalOutcome,
-    MlsJoinCommitment, MlsJoinReservation, MlsJoinSigner, MlsJoinTimeoutCompensation, RequestId,
-    StreamCommit,
+    Base64UrlString, EndpointId, EventAdmissionSubmission, Hash, KeyOperationSignature,
+    MlsJoinClaimTerminalOutcome, MlsJoinKeypackageGrant, MlsJoinSigner, RequestId, StreamCommit,
 };
 use jiff::SignedDuration;
 
@@ -15,16 +14,16 @@ use crate::scenarios::mls_lifecycle_live as lifecycle;
 pub(in super::super) struct Admission {
     pub join: StreamCommit,
     member_event: Event,
-    lag: Option<HeldReceipt>,
-    pub(super) receipt: MlsJoinAdmissionReceipt,
+    lag: Option<HeldGrant>,
+    pub(super) grant: MlsJoinKeypackageGrant,
     request_id: [u8; 16],
 }
 
-struct HeldReceipt(crate::harness::ScanGapControl);
+struct HeldGrant(crate::harness::ScanGapControl);
 
-impl Drop for HeldReceipt {
+impl Drop for HeldGrant {
     fn drop(&mut self) {
-        self.0.withhold_join_receipt(None);
+        self.0.withhold_join_grant(None);
     }
 }
 
@@ -39,38 +38,8 @@ fn signer(member: &Member) -> MlsJoinSigner {
     }
 }
 
-async fn stage(owner: &Member, body: &serde_json::Value) -> Result<serde_json::Value> {
-    let request = serde_json::from_value(body.clone())?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
-        match owner
-            .client
-            .sdk()
-            .self_mls_issue_join_receipt(&request)
-            .await
-        {
-            Ok(response) => return Ok(serde_json::to_value(response)?),
-            Err(arkret_http_client::Error::Api {
-                status: 503,
-                ref error,
-                ..
-            }) if matches!(
-                error.error_code(),
-                Some(
-                    arkret_wire::ErrorCode::RevisionUnavailable
-                        | arkret_wire::ErrorCode::TemporarilyUnavailable
-                )
-            ) && std::time::Instant::now() < deadline =>
-            {
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-}
-
 pub(super) async fn join(
-    (governor, origin): (&ArkretServer, &ArkretServer),
+    governor: &ArkretServer,
     administrator: &Member,
     committer: &Member,
     target: &Member,
@@ -78,16 +47,8 @@ pub(super) async fn join(
     realm: &RealmId,
     control: Option<crate::harness::ScanGapControl>,
 ) -> Result<Admission> {
-    let prepared = reserve_self_join(
-        governor,
-        origin,
-        committer,
-        target,
-        base,
-        realm,
-        SignedDuration::from_mins(5),
-    )
-    .await?;
+    let prepared =
+        prepare_self_join(governor, target, base, realm, SignedDuration::from_mins(5)).await?;
     admit(
         governor,
         administrator,
@@ -100,10 +61,8 @@ pub(super) async fn join(
     .await
 }
 
-async fn reserve_self_join(
+async fn prepare_self_join(
     governor: &ArkretServer,
-    origin: &ArkretServer,
-    committer: &Member,
     target: &Member,
     base: &MlsGroupValue,
     realm: &RealmId,
@@ -126,14 +85,11 @@ async fn reserve_self_join(
                 realm.as_str(),
                 target.account.clone(),
                 MembershipPayloadState::Join,
-                "Join with a single-device reservation",
+                "Join with a single-device grant",
             )?,
         )
         .await?;
-    reserve_for(
-        governor, origin, committer, target, target, base, event, lifetime,
-    )
-    .await
+    prepare_grant(target, base, event, lifetime)
 }
 
 pub(super) struct PreparedAdmission {
@@ -141,69 +97,29 @@ pub(super) struct PreparedAdmission {
     request_id: [u8; 16],
 }
 
-/// The target authorizes its device. The original Event author signs the conditional action.
-pub(super) async fn reserve(
-    governor: &ArkretServer,
-    origin: &ArkretServer,
-    committer: &Member,
+pub(super) fn prepare_grant(
     target: &Member,
-    author: &Member,
-    base: &MlsGroupValue,
-    event: Event,
-) -> Result<PreparedAdmission> {
-    reserve_for(
-        governor,
-        origin,
-        committer,
-        target,
-        author,
-        base,
-        event,
-        SignedDuration::from_mins(5),
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn reserve_for(
-    governor: &ArkretServer,
-    origin: &ArkretServer,
-    committer: &Member,
-    target: &Member,
-    author: &Member,
     base: &MlsGroupValue,
     event: Event,
     lifetime: SignedDuration,
 ) -> Result<PreparedAdmission> {
-    ensure!(event.actor_id == author.actor);
+    ensure!(event.actor_id == target.actor);
     let realm = &event.require_realm_id()?;
-    let head = lifecycle::accepted_full_view(&committer.client, &base.current_mls_commit_event_ref)
-        .await?
-        .commit;
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let id = uuid::Uuid::parse_str(&lifecycle::fresh_uuid_v7())?;
-    let mut r = MlsJoinReservation {
+    let mut r = MlsJoinKeypackageGrant {
         admission_id: id.to_string(),
         join_event_ref: event.event_id.clone(),
         join_event_envelope_digest: Hash::new(arkret_canonical::canonical_sha256(&event)?)
             .map_err(anyhow::Error::msg)?,
         realm_id: realm.clone(),
         effective_scope: base.effective_scope.clone(),
-        governance_generation: head.governance_generation,
-        base_group_state_ref: base.current_mls_commit_event_ref.clone(),
-        previous_epoch: base.epoch,
-        key_access_revision: base.current_key_access_revision,
-        cipher_suite: base.cipher_suite.clone(),
         target: signer(target),
-        committer: signer(committer),
-        successor: signer(committer),
-        issuer_station_id: committer.account.station_id.clone(),
         issued_at: now,
         expires_at: now + lifetime,
-        post_join_claim_max_count: Some(1),
-        timeout_authorization: Some(
+        post_join_claim_max_count: 1,
+        timeout_authorization:
             arkret_wire::MlsTimeoutAuthorization::LeaveIfNoAdmittedAddAndNoActiveLeaf,
-        ),
         signature: KeyOperationSignature {
             kid: arkret_wire::NonEmptyString::new(target.method.as_str())
                 .map_err(anyhow::Error::msg)?,
@@ -218,107 +134,9 @@ async fn reserve_for(
     )?;
     let mut request_id = [0u8; 16];
     getrandom::fill(&mut request_id)?;
-    let make_issue = |reservation: &MlsJoinReservation| -> Result<serde_json::Value> {
-        let mut commitment = MlsJoinCommitment {
-            reservation_digest: Hash::new(arkret_canonical::canonical_sha256(reservation)?)?,
-            claim_attestation: None,
-            signature: reservation.signature.clone(),
-        };
-        commitment.signature = arkret_signatures::keypackages::sign_keypackage_signing_input(
-            &committer.key.to_bytes(),
-            committer.method.as_str(),
-            &commitment.signing_bytes()?,
-        )?;
-        let command = arkret_wire::MlsJoinReceiptIssueRequestBody {
-            event: event.clone(),
-            reservation: Box::new(reservation.clone()),
-            commitment: Box::new(commitment),
-            claim_request_token: Base64UrlString::new(arkret_canonical::base64url_encode(
-                request_id,
-            ))
-            .map_err(anyhow::Error::msg)?,
-        };
-        command.validate()?;
-        Ok(serde_json::to_value(command)?)
-    };
-    ensure!(origin.service_id() == &committer.account.station_id);
-    if governor.service_id() != origin.service_id() {
-        // The target can sign a valid reservation but has no occupied leaf yet.
-        // Reusing this slot for the real reservation also checks zero journal writes.
-        let mut unqualified = r.clone();
-        unqualified.successor = signer(target);
-        unqualified.signature = arkret_signatures::keypackages::sign_keypackage_signing_input(
-            &target.key.to_bytes(),
-            target.method.as_str(),
-            &unqualified.signing_bytes()?,
-        )?;
-        let negative = make_issue(&unqualified)?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        let rejected = loop {
-            let response = crate::harness::send_recorded(
-                committer
-                    .client
-                    .post("/_arkret/self/mls/join-receipts/issue")
-                    .json(&negative),
-            )
-            .await?;
-            if response.status.as_u16() != 503 || std::time::Instant::now() >= deadline {
-                break response;
-            }
-            let problem: arkret_wire::Problem = serde_json::from_value(response.json()?)?;
-            ensure!(matches!(
-                problem.error_code(),
-                Some(
-                    arkret_wire::ErrorCode::RevisionUnavailable
-                        | arkret_wire::ErrorCode::TemporarilyUnavailable
-                )
-            ));
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        };
-        if rejected.status.as_u16() == 503 {
-            let database = origin.owned_database_url().context("C native database")?;
-            let realm = base.effective_scope.require_realm_id()?.to_string();
-            let selectors = query(database, move |db| {
-                Ok(db.query("SELECT selector->>'kind', count(*) FROM replica_authorization_rows WHERE realm_id=$1 GROUP BY 1 ORDER BY 1", &[&realm])?
-                    .into_iter().map(|row|(row.get::<_,String>(0),row.get::<_,i64>(1))).collect::<Vec<_>>())
-            }).await?;
-            eprintln!("C held authorization row kinds after bounded retry: {selectors:?}");
-        }
-        ensure!(
-            rejected.status.as_u16() == 409
-                && rejected.json()?["type"] == "https://arkret.org/problems/failed_precondition",
-            "C must reject a correctly signed reservation naming a successor without an occupied leaf: {} {}",
-            rejected.status,
-            rejected.text()
-        );
-    }
-    let issue = make_issue(&r)?;
-    let result = stage(committer, &issue).await?;
-    ensure!(
-        stage(committer, &issue).await? == result,
-        "C changed the exact issued receipt on replay"
-    );
-    let receipt: MlsJoinAdmissionReceipt =
-        serde_json::from_value(result["admission_receipt"].clone())?;
-    ensure!(
-        receipt.reservation == r
-            && serde_json::to_value(&receipt.commitment)? == issue["commitment"]
-    );
     let mut submit = EventAdmissionSubmission::new(event);
-    submit.mls_join_admission_receipt = Some(Box::new(receipt));
+    submit.mls_join_keypackage_grant = Some(Box::new(r));
     submit.validate()?;
-    let history = committer
-        .client
-        .sdk()
-        .open_service_resolution(origin.service_id())
-        .await?;
-    arkret::verify_mls_join_receipt_signature(
-        submit
-            .mls_join_admission_receipt
-            .as_deref()
-            .context("missing receipt")?,
-        &history,
-    )?;
     Ok(PreparedAdmission {
         submission: submit,
         request_id,
@@ -374,8 +192,8 @@ async fn publish_join(
     } = prepared;
     let event = &submit.event;
     let lag = control.map(|control| {
-        control.withhold_join_receipt(Some(&event.event_id));
-        HeldReceipt(control)
+        control.withhold_join_grant(Some(&event.event_id));
+        HeldGrant(control)
     });
     let author_public = author.key.verifying_key().to_bytes();
     let producer = arkret::ProducerVerificationContext {
@@ -387,7 +205,7 @@ async fn publish_join(
         digest_suite: event.event_id.digest_suite_code().digest_suite(),
     };
     let verified = arkret::VerifiedSubmission::verify(submit.clone(), |_| Ok(producer.clone()))?;
-    let disposition = arkret::submit_reserved_membership(
+    let disposition = arkret::submit_membership_with_grant(
         &author.client.sdk(),
         &verified,
         &author_public,
@@ -398,33 +216,33 @@ async fn publish_join(
         anyhow::bail!("membership was rejected: {disposition:?}")
     };
     human::ensure_commit_signed_by(&commit, governor)?;
-    let receipt = *submit
-        .mls_join_admission_receipt
-        .context("prepared admission receipt")?;
+    let grant = *submit
+        .mls_join_keypackage_grant
+        .context("prepared membership grant")?;
     Ok(Admission {
         join: commit,
         member_event: submit.event,
         lag,
-        receipt,
+        grant,
         request_id,
     })
 }
 
 /// Frozen request for the hot and cold recovery reads.
-pub(crate) struct ReservedRemoteClaim {
+pub(crate) struct FrozenRemoteClaim {
     pub request: KeyPackagesClaimRequestBody,
 }
 
-pub(crate) async fn reserved_remote_claim(
+pub(crate) async fn prepare_remote_claim(
     source: &ArkretServer,
     destination: &ArkretServer,
     requester: &Member,
     recipient: &Member,
     base: &MlsGroupValue,
     lifetime: SignedDuration,
-) -> Result<ReservedRemoteClaim> {
+) -> Result<FrozenRemoteClaim> {
     let admission = join(
-        (source, source),
+        source,
         requester,
         requester,
         recipient,
@@ -442,7 +260,7 @@ pub(crate) async fn reserved_remote_claim(
         &admission.join.commit_id,
         lifetime,
     )?;
-    Ok(ReservedRemoteClaim { request })
+    Ok(FrozenRemoteClaim { request })
 }
 
 fn signed_claim_request(
@@ -454,7 +272,7 @@ fn signed_claim_request(
     join: &arkret_wire::StreamCommitId,
     lifetime: SignedDuration,
 ) -> Result<KeyPackagesClaimRequestBody> {
-    let r = &a.receipt.reservation;
+    let r = &a.grant;
     let mut request = lifecycle::claim_request_between_scoped(
         owner,
         origin,
@@ -465,7 +283,6 @@ fn signed_claim_request(
         lifetime,
     )?;
     request.target_membership_commit_id = Some(join.clone());
-    request.mls_join_admission_receipt = Some(Box::new(a.receipt.clone()));
     request.expires_at = request.expires_at.min(r.expires_at);
     lifecycle::sign_device_claim(owner, &mut request)?;
     request.validate_shape()?;
@@ -536,7 +353,7 @@ pub(super) async fn claim(
     Vec<u8>,
     KeyPackagesClaimRequestBody,
 )> {
-    let r = &a.receipt.reservation;
+    let r = &a.grant;
     let mut request = signed_claim_request(
         owner,
         governor,
@@ -557,12 +374,12 @@ pub(super) async fn claim(
             let (attempted,allocated,replicated) = query(db,move |db| {
                 let row = db.query_one("SELECT EXISTS(SELECT 1 FROM keypackage_claim_attempts WHERE claim_request_token=$1),
                     EXISTS(SELECT 1 FROM mls_post_join_allocations WHERE join_commit_id=$2),
-                    EXISTS(SELECT 1 FROM mls_join_winning_receipts WHERE join_commit_id=$2)", &[&request_id,&join_id])?;
+                    EXISTS(SELECT 1 FROM mls_join_winning_grants WHERE join_commit_id=$2)", &[&request_id,&join_id])?;
                 Ok((row.get::<_,bool>(0),row.get::<_,bool>(1),row.get::<_,bool>(2)))
             }).await?;
             ensure!(
                 !allocated && !replicated,
-                "H accepted an allocation before receiving G's winning receipt"
+                "H accepted an allocation before receiving G's winning grant"
             );
             if attempted && held.0.refused_join_copies() > 0 {
                 break;
@@ -573,14 +390,12 @@ pub(super) async fn claim(
             );
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
-        held.0.withhold_join_receipt(None);
+        held.0.withhold_join_grant(None);
         human::ensure_same_commit(
             &a.join,
             &human::wait_for_committed(&target.client, &a.member_event.event_id).await?,
         )?;
-        eprintln!(
-            "H observed the claim before the winning join receipt and allocated zero packages"
-        );
+        eprintln!("H observed the claim before the winning join grant and allocated zero packages");
     }
     loop {
         let (status, bytes) = lifecycle::post_claim(&owner.client, &request).await?;
@@ -598,12 +413,7 @@ pub(super) async fn claim(
                 .owned_database_url()
                 .context("H allocation database")?;
             let join = a.join.commit_id.to_string();
-            let digest = arkret_canonical::canonical_sha256(
-                request
-                    .mls_join_admission_receipt
-                    .as_deref()
-                    .context("join admission receipt")?,
-            )?;
+            let digest = arkret_canonical::canonical_sha256(r)?;
             let scope = serde_json::to_value(&r.effective_scope)?;
             let actor = serde_json::to_value(&r.target.actor_id)?;
             let (slots, packages): (i64, i64) = query(db, move |connection| {
@@ -612,8 +422,8 @@ pub(super) async fn claim(
                 let row = connection.query_one(
                     "SELECT
                         (SELECT count(*) FROM mls_post_join_allocations
-                         WHERE join_commit_id=$1 AND receipt_digest=$2),
-                        (SELECT count(DISTINCT (p.source_id,p.claim_request_token,c->>'claim_id',c->>'keypackage_ref'))
+                         WHERE join_commit_id=$1 AND grant_digest=$2),
+                        (SELECT count(DISTINCT (c->'claim_attestation'->>'claim_id',c->>'keypackage_ref'))
                          FROM peer_keypackage_claims p
                          CROSS JOIN LATERAL jsonb_array_elements(p.outcome->'claims') c
                          WHERE c->'actor_id'=$3 AND c->'claim_attestation'->'intended_scope'=$4
@@ -649,20 +459,11 @@ pub(super) async fn claim(
                 tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await
             }
             Some("claim_failed") => {
-                // Only C's journal can register a replacement after verifying H's
-                // zero-allocation receipt. An opaque refusal isn't that authority.
                 tokio::time::sleep(backoff.max(std::time::Duration::from_millis(wait_ms))).await;
                 let mut next_id = [0u8; 16];
                 getrandom::fill(&mut next_id)?;
                 let next = Base64UrlString::new(arkret_canonical::base64url_encode(next_id))
                     .map_err(anyhow::Error::msg)?;
-                let reserve = json!({"event":a.member_event,"reservation":r,"commitment":a.receipt.commitment,"claim_request_token":next});
-                let outcome = stage(owner, &reserve).await?;
-                ensure!(
-                    outcome == json!({"reservation":r})
-                        || outcome == json!({"admission_receipt":a.receipt}),
-                    "C changed the accepted reservation while issuing a replacement claim request"
-                );
                 request.claim_request_token = next;
                 lifecycle::sign_device_claim(owner, &mut request)?;
                 request.validate_shape()?;
@@ -718,7 +519,7 @@ pub(super) async fn author_offline(
         .grant_realm_actions_to_client(realm.as_str(), &executor.client, &["ak.mls.commit"])
         .await?;
     let (mut gs, ..) = activate(&owner, &realm).await?;
-    let (mut candidate, ..) = add_with_join(
+    add_with_join(
         &owner,
         &g.station,
         &executor,
@@ -731,10 +532,8 @@ pub(super) async fn author_offline(
     .await?;
     let base = current(&owner, &realm).await?;
     // Obtain J before requesting the one-use package. Never submit the candidate Add.
-    let prepared = reserve_self_join(
+    let prepared = prepare_self_join(
         &g.station,
-        &c.station,
-        &executor,
         target,
         &base,
         &realm,
@@ -759,9 +558,7 @@ pub(super) async fn author_offline(
             .as_ref()
             == Some(&a.join.commit_id)
     );
-    let (_, _, material) = prepare_add(&executor, target, &mut candidate, &base, record).await?;
     let query_body = arkret_wire::MlsJoinFinalityRequestBody {
-        admission_id: a.receipt.reservation.admission_id.clone(),
         join_commit_id: a.join.commit_id.clone(),
         claim_attestation: record.claim_attestation.clone(),
     };
@@ -773,7 +570,7 @@ pub(super) async fn author_offline(
     );
     let receiver_join = if case == CompensationCase::LateReader {
         let admitted = join(
-            (&g.station, &c.station),
+            &g.station,
             &owner,
             &executor,
             &home_member,
@@ -788,7 +585,7 @@ pub(super) async fn author_offline(
         h.station.stop_external_process().await?;
         None
     };
-    let r = &a.receipt.reservation;
+    let r = &a.grant;
     human::ensure_same_commit(
         &a.join,
         &human::wait_for_committed(&executor.client, &a.member_event.event_id).await?,
@@ -885,9 +682,6 @@ pub(super) async fn author_offline(
                     .context("missing compensation commit")?
                     .commit_id
     );
-    c.station
-        .settle_join_terminal(&r.admission_id, &cert)
-        .await?;
     let received = human::wait_for_committed(&executor.client, &event.event_id).await?;
     let received = received.commit();
     ensure!(Some(received) == original.as_ref());

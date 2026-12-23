@@ -1565,7 +1565,10 @@ pub(super) async fn recover_on_new_device(
         account_id: challenge.account_id.clone(),
         requesting_device_id: principal.device_id.clone(),
         backup_id: backup_id.clone(),
-        backup_kind: BackupKind::SecretStorage,
+        backup_kind: match &producer.endpoint {
+            arkret_wire::EndpointId::Device { .. } => BackupKind::ContentEpochRootDeposit,
+            arkret_wire::EndpointId::AgentRuntime { .. } => BackupKind::SecretStorage,
+        },
         series_id: challenge.series_id.clone(),
         ciphertext_digest: challenge.ciphertext_digest.clone(),
         challenge: challenge.challenge.clone(),
@@ -1852,7 +1855,16 @@ pub(crate) async fn ensure_controller_sidecar(
     let request = client
         .sidecar_unit(source_realm, &format!("sidecar-{}", unique_uuid7()))
         .await?;
-    ensure!(request.create_event.actor_id.as_account_id() == Some(account));
+    ensure!(
+        request
+            .body
+            .create_event
+            .as_ref()
+            .context("Sidecar founding slot absent")?
+            .actor_id
+            .as_account_id()
+            == Some(account)
+    );
     let verified = client.verify_publication(request.clone())?;
     // Simulate the controller's active project view. H refreshes project
     // freshness on its fixed schedule; private creation itself never asks G
@@ -1889,7 +1901,14 @@ pub(crate) async fn ensure_controller_sidecar(
         outcome,
         SidecarEnsureResponseBody::Committed { .. }
     ));
-    let id = arkret_wire::RealmId::from_event_id(&request.create_event.event_id);
+    let id = arkret_wire::RealmId::from_event_id(
+        &request
+            .body
+            .create_event
+            .as_ref()
+            .context("Sidecar founding slot absent")?
+            .event_id,
+    );
     let attach = crate::harness::event_envelope_for_device(
         &client.actor,
         &client.device_id,
@@ -1906,7 +1925,13 @@ pub(crate) async fn ensure_controller_sidecar(
     )
     .await?;
     ensure!(
-        committed.stream_ref == request.main_strand_event.stream_ref()?
+        committed.stream_ref
+            == request
+                .body
+                .main_strand_event
+                .as_ref()
+                .context("Sidecar founding slot absent")?
+                .stream_ref()?
             && committed.stream_position == 2
             && committed.event_ref == attach.event_id
     );
@@ -2184,8 +2209,20 @@ async fn exercise_sidecar(
     let (request, sidecar, attachment) =
         ensure_controller_sidecar(client, &deployment.account, &source_realm, &strand).await?;
     let unit = &request;
-    let create = unit.create_event.clone();
-    let main = arkret_wire::StrandId::from_event_id(&unit.main_strand_event.event_id);
+    let create = unit
+        .body
+        .create_event
+        .as_ref()
+        .context("Sidecar founding slot absent")?
+        .clone();
+    let main = arkret_wire::StrandId::from_event_id(
+        &unit
+            .body
+            .main_strand_event
+            .as_ref()
+            .context("Sidecar founding slot absent")?
+            .event_id,
+    );
     if governor.is_some() {
         let replay = client
             .sdk()
@@ -2197,7 +2234,16 @@ async fn exercise_sidecar(
             SidecarEnsureResponseBody::Duplicate { .. }
         ));
         let mut receipts = Vec::new();
-        for original in [&unit.create_event, &unit.main_strand_event] {
+        for original in [
+            unit.body
+                .create_event
+                .as_ref()
+                .context("Sidecar founding slot absent")?,
+            unit.body
+                .main_strand_event
+                .as_ref()
+                .context("Sidecar founding slot absent")?,
+        ] {
             let held = crate::scenarios::human_device_producer_live::wait_for_committed(
                 client,
                 &original.event_id,

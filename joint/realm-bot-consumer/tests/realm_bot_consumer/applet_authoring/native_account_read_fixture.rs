@@ -125,6 +125,10 @@ pub(super) async fn account_reads(fixture: &Fixture) {
             &audit.founding_device_authorize_event,
             &audit.genesis_commits[1],
         ),
+        (
+            &audit.initial_recovery_policy_event,
+            &audit.genesis_commits[2],
+        ),
         (&audit.current_resolution_event, &audit.accepted_commit),
     ] {
         let accepted = fixture
@@ -144,7 +148,7 @@ pub(super) async fn account_reads(fixture: &Fixture) {
         path,
         Some(json!(request)),
         value,
-        json!({"station_resolution":station}),
+        json!({"station_resolution":station,"pcr":pcr_originals(&fixture.pcr)}),
     );
 
     let request = ActorProfileResolveRequestBody::new(fixture.realm.clone(), vec![actor.clone()]);

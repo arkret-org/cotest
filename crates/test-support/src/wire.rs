@@ -1515,29 +1515,6 @@ pub fn principal_registration_fixture(input: Value) -> Result<Value> {
     }))
 }
 
-pub fn registered_policy(
-    event: &arkret_wire::Event,
-    principal: &Did,
-    trust_domain: &str,
-    keys: &arkret::identity_root::IdentityRecoveryKeyMaterial,
-    device_seed: &[u8; 32],
-) -> Result<arkret_models_crypto::RecoveryPolicy> {
-    let cert: arkret_wire::AccountGenerationCert = serde_json::from_value(
-        event
-            .payload
-            .get("account_generation_certificate")
-            .context("registration generation certificate absent")?
-            .clone(),
-    )?;
-    let policy = founding_policy(principal, &cert, trust_domain, keys, device_seed)?;
-    anyhow::ensure!(
-        canonical::canonical_sha256(&policy)?
-            == cert.initial_recovery_policy.policy_digest.as_str(),
-        "registration recovery policy digest mismatch"
-    );
-    Ok(policy)
-}
-
 pub fn founding_policy(
     principal: &Did,
     certificate: &arkret_wire::AccountGenerationCert,
@@ -1626,7 +1603,7 @@ fn build_pcr_genesis_unit(
         policy_revision: policy.policy_revision,
         policy_digest: arkret_wire::Hash::new(canonical::canonical_sha256(&policy)?)?,
         custody_mode: arkret_wire::EndpointCustodyMode::SelfCustodial,
-        methods: policy.methods,
+        methods: policy.methods.clone(),
         cooldown_ms: policy.cooldown_ms.unwrap_or_default(),
         not_before: policy.not_before.unwrap_or(policy.issued_at),
         expires_at: policy.expires_at,
@@ -1757,8 +1734,13 @@ fn build_pcr_genesis_unit(
         &device_signer,
         arkret::signatures::SignEventOptions::new().with_created_at(created_at),
     )?;
+    let initial = arkret_test_kit::pcr_genesis::sign_initial_policy(
+        authorize.event(),
+        policy,
+        &device_signer,
+    )?;
     Ok((
-        arkret_wire::PcrGenesisUnit::new(create.into_event(), authorize.into_event())
+        arkret_wire::PcrGenesisUnit::new(create.into_event(), authorize.into_event(), initial)
             .context("package the PCR genesis unit")?,
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(device_seed),
     ))

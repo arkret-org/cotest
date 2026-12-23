@@ -134,7 +134,12 @@ pub(super) async fn verify_root_packet(
         .as_ref()
         .context("missing recovered holder")?;
     let sdk = client.sdk();
-    let listed = sdk.list_key_backups(&Default::default()).await?;
+    let listed = sdk
+        .list_key_backups(&KeyBackupsListQuery {
+            backup_kind: Some(BackupKind::ContentEpochRootDeposit),
+            ..Default::default()
+        })
+        .await?;
     let summary = listed
         .backups
         .iter()

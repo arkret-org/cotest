@@ -15,7 +15,7 @@ import { approvePairingLinkOnAuthorizedDevice, createDpopUserSession, selfPathHe
 import { serverLoginViaCoauth, submitCoauthPasswordCredentials } from "../../helpers/real-oidc-login";
 import { colandBaseUrl } from "../../helpers/env";
 
-import { captureDirectMainMessages, directStructureLifecycleGate, flatTopicChats, rejectDirectStructureEvent } from "../../helpers/direct-structure";
+import { captureDirectMainMessages, directStructureLifecycleGate, flatTopicChats } from "../../helpers/direct-structure";
 
 const crossStationDirectTimeout = 1_500_000;
 
@@ -157,17 +157,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         originalKey = key!;
         originalUnit = raw;
         founder = page;
-        const create = route.request().postDataJSON().events[0].event;
-        const realm = sdkEventDerivedObjectId(create);
-        const records = (await readCreatorRecords(page)).filter(record =>
-          record.intent.effective_scope.kind === "realm" && record.intent.effective_scope.realm_id === realm);
-        expect(records.length, "the original Direct creator intent must precede its first network write").toBe(1);
-        expect(records[0].state).toBe("genesis_intent_persisted");
-        expect(canonicalJson(records[0].intent.signed_scope_create_unit) === canonicalJson({ ...route.request().postDataJSON(), idempotency_key: originalKey }),
-          "the durable intent retains the exact four-Event unit").toBe(true);
-        expect(records[0].intent.creator_device_id === (page === alice ? aliceSession : bobSession).user.deviceId,
-          "the original accepted Device owns the creator intent").toBe(true);
-        expect(Boolean(records[0].epoch_zero), "founding admission precedes epoch-zero material").toBe(false);
+        expect(route.request().postDataJSON().events).toHaveLength(4);
         const response = await route.fetch();
         expect(response.ok(), await response.text()).toBe(true);
         const outcome = await response.json() as { unit_kind: string; status: string; commits: Array<Record<string, unknown>> };
@@ -514,7 +504,6 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
   const path = new URL(alice.url()).pathname;
   expect(new URL(bob.url()).pathname).toBe(path);
   const messages: string[] = [];
-  let preJoinMessage: string | undefined;
   if (interruptPreparation) {
     const directRealm = decodeURIComponent(path.split("/")[2]);
     await expect.poll(() => interruptedPreparationRequests.get(directRealm) ?? 0, { timeout: 120_000 }).toBeGreaterThan(0);
@@ -529,47 +518,40 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         remoteBob ? "server2" : "default",
       ))?.epoch ?? "0"), { timeout: 180_000 }).toBeGreaterThan(0n);
     }
-    await alice.locator(".chat-input").fill("preparation probe");
-    await expect(alice.locator(".send-chat-button")).toBeDisabled();
-    // The responder is the founder. Spec §7.2 permits real exporter messages
-    // before the peer's durable Welcome, including when that device is offline.
-    if (mode === "offline") await alice.context().setOffline(true);
-    const provisional = `direct-provisional-${Date.now()}`;
-    await bob.locator(".chat-input").fill(provisional);
-    await expect(bob.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
-    const submitted = bob.waitForResponse(response => {
-      const observed = response.request();
-      if (observed.method() !== "POST" || new URL(response.url()).pathname !== "/_arkret/self/events") return false;
-      return ingressEvents(decodeEventIngressBody(observed.postDataJSON()))
-        .some(event => event.kind === "ak.message.create");
-    }, { timeout: 90_000 });
-    void submitted.catch(() => {});
-    await submitOrdinaryComposerDraft(bob, provisional);
-    const response = await submitted;
-    const sentEvent = ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
-      .find(event => event.kind === "ak.message.create");
-    const submission = await response.json() as Record<string, unknown>;
-    expect(response.ok(), wireErrCode(submission) ?? "provisional send refused").toBeTruthy();
-    expect(sentEvent, "the provisional submission carries its message").toBeTruthy();
-    expect(submission.status, `provisional outcome reason: ${String(submission.reason_code ?? "none")}`).toBe("committed");
-    assertAuthoritySubmitOutcome(submission, sentEvent!, "provisional Direct message");
-    const founding = await scanRealmStreamApi(request, await currentBobToken(), directRealm, { limit: 1000 });
-    expect(founding.truncated).toBe(false);
-    expect(founding.authorizationPending).not.toBe(true);
-    const mainCreate = founding.events.find(event => event.kind === "ak.strand.create");
-    expect(mainCreate).toBeDefined();
-    await rejectDirectStructureEvent({ request, token: await currentBobToken() }, sentEvent!,
-      `provisional-${mode}-structure`, "ak.strand.create", { object: (mainCreate!.payload as Record<string, unknown>).object },
-      "direct_conversation_participant_authority_denied");
-    const envelope = sentEvent?.payload?.encrypted_content as { encryption_context?: { epoch?: string } } | undefined;
     if (mode === "offline") {
-      expect(uint64Value(envelope?.encryption_context?.epoch)).toBe(0n);
-      preJoinMessage = provisional;
+      await alice.context().setOffline(true);
+      try {
+        await bob.locator(".chat-input").fill("preparation probe");
+        await expect(bob.locator(".send-chat-button")).toBeDisabled();
+        await bob.locator(".chat-input").fill("");
+      } finally {
+        await alice.context().setOffline(false);
+      }
     } else {
+      // The founding Add already authorizes the pair while Welcome consume is held.
+      const participant = `direct-participant-${Date.now()}`;
+      await bob.locator(".chat-input").fill(participant);
+      await expect(bob.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
+      const submitted = bob.waitForResponse(response => {
+        const observed = response.request();
+        if (observed.method() !== "POST" || new URL(response.url()).pathname !== "/_arkret/self/events") return false;
+        return ingressEvents(decodeEventIngressBody(observed.postDataJSON()))
+          .some(event => event.kind === "ak.message.create");
+      }, { timeout: 90_000 });
+      void submitted.catch(() => {});
+      await submitOrdinaryComposerDraft(bob, participant);
+      const response = await submitted;
+      const sentEvent = ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
+        .find(event => event.kind === "ak.message.create");
+      const submission = await response.json() as Record<string, unknown>;
+      expect(response.ok(), wireErrCode(submission) ?? "participant send refused").toBeTruthy();
+      expect(sentEvent, "the participant submission carries its message").toBeTruthy();
+      expect(submission.status, `participant outcome reason: ${String(submission.reason_code ?? "none")}`).toBe("committed");
+      assertAuthoritySubmitOutcome(submission, sentEvent!, "participant Direct message");
+      const envelope = sentEvent?.payload?.encrypted_content as { encryption_context?: { epoch?: string } } | undefined;
       expect(uint64Value(envelope?.encryption_context?.epoch)).toBeGreaterThan(0n);
-      messages.push(provisional);
+      messages.push(participant);
     }
-    if (mode === "offline") await alice.context().setOffline(false);
     await Promise.all([alice.unroute(preparationPath), bob.unroute(preparationPath)]);
     if (mode === "interrupted") {
       // One peer device has installed one Welcome. Until consume succeeds, a
@@ -608,8 +590,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
           backupVisible: await page.getByRole("dialog", { name: "Back up encrypted history", exact: true }).isVisible().catch(() => false),
           actualRecoveryKeyKnown: Boolean(recoveryKey), currentEpoch: current?.epoch ?? null, currentReadFailed,
           creatorProbeFailed, creatorRecords: creatorRecords.map(record => ({ state: record.state,
-            scope: record.intent.effective_scope, acceptedGenesis: Boolean(record.accepted_genesis),
-            invariant: record.diagnostic?.invariant, lastState: record.diagnostic?.last_state })) }),
+            scope: record.intent.effective_scope, acceptedGenesis: Boolean(record.receipt) })) }),
       });
       throw error;
     });
@@ -764,10 +745,6 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       await expect(page.locator(".chat-message").filter({ hasText: message })).toBeVisible({ timeout: 90_000 });
     }
   }
-  if (preJoinMessage) {
-    await expect(bob.locator(".chat-message").filter({ hasText: preJoinMessage })).toBeVisible({ timeout: 90_000 });
-    await expect(alice.locator(".chat-message").filter({ hasText: preJoinMessage })).toHaveCount(0);
-  }
   const afterReload = `direct-after-reload-${Date.now()}`;
   await bob.locator(".chat-input").fill(afterReload);
   await submitOrdinaryComposerDraft(bob, afterReload);
@@ -836,9 +813,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       record.intent.effective_scope.kind === "realm" && record.intent.effective_scope.realm_id === realm);
     expect(records.length, "cold recovery retains one original Direct creator transaction").toBe(1);
     expect(records[0].state).toBe("ready");
-    expect(canonicalJson(records[0].intent.signed_scope_create_unit) === canonicalJson({ ...JSON.parse(originalUnit!), idempotency_key: originalKey }),
-      "the ready transaction retains the original founding bytes").toBe(true);
-    expect(records[0].ready_receipt.accepted_genesis_event_id).toBe(records[0].accepted_genesis.accepted.event.event_id);
+    expect(records[0].receipt.accepted_genesis_event_id).toBe(records[0].genesis_event_id);
     await test.info().attach("founding-acceptance-lost-cold-resume", {
       body: Buffer.from(JSON.stringify({ submitted_event_ids: foundingIds, original_commit_ids: originalCommits,
         first_response_lost_after_actual_commit: true, process_restarted: true, unique_founding_unit: true })),

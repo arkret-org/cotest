@@ -51,7 +51,7 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
       expect(await page.evaluate(() => localStorage.getItem("inkson.test.session_injection.v1"))).toBeNull();
       const realm = await owner.createRealm({ title: `Private readback ${Date.now()}`,
         discoverability: "public", joinRule: "invite", historyAccess: "since_join", mlsActivated: false,
-        completeRecoveryKeySetup: false, allowPassivePromptDismissal: false, allowRecoveryOverride: false });
+        completeRecoveryKeySetup: false, allowPassivePromptDismissal: false });
       sourceRealmId = realm;
       await owner.completeMlsAccountBackupIfPrompted(recovery);
       const pairing = await provisionAgent(page, `readback-${Date.now().toString(36)}`);

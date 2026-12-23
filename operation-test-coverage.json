@@ -4,7 +4,6 @@
     "ak.peer.mls.recovery_scope.command.reconcile.v1",
     "ak.self.account.current_principal.resource.get.v1",
     "ak.self.invite_locator.command.revoke.v1",
-    "ak.self.mls.join_receipt.command.issue.v1",
     "ak.self.sidecar.read.list.v1",
     "ak.self.sidecar.resource.get.v1"
   ]

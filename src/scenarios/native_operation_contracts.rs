@@ -1033,6 +1033,7 @@ pub async fn account_identity_creation() -> Result<()> {
     ensure!(
         audit.principal_genesis_event == creation.pcr_genesis_unit.events[0]
             && audit.founding_device_authorize_event == creation.pcr_genesis_unit.events[1]
+            && audit.initial_recovery_policy_event == *creation.pcr_genesis_unit.initial_policy()
             && audit.genesis_commits == accepted.pcr_genesis_commits,
         "Station readback differs from the issuer's accepted originals"
     );

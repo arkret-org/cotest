@@ -97,7 +97,10 @@ async fn read_service_grants(
     tamper_subject: Option<&ActorId>,
 ) -> (StatusCode, Value) {
     let path = "/_arkret/self/authz/effective-grants/resolve";
-    let url = url::Url::parse(&fixture.state.config().public_base_url).unwrap().join(path).unwrap();
+    let url = url::Url::parse(&fixture.state.config().public_base_url)
+        .unwrap()
+        .join(path)
+        .unwrap();
     let make_body = |actor: &ActorId| {
         arkret_canonical::canonical_json_bytes(
             &serde_json::json!({"realm_id":fixture.realm,"subject_actor_id":actor}),
@@ -606,7 +609,6 @@ fn claim_request_with_lifetime(
     };
     let mut request = KeyPackagesClaimRequestBody {
         leaf_allocation: None,
-        mls_join_admission_receipt: None,
         target_membership_commit_id: None,
         claim_request_token: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
             rand::random::<[u8; 32]>(),
@@ -1002,17 +1004,10 @@ pub(super) async fn publish_human_root(
     let expires =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now())
             + jiff::SignedDuration::from_hours((1) * 24);
-    let station_method = fixture
-        .state
-        .service_verification_method("station-signing")
-        .unwrap();
-    let station_key = fixture.state.station_signing_key();
     let (head, recipient) = Box::pin(
-        coland_test_support::agent_origin::admit_controller_recovery_policy(
+        coland_test_support::sidecar_agent::controller_recovery_recipient(
             &fixture.pool,
             &fixture.pcr,
-            &station_method,
-            station_key.as_ref(),
         ),
     )
     .await;
@@ -1068,9 +1063,9 @@ pub(super) async fn publish_human_root(
         &ActorId::account(fixture.pcr.history.account.clone())
     );
     let root = group.export_content_root(&context).unwrap();
+    let uuid = uuid::Uuid::now_v7();
     let packet = arkret_crypto::content_history::ContentRootBackupDraft {
-        backup_id: arkret_wire::BackupId::new(format!("ak:backup:{}", uuid::Uuid::now_v7()))
-            .unwrap(),
+        backup_id: arkret_wire::BackupId::new(format!("ak:backup:{uuid}")).unwrap(),
         actor_id: ActorId::account(fixture.pcr.history.account.clone()),
         created_at: arkret_canonical::normalize_timestamp_canonical(
             arkret_canonical::Timestamp::now().max(head.committed_at),
@@ -1094,11 +1089,7 @@ pub(super) async fn publish_human_root(
             subdomain: "key_backup".into(),
             aead_aad_extensions: Default::default(),
         },
-        series_id: arkret_wire::BackupSeriesId::new(format!(
-            "ak:backup_series:{}",
-            uuid::Uuid::now_v7()
-        ))
-        .unwrap(),
+        series_id: arkret_wire::BackupSeriesId::new(format!("ak:backup_series:{uuid}")).unwrap(),
         series_sequence: 0,
         supersedes: None,
     }
@@ -2358,7 +2349,6 @@ async fn human_adds_runtime_to_group_in_authority(
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut claim = KeyPackagesClaimRequestBody {
         leaf_allocation: None,
-        mls_join_admission_receipt: None,
         target_membership_commit_id: None,
         claim_request_token: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
             rand::random::<[u8; 32]>(),

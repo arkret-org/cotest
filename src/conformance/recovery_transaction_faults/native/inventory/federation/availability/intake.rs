@@ -267,7 +267,6 @@ async fn competing_link(
     gate: &EntryGate<'_>,
     c: &ArkretServer,
     owner: &Member,
-    committer: &Member,
     targets: [&Member; 2],
     base: &MlsGroupValue,
     realm: &RealmId,
@@ -285,7 +284,8 @@ async fn competing_link(
     links::prepare(first, g, realm, &withdrawn_link, &withdrawn_secret).await?;
     let event = links::accept_event(first, realm, &withdrawn_link, &withdrawn_secret).await?;
     let event = gate.sign_acceptance(first, event).await?;
-    let withdrawn = admission::reserve(g, c, committer, first, first, base, event).await?;
+    let withdrawn =
+        admission::prepare_grant(first, base, event, jiff::SignedDuration::from_mins(5))?;
     change_membership(
         first,
         realm,
@@ -314,7 +314,8 @@ async fn competing_link(
     links::prepare(first, g, realm, &expiring_link, &secret).await?;
     let event = links::accept_event(first, realm, &expiring_link, &secret).await?;
     let event = gate.sign_acceptance(first, event).await?;
-    let expiring = admission::reserve(g, c, committer, first, first, base, event).await?;
+    let expiring =
+        admission::prepare_grant(first, base, event, jiff::SignedDuration::from_mins(5))?;
     let until_expiry = std::time::Duration::try_from(expires - arkret_canonical::Timestamp::now())
         .unwrap_or_default();
     tokio::time::sleep(until_expiry + std::time::Duration::from_millis(100)).await;
@@ -329,7 +330,12 @@ async fn competing_link(
         links::prepare(target, g, realm, &link, &secret).await?;
         let event = links::accept_event(target, realm, &link, &secret).await?;
         let event = gate.sign_acceptance(target, event).await?;
-        prepared.push(admission::reserve(g, c, committer, target, target, base, event).await?);
+        prepared.push(admission::prepare_grant(
+            target,
+            base,
+            event,
+            jiff::SignedDuration::from_mins(5),
+        )?);
     }
     ensure!(links::uses(&links::footprint(g, realm).await?, &link) == 0);
     let (first, second) = tokio::join!(
@@ -357,7 +363,7 @@ async fn competing_link(
     links::prepare(loser, g, realm, &unused_link, &secret).await?;
     let accept = links::accept_event(loser, realm, &unused_link, &secret).await?;
     let accept = gate.sign_acceptance(loser, accept).await?;
-    let barred = admission::reserve(g, c, committer, loser, loser, base, accept).await?;
+    let barred = admission::prepare_grant(loser, base, accept, jiff::SignedDuration::from_mins(5))?;
     let ban = owner
         .client
         .author_event(
@@ -430,7 +436,8 @@ async fn check_allocation_after_restart(
         replay.state == PeerKeyPackagesClaimQueryState::Claimed
             && serde_json::to_value(&replay.claim_outcome)? == serde_json::to_value(outcome)?
     );
-    // Make both requests serviceable by inventory alone. They still share the one-use receipt.
+    // Make both requests serviceable by inventory alone. Both must resolve the single allocation
+    // for J.
     welcome::publish_one(target).await?;
     welcome::publish_one(target).await?;
     let mut attempts = Vec::new();
@@ -448,32 +455,24 @@ async fn check_allocation_after_restart(
         peer(home, origin, &attempts[0]),
         peer(home, origin, &attempts[1])
     )?;
-    let home_history = target
-        .client
-        .sdk()
-        .open_service_resolution(home.service_id())
-        .await?;
+    let [allocation] = outcome.claims.as_slice() else {
+        anyhow::bail!("expected one admission allocation")
+    };
     for (request, result) in attempts.iter().zip([first, second]) {
+        ensure!(result.state == PeerKeyPackagesClaimQueryState::Claimed);
+        let claimed = result
+            .claim_outcome
+            .context("missing shared admission outcome")?;
+        claimed
+            .validate_for_request(request)
+            .map_err(anyhow::Error::msg)?;
+        let [record] = claimed.claims.as_slice() else {
+            anyhow::bail!("expected one reused allocation")
+        };
         ensure!(
-            result.state == PeerKeyPackagesClaimQueryState::ClaimFailed
-                && result.claim_outcome.is_none()
+            record.claim_attestation.claim_id == allocation.claim_attestation.claim_id
+                && record.keypackage_ref == allocation.keypackage_ref
         );
-        let terminal = result
-            .terminal_receipt
-            .context("H has no signed zero-allocation outcome")?;
-        ensure!(
-            terminal.claim_request_token == request.claim_request_token
-                && &terminal.source_id == origin.service_id()
-                && &terminal.destination_id == home.service_id()
-                && terminal.request_digest.as_str() == arkret_canonical::canonical_sha256(request)?
-                && terminal.terminal_state
-                    == arkret_models_crypto::KeyPackageClaimTerminalState::NeverClaimed
-        );
-        arkret::verify_peer_keypackage_terminal_receipt_signature(
-            &terminal,
-            home.service_id(),
-            &home_history,
-        )?;
     }
     let join = original
         .target_membership_commit_id
@@ -570,7 +569,6 @@ pub(super) async fn run(
                     gate.as_ref().context("link entry gate")?,
                     &c.station,
                     &owner,
-                    &committer,
                     targets,
                     &base,
                     &realm,
@@ -578,7 +576,7 @@ pub(super) async fn run(
                 .await?;
                 (targets[winner], targets[winner], prepared, Some(commit))
             }
-            "directed" => {
+            "directed" | "reviewer" => {
                 let event = welcome::prepare_directed_accept(
                     &owner,
                     &g.station,
@@ -588,37 +586,19 @@ pub(super) async fn run(
                     'a',
                 )
                 .await?;
-                let event = gate
-                    .as_ref()
-                    .context("directed entry gate")?
-                    .sign_acceptance(&applicant, event)
-                    .await?;
-                let prepared = admission::reserve(
-                    &g.station, &c.station, &committer, &applicant, &applicant, &base, event,
-                )
-                .await?;
+                let event = match gate.as_ref() {
+                    Some(gate) => gate.sign_acceptance(&applicant, event).await?,
+                    None => event,
+                };
+                let prepared = admission::prepare_grant(
+                    &applicant,
+                    &base,
+                    event,
+                    jiff::SignedDuration::from_mins(5),
+                )?;
                 (&applicant, &applicant, prepared, None)
             }
-            _ => {
-                let event = owner
-                    .client
-                    .author_event(
-                        realm.as_str(),
-                        EventKind::MemberState.as_str(),
-                        human::membership_payload(
-                            realm.as_str(),
-                            applicant.account.clone(),
-                            MembershipPayloadState::Join,
-                            "Approve the original knock",
-                        )?,
-                    )
-                    .await?;
-                let prepared = admission::reserve(
-                    &g.station, &c.station, &committer, &applicant, &owner, &base, event,
-                )
-                .await?;
-                (&applicant, &owner, prepared, None)
-            }
+            _ => anyhow::bail!("unknown intake route"),
         };
         if route == "directed" {
             let id = &prepared.submission.event.event_id;

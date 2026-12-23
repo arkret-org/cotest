@@ -9,19 +9,14 @@ All three require bidirectional plaintext delivery, readable history after reloa
 post-reload message, and both participants' encrypted presence to become online.
 
 1. Establish an accepted direct-message Contact and open the same conversation on both clients.
-2. Abort the real KeyPackage consume request to interrupt preparation after Welcome delivery.
-   In the offline case, abort claim instead, keeping the founder at epoch 0 and
-   checking the since_join boundary (§6; history-visibility §3).
-3. Assert that the non-founder cannot send without its keys. Require the founder's
-   provisional exporter message to be accepted before the peer's durable receipt;
-   the offline case disables the peer's network during this send (§7.2).
+2. Hold KeyPackage consume after Welcome delivery. In the offline case, hold claim before the Add.
+3. While claim is held, verify that the founder cannot send at epoch zero.
+   When only consume is held, verify that the first accepted pair Commit already permits
+   the founder to send participant ciphertext at the installed epoch.
 4. Remove the transport fault and reload both clients; require the same Realm/Strand and enabled composers.
 5. After the peer joins, disconnect its device again, send another message, then
    require plaintext delivery on reconnect. Exchange messages in both directions.
-6. Reload both clients, verify every authorized message (including post-Add provisional messages),
-   then send and receive another message.
-   Epoch 0 pre-join content must remain readable by the founder and absent from
-   the future peer's plaintext timeline; the test asserts the transmitted epoch.
+6. Reload both clients, verify every authorized message and send another message.
 7. Check each peer's encrypted presence independently with soft assertions; failures
    still fail the test, but do not prevent the message assertions from executing.
 8. Reject invalid source proofs, missing receipt-retained Seals, and cryptographically

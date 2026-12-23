@@ -273,8 +273,14 @@ pub(super) async fn provision(
         .map(|key| &key.backup_hpke)
         .find(|entry| entry.public_key_multibase == material.backup_hpke_public_key_multikey)
         .context("the signed policy must contain the derived backup recipient")?;
+    let backup_id = garth::mls::backup_series::fresh_backup_id()?;
+    let series_id = arkret_wire::BackupSeriesId::new(backup_id.as_str().replacen(
+        "ak:backup:",
+        "ak:backup_series:",
+        1,
+    ))?;
     let packet = ContentRootBackupDraft {
-        backup_id: arkret_identifiers::new_prefixed_uuid7("ak:backup:").parse()?,
+        backup_id,
         actor_id: ActorId::account(account.clone()),
         created_at: arkret_canonical::normalize_timestamp_canonical(
             arkret_canonical::Timestamp::now(),
@@ -298,7 +304,7 @@ pub(super) async fn provision(
             policy_revision: policy.policy_revision,
         },
         domain_separation: KeyBackupDomainSeparation::default(),
-        series_id: arkret_identifiers::new_prefixed_uuid7("ak:backup_series:").parse()?,
+        series_id,
         series_sequence: 0,
         supersedes: None,
     }
@@ -565,14 +571,18 @@ pub(super) async fn verify(
         .context("replacement requests the root of the accepted original")?;
     let method = arkret_wire::DidUrl::new(format!("{}#{}", replacement.did, replacement.device_id))
         .map_err(anyhow::Error::msg)?;
-    let proof =
-        challenge.sign_unlock_proof_at(method, arkret_canonical::Timestamp::now(), |bytes| {
+    let proof = challenge.sign_unlock_proof_at(
+        BackupKind::ContentEpochRootDeposit,
+        method,
+        arkret_canonical::Timestamp::now(),
+        |bytes| {
             Ok(replacement
                 .device_signing_key
                 .sign(bytes)
                 .to_bytes()
                 .to_vec())
-        })?;
+        },
+    )?;
     let packet = client
         .sdk()
         .unlock_key_backup(

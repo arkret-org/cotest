@@ -1,13 +1,12 @@
 //! SDK-produced private admission originals for API-level MLS fixtures.
 
-use anyhow::{Context, Result, ensure};
-use arkret_models_identity::AuthenticatedServiceResolution;
+use anyhow::{Result, ensure};
 use arkret_wire::{
-    Base64UrlString, Event, EventAdmissionSubmission, Hash, KeyOperationSignature, MlsGroupValue,
-    MlsJoinAdmissionReceipt, MlsJoinCommitment, MlsJoinReservation, MlsJoinSigner, NonEmptyString,
+    Base64UrlString, Event, EventAdmissionSubmission, Hash, KeyOperationSignature,
+    MlsJoinKeypackageGrant, MlsJoinSigner, NonEmptyString,
 };
 use base64::Engine as _;
-use ed25519_dalek::{Signer as _, SigningKey};
+use ed25519_dalek::SigningKey;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -34,56 +33,36 @@ fn signature(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ReservationInput {
+struct GrantInput {
     event: Event,
-    group: MlsGroupValue,
-    #[serde(with = "arkret_canonical::serde_helpers::uint64_decimal")]
-    governance_generation: u64,
     admission_id: String,
     target: MlsJoinSigner,
-    committer: MlsJoinSigner,
     signing_seed_b64url: String,
 }
 
-pub fn reservation(input: Value) -> Result<Value> {
-    let input: ReservationInput = serde_json::from_value(input)?;
+pub fn grant(input: Value) -> Result<Value> {
+    let input: GrantInput = serde_json::from_value(input)?;
     let now = arkret_canonical::Timestamp::now();
-    let issuer = input
-        .committer
-        .actor_id
-        .as_account_id()
-        .context("committer must be an Account")?
-        .station_id
-        .clone();
     let placeholder = KeyOperationSignature {
         kid: NonEmptyString::new(input.target.verification_method.as_str())
             .map_err(anyhow::Error::msg)?,
         signature_algorithm: None,
         signature: Base64UrlString::new("AA").map_err(anyhow::Error::msg)?,
     };
-    let mut value = MlsJoinReservation {
+    let mut value = MlsJoinKeypackageGrant {
         admission_id: input.admission_id,
         join_event_ref: input.event.event_id.clone(),
         join_event_envelope_digest: Hash::new(arkret_canonical::canonical_sha256(&input.event)?)
             .map_err(anyhow::Error::msg)?,
         realm_id: input.event.require_realm_id()?,
         effective_scope: input.event.scope_ref.clone(),
-        governance_generation: input.governance_generation,
-        base_group_state_ref: input.group.current_mls_commit_event_ref,
-        previous_epoch: input.group.epoch,
-        key_access_revision: input.group.current_key_access_revision,
-        cipher_suite: input.group.cipher_suite,
         target: input.target,
-        successor: input.committer.clone(),
-        committer: input.committer,
-        issuer_station_id: issuer,
         issued_at: now,
         expires_at: now + jiff::SignedDuration::from_mins(5),
         signature: placeholder,
-        post_join_claim_max_count: Some(1),
-        timeout_authorization: Some(
+        post_join_claim_max_count: 1,
+        timeout_authorization:
             arkret_wire::MlsTimeoutAuthorization::LeaveIfNoAdmittedAddAndNoActiveLeaf,
-        ),
     };
     value.signature = signature(
         &seed(&input.signing_seed_b64url)?,
@@ -96,45 +75,15 @@ pub fn reservation(input: Value) -> Result<Value> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CommitmentInput {
-    reservation: MlsJoinReservation,
-    signing_seed_b64url: String,
-}
-
-pub fn commitment(input: Value) -> Result<Value> {
-    let input: CommitmentInput = serde_json::from_value(input)?;
-    let placeholder = KeyOperationSignature {
-        kid: NonEmptyString::new(input.reservation.committer.verification_method.as_str())
-            .map_err(anyhow::Error::msg)?,
-        signature_algorithm: None,
-        signature: Base64UrlString::new("AA").map_err(anyhow::Error::msg)?,
-    };
-    let mut value = MlsJoinCommitment {
-        signature: placeholder,
-        reservation_digest: Hash::new(arkret_canonical::canonical_sha256(&input.reservation)?)?,
-        claim_attestation: None,
-    };
-    value.signature = signature(
-        &seed(&input.signing_seed_b64url)?,
-        &input.reservation.committer.verification_method,
-        &value.signing_bytes()?,
-    )?;
-    Ok(serde_json::to_value(value)?)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct MembershipInput {
     event: Event,
-    receipt: MlsJoinAdmissionReceipt,
-    issuer: AuthenticatedServiceResolution,
+    grant: MlsJoinKeypackageGrant,
     signing_seed_b64url: String,
 }
 
 pub fn membership(input: Value) -> Result<Value> {
     let input: MembershipInput = serde_json::from_value(input)?;
-    arkret::verify_mls_join_receipt_signature(&input.receipt, &input.issuer)?;
-    let r = &input.receipt.reservation;
+    let r = &input.grant;
     r.verify_member_event(&input.event)?;
     ensure!(
         input.event.actor_id == r.target.actor_id,
@@ -142,8 +91,8 @@ pub fn membership(input: Value) -> Result<Value> {
     );
     let signer = SigningKey::from_bytes(&seed(&input.signing_seed_b64url)?);
     let mut submission = EventAdmissionSubmission::new(input.event);
-    submission.mls_join_admission_receipt = Some(Box::new(input.receipt));
-    arkret_identity::mls_join_delegation::verify_reserved_membership_author(
+    submission.mls_join_keypackage_grant = Some(Box::new(input.grant));
+    arkret_identity::mls_join_delegation::verify_membership_grant_author(
         &submission,
         &signer.verifying_key().to_bytes(),
         arkret_canonical::Timestamp::now(),

@@ -580,73 +580,6 @@ pub(super) async fn join(
         .send()
         .await?
         .error_for_status()?;
-    let payload = arkret_models_collaboration::events_payloads::direct_conversation::DirectConversationBoundPayload {
-        pair_key: founded.coordinates.pair_key, unordered_participant_ids: vec![ActorId::account(agent_session.controller_account.clone()), ActorId::account(agent_session.agent_account.clone())], main_strand_id: founded.coordinates.main_strand_id, founding_unit_digest: founded.plan.founding_unit_digest, authorization_basis: founded.authorization_basis, initial_exact_pair_group_state_ref: commit.event_id.clone(),
-    };
-    let controller_bound = authored(
-        controller_client,
-        &agent_session.controller_account,
-        "ak.direct_conversation.bound",
-        scope.clone(),
-        serde_json::to_value(&payload)?,
-        arkret_canonical::Timestamp::now(),
-        Some(&founded.create_ref),
-    )?;
-    let binding_commit = submit(controller_client, &controller_bound, None).await?;
-    let mut agent_bound = agent_session.author_scoped_event(
-        arkret_wire::EventKind::DirectConversationBound,
-        scope,
-        serde_json::to_value(&payload)?,
-        vec![arkret_wire::SemanticRef::new(
-            founded.create_ref.to_string(),
-            "direct_conversation_founding_unit",
-        )],
-    )?;
-    agent_bound.authorization_ref = Some(
-        arkret_wire::AuthorizationRef::new(
-            "ak.authority.direct_conversation_bootstrap_participant.v1".to_owned(),
-        )
-        .map_err(anyhow::Error::msg)?,
-    );
-    crate::harness::refresh_typed_event_proof_with_signing_seed(
-        &mut agent_bound,
-        agent_session.runtime_key.to_bytes(),
-    )?;
-    let loser = expect_json(
-        runtime
-            .post("/_arkret/self/events")
-            .json(&arkret_wire::EventAdmissionSubmission::new(
-                agent_bound.clone(),
-            )),
-        StatusCode::CONFLICT,
-    )
-    .await?;
-    ensure!(
-        loser["type"] == "https://arkret.org/problems/duplicate_conflict",
-        "equivalent Agent binding was accepted: {loser:?}"
-    );
-    ensure!(
-        runtime
-            .sdk()
-            .committed_event_get(&agent_bound.event_id)
-            .await
-            .is_err(),
-        "losing binding Event left a committed write"
-    );
-    let retry: AuthoritySubmitResponseBody = serde_json::from_value(
-        expect_json(
-            controller_client.post("/_arkret/self/events").json(
-                &arkret_wire::EventAdmissionSubmission::new(controller_bound.clone()),
-            ),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    ensure!(
-        matches!(&retry, AuthoritySubmitResponseBody::Accepted { status: AuthorityCommitStatus::Duplicate, commit }
-        if commit == &binding_commit && commit.event_ref == controller_bound.event_id),
-        "exact controller binding retry did not replay its original Commit: {retry:?}"
-    );
     let result = controller_client
         .sdk()
         .direct_conversation_resolve(&DirectConversationResolveRequestBody {
@@ -669,11 +602,11 @@ pub(super) async fn join(
         .binding_event_ref
         .context("found Direct accepted binding")?;
     ensure!(
-        binding == controller_bound.event_id,
-        "resolver substituted the losing bound Event"
+        binding == commit.event_id,
+        "resolver did not bind the accepted Add"
     );
     println!(
-        "[agent-direct-mls] actual_genesis_add_welcome=1 verified_complete_roster=1 durable_private_reopen=1 actual_claim_consume=1 single_binding_ref=1 equivalent_loser_zero_write=1 exact_replay=1 resolver_found=1"
+        "[agent-direct-mls] actual_genesis_add_welcome=1 verified_complete_roster=1 durable_private_reopen=1 actual_claim_consume=1 single_binding_ref=1 resolver_found=1"
     );
     Ok(Joined {
         realm,

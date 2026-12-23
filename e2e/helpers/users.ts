@@ -196,7 +196,6 @@ type CreateRealmOpts = {
   seedMembers?: string[];
   completeRecoveryKeySetup?: boolean;
   allowPassivePromptDismissal?: boolean;
-  allowRecoveryOverride?: boolean;
 };
 
 function buildInviteLocatorUrl(
@@ -1002,16 +1001,6 @@ export class JointUserPage {
   }
 
   async createRealm(opts: CreateRealmOpts): Promise<string> {
-    // Always complete the 24-word recovery-key setup modal when it appears — for
-    // BOTH plaintext and encrypted realms. Historically this was suppressed for
-    // `mls_rfc9420` (the encrypted path was assumed to use the post-create
-    // `encrypted-realm-recovery-gate-override` instead), but once a device
-    // genuinely participates in MLS (real authorized device, model-B principal
-    // DID) the encrypted-realm wizard pops the recovery-key setup modal DURING the
-    // basics/policy steps, whose dialog backdrop blocks every subsequent click. It
-    // never surfaced before because MLS never actually worked in the harness
-    // (silently-skipped/false-green). Completing recovery configures the account,
-    // so the post-create gate simply no-ops.
     const promptHandling = {
       completeRecoveryKeySetup: opts.completeRecoveryKeySetup ?? true,
       allowPassivePromptDismissal: opts.allowPassivePromptDismissal ?? true,
@@ -1121,43 +1110,6 @@ export class JointUserPage {
     const createButton = strand.locator(".create-realm-button");
     await expect(createButton).toBeEnabled({ timeout: 30_000 });
     await this.clickCreateRealmControl(createButton, promptHandling);
-
-    // A configured account must never need this gate. Recovery override changes
-    // the business outcome, so it is fail-closed unless the scenario declares
-    // the bypass explicitly in its source/evidence metadata.
-    const recoveryGate = this.page
-      .locator(".encrypted-realm-recovery-gate")
-      .last();
-    const gateAppeared = await recoveryGate
-      .waitFor({ state: "visible", timeout: 2_000 })
-      .then(() => true)
-      .catch(() => false);
-    if (gateAppeared) {
-      if (!opts.allowRecoveryOverride) {
-        throw new Error(
-          "encrypted-realm-recovery-gate appeared; refusing an undeclared recovery override",
-        );
-      }
-      const override = this.page
-        .locator(".encrypted-realm-recovery-gate-override")
-        .last();
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        if (await recoveryGate.isHidden({ timeout: 100 }).catch(() => false)) {
-          break;
-        }
-        await override.click({ timeout: 5_000 }).catch(() => undefined);
-      }
-      await expect(recoveryGate).toBeHidden({ timeout: 10_000 });
-      const alreadyCreated = await strand
-        .locator(".selected-realm-id")
-        .last()
-        .isVisible({ timeout: 100 })
-        .catch(() => false);
-      if (!alreadyCreated) {
-        await expect(createButton).toBeEnabled({ timeout: 30_000 });
-        await this.clickCreateRealmControl(createButton, promptHandling);
-      }
-    }
 
     // Realm acceptance is only the first part of bootstrap. The Done step keeps
     // its action disabled until governance and, where selected, MLS genesis are
@@ -1296,7 +1248,7 @@ export class JointUserPage {
   }
 
   // Accept a pending Realm invite through the visible inkson notification UI.
-  async acceptInviteFromNotifications(realmId: string, preparePrivateOriginal = false) {
+  async acceptInviteFromNotifications(realmId: string) {
     // Do not navigate away from a newly provisioned device while its first
     // recovery policy is still being configured. Acceptance requires it.
     const policyUrl = new URL("/_arkret/self/recovery-policy", this.serverUrl).toString();
@@ -1338,10 +1290,6 @@ export class JointUserPage {
     }
     await expect(target).toHaveCount(1);
     await target.getByRole("button", { name: "Join Realm", exact: true }).click();
-    if (preparePrivateOriginal) {
-      await expect(target).toContainText("Signed membership Event saved on this device.");
-      return;
-    }
     await expect(target).toHaveCount(0, { timeout: 90_000 });
   }
 

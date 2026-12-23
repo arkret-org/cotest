@@ -275,8 +275,18 @@ async fn run_with_options(
         .client
         .sidecar_unit(&realm, "sidecar-live-0001")
         .await?;
-    let create = request.create_event.clone();
-    let main = request.main_strand_event.clone();
+    let create = request
+        .body
+        .create_event
+        .as_ref()
+        .context("Sidecar founding slot absent")?
+        .clone();
+    let main = request
+        .body
+        .main_strand_event
+        .as_ref()
+        .context("Sidecar founding slot absent")?
+        .clone();
     let sidecar_id = arkret_wire::RealmId::from_event_id(&create.event_id);
     let accepted = controller
         .client

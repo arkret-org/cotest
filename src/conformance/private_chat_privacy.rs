@@ -555,11 +555,14 @@ fn validate_binding_payload(
 ) -> Result<()> {
     validate_event_id(binding_event_ref)?;
     let binding = serde_json::from_value::<
-        arkret_models_collaboration::events_payloads::direct_conversation::DirectConversationBoundPayload,
+        arkret_models_collaboration::events_payloads::direct_conversation::DirectConversationBindingFacts,
     >(payload.clone())?;
     let trust_domain = arkret::TrustDomainId::new(trust_domain.to_owned())
         .map_err(|err| anyhow!("invalid trust domain: {err}"))?;
     binding.validate_shape()?;
+    if binding.initial_exact_pair_group_state_ref.as_str() != binding_event_ref {
+        bail!("binding reference differs from the first exact-pair MLS Commit");
+    }
     let [left, right]: [_; 2] = binding
         .unordered_participant_ids
         .clone()
@@ -594,7 +597,7 @@ fn validate_resolver_uses_binding_main_strand(vectors: &DirectConversationVector
         bail!("resolver response main_strand_id must come from direct conversation binding");
     }
     if response_binding_ref != vectors.binding_event_ref {
-        bail!("resolver response binding_event_ref must identify the binding event");
+        bail!("resolver response binding_event_ref must identify the first exact-pair MLS Commit");
     }
 
     let selection = &vectors.derived_strand_selection;

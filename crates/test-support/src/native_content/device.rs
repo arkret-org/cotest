@@ -145,47 +145,13 @@ pub async fn seal_device_message(
             .get("content")
             .context("native message plaintext absent")?,
     )?;
-    let material = arkret::identity_root::derive_identity_recovery_key_material_from_bip39(
-        &principal.recovery_key,
-        "",
-        0,
-    )?;
-    let policy = crate::wire::registered_policy(
-        creation
-            .pcr_genesis_unit
-            .events
-            .get(1)
-            .context("missing Device authorization")?,
-        &arkret_wire::Did::new(principal.did.clone())?,
-        source.binding().trust_domain.as_str(),
-        &material,
-        &seed,
-    )?;
-    let recovery_recipient = heap_step(|| {
-        super::ensure_controller_recovery_policy(
-            http,
-            account,
-            pcr,
-            &principal.did,
-            &method,
-            &source.binding().trust_domain,
-            &signing_key,
-            &policy,
-        )
-    })
-    .await?;
     let status: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
     source.check_session()?;
     status.validate_shape()?;
     let policy = status
         .active_policy
         .context("accepted content recovery policy absent")?;
-    ensure!(
-        policy.account_id == *account
-            && policy.policy_id == recovery_recipient.recovery_policy_ref.policy_id
-            && policy.policy_revision == recovery_recipient.recovery_policy_ref.policy_revision,
-        "content recovery policy changed before freezing the intent"
-    );
+    let recovery_recipient = super::recovery_policy::recovery_recipient_refs(account, &policy)?;
     let policy_body = policy
         .policy
         .context("accepted content recovery policy original absent")?;

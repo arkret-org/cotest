@@ -60,7 +60,7 @@ impl ScanGapControl {
         (state.lost_mls_results, state.mls_result_probes)
     }
 
-    pub fn withhold_join_receipt(&self, event: Option<&arkret_wire::EventId>) {
+    pub fn withhold_join_grant(&self, event: Option<&arkret_wire::EventId>) {
         let mut state = self.0.lock().unwrap();
         state.withheld_join = event.cloned();
         state.refused_join_copies = 0;
@@ -236,12 +236,12 @@ impl Relay {
         if let Some(PeerAuthoritySubmitRequestBody::CommittedReplication(batch)) = &peer_unit {
             let mut fault = self.control.0.lock().unwrap();
             if batch.replications.iter().any(|item| {
-                item.join_admission_receipt_digest.is_some()
+                item.join_grant.is_some()
                     && fault.withheld_join.as_ref() == Some(&item.source_commit.event_ref)
             }) {
                 fault.refused_join_copies += 1;
                 res.status_code(StatusCode::SERVICE_UNAVAILABLE);
-                res.render("withheld winning join receipt");
+                res.render("withheld winning join grant");
                 return Ok(());
             }
         }
@@ -341,10 +341,7 @@ impl Relay {
 
         if let Some(PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(forward)) = &peer_unit
             && res.status_code == Some(StatusCode::OK)
-            && forward
-                .event_submission
-                .mls_join_admission_receipt
-                .is_some()
+            && forward.event_submission.mls_join_keypackage_grant.is_some()
         {
             let mut state = self.control.0.lock().unwrap();
             if state.withheld_join_result.as_ref() == Some(&forward.event_submission.event.event_id)

@@ -8,7 +8,7 @@ use ed25519_dalek::Signer as _;
 
 mod recovery_policy;
 pub use recovery_policy::{
-    RecoveryRecipientRefs, approved_recovery_policy_submission, ensure_controller_recovery_policy,
+    RecoveryRecipientRefs, approved_recovery_policy_submission, controller_recovery_recipient,
     recovery_recipient_refs,
 };
 mod device;
@@ -298,7 +298,7 @@ pub async fn prepare(
     ))?;
     std::fs::create_dir_all(directory)?;
     let file_path = directory.join(format!("{operation}.json"));
-    let frozen: FrozenContent = if file_path.exists() {
+    let mut frozen: FrozenContent = if file_path.exists() {
         let metadata = std::fs::symlink_metadata(&file_path)?;
         ensure!(
             metadata.is_file() && !metadata.file_type().is_symlink(),
@@ -316,9 +316,15 @@ pub async fn prepare(
                 root_ref: root_ref.clone(),
                 root_base64url: root.clone(),
             };
+            let backup_id = garth::mls::backup_series::fresh_backup_id()?;
+            let series_id = arkret::BackupSeriesId::new(backup_id.as_str().replacen(
+                "ak:backup:",
+                "ak:backup_series:",
+                1,
+            ))?;
             Some(
                 arkret::crypto::content_history::ContentRootBackupDraft {
-                    backup_id: garth::mls::backup_series::fresh_backup_id()?,
+                    backup_id,
                     actor_id: event.actor_id.clone(),
                     created_at: arkret::canonical::normalize_timestamp_canonical(
                         arkret_canonical::Timestamp::now(),
@@ -328,9 +334,7 @@ pub async fn prepare(
                     recipient_key_ref: recipient,
                     recovery_policy_ref: policy,
                     domain_separation: KeyBackupDomainSeparation::default(),
-                    series_id: arkret::BackupSeriesId::new(arkret::new_prefixed_uuid7(
-                        "ak:backup_series:",
-                    ))?,
+                    series_id,
                     series_sequence: 0,
                     supersedes: None,
                 }
@@ -433,11 +437,22 @@ pub async fn prepare(
         let result = http
             .put_key_backup(&backup.backup_id, backup, &operation)
             .await?;
-        ensure!(
-            result.backup_id == backup.backup_id
-                && result.ciphertext_digest == backup.ciphertext_digest,
-            "native root PUT acknowledged another object"
-        );
+        if result.backup_id == backup.backup_id {
+            ensure!(
+                result.ciphertext_digest == backup.ciphertext_digest,
+                "native root PUT digest mismatch"
+            );
+        } else {
+            ensure!(
+                backup.backup_kind == arkret_models_crypto::BackupKind::ContentEpochRootDeposit
+                    && matches!(
+                        result.status,
+                        arkret_models_crypto::KeyBackupPutStatus::Duplicate
+                    ),
+                "unexpected native root PUT identity"
+            );
+            frozen.material.protection.backup_refs = vec![result.backup_id];
+        }
     }
     source.check_session()?;
     Ok(frozen.material)

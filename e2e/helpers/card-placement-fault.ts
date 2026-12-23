@@ -1,16 +1,16 @@
 import { readOutboundVaults } from "./outbound-vault";
 import { expect, type Page, type Request, type Route } from "@playwright/test";
-import { assertAuthoritySubmitOutcome, retypeEventDerivedId } from "./coland-api";
+import { assertAuthoritySubmitOutcome } from "./coland-api";
 import { eventIsInRealm, decodeIngressEvents } from "./event-ingress";
 
-export type CardPlacementFault = "card-before-send" | "card-create-response-lost" | "card-move-response-lost";
+export type CardPlacementFault = "card-before-send" | "card-create-response-lost";
 
 // Cut the real request or its accepted response. Only public coordinates leave
 // the holder vault; neither private content nor signing material is attached.
 export async function installCardPlacementFault(page: Page, realm: string, fault: CardPlacementFault, cardTitle: string) {
   const submit = ({ pathname }: URL) => pathname === "/_arkret/self/events";
-  const originals = new Map<string, string>();
-  const ids = { create: new Set<string>(), move: new Set<string>() };
+  let original: string | undefined;
+  const ids = new Set<string>();
   let createId: string | undefined;
   let cutId: string | undefined;
   let acceptedCommit: string | undefined;
@@ -23,24 +23,20 @@ export async function installCardPlacementFault(page: Page, realm: string, fault
         const object = event.payload?.object as { tracks?: { synthesis?: { profile?: string } } } | undefined;
         if (object?.tracks?.synthesis?.profile !== "kanban_card") return false;
         createId ??= event.event_id;
-        ids.create.add(String(event.event_id));
-      } else if (event.kind === "ak.strand.move") {
-        if (!createId || event.payload?.strand_id !== retypeEventDerivedId(createId, "strand")) return false;
-        ids.move.add(String(event.event_id));
+        ids.add(String(event.event_id));
+        expect(event.payload?.initial_placement).toMatchObject({
+          board_space_id: expect.any(String), target_space_id: expect.any(String), rank: expect.any(String),
+        });
       } else return false;
-      const key = String(event.kind);
-      const original = originals.get(key);
-      if (original) expect(request.postData() === original, `${key} must resume the frozen original`).toBe(true);
-      else originals.set(key, request.postData()!);
+      original ??= request.postData()!;
+      expect(request.postData() === original, "card creation must resume the frozen original").toBe(true);
       return true;
     });
   };
   const observe = (request: Request) => { selected(request); };
   page.on("request", observe);
   const handler = async (route: Route) => {
-    const events = selected(route.request());
-    const kind = fault === "card-move-response-lost" ? "ak.strand.move" : "ak.strand.create";
-    const event = events.find(event => event.kind === kind);
+    const [event] = selected(route.request());
     if (!active || !event) { await route.continue(); return; }
     if (!cutId && fault !== "card-before-send") {
       const response = await route.fetch();
@@ -57,40 +53,16 @@ export async function installCardPlacementFault(page: Page, realm: string, fault
   return {
     async restartAtCut(restartClient?: (installObserver: (page: Page) => void) => Promise<Page>) {
       await expect.poll(() => cutId, { timeout: 120_000 }).toBeTruthy();
-      expect(ids.create.size).toBe(1);
+      expect(ids.size).toBe(1);
       if (fault !== "card-before-send") expect(acceptedCommit).toMatch(/^ak:stream_commit:/);
-      const createId = [...ids.create][0];
+      const createId = [...ids][0];
       if (!createId) throw new Error("card cut has no original create identity");
-      let durable: { create: string; move: string | null; localOperation: string; createCount: number; moveCount: number } | null = null;
-      for (const { state } of await readOutboundVaults(page)) {
-        const plan = state.card_placements?.[createId];
-        if (!plan) continue;
-        durable = { create: createId, move: plan.move_event ?? null, localOperation: plan.local_operation_id,
-          createCount: state.items.filter((item: Record<string, any>) => item.submission.event_id === createId).length,
-          moveCount: plan.move_event ? state.items.filter((item: Record<string, any>) => item.submission.event_id === plan.move_event).length : 0 };
-        break;
-      }
-      expect(durable).toBeTruthy();
-      expect(durable!.createCount).toBe(1);
-      expect(durable!.localOperation.length).toBeGreaterThan(0);
-      if (fault === "card-move-response-lost") {
-        expect(durable!.move).toBe(cutId); expect(durable!.moveCount).toBe(1);
-      } else expect(durable!.move).toBeNull();
-      if (fault !== "card-move-response-lost") {
+      if (fault === "card-before-send") {
+        const items = (await readOutboundVaults(page)).flatMap(({ state }) => state.items);
+        expect(items.filter(item => item.submission.event_id === createId)).toHaveLength(1);
         const card = page.locator(".kanban-card").filter({ hasText: cardTitle });
-        if (fault === "card-before-send") {
-          await expect(card).toHaveCount(1);
-          await expect(card).toHaveClass(/\bis-draft\b/);
-        } else {
-          // A lost HTTP response does not suppress the authentic live Commit.
-          // The create may already be accepted while placement remains durable
-          // and unfinished. realm-and-space §3.6 permits this exact state.
-          expect(acceptedCommit).toMatch(/^ak:stream_commit:/);
-          // Once the accepted create replaces the optimistic draft, the
-          // unplaced Strand has no column yet. The exact durable intention
-          // above and the final unique card/move checks survive the restart.
-          expect(await card.count()).toBeLessThanOrEqual(1);
-        }
+        await expect(card).toHaveCount(1);
+        await expect(card).toHaveClass(/\bis-draft\b/);
       }
       const url = page.url();
       let processRestarted = false;
@@ -117,15 +89,12 @@ export async function installCardPlacementFault(page: Page, realm: string, fault
         active = false;
         await page.unroute(submit, handler);
       }
-      return { fault, original_create: createId, original_move: durable!.move, accepted_commit: acceptedCommit ?? null,
+      return { fault, original_create: createId, accepted_commit: acceptedCommit ?? null,
         runtime_reloaded: true, browser_process_restarted: processRestarted };
     },
     async assertOneCardAndPlacement() {
-      await expect.poll(() => ids.move.size, { timeout: 90_000,
-        message: "recovery must submit the one original placement after accepting the original create" }).toBe(1);
-      expect([...ids.create]).toEqual([createId]);
-      expect(ids.move.size).toBe(1);
-      return { creates: ids.create.size, moves: ids.move.size, exact_originals: true };
+      expect([...ids]).toEqual([createId]);
+      return { creates: ids.size, exact_originals: true };
     },
     async dispose() { active = false; await page.unroute(submit, handler); page.off("request", observe); },
   };

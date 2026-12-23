@@ -32,7 +32,7 @@ async function withVault(paged, run) {
       const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
       const name = "inkson.outbound.v1::fixture.standard";
       const state = { commit_position: 42, items: Array.from({ length: 9 }, (_, index) => ({ id: index })),
-        creator_bootstrap_records: [{ state: "ready", intent: { effective_scope: { realm_id: "fixture" } } }] };
+        creator_bootstrap_records: [{ disposition: { state: "ready" }, intent: { effective_scope: { realm_id: "fixture" } } }] };
       const records = [];
       const encode = async (name, value) => {
         const bytes = new TextEncoder().encode(JSON.stringify(value));
@@ -61,27 +61,27 @@ async function withVault(paged, run) {
 test("single record diagnostics retain their exact state", () => withVault(false, async page => {
   const [vault] = await readOutboundVaults(page);
   assert.equal(vault.paged, false); assert.equal(vault.state.commit_position, 42);
-  assert.equal(vault.state.creator_bootstrap_records[0].state, "ready"); assert.equal(vault.state.items.length, 9);
+  assert.equal(vault.state.creator_bootstrap_records[0].disposition.state, "ready"); assert.equal(vault.state.items.length, 9);
 }));
 
 test("paged faults preserve verified metadata, all pages and root position", () => withVault(true, async page => {
   const [vault] = await readOutboundVaults(page, true);
   assert.equal(vault.baseline.length, 4); assert.equal(vault.state.items.length, 9);
-  vault.state.creator_bootstrap_records[0].state = "quarantined";
+  vault.state.creator_bootstrap_records[0].disposition.state = "quarantined";
   vault.state.items[8].id = 99;
   await writeOutboundVaultFault(page, vault);
   const [changed] = await readOutboundVaults(page);
-  assert.equal(changed.state.creator_bootstrap_records[0].state, "quarantined");
+  assert.equal(changed.state.creator_bootstrap_records[0].disposition.state, "quarantined");
   assert.equal(changed.state.items[8].id, 99); assert.equal(changed.state.commit_position, 42);
 }));
 
 test("a changed encrypted baseline cannot be overwritten by a fault", () => withVault(true, async page => {
   const [vault] = await readOutboundVaults(page, true);
-  vault.state.creator_bootstrap_records[0].state = "newer";
+  vault.state.creator_bootstrap_records[0].disposition.state = "newer";
   await writeOutboundVaultFault(page, vault);
-  vault.state.creator_bootstrap_records[0].state = "stale";
+  vault.state.creator_bootstrap_records[0].disposition.state = "stale";
   await assert.rejects(writeOutboundVaultFault(page, vault), /vault changed/);
-  assert.equal((await readOutboundVaults(page))[0].state.creator_bootstrap_records[0].state, "newer");
+  assert.equal((await readOutboundVaults(page))[0].state.creator_bootstrap_records[0].disposition.state, "newer");
 }));
 
 test("a missing committed page fails closed", () => withVault(true, async page => {

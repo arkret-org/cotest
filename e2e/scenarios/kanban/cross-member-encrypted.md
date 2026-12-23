@@ -77,21 +77,7 @@
 
 ## Outbound crash matrix
 
-创建者另覆盖 `accepted-create response loss before epoch zero`：真实创建向导选择 MLS，首个 create 请求发出前从 encrypted IndexedDB authoring vault 读取并对照完整 closed intent／原签 unit。真实服务接受整个 ordinary Realm bootstrap 后仅丢弃客户端响应，确认尚无 Genesis 请求，再销毁页面 runtime 并深链重进原 Realm。后台必须从 durable intent 接续，create 重试保留原请求字节与唯一 EventId，原 scope 只提交一个 Genesis；随后创建加密看板、私密卡片正文并实际解密、刷新重读。此处读取本地 intent 不作为 authority evidence，也不替代完整 creator FSM／pinned governance 验收。
-
-创建者在首个 Genesis 请求前还检查 encrypted vault 中的 `genesis_queued`，其中保留原 `governance_result_pinned` 证据：exact accepted create、独立 authority／完整签名 current cut、原 canonical proposal bytes／binding、exact Account／Device 与 generation 保存在同一正式记录；刷新后原 pin 不被替换。`Device evidence unavailable keeps acceptance before randomness` 在正式 `realm_accepted` 后让现有 self keys/query 返回合法缺席结果，要求 pin 不出现且没有 Genesis 请求；销毁 runtime、恢复查询后仅一个 Genesis、真实加密卡片解密与 reload 完成。故障结果是测试注入，self projection 不是可转交的 origin attestation；此子片不替代完整 11-state FSM、Agent／Circle 与 artifact／ready 原子发布验收。
-
-Genesis 请求携带内联 `mls_group_state_material`。接受响应丢失场景在首个 Genesis 请求到达时读取正式 `genesis_queued` 记录，检查设备 secret 封装的私有状态已落盘，请求中的 GroupInfo 和 tree 字节与 epoch-zero recovery unit 完全相同。
-
-`reconciles exact accepted Genesis after response loss and unavailable query` 让真实 Station 接受原 Genesis 后丢弃响应，同时阻断后续 stream exact query，要求正式记录保持 `genesis_queued`、原 unit／原签字节不变，不能因 HTTP 接受或 exhausted queue 提前发布。销毁 runtime 并恢复查询后，从 nonce-bound authority／完整签名 snapshot cut 与连续 Commit 重放独立验证原 exact accepted Event，再进入 `genesis_accepted`，其 signed bytes／digest、covering Commit 与同 vault completed-but-retained queue 必须一致。全部 creator 场景在加密卡片写入与 reload 后核对该 acceptance 不变；原 pin 不更新，新查询使用本次验明的 current authority cut。这里的本地状态不是对端可采信的证明；Agent／Circle、终态及完整 crash 矩阵仍由 0730 承接。
-
-`retries the whole accepted artifact install after durable write failure` 与 `publishes ready and its send-gate index atomically after durable write failure` 在真实浏览器 SubtleCrypto 加密 vault 写入时分别阻断 `artifacts_converged` 和 `ready`。前者必须保持 `genesis_accepted`、无 artifact；后者必须保持 `artifacts_converged`、无 ready receipt／索引。两者都保留原 epoch-zero unit、签名和 exact acceptance；销毁页面 runtime 后仅重试原完整安装及发布，不能再生成或再提交 Genesis。creator 成功场景在实际加密写入、解密及 reload 后核对 `ready` receipt、winning artifact 与同 vault send-gate index 完全一致，ready commit position 不超过持久 vault position。故障注入和 session setup 属于 fixture-only，不扩大为完整 UI 注册登录或跨设备证明。
-
-`stops the losing queue after a distinct accepted Genesis wins` 在原浏览器正式进入 `genesis_queued` 后，让独立 fixture client 生成另一份真实 RFC 9420 group／签名 Genesis，并赢得真实 Station 的唯一接受位置；它不把私有材料安装到原浏览器。原浏览器必须从独立认证的 exact query 原子进入 `superseded` 并移除 loser queue，保留原 intent、epoch-zero unit、原签 Event／digest 和 winner，不发布 ready receipt／索引。按正式 realm-and-space §3.2.1，激活后的 Board/List 用户 metadata 同样必须加密；没有合法 winner 私有材料时 Create Board 必须禁用，不允许沿旧组加密或回退明文。刷新后创建入口仍禁用、终态及材料不变、不重新作者，并核前后完整 Realm Event/Commit 历史相等。此例仍为 fixture-only，不作为完整 UI 注册或 Welcome／迁移／恢复的成功证明。完整创建流程在目标 Genesis 故障注入前若遇到真实 unavailable snapshot，可通过页面已有 Open Realm 入口重进原接受 Realm，继续同一持久记录。
-
-`retains a terminal rejection and explicitly opens a new verified attempt` 注入普通 Event 准入形式的 HTTP 403 Problem；生产队列保存原 Problem，并与 `rejected` 诊断在同一次 vault CAS 停止原签 Genesis。刷新后保持原 EventId／digest／reason／stage／last verified cut；点击产品重试入口时若 exact stream 查询不可用，终态与停止队列不变。恢复查询并再次明确重试后，独立认证 fresh absence 使同逻辑记录原子关闭旧尝试、保留 tombstone、移除旧队列并继承原 intent；新 epoch-zero／Genesis 可实际加密写卡片，刷新后 tombstone 仍在。拒绝结果为 fixture-only 注入，不能声称 Station 实际拒绝该 Event。
-
-`preserves a real Station rejection before resolving its winner` 让独立 fixture client 在原浏览器 Genesis 发出前赢得真实 Station slot，然后将原请求送达 Station，要求保留实际 `mls_activation_irreversible` Problem 及 `rejected` 诊断。刷新后通过明确重试入口重新独立查询 accepted winner；真实 snapshot issuance cut 变化返回 unavailable 时，先核原 intent／诊断／停止队列不变，再至多三次通过产品按钮明确重试，不能把不可用当缺席。取得 verified winner 后原子进入 `superseded` 并移除停止队列；原私有组不得安装为 winner，实际看板门和再次刷新仍关闭。测试身份和竞争作者仍为 fixture-only，真实拒绝并不将场景改标 live product。
+创建向导选择 MLS 和默认讨论串时，首次网络提交前核对加密 IndexedDB 中的 `genesis_staged` 记录、完整原签请求与幂等键。默认讨论串创建、设为默认及携带组状态的 Genesis 与 Realm 前缀在同一个请求中提交，所有槽位按顺序返回对应 Commit。若真实 Station 接受后丢失响应，客户端重放同一请求及幂等键。两种场景都要求 ready 回执与原 Genesis 一致，创建加密看板和卡片，刷新后仍能解密，并验证本地持久化不含明文。
 
 同一主链另覆盖三个发送方刷新断点；均操作完整原子 `MlsCommitSubmission`，不替换签名 Event 或服务器结果：
 
@@ -134,22 +120,12 @@ Quarantine private／write-failure 切点保持原私有信封的合法 JSON 与
 
 ## Durable Card placement recovery (1121)
 
-The three `recovers card-before-send`, `recovers card-create-response-lost`, and
-`recovers card-move-response-lost` cases use the same real two-member encrypted
-flow. The transport cuts the original Card create before sending, or discards
-an actual Station-accepted create/Move response. Before closing the original persistent Chromium client process,
-the test checks that the encrypted outbound vault contains exactly one original
-create and its durable placement intent; a frozen Move, when present, is linked
-exactly once. An unplaced card remains a draft rather than claiming completion.
-
-A new Chromium process reopens the same profile without reseeding IndexedDB or
-exporting its non-extractable wrapping key. After restoring transport, the same card must reach its intended List without a
-second create or Move identity. Every observed retry must retain its exact request
-bytes. Both members then decrypt the description, reload, and edit in both
-directions through the existing flow. The fixture attaches only public Event and
-Commit coordinates and counts. Native queue tests separately cover terminal
-create/Move refusal and changed destination rejection; the browser fault cases do
-not pretend an injected error proves real permission revocation.
+The `card-before-send` and `card-create-response-lost` scenarios interrupt one
+signed creation carrying the initial board, list and rank. Before transmission
+the encrypted outbound vault retains the frozen draft. After response loss the
+accepted Commit can also arrive by subscription. A fresh Chromium process
+reopens the profile and any retry uses the same original bytes. Both members
+verify the card in its intended list, decrypt, reload and edit it.
 
 ## Station restart and membership terminal UI (1121)
 

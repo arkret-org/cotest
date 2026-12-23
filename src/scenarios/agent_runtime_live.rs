@@ -290,14 +290,13 @@ pub(super) enum AgentSessionIssuer<'a> {
 }
 
 use arkret_signatures::endpoint_auth::candidate::{
-    EndpointAgentCandidate, EndpointCapabilityCandidateProof, EndpointCapabilityProposal,
+    EndpointCapabilityCandidateProof, EndpointCapabilityProposal,
 };
 
 fn runtime_proof(
-    exchange: EndpointAgentCandidate,
+    candidate: EndpointCapabilityProposal,
     key: &SigningKey,
 ) -> Result<EndpointCapabilityCandidateProof> {
-    let candidate = exchange.candidate;
     let signature = arkret_signatures::endpoint_auth::sign_endpoint_input(
         &candidate.signing_input()?,
         &key.to_bytes(),
@@ -309,7 +308,7 @@ async fn certify_runtime(
     controller: &TestActorClient,
     owner: &AccountId,
     payload: &mut AgentKeyAuthorizePayload,
-    sign_candidate: impl FnOnce(EndpointAgentCandidate) -> Result<EndpointCapabilityCandidateProof>,
+    sign_candidate: impl FnOnce(EndpointCapabilityProposal) -> Result<EndpointCapabilityCandidateProof>,
 ) -> Result<arkret_wire::EndpointAuthBundleEntry> {
     let issuer = controller
         .principal
@@ -355,12 +354,8 @@ async fn certify_runtime(
         not_before: now,
         expires_at,
     };
-    let exchange = EndpointAgentCandidate {
-        candidate: frozen.clone(),
-        agent_key_scope: payload.agent_key_scope.clone(),
-    };
-    exchange.validate_exchange(arkret_canonical::Timestamp::now(), generation)?;
-    let proof = sign_candidate(exchange)?;
+    frozen.validate_exchange(arkret_canonical::Timestamp::now(), generation)?;
+    let proof = sign_candidate(frozen.clone())?;
     let at = arkret_canonical::Timestamp::now();
     let key = &issuer.device_signing_key;
     let signature = arkret_signatures::endpoint_auth::sign_endpoint_input(
@@ -953,20 +948,12 @@ pub(super) async fn provision_bound_agent(
     scope: &AgentKeyScope,
     mut evidence: Option<&mut provision_evidence::ProvisionEvidence>,
 ) -> Result<BoundAgentProvision> {
-    let principal = controller
-        .principal
-        .as_ref()
-        .context("the controller carries its provisioned principal")?;
     let station = server.service_id().clone();
-    let device_method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
-        .map_err(anyhow::Error::msg)?;
 
     // The controller's recovery policy is a provisioning prerequisite.
-    let recovery_recipient = ensure_controller_recovery_policy(
-        controller,
+    let recovery_recipient = cotest_test_support::native_content::controller_recovery_recipient(
+        &controller.sdk(),
         controller_account,
-        principal,
-        &device_method,
         server.trust_domain(),
     )
     .await?;
@@ -1096,33 +1083,6 @@ async fn approved_recipient(
         .try_into()
         .map_err(|_| anyhow::anyhow!("backup recipient width"))?;
     Ok(backup_recipient_public)
-}
-
-pub(crate) async fn ensure_controller_recovery_policy(
-    controller: &TestActorClient,
-    controller_account: &AccountId,
-    principal: &crate::harness::ProvisionedTestPrincipal,
-    device_method: &DidUrl,
-    trust_domain: &arkret_wire::TrustDomainId,
-) -> Result<cotest_test_support::native_content::RecoveryRecipientRefs> {
-    let policy = principal
-        .founding_policy
-        .as_ref()
-        .context("missing signed founding policy")?;
-    let http = controller.sdk();
-    crate::harness::heap_future(|| {
-        cotest_test_support::native_content::ensure_controller_recovery_policy(
-            &http,
-            controller_account,
-            &principal.pcr_realm_id,
-            principal.did.as_str(),
-            device_method,
-            trust_domain,
-            &principal.device_signing_key,
-            policy,
-        )
-    })
-    .await
 }
 
 /// The live admission half of `ak.vector.agent.longevity_no_expiry.v1`.

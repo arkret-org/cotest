@@ -188,8 +188,9 @@ async fn websocket_window(
             .context("private stream missing realm")?
             .clone(),
     );
+    let mut cache = garth::history_recovery::HistoryBasisCache::default();
     crate::harness::heap_future(|| {
-        garth::history_recovery::window_pages(&native, None, &mut replica, actual)
+        garth::history_recovery::window_pages(&native, None, &mut replica, &mut cache, actual)
     })
     .await?
     .context("could not replay the WebSocket window from its own signed start")?;
@@ -382,8 +383,9 @@ async fn original(
             .context("private stream missing realm")?
             .clone(),
     );
+    let mut cache = garth::history_recovery::HistoryBasisCache::default();
     let pages = crate::harness::heap_future(|| {
-        garth::history_recovery::window_pages(&native, None, &mut replica, &window)
+        garth::history_recovery::window_pages(&native, None, &mut replica, &mut cache, &window)
     })
     .await?
     .context("signed personal window did not replay")?;
@@ -656,11 +658,16 @@ pub(super) async fn verify(
     )?;
     let (other, ..) =
         ensure_controller_sidecar(owner, &controller.account, &project_id, &context).await?;
+    let other_create = other
+        .body
+        .create_event
+        .as_ref()
+        .context("missing sibling Sidecar creation")?;
     let sibling = owner
         .sdk()
-        .committed_event_get(&other.create_event.event_id)
+        .committed_event_get(&other_create.event_id)
         .await?;
-    ensure!(sibling.commit().stream_ref == other.create_event.stream_ref()?);
+    ensure!(sibling.commit().stream_ref == other_create.stream_ref()?);
     let CommittedEventView::Full(ref sibling_create) = sibling else {
         bail!("owner cannot read sibling original");
     };
@@ -732,7 +739,7 @@ pub(super) async fn verify(
     crate::harness::expect_api_error(
         reader.get(&format!(
             "/_arkret/self/committed-events/{}",
-            other.create_event.event_id
+            other_create.event_id
         )),
         StatusCode::NOT_FOUND,
         arkret_wire::ErrorCode::NOT_FOUND,

@@ -262,9 +262,7 @@ impl AgentRuntimeHandle {
         };
         let now =
             arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-        use arkret_signatures::endpoint_auth::candidate::{
-            EndpointAgentCandidate, EndpointCapabilityProposal,
-        };
+        use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
         use arkret_signatures::endpoint_auth::sign_endpoint_input;
         let issuer = arkret_wire::DeviceId::new(
             controller_device_method
@@ -303,11 +301,7 @@ impl AgentRuntimeHandle {
             not_before: now,
             expires_at: now + jiff::SignedDuration::from_hours((30) * 24),
         };
-        EndpointAgentCandidate {
-            candidate: frozen.clone(),
-            agent_key_scope: state.requested_scope.clone(),
-        }
-        .validate_exchange(now, generation)?;
+        frozen.validate_exchange(now, generation)?;
         let proof = frozen.clone().with_candidate_pop(sign_endpoint_input(
             &frozen.signing_input()?,
             &runtime_key.to_bytes(),

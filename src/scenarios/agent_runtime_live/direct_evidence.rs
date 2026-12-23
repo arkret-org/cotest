@@ -14,8 +14,6 @@ use arkret_models_kernel::authority_commit::{
 pub(super) struct Founded {
     pub coordinates:
         arkret_models_collaboration::direct_conversation::DirectConversationCoordinates,
-    pub plan: DirectConversationFoundingPlan,
-    pub authorization_basis: DirectConversationAuthorizationBasis,
     pub create_ref: EventId,
 }
 
@@ -239,8 +237,6 @@ pub(super) async fn found_for_accounts(
     );
     Ok(Founded {
         coordinates,
-        plan,
-        authorization_basis,
         create_ref: unit.events[0].event.event_id.clone(),
     })
 }

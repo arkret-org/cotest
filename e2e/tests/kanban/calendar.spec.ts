@@ -104,7 +104,6 @@ test("@fully-implemented calendar schedule and RSVP survive the canonical Strand
         bootResponses: bootResponses.join(", "),
         createFailed: await status.getByText(/create failed:/i).isVisible(),
         creating: await status.getByText("Creating Realm...", { exact: true }).isVisible(),
-        recoveryGate: await wizard.locator(".encrypted-realm-recovery-gate").isVisible(),
       });
       throw error;
     });

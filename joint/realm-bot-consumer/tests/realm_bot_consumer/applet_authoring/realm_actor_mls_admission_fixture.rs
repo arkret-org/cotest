@@ -476,7 +476,6 @@ fn admission_signed_claim(
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut body = KeyPackagesClaimRequestBody {
         leaf_allocation: None,
-        mls_join_admission_receipt: None,
         target_membership_commit_id: None,
         claim_request_token: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
             rand::random::<[u8; 32]>(),
@@ -1828,7 +1827,6 @@ async fn admission_material_expiry(
     .unwrap()
     .value;
     let request = MlsMemberRosterAuthorityReadRequestBody {
-
         effective_scope: candidate.creation_scope.clone(),
         target_commit_event_ref: state.current_mls_commit_event_ref.clone(),
         target_epoch: state.epoch,

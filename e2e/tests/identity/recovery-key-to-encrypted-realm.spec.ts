@@ -199,9 +199,6 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         (hit) => hit.path === "/_arkret/self/keys/keypackages/upload",
       ).length;
       await test.step("create, open, write and reload the encrypted Realm", async () => {
-        await expect(
-          page.locator(".encrypted-realm-recovery-gate"),
-        ).toHaveCount(0);
         const faultKind = cut === "accepted_create_response_loss" ? "ak.realm.create"
           : cut === "accepted_discussion_response_loss" ? "ak.strand.create"
           : "ak.realm.default_strand.set";
@@ -310,9 +307,6 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
           if ("error" in result) throw result.error;
           realmId = result.value;
         }
-        await expect(
-          page.locator(".encrypted-realm-recovery-gate"),
-        ).toHaveCount(0);
         await waitForEventIngress(protocolHits,
           (wire) => wire.includes(realmId) && wire.includes("ak.mls.genesis"),
           "original creator Genesis follows product discussion initialization");

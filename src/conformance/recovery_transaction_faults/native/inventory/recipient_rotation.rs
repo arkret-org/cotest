@@ -1,8 +1,5 @@
 //! Rotate a real replacement's recovery recipient over all retained roots.
-use arkret_models_kernel::events_payloads::key_backup::{
-    ControllerBackupTrustAnchor, UnsignedKeyBackupActiveSeries,
-};
-use arkret_wire::{BackupSeriesId, CommittedEventRef, Event, Hash};
+use arkret_wire::{CommittedEventRef, Event, Hash};
 
 use super::*;
 
@@ -175,59 +172,6 @@ async fn verify_new_originals(
     Ok(message.event_id)
 }
 
-pub(super) async fn select_series(
-    member: &Member,
-    generation: u64,
-    series: &BackupSeriesId,
-    basis: BackupActiveSeriesState,
-) -> Result<()> {
-    ensure!(basis.account_id == member.account);
-    let (revision, previous) = match basis.secret_storage {
-        BackupActiveSeriesPointer::Absent {} => (1, vec![]),
-        BackupActiveSeriesPointer::Active {
-            active_series_id,
-            series_pointer_revision,
-            ..
-        } => (series_pointer_revision + 1, vec![active_series_id]),
-    };
-    let pointer = UnsignedKeyBackupActiveSeries::new(
-        member.actor.clone(),
-        BackupKind::SecretStorage,
-        series.clone(),
-        revision,
-        previous,
-        basis.authority_commit_id,
-        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
-        member.method.clone(),
-        ControllerBackupTrustAnchor {
-            authorize_event_id: member.authorize_event_id.clone(),
-            generation_ref: generation,
-        },
-    )?;
-    let sig = member.key.sign(&pointer.signing_payload_bytes()?);
-    let pointer = pointer.attach_signature(
-        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(sig.to_bytes()))
-            .map_err(anyhow::Error::msg)?,
-    )?;
-    let event = private_event(
-        member,
-        &basis.control_realm_id,
-        EventKind::KeyBackupActiveSeries,
-        serde_json::to_value(pointer)?,
-    );
-    let commit = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
-        &member.client,
-        &member.account,
-        member.device.as_str(),
-        &event,
-    )
-    .await
-    .context("select the signed content root series")?;
-    let original = accepted_full_view(&member.client, &event.event_id).await?;
-    ensure!(original.commit == commit && original.event == event);
-    verify_original(&original, member)
-}
-
 pub(in super::super) async fn run(
     member: &Member,
     material: &Material,
@@ -293,21 +237,17 @@ pub(in super::super) async fn run(
             && epochs[0].root_context.epoch < epochs[1].root_context.epoch
             && empty.root.root_context.effective_scope == material.empty_group.scope_ref
     );
-    let series: BackupSeriesId =
-        arkret_identifiers::new_prefixed_uuid7("ak:backup_series:").parse()?;
-    let mut packets: Vec<KeyBackup> = Vec::new();
-    for entries in [epochs.as_slice(), std::slice::from_ref(&empty.root)] {
-        let supersedes = match packets.last() {
-            Some(previous) => Some((
-                previous.backup_id.clone(),
-                Hash::new(arkret_canonical::sha256_digest(
-                    previous.signing_payload_bytes()?,
-                ))?,
-            )),
-            None => None,
-        };
+    let mut packets = Vec::new();
+    for entry in epochs.iter().chain(std::iter::once(&empty.root)) {
+        let entries = std::slice::from_ref(entry);
+        let backup_id = garth::mls::backup_series::fresh_backup_id()?;
+        let series_id = arkret_wire::BackupSeriesId::new(backup_id.as_str().replacen(
+            "ak:backup:",
+            "ak:backup_series:",
+            1,
+        ))?;
         let packet = ContentRootBackupDraft {
-            backup_id: arkret_identifiers::new_prefixed_uuid7("ak:backup:").parse()?,
+            backup_id,
             actor_id: member.actor.clone(),
             created_at: arkret_canonical::normalize_timestamp_canonical(
                 arkret_canonical::Timestamp::now(),
@@ -331,9 +271,9 @@ pub(in super::super) async fn run(
                 policy_revision: overlap.policy_revision,
             },
             domain_separation: material.packet.domain_separation.clone(),
-            series_id: series.clone(),
-            series_sequence: packets.len() as u64,
-            supersedes,
+            series_id,
+            series_sequence: 0,
+            supersedes: None,
         }
         .seal(entries.to_vec(), &keys.backup_hpke_public_key, |bytes| {
             Ok(member.key.sign(bytes).to_bytes().to_vec())
@@ -385,15 +325,6 @@ pub(in super::super) async fn run(
         packets.push(packet);
     }
     ensure!(packets[0].encryption.aead.enc != packets[1].encryption.aead.enc);
-    let basis = sdk
-        .list_key_backups(&Default::default())
-        .await?
-        .active_series;
-    ensure!(
-        basis.control_realm_id == *realm && basis.secret_storage.series_id().is_some(),
-        "rekey did not select a current series"
-    );
-    select_series(member, generation, &series, basis).await?;
     let (_, final_event) = policy_event(member, &overlap, vec![new_key], realm, authority).await?;
     accepted_policy(member, &final_event)
         .await
@@ -421,12 +352,10 @@ pub(in super::super) async fn run(
             &words,
         )
         .await
-        .context("resolve historical root to current series")?;
-        let list = sdk.list_key_backups(&Default::default()).await?;
-        ensure!(list.active_series.secret_storage.series_id() == Some(&series));
+        .context("resolve historical root for retained recipient")?;
     }
-    let protected = verify_new_originals(member, material, backed, &packets[0]).await?;
+    let protected = verify_new_originals(member, material, backed, &packets[1]).await?;
     Ok(
-        json!({"original_cut":cut,"rotated_series":series,"original_roots":3,"compacted_business_roots":2,"final_policy":final_event.event_id,"cold_reads":2,"protected_message":protected,"old_snapshot_excluded":true}),
+        json!({"original_cut":cut,"deposits":packets.len(),"original_roots":3,"business_roots":2,"final_policy":final_event.event_id,"cold_reads":2,"protected_message":protected,"old_snapshot_excluded":true}),
     )
 }

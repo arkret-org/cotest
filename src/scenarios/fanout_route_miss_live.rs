@@ -903,7 +903,7 @@ pub async fn replication_body(
             endpoint_auth_bundles: vec![bundle],
             branch: CommittedReplicationBranch::CommittedReplication,
             replications: vec![CommittedEventSubmission {
-                join_admission_receipt_digest: None,
+                join_grant: None,
                 event_submission: EventAdmissionSubmission::new(event.clone()),
                 source_commit: commit.clone(),
                 producer_signer_fact: Some(fact.into()),

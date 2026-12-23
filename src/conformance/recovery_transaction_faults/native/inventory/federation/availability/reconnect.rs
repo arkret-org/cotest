@@ -69,7 +69,7 @@ pub(super) async fn run(
     let winner = &replaced.removed;
     ensure!(accepted_full_view(&member.client, &winner.event.event_id).await? == *winner);
     let (policy, recipient, keys) = super::super::root_confirmation::recipient(authority)?;
-    let (root, packet, selection) = prepare_root(
+    let (root, packet) = prepare_root(
         member,
         &replaced.group,
         &entry.genesis_event_ref,
@@ -79,10 +79,8 @@ pub(super) async fn run(
         &recipient,
         &policy,
         &keys.backup_hpke_public_key,
-        false,
     )
     .await?;
-    ensure!(selection.is_none());
     ensure!(
         root.root_context.epoch == replaced.final_state.epoch
             && root.root_base64url == owner_group.export_content_root(&root.root_context)?

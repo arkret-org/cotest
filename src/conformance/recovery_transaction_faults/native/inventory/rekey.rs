@@ -6,8 +6,35 @@ use arkret_wire::{
 
 use super::*;
 use crate::scenarios::call_recording_live::material_request;
-mod series;
-pub(super) use series::read_active_package;
+pub(in crate::conformance::recovery_transaction_faults::native::inventory) async fn read_active_package(
+    member: &Member,
+    id: &arkret_wire::BackupId,
+) -> Result<KeyBackup> {
+    let http = member.client.sdk();
+    let challenge = http
+        .issue_key_backup_unlock_challenge(
+            id,
+            &KeysBackupsIssueUnlockChallengeRequestBody {
+                request_id: arkret_wire::RequestId::new_v7_at(
+                    arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64,
+                ),
+                content_history: None,
+            },
+        )
+        .await
+        .context("current replacement requests its own sealed backup")?;
+    let proof = challenge.sign_unlock_proof_at(
+        BackupKind::ContentEpochRootDeposit,
+        member.method.clone(),
+        arkret_canonical::Timestamp::now(),
+        |bytes| Ok(member.key.sign(bytes).to_bytes().to_vec()),
+    )?;
+    let packet = http
+        .unlock_key_backup(id, &KeysBackupsUnlockRequestBody::account(proof))
+        .await?;
+    ensure!(&packet.backup_id == id && packet.actor_id == member.actor);
+    Ok(packet)
+}
 
 pub(in super::super) struct RecoveredEpoch {
     pub(super) root: ContentRootBackupEntry,
@@ -553,8 +580,7 @@ pub(super) async fn prepare_root(
     recipient_ref: &str,
     policy: &RecoveryPolicyRef,
     recipient_public: &[u8; 32],
-    stage_first: bool,
-) -> Result<(ContentRootBackupEntry, KeyBackup, Option<Event>)> {
+) -> Result<(ContentRootBackupEntry, KeyBackup)> {
     let client = &member.client;
     let realm = group.scope().realm_id();
     let declaration = accepted_full_view(client, &realm.context("Realm group")?.event_id()).await?;
@@ -573,8 +599,6 @@ pub(super) async fn prepare_root(
         backup_strategy_ref: declaration.event.event_id,
     };
     let secret = group.export_content_root(&context)?;
-    let (series_id, series_sequence, supersedes, selection) =
-        series::next_root(member, pcr_cut, generation, stage_first).await?;
     let root = ContentRootBackupEntry {
         item_kind: ContentRootItemKind::ContentEpochRoot,
         secret_id: "replacement_epoch_root".into(),
@@ -582,8 +606,14 @@ pub(super) async fn prepare_root(
         root_context: context,
         root_base64url: secret,
     };
+    let backup_id = garth::mls::backup_series::fresh_backup_id()?;
+    let series_id = arkret_wire::BackupSeriesId::new(backup_id.as_str().replacen(
+        "ak:backup:",
+        "ak:backup_series:",
+        1,
+    ))?;
     let packet = ContentRootBackupDraft {
-        backup_id: arkret_identifiers::new_prefixed_uuid7("ak:backup:").parse()?,
+        backup_id,
         actor_id: member.actor.clone(),
         created_at: arkret_canonical::normalize_timestamp_canonical(
             arkret_canonical::Timestamp::now(),
@@ -605,13 +635,13 @@ pub(super) async fn prepare_root(
         recovery_policy_ref: policy.clone(),
         domain_separation: KeyBackupDomainSeparation::default(),
         series_id,
-        series_sequence,
-        supersedes,
+        series_sequence: 0,
+        supersedes: None,
     }
     .seal(vec![root.clone()], recipient_public, |input| {
         Ok(member.key.sign(input).to_bytes().to_vec())
     })?;
-    Ok((root, packet, selection))
+    Ok((root, packet))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -628,7 +658,7 @@ pub(super) async fn put_and_open_root(
     recipient_public: &[u8; 32],
     recipient: &[u8; 32],
 ) -> Result<(ContentRootBackupEntry, KeyBackup)> {
-    let (root, packet, selection) = prepare_root(
+    let (root, packet) = prepare_root(
         member,
         group,
         genesis_ref,
@@ -638,7 +668,6 @@ pub(super) async fn put_and_open_root(
         recipient_ref,
         policy,
         recipient_public,
-        true,
     )
     .await?;
     let client = &member.client;
@@ -655,21 +684,6 @@ pub(super) async fn put_and_open_root(
         )
         .await?;
     ensure!(ack.ciphertext_digest == packet.ciphertext_digest);
-    if let Some(selection) = selection {
-        let winner = final_view.commit.commit_id.to_string();
-        let staged: i64 = query(database, move |db| {
-            Ok(db.query_one(
-            "SELECT count(*) FROM content_recovery_scope_results WHERE winning_commit_id=$1",
-            &[&winner],
-        )?.get(0))
-        })
-        .await?;
-        ensure!(
-            staged == 0,
-            "unselected root cannot complete personal recovery"
-        );
-        series::select(member, &selection).await?;
-    }
     let backup_id = packet.backup_id.to_string();
     let stored: Value = query(database, move |db| {
         Ok(db

@@ -8,7 +8,7 @@ import { enterSecretText } from "./secret-input";
 import { expect, test, type Page, type Route, type Request, type TestInfo, type Locator } from './arkret-test';
 import { assertAuthoritySubmitOutcome, sdkEventDerivedIds, wireErrCode } from './coland-api';
 import { eventIsInRealm, decodeIngressEvents, type IngressEvent as SubmittedEvent } from './event-ingress';
-import type { SidecarEnsureRequestBody, SidecarEnsureResponseBody, AccountId, ActorId } from './generated/spec-wire-objects';
+import type { SidecarEnsureResponseBody, AccountId, ActorId } from './generated/spec-wire-objects';
 export type PairingHandle={agentId:string;pairingRequestId:string;pairingCode:string};
 export const PRIVATE_COMPOSER_SCOPE_LABEL = "Private · You and your authorized agents";
 const AGENT_LIST_PATH='/_arkret/self/agents';
@@ -155,15 +155,6 @@ export async function provisionAgent(
   await expect(inkson.locator(".agent-admin-slug-title")).toHaveText(agentSlug, {
     timeout: remainingProvisionBudget(),
   });
-  const target = inkson.locator(".agent-runtime-target");
-  await expect(target).toBeVisible({ timeout: remainingProvisionBudget() });
-  expect(JSON.parse(await target.innerText())).toEqual({
-    agent_account_id: body.agent_account_id,
-    controller_account_id: body.controller_account_id,
-    principal_control_realm_id: body.principal_control_realm_id,
-    station_base_url: body.station_base_url,
-    account_authority_base_url: body.account_authority_base_url,
-  });
   await assertAgentPermissionOverview(inkson, agentSlug);
   return { agentId: body.agent_id };
 }
@@ -202,18 +193,33 @@ export async function authorizeSavfoxRuntime(
   inkson: Page, savfox: Page, pairing: { agentId: string }, previous?: AuthorizedRuntime,
   loseReplacementReceipt = false,
 ): Promise<AuthorizedRuntime> {
+  await inkson.locator(".agent-key-import-toggle").click();
+  // Each authorization starts empty, including replacement keys. Select
+  // the same messaging ceiling as provisioning, before freezing the claim.
+  const importForm = inkson.locator(".agent-key-import-form");
+  const capabilities = ["Read", "Reply as agent", "Subscribe events", "Scan catch-up", "Submit events", "Secure messaging"];
+  await expect(importForm.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  for (const name of capabilities) {
+    const option = importForm.getByRole("checkbox", { name, exact: true });
+    await option.check();
+    await expect(option).toBeChecked();
+  }
+  await expect(importForm.getByRole("checkbox", { checked: true })).toHaveCount(capabilities.length);
   const target = inkson.locator(".agent-runtime-target");
   const config = JSON.parse(await target.innerText());
   expect(config.agent_account_id.principal_id).toBe(pairing.agentId);
   expect(Object.keys(config).sort()).toEqual([
     "account_authority_base_url", "agent_account_id", "controller_account_id",
-    "principal_control_realm_id", "station_base_url",
+    "controller_device_generation", "key_id", "principal_control_realm_id", "proposed_key_scope", "station_base_url",
   ]);
+  const {controller_device_generation, key_id, proposed_key_scope, ...connectionTarget}=config;
+  expect(controller_device_generation).toBeGreaterThan(0);
+  expect(key_id).toMatch(/^agent-key-/);
   const approved = inkson.locator(".agent-runtime-connection");
   if (previous) {
     await expect(approved).toContainText(previous.authorized_event_id, { timeout: 90_000 });
     expect(JSON.parse(await approved.innerText())).toEqual({
-      ...config, authorized_event_id: previous.authorized_event_id,
+      ...connectionTarget, authorized_event_id: previous.authorized_event_id,
       authority_commit_id: previous.authority_commit_id, verification_method: previous.verification_method,
     });
   } else {
@@ -243,12 +249,14 @@ export async function authorizeSavfoxRuntime(
   await field("Arkret Base URL").fill(config.station_base_url);
   await field("Arkret Service DID").fill(config.agent_account_id.station_id);
   await field("Trusted Agent target").fill(canonicalJson(config));
-  await savfox.getByRole("button", { name: "Generate key & sign AgentRuntimeKeyClaim", exact: true }).click();
-  const signed = savfox.locator(".arkret-pairing").getByText(/Signed AgentRuntimeKeyClaim/);
+  await savfox.getByRole("button", { name: "Generate key & sign AgentRuntimeEnrollmentPackage", exact: true }).click();
+  const signed = savfox.locator(".arkret-pairing").getByText(/Signed AgentRuntimeEnrollmentPackage/);
   await expect(signed).toBeVisible({ timeout: 120_000 });
-  const parts = (await signed.textContent())?.match(/Signed AgentRuntimeKeyClaim \(digest (sha256:[a-f0-9]{64})\):\s*(\{[\s\S]*\})/);
+  const parts = (await signed.textContent())?.match(/Signed AgentRuntimeEnrollmentPackage \(digest (sha256:[a-f0-9]{64})\):\s*(\{[\s\S]*\})/);
   if (!parts) throw new Error("Savfox did not display the signed claim and key fingerprint");
-  const claim = JSON.parse(parts[2]);
+  const enrollment = JSON.parse(parts[2]);
+  const claim = enrollment.agent_runtime_key_claim;
+  const proof = enrollment.endpoint_capability_candidate_pop;
   expect(claim.public_key.key).toMatch(/^[A-Za-z0-9_-]{43}$/);
   // A replacement must use a fresh runtime key even when both gateways
   // share an OS account. A new method fragment alone cannot rotate it.
@@ -256,45 +264,18 @@ export async function authorizeSavfoxRuntime(
   expect(claim.agent_account_id).toEqual(config.agent_account_id);
   expect(claim.controller_account_id).toEqual(config.controller_account_id);
   expect(claim.principal_control_realm_id).toBe(config.principal_control_realm_id);
-  await inkson.locator(".agent-key-import-toggle").click();
-  // Each authorization starts empty, including replacement keys. Select
-  // the same messaging ceiling as provisioning, before freezing the claim.
-  const importForm = inkson.locator(".agent-key-import-form");
-  const capabilities = ["Read", "Reply as agent", "Subscribe events", "Scan catch-up", "Submit events", "Secure messaging"];
-  await expect(importForm.getByRole("checkbox", { checked: true })).toHaveCount(0);
-  for (const name of capabilities) {
-    const option = importForm.getByRole("checkbox", { name, exact: true });
-    await option.check();
-    await expect(option).toBeChecked();
-  }
-  await expect(importForm.getByRole("checkbox", { checked: true })).toHaveCount(capabilities.length);
-  await enterSecretText(inkson, inkson.locator(".agent-key-claim-input"), canonicalJson(claim));
+  await enterSecretText(inkson, inkson.locator(".agent-key-claim-input"), canonicalJson(enrollment));
   const verified = inkson.locator(".agent-key-verified-box");
   await verified.locator(".agent-key-details-collapsible").getByRole("button").click();
   await expect(verified).toContainText(parts[1]);
-  // The runtime claim does not prove possession for this exact endpoint
-  // proposal. Transfer the controller's proposal and the runtime's proof
-  // through the two product surfaces before the controller countersigns.
-  const proposal = JSON.parse(await verified.locator(".mono").filter({ hasText: /^\s*\{/ }).innerText());
-  expect(proposal.candidate.account_id).toEqual(config.controller_account_id);
-  expect(proposal.candidate.endpoint_subject.agent_id).toBe(pairing.agentId);
-  expect(proposal.candidate.endpoint_subject.signing_key).toBe(claim.public_key.key);
+  expect(proof.candidate.account_id).toEqual(config.controller_account_id);
+  expect(proof.candidate.endpoint_subject.agent_id).toBe(pairing.agentId);
+  expect(proof.candidate.endpoint_subject.signing_key).toBe(claim.public_key.key);
   // Runtime-self is an exact operation on the signed key ceiling. Neither
   // content-read capabilities nor a stream subscription can stand in for it.
   const runtimeSelf = "ak.self.agent.resource.get.v1";
-  expect(proposal.agent_key_scope.actions).toContain(runtimeSelf);
-  expect(proposal.agent_key_scope.resources).toContainEqual({ kind: "operation", operation: runtimeSelf });
-  const pairingCard = savfox.locator(".arkret-pairing");
-  await pairingCard.locator("textarea").fill(canonicalJson(proposal));
-  await pairingCard.getByRole("button", { name: "Confirm proposal and sign proof of possession", exact: true }).click();
-  const signedProof = pairingCard.getByText(/Return this signed proof to Inkson/);
-  await expect(signedProof).toBeVisible({ timeout: 120_000 });
-  const proofText = (await signedProof.textContent())?.match(/Authorization is still pending\.\s*(\{[\s\S]*\})/);
-  if (!proofText) throw new Error("Savfox did not display a signed endpoint proof");
-  const proof = JSON.parse(proofText[1]);
-  expect(canonicalJson(proof.proposal) === canonicalJson(proposal.candidate)).toBe(true);
-  await enterSecretText(inkson, verified.locator(".agent-key-candidate"), canonicalJson(proof));
-  await expect(verified.locator(".agent-key-response-verified")).toBeVisible();
+  expect(proposed_key_scope.actions).toContain(runtimeSelf);
+  expect(proposed_key_scope.resources).toContainEqual({ kind: "operation", operation: runtimeSelf });
   const authorizes = (request: Request) => request.method() === "POST"
     && new URL(request.url()).pathname === EVENTS_SUBMIT_PATH
     && request.postDataJSON()?.event?.kind === "ak.agent.key.authorize";
@@ -335,10 +316,10 @@ export async function authorizeSavfoxRuntime(
   expect(submission).not.toHaveProperty("expected_commit_id");
   const payload = submission.event.payload;
   const { issuer_signature, candidate_pop_signature, ...certificate } = payload.endpoint_capability_certificate;
-  expect(canonicalJson(certificate) === canonicalJson(proposal.candidate)).toBe(true);
+  expect(certificate).toMatchObject(proof.candidate);
   expect(candidate_pop_signature === proof.candidate_pop_signature).toBe(true);
   expect(typeof issuer_signature === "string" && issuer_signature.length > 0).toBe(true);
-  expect(payload.agent_key_scope).toEqual(proposal.agent_key_scope);
+  expect(payload.agent_key_scope).toEqual(proposed_key_scope);
   expect(payload.public_key.key).toBe(claim.public_key.key);
   expect(payload.supersedes ?? []).toEqual(previous ? [{
     key_id: previous.key_id, authorized_event_id: previous.authorized_event_id,
@@ -352,9 +333,9 @@ export async function authorizeSavfoxRuntime(
   assertAuthoritySubmitOutcome(outcome, submission.event, "runtime authorization");
   expect(outcome.commit.commit_id).toMatch(/^ak:stream_commit:/);
   await expect(approved).toContainText(submission.event.event_id, { timeout: 120_000 });
-  expect(JSON.parse(await target.innerText())).toEqual(config);
+  expect(payload.key_id).toBe(key_id);
   const connection = JSON.parse(await approved.innerText());
-  expect(connection).toEqual({ ...config, authorized_event_id: submission.event.event_id,
+  expect(connection).toEqual({ ...connectionTarget, authorized_event_id: submission.event.event_id,
     authority_commit_id: outcome.commit.commit_id, verification_method: payload.verification_method });
   await field("Approved connection").fill(canonicalJson(connection));
   await savfox.getByRole("button", { name: "Verify runtime-self & Save", exact: true }).click();
@@ -474,29 +455,24 @@ export async function approvePrivateAgentReply(
   const row = forAccount(target.agent);
   await row.getByRole("button", { name: "○ Reply", exact: true }).click();
   await expect(row.getByRole("button", { name: "✓ Reply", exact: true })).toBeVisible();
-  const consent = editor.getByRole("button", { name: /^Confirm encrypted recipients / });
+  const consent = editor.getByRole("button", { name: /^Approve encrypted recipients / });
   await expect(consent).toContainText(target.agent.principal_id);
-  const accepted = async (kind: string) => {
-    const attempt = privateControlAttempt();
-    const response = await page.waitForResponse(async candidate => {
+  const attempt = privateControlAttempt();
+  const [response] = await Promise.all([
+    page.waitForResponse(async candidate => {
       const outgoing = candidate.request();
-      if (outgoing.method() !== "POST" || new URL(candidate.url()).pathname !== EVENTS_SUBMIT_PATH) return false;
+      if (outgoing.method() !== "POST" || new URL(candidate.url()).pathname !== "/_arkret/self/sidecars/ensure") return false;
       const body = outgoing.postData();
-      if (!body || !eventSubmissions(body).some(event => event.kind === kind)) return false;
+      if (!body || JSON.parse(body).realm_id !== target.sidecar || !JSON.parse(body).audience_confirm_event) return false;
       const problem = candidate.status() === 503 ? await candidate.json() : undefined;
       return attempt(body, candidate.status(), wireErrCode(problem), problem);
-    }, { timeout: 120_000 });
-    const event = eventSubmissions(response.request().postData()).find(event => event.kind === kind)!;
-    const outcome = await response.json();
-    expect(response.ok(), kind + " admission HTTP " + response.status() + " " + (wireErrCode(outcome) ?? "")).toBe(true);
-    assertAuthoritySubmitOutcome(outcome, event, kind);
-    return event;
-  };
-  const [audience, permission] = await Promise.all([
-    accepted("ak.sidecar.audience.confirm"),
-    accepted("ak.sidecar.permission.set"),
+    }, { timeout: 120_000 }),
     consent.click(),
   ]);
+  const { audience_confirm_event: audience, permission_set_events: [permission] } = response.request().postDataJSON();
+  const outcome = await response.json();
+  expect(response.ok(), "Sidecar approval HTTP " + response.status() + " " + (wireErrCode(outcome) ?? "")).toBe(true);
+  expect(outcome.committed_event_refs.map((ref: {event_id:string}) => ref.event_id)).toEqual([audience.event_id, permission.event_id]);
   verifyInitialReplyGrant(target, audience, permission, existing);
 }
 
@@ -546,17 +522,8 @@ export async function submitSidecarComposerDraft(
     if (firstDraft) {
       expect(messages, "the first private draft requires explicit owner review").toHaveLength(0);
       await expect(input).toHaveValue(original);
-      await approvePrivateAgentReply(card, { ...target, sidecar });
-      await expect(input).toHaveValue(original);
-      await expect(card.locator(".composer-send-scope")).toHaveText(PRIVATE_COMPOSER_SCOPE_LABEL);
-      // Owner approval precedes MLS Add, Welcome and authenticated audience delivery.
-      // None of those transitions is the user's message publication.
-      await expect(card.locator(".send-chat-button")).toBeEnabled({ timeout: 180_000 });
       await beforeFirstPublication?.();
-      await expect(input).toHaveValue(original);
-      await expect(card.locator(".send-chat-button")).toBeEnabled();
-      expect(messages, "approval must retain the draft for explicit Send").toHaveLength(0);
-      await card.locator(".send-chat-button").click();
+      await approvePrivateAgentReply(card, { ...target, sidecar });
       await expect.poll(() => messages.length, { timeout: 120_000 }).toBeGreaterThan(0);
     }
     expect(messages.length, "the approved draft must publish").toBeGreaterThan(0);
@@ -592,13 +559,21 @@ export async function waitForSidecarEnsureAcceptance(
     },
     { timeout: 120_000 },
   );
-  const { create_event: create, main_strand_event: attach } =
-    response.request().postDataJSON() as SidecarEnsureRequestBody;
+  type SignedSlot = { event_id: string, scope_ref: unknown };
+  const submitted = response.request().postDataJSON() as {
+    create_event: SignedSlot & { actor_id: ActorId, payload: { object: { source_realm_id: string } } },
+    main_strand_event: SignedSlot,
+    context_attach_event?: SignedSlot,
+    mls_genesis_submission?: { event: SignedSlot },
+    audience_confirm_event?: SignedSlot,
+    permission_set_events?: SignedSlot[],
+  };
+  const { create_event: create, main_strand_event: main } = submitted;
   if (response.status() !== 200) {
     await testInfo.attach("sidecar-ensure-failure", {
       body: Buffer.from(JSON.stringify({
         status: response.status(),
-        source_realm_id: create.payload.source_realm_id,
+        source_realm_id: create.payload.object.source_realm_id,
         controller_account_id: create.actor_id.kind === "account" ? create.actor_id.account_id : undefined,
       }, null, 2)),
       contentType: "application/json",
@@ -607,8 +582,8 @@ export async function waitForSidecarEnsureAcceptance(
   expect(response.status()).toBe(200);
   const accepted = await response.json() as SidecarEnsureResponseBody;
   if (accepted.outcome === "existing") {
-    const { sidecar } = accepted.existing;
-    expect(sidecar.source_realm_id).toBe(create.payload.source_realm_id);
+    const { sidecar } = accepted.sidecar_view;
+    expect(sidecar.source_realm_id).toBe(create.payload.object.source_realm_id);
     expect(create.actor_id).toEqual({ kind: "account", account_id: sidecar.controller_account_id });
     return sidecar.id;
   }
@@ -616,9 +591,12 @@ export async function waitForSidecarEnsureAcceptance(
   expect(create.scope_ref).toEqual({ kind: "realm_genesis" });
   const sidecarId = retypeEventDerivedId(create.event_id, "realm");
   const stream = { kind: "realm", realm_id: sidecarId };
-  expect(attach.scope_ref).toEqual(stream);
-  expect(accepted.committed_event_refs).toHaveLength(2);
-  for (const [position, event] of [create, attach].entries()) {
+  expect(main.scope_ref).toEqual(stream);
+  expect(accepted.sidecar_view.sidecar.id).toBe(sidecarId);
+  const slots = [create, main, submitted.context_attach_event, submitted.mls_genesis_submission?.event,
+    submitted.audience_confirm_event, ...(submitted.permission_set_events ?? [])].filter((event): event is SignedSlot => !!event);
+  expect(accepted.committed_event_refs).toHaveLength(slots.length);
+  for (const [position, event] of slots.entries()) {
     expect(accepted.committed_event_refs[position]).toMatchObject({
       event_id: event.event_id,
       stream_ref: stream,

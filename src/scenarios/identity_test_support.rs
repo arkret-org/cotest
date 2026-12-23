@@ -913,7 +913,12 @@ async fn bootstrap_test_device_authorization(
         arkret::signatures::SignEventOptions::new().with_created_at(created_at),
     )?;
     let authorize_event_id = authorize.event_id.clone();
-    let unit = build_pcr_genesis_unit(create.into_event(), authorize.into_event())?;
+    let initial = arkret_test_kit::pcr_genesis::sign_initial_policy(
+        authorize.event(),
+        policy.clone(),
+        &device_signer,
+    )?;
+    let unit = build_pcr_genesis_unit(create.into_event(), authorize.into_event(), initial)?;
     let principal_registration_anchor = PrincipalRegistrationAnchor::WebvhRegistration {
         registration_did_operation: Box::new(prepared.submit_body.clone()),
         log_entries: vec![serde_json::from_value(prepared.log_entry.clone())?],

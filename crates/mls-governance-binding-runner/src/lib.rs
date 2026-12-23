@@ -9,10 +9,8 @@ use arkret_mls::{
     VerifiedMlsGovernanceBinding, verify_current_send_governance_binding,
     verify_governance_binding_against_public_state_and_payload,
     verify_governance_binding_transition, verify_historical_governance_binding,
-    verify_mls_genesis_binding_proposal,
 };
 use arkret_models_crypto::MlsGovernanceBindingPayload;
-use arkret_models_kernel::events_payloads::mls::MlsGenesisBindingProposalCarrier;
 use arkret_wire::{ErrorCode, EventId, ScopeRef, WireError};
 use serde_json::Value;
 
@@ -379,42 +377,13 @@ fn run_historical_replay(case: &Value) -> Result<CaseExecutionResult> {
     Ok(case_result(case["case_id"].as_str().unwrap(), 6))
 }
 
-fn run_proposal(case: &Value) -> Result<CaseExecutionResult> {
-    let mut effects = EffectSink::default();
-    let accepted = serde_json::to_vec(&case["accepted_carrier"])?;
-    let carrier = MlsGenesisBindingProposalCarrier::from_json_slice(&accepted)?;
-    effects.accept(verify_mls_genesis_binding_proposal(&carrier))?;
-    let mut assertions = 2;
-    for sample in case["rejection_samples"]
-        .as_array()
-        .context("rejection_samples[] missing")?
-    {
-        let encoded = serde_json::to_vec(&sample["carrier"])?;
-        match reason(sample) {
-            Some("schema_violation") => {
-                effects
-                    .reject_schema(MlsGenesisBindingProposalCarrier::from_json_slice(&encoded))?;
-            }
-            Some(expected) => {
-                let carrier = MlsGenesisBindingProposalCarrier::from_json_slice(&encoded)?;
-                effects.reject(verify_mls_genesis_binding_proposal(&carrier), expected)?;
-            }
-            None => anyhow::bail!("proposal rejection has no reason"),
-        }
-        ensure!(sample["expected"]["proof_emitted"] == false);
-        ensure!(sample["expected"]["cache_entry_written"] == false);
-        assertions += 4;
-    }
-    Ok(case_result(case["case_id"].as_str().unwrap(), assertions))
-}
-
 pub fn run_mls_governance_binding_suite() -> Result<MlsGovernanceBindingExecution> {
     let fixture = load_fixture()?;
 
     ensure!(fixture["runner"]["kind"] == "named_suite");
     ensure!(fixture["runner"]["entrypoint"] == MLS_GOVERNANCE_BINDING_ENTRYPOINT);
     let cases = fixture["cases"].as_array().context("cases[] missing")?;
-    ensure!(cases.len() == 5, "canonical top-case count drifted");
+    ensure!(cases.len() == 4, "canonical top-case count drifted");
 
     let executed = cases
         .iter()
@@ -425,7 +394,6 @@ pub fn run_mls_governance_binding_suite() -> Result<MlsGovernanceBindingExecutio
             "historical_replay_does_not_grant_current_send_authority" => {
                 run_historical_replay(case)
             }
-            "pre_genesis_proposal_uses_the_same_binding_schema" => run_proposal(case),
             other => anyhow::bail!("unmapped MLS governance-binding top case {other}"),
         })
         .collect::<Result<Vec<_>>>()?;

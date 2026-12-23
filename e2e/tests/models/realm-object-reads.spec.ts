@@ -76,8 +76,9 @@ test("Realm board remains shared after an authorized move and a read-only member
     const source = created("space", "Open");
     const target = created("space", "Done");
     const initialRank = (card: string) => {
-      const initial = scan.events.find(event => event.kind === "ak.strand.move"
-        && (event.payload as { strand_id?: string })?.strand_id === card)?.payload as { rank: string; target_space_id: string };
+      const create = scan.events.find(event => event.kind === "ak.strand.create"
+        && retypeEventDerivedId(String(event.event_id), "strand") === card);
+      const initial = (create?.payload as { initial_placement: { rank: string; target_space_id: string } }).initial_placement;
       expect(initial).toMatchObject({ target_space_id: source, rank: expect.any(String) });
       return initial.rank;
     };

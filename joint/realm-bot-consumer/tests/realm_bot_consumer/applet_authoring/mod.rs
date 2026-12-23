@@ -731,7 +731,10 @@ impl Fixture {
         };
 
         let destination_service_id = self.state.service_id().to_owned();
-        let request_url = format!("{}{path}", self.state.config().public_base_url.trim_end_matches('/'));
+        let request_url = format!(
+            "{}{path}",
+            self.state.config().public_base_url.trim_end_matches('/')
+        );
         let target = url::Url::parse(&request_url).unwrap();
         let authority = &target[url::Position::BeforeHost..url::Position::AfterPort];
         let mut signed_request = SignedRequestParts {
@@ -1250,55 +1253,14 @@ async fn admin_domain_request(
         .account_device_producer()
         .unwrap()
         .expect("admin Event has a Human Device producer");
-    // Explicit directory issuance is a fixture prerequisite. Local
-    // producer validation prepares its root without retaining it.
-    let query = arkret_models_crypto::KeysQueryRequestBody {
-        device_key_selectors: vec![arkret_models_crypto::QueryAccountDeviceSelector {
-            account_id: producer.account_id.clone(),
-            device_ids: vec![producer.device_id.clone()],
-        }],
-        timeout_ms: None,
-    };
-    let (status, result) = fixture
-        .admin_post(
-            "/_arkret/self/keys/lookup",
-            arkret_wire::ServiceOperationId::SELF_KEYS_READ_LOOKUP_V1,
-            &serde_json::to_value(query).unwrap(),
-            None,
-        )
-        .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "explicit Device directory issuance: {result}"
-    );
-    let result: arkret_models_crypto::KeysQueryResponseBody =
-        serde_json::from_value(result).unwrap();
-    let row = result
-        .device_keys
-        .iter()
-        .find(|entry| entry.account_id == producer.account_id)
-        .and_then(|entry| entry.device_keys.get(&producer.device_id))
-        .expect("complete current Device directory row");
-    let original = fixture
-        .state
-        .test_persistence()
-        .account_device_signer_evidence()
-        .get(
-            &producer.account_id,
-            &producer.device_id,
-            &row.signer_evidence_ref,
-        )
-        .await
-        .unwrap()
-        .expect("explicitly issued original Device evidence retained");
-    original
-        .validate_binding(&producer.account_id, &producer.device_id)
-        .unwrap();
-    assert_eq!(
-        original.signer_evidence_ref().unwrap(),
-        row.signer_evidence_ref
-    );
+    let original = coland_http::test_current_device_evidence(
+        &fixture.state,
+        &producer.account_id,
+        &producer.device_id,
+    )
+    .await
+    .unwrap()
+    .expect("current authorization for admin write");
     let store = PgAuthorityCommitStore {
         pool: fixture.pool.clone(),
     };
@@ -2472,7 +2434,10 @@ mod realm_native_fixture {
         let (bytes, key) = submission_http_parts(operation.as_str(), body, None);
         let digest = content_digest_header(&bytes);
         let metadata = metadata.to_header_value().unwrap();
-        let target = url::Url::parse(&fixture.state.config().public_base_url).unwrap().join(path).unwrap();
+        let target = url::Url::parse(&fixture.state.config().public_base_url)
+            .unwrap()
+            .join(path)
+            .unwrap();
         let mut parts = SignedRequestParts {
             method: "POST".into(),
             target_uri: target.to_string(),

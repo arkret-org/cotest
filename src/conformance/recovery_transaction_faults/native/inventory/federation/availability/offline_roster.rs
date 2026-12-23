@@ -104,21 +104,14 @@ pub(super) async fn run(
     let target = Member::from_client(h.controller.clone(), h.account.clone())?;
     // Publish the target's existing founding recovery policy while its Account
     // Authority authentication is fresh. The first send follows claim expiry.
-    let target_principal = h
-        .controller
-        .principal
-        .as_ref()
-        .context("recipient custody")?;
     let target_session = h
         .controller
         .sdk()
         .own_station_result_client()?
         .context("recipient native session")?;
-    crate::scenarios::agent_runtime_live::ensure_controller_recovery_policy(
-        &h.controller,
+    cotest_test_support::native_content::controller_recovery_recipient(
+        &h.controller.sdk(),
         &h.account,
-        target_principal,
-        &target.method,
         &target_session.binding().trust_domain,
     )
     .await?;

@@ -333,20 +333,11 @@ test.describe("key backup + restore", () => {
       ).toEqual([]);
     } catch (error) {
       const records = await readCreatorRecords(deviceA.page, true).catch(() => []);
-      const privateFailure = (detail: unknown) => {
-        if (detail === "advanced creator cache has no accepted Genesis") return "advanced-cache-current-unavailable";
-        if (detail === "creator private cache has another Genesis ref") return "cache-genesis-ref";
-        if (detail === "creator durable private cache differs from the winning unit") return "cache-private-unit";
-        return "other-private-invariant";
-      };
       await testInfo.attach("safe-a1-creator-failure-coordinates", {
         contentType: "application/json",
         body: JSON.stringify(records.map(record => ({
           scope: record.intent.effective_scope, state: record.state,
-          invariant: record.diagnostic?.invariant,
-          privateFailure: record.diagnostic ? privateFailure(record.diagnostic.invariant_detail) : undefined,
-          lastState: record.diagnostic?.last_state,
-          accepted: record.accepted_genesis?.accepted.event.event_id,
+          accepted: record.receipt?.accepted_genesis_event_id,
           checkpoints: record.checkpoint_coordinates,
         })), null, 2),
       });

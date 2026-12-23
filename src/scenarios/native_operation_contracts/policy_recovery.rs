@@ -145,9 +145,7 @@ pub(super) async fn successor_republication() -> Result<()> {
         EndpointAuthorityMethod, EndpointAuthorityProof, EndpointCustodyMode, RecoveryMethod,
         RecoveryPolicyCert, RepublicationDeviceApproval,
     };
-    use cotest_test_support::native_content::{
-        approved_recovery_policy_submission, ensure_controller_recovery_policy,
-    };
+    use cotest_test_support::native_content::approved_recovery_policy_submission;
 
     let deployment =
         crate::harness::deployment::actual_agent_deployment("recovery-policy-successor").await?;
@@ -158,26 +156,8 @@ pub(super) async fn successor_republication() -> Result<()> {
         .as_ref()
         .context("local founding custody")?;
     let http = author.sdk();
-    let describe = http
-        .describe_for_role(arkret_wire::ServiceKind::Station)
-        .await?;
     let method = arkret_wire::DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
-    let founding = principal
-        .founding_policy
-        .as_ref()
-        .context("missing signed founding policy")?;
-    ensure_controller_recovery_policy(
-        &http,
-        account,
-        &principal.pcr_realm_id,
-        principal.did.as_str(),
-        &method,
-        &describe.trust_domain,
-        &principal.device_signing_key,
-        founding,
-    )
-    .await?;
     let status: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
     let initial = status.active_policy.context("initial accepted policy")?;
     let original = initial.policy.as_ref().context("initial policy original")?;

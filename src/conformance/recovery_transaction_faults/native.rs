@@ -2,7 +2,7 @@
 //! Coauth, process custody and independent PostgreSQL databases.
 mod inventory;
 pub(crate) use inventory::activate as activate_recovery_group;
-pub(crate) use inventory::federation::availability::reserved_remote_claim;
+pub(crate) use inventory::federation::availability::prepare_remote_claim;
 pub use inventory::federation::{forwarded_member_post_state, forwarded_recovery_post_state};
 pub(crate) mod process;
 pub(crate) mod sql;
@@ -561,7 +561,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
             inventory::root_resume::publish(
                 material
                     .as_ref()
-                    .context("missing original for root block series")?,
+                    .context("missing original for epoch deposits")?,
             )
             .await?,
             tempfile::tempdir()?,
@@ -714,7 +714,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                     *key,
                 )
                 .await?;
-                let ids: Vec<_> = packets.iter().map(|p| p.backup_id.to_string()).collect();
+                let ids: Vec<_> = packets.iter().map(|p| p.packet.backup_id.to_string()).collect();
                 let served:i64=query(&station_database,move|db|Ok(db.query_one("SELECT count(DISTINCT backup_id) FROM key_backup_unlock_entries WHERE consumed_at IS NOT NULL AND backup_id=ANY($1)",&[&ids])?.get(0))).await?;
                 ensure!(
                     served == 65,
@@ -795,7 +795,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                     rekeyed
                 }
             } else if many.is_some() {
-                json!({"inventory": second,"coverage":coverage.context("combined resume requires the verified PCR control prefix")?,"root_blocks":65,"distinct_original_roots":1,"meta_pages":5,"before_restart":32,"after_restart":33,"fault_injection":"expire the completed identity recovery session before restart; use the issued replacement device for the remaining reads"})
+                json!({"inventory": second,"coverage":coverage.context("combined resume requires the verified PCR control prefix")?,"root_blocks":65,"distinct_original_roots":65,"meta_pages":5,"before_restart":32,"after_restart":33,"fault_injection":"expire the completed identity recovery session before restart; use the issued replacement device for the remaining reads"})
             } else if let Some(coverage) = coverage {
                 json!({"inventory":second,"coverage":coverage})
             } else {

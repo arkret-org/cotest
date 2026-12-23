@@ -434,7 +434,7 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
         0,
     )?
     .backup_hpke_public_key;
-    let cert = arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
+    let mut cert = arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
         AccountId::new(
             principal.clone(),
             DidCoreId::new("ak:did_core:web:principal.example")?,
@@ -447,6 +447,18 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
         created_at,
         hpke,
     )?;
+    let policy = arkret_test_kit::endpoint_auth::bind_founding_policy(
+        &mut cert,
+        &principal_did,
+        TrustDomainId::new("ak:trust_domain:example.net")?,
+        device_key.to_bytes(),
+        root_material,
+    )?;
+    let device_signer = arkret_signatures::Ed25519PayloadSigner::new(
+        device_key.clone(),
+        principal_did.clone(),
+        device_verification_method.clone(),
+    );
     let hpke_key = arkret_wire::NonEmptyString::new(
         arkret_crypto::identity_root::x25519_public_multikey(&hpke),
     )
@@ -540,14 +552,16 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
         created_at,
     )?;
     let authorize = with_native_unit_proof(authorize, &device_verification_method, &device_key)?;
-    let unit = build_pcr_genesis_unit(create.clone(), authorize.clone())?;
+    let initial =
+        arkret_test_kit::pcr_genesis::sign_initial_policy(&authorize, policy, &device_signer)?;
+    let unit = build_pcr_genesis_unit(create.clone(), authorize.clone(), initial.clone())?;
     unit.validate_ordered_envelopes()?;
-    if build_pcr_genesis_unit(authorize.clone(), create.clone()).is_ok() {
+    if build_pcr_genesis_unit(authorize.clone(), create.clone(), initial.clone()).is_ok() {
         bail!("PCR genesis accepted a reversed create/authorize unit");
     }
     let mut missing_proof = authorize.clone();
     missing_proof.producer_proof = None;
-    if build_pcr_genesis_unit(create.clone(), missing_proof).is_ok() {
+    if build_pcr_genesis_unit(create.clone(), missing_proof, initial).is_ok() {
         bail!("PCR genesis accepted an unsigned founding authorization");
     }
     if serde_json::from_value::<arkret_wire::PcrGenesisUnit>(json!({"events": [create]})).is_ok() {

@@ -88,8 +88,7 @@ fn validate_rotation_cases(value: &Value) -> Result<()> {
         .iter()
         .find(|case| case["case_id"] == "rotation_cases_partial_secret_storage_erase_then_restart")
         .ok_or_else(|| anyhow!("missing partial erase/restart case"))?;
-    // v1 has exactly one backup class: the restart
-    // expectation names secret_storage and nothing else.
+    // This restart case tracks the secret_storage series pointer.
     let after_restart = partial["expected_after_restart"]
         .as_object()
         .ok_or_else(|| anyhow!("partial erase/restart case has no restart expectation"))?;

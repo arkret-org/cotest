@@ -212,7 +212,7 @@ async fn run_case(
     )
     .await?;
     let admitted = admission::join(
-        (&governor.station, &third.station),
+        &governor.station,
         &owner,
         &peer,
         &newcomer,
@@ -352,10 +352,10 @@ async fn run_case(
             "unkeyed departure {}: membership {} -> {}; tree {} epoch {epoch} revision {revision}; late Add {status}, 0 events / 0 commits",
             realm, admitted.join.commit_id, accepted.commit_id, head
         );
-        // C retains the original reservation across membership generations.
+        // C retains the original grant across membership generations.
         // Rejoining must not make the frozen claim eligible again.
         let readmitted = admission::join(
-            (&governor.station, &third.station),
+            &governor.station,
             &owner,
             &peer,
             &newcomer,
@@ -416,13 +416,13 @@ async fn run_case(
             &mut peer_group,
             &base,
             &[&owner, &peer, &newcomer],
-            AdmissionBasis::Reserved(&readmitted, &governor.station, Some(newcomer_keys)),
+            AdmissionBasis::Join(&readmitted, Some(newcomer_keys)),
         )
         .await?;
         verify_winning_claim(&fresh_claim, &readmitted.join, &fresh)?;
         unique_winner(db, &fresh).await?;
         eprintln!(
-            "rejoin {}: old reservation refused; fresh remote-committer receipt won {}",
+            "rejoin {}: old grant refused; fresh grant won {}",
             readmitted.join.commit_id, fresh.commit.commit_id
         );
     } else {
@@ -434,7 +434,7 @@ async fn run_case(
             &mut peer_group,
             &base,
             &[&owner, &peer, &newcomer],
-            AdmissionBasis::Reserved(&admitted, &governor.station, Some(newcomer_keys)),
+            AdmissionBasis::Join(&admitted, Some(newcomer_keys)),
         )
         .await
         .context("admit the new member and install its authorized Welcome")?;
@@ -483,18 +483,16 @@ async fn run_case(
         ensure!(current(&owner, &realm).await? == next);
         unique_winner(db, &winner).await?;
         eprintln!("same signed claim in distinct Add: duplicate_conflict, zero events and commits");
-        let reservation = &admitted.receipt.reservation;
-        let until_expiry = std::time::Duration::try_from(
-            reservation.expires_at - arkret_canonical::Timestamp::now(),
-        )
-        .unwrap_or_default();
+        let grant = &admitted.grant;
+        let until_expiry =
+            std::time::Duration::try_from(grant.expires_at - arkret_canonical::Timestamp::now())
+                .unwrap_or_default();
         tokio::time::sleep(until_expiry + std::time::Duration::from_millis(100)).await;
         let terminal = governor
             .station
             .query_join_terminal(
                 &third.station,
                 &arkret_wire::MlsJoinFinalityRequestBody {
-                    admission_id: reservation.admission_id.clone(),
                     join_commit_id: admitted.join.commit_id.clone(),
                     claim_attestation: original_claim.claim_attestation.clone(),
                 },
@@ -516,12 +514,8 @@ async fn run_case(
                 && terminal.terminal_outcome
                     == arkret_wire::MlsJoinClaimTerminalOutcome::AdmittedAdd
                 && terminal.winning_terminal_commit_id == winner.commit.commit_id,
-            "G must preserve the winning Add in its terminal receipt after the original reservation expires: {terminal:?}"
+            "G must preserve the winning Add in its terminal receipt after the original grant expires: {terminal:?}"
         );
-        third
-            .station
-            .settle_join_terminal(&reservation.admission_id, &terminal)
-            .await?;
         let prior_group = ArkretMlsGroup::restore_from_state_record(&snapshot)?;
         for event in [&before_join, &before_add] {
             require_unreadable(&peer, &prior_group, &owner, &mut joined, event)

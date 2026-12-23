@@ -1,4 +1,4 @@
-//! Private JSON delivery through Inkson's membership form operations and a real Station.
+//! Inkson grants a single KeyPackage on a signed membership Event.
 use std::path::Path;
 use std::time::Duration;
 
@@ -43,20 +43,6 @@ impl Drop for Device {
     fn drop(&mut self) {
         set_active_device_seed_scope(self.previous.as_ref().map(|s| (&s.authority, &s.device_id)));
     }
-}
-
-fn exchange(dir: &Path, name: &str, json: &str) -> Result<String> {
-    let path = dir.join(name);
-    client::write_private_json(&path, json)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        ensure!(
-            std::fs::metadata(&path)?.permissions().mode() & 0o077 == 0,
-            "private handoff readable by another user"
-        );
-    }
-    Ok(std::fs::read_to_string(path)?)
 }
 
 pub struct PrivateAdmission;
@@ -123,7 +109,7 @@ impl PrivateJoinClient for PrivateAdmission {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
             // The removal was submitted in the Account projector's post-commit hook.
-            // Read its accepted group state before issuing the next reservation.
+            // Read its accepted group state before signing the next grant.
             Box::pin(host.catch_up_selected_realm_until_complete(realm)).await?;
         }
         let second = Box::pin(admit_member(&fixture, &host, &dir.path().join("second"))).await?;
@@ -213,19 +199,6 @@ async fn admit_member(
         .keypackages_upload(&upload)
         .await
         .context("upload the target device KeyPackage")?;
-    let settings = {
-        let device = Device::open(committer)?;
-        client::prepare_settings(
-            &committer.client.sdk(),
-            &device.scope,
-            room,
-            "",
-            &host.state_store_handle(),
-        )
-        .await
-        .context("read admission settings from the committer’s verified group")?
-    };
-    let settings = exchange(dir, "settings.json", &settings)?;
     human::prepare_join(
         &target.client,
         room,
@@ -246,89 +219,40 @@ async fn admit_member(
                 room,
                 target.account.clone(),
                 MembershipPayloadState::Join,
-                "private JSON membership",
+                "device membership",
             )?,
         )
         .await?;
-    let (original, reservation) = {
-        let device = Device::open(target)?;
-        client::prepare_original(&device.scope, room).await?;
-        ensure!(client::capture_prepared_original(&event, &target.account).await?);
-        let original = exchange(
-            dir,
-            "event.json",
-            &client::export_original(&device.scope, room)?,
-        )?;
-        let reservation = client::sign_reservation(
-            &target.client.sdk(),
-            &device.scope,
-            room,
-            &original,
-            &settings,
-        )
-        .await
-        .context("target signs the reservation")?;
-        (original, exchange(dir, "reservation.json", &reservation)?)
-    };
-    let receipt = {
-        let device = Device::open(committer)?;
-        let receipt = client::issue(
-            &committer.client.sdk(),
-            &device.scope,
-            room,
-            &original,
-            &reservation,
-        )
-        .await
-        .context("committer obtains the Station receipt")?;
-        ensure!(
-            client::issue(
-                &committer.client.sdk(),
-                &device.scope,
-                room,
-                &original,
-                &reservation
-            )
+    let grant = {
+        let _device = Device::open(target)?;
+        let grant = client::membership_grant(&target.client.sdk(), &event)
             .await?
-                == receipt
-        );
-        exchange(dir, "receipt.json", &receipt)?
-    };
-    {
-        let device = Device::open(target)?;
-        ensure!(
-            client::publish(
-                &target.client.sdk(),
-                &device.scope,
-                "ak:realm:wrong",
-                &original,
-                &receipt,
-            )
-            .await
-            .is_err()
-        );
-        client::publish(
+            .context("membership grant")?;
+        let mut submission = arkret_wire::EventAdmissionSubmission::new(event.clone());
+        submission.mls_join_keypackage_grant = Some(Box::new(grant.clone()));
+        let key = target.key.verifying_key().to_bytes();
+        let producer = arkret::ProducerVerificationContext {
+            actor: target.actor.clone(),
+            verification_method: target.method.clone(),
+            public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+                bytes: key.to_vec(),
+            },
+            digest_suite: event.event_id.digest_suite_code().digest_suite(),
+        };
+        let verified = arkret::VerifiedSubmission::verify(submission, |_| Ok(producer.clone()))?;
+        let outcome = arkret::submit_membership_with_grant(
             &target.client.sdk(),
-            &device.scope,
-            room,
-            &original,
-            &receipt,
-        )
-        .await
-        .context("obtain J from the signed receipt before claiming a package")?;
-        client::publish(
-            &target.client.sdk(),
-            &device.scope,
-            room,
-            &original,
-            &receipt,
+            &verified,
+            &key,
+            arkret_canonical::Timestamp::now(),
         )
         .await?;
-    }
-    {
-        let device = Device::open(target)?;
-        client::end_preparation(&device.scope, room, &original).await?;
-    }
+        ensure!(matches!(
+            outcome,
+            arkret_wire::AuthoritySubmitResponseBody::Accepted { .. }
+        ));
+        grant
+    };
     let accepted = committer
         .client
         .sdk()
@@ -349,7 +273,8 @@ async fn admit_member(
     let first = client::claim(
         committer.client.sdk(),
         &device.scope,
-        &event,
+        &grant.target,
+        &event.scope_ref,
         accepted.commit(),
     )
     .await
@@ -357,7 +282,8 @@ async fn admit_member(
     let replay = client::claim(
         committer.client.sdk(),
         &device.scope,
-        &event,
+        &grant.target,
+        &event.scope_ref,
         accepted.commit(),
     )
     .await?;

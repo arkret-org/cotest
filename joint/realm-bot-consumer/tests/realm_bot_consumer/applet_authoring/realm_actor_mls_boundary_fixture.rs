@@ -153,20 +153,27 @@ async fn boundary_reopen(fixture: &Fixture) -> AppState {
 
 async fn boundary_publish_human(fixture: &Fixture) -> arkret_wire::KeyPackageRef {
     let history = &fixture.pcr.history;
-    boundary_publish_endpoint(fixture, history.founding_device_id.clone(),
-        history.founding_device_signing_seed, history.founding_endpoint(), &history.device_verification_method).await
+    boundary_publish_endpoint(
+        fixture,
+        history.founding_device_id.clone(),
+        history.founding_device_signing_seed,
+        history.founding_endpoint(),
+        &history.device_verification_method,
+    )
+    .await
 }
 
 async fn boundary_publish_endpoint(
-    fixture: &Fixture, device: arkret_wire::DeviceId, seed: [u8;32],
-    endpoint: arkret_wire::EndpointAuthBundleEntry, method: &arkret_wire::DidUrl,
+    fixture: &Fixture,
+    device: arkret_wire::DeviceId,
+    seed: [u8; 32],
+    endpoint: arkret_wire::EndpointAuthBundleEntry,
+    method: &arkret_wire::DidUrl,
 ) -> arkret_wire::KeyPackageRef {
     let identity = arkret_mls::ArkretMlsIdentity::new_human_device(
         ActorId::account(fixture.pcr.history.account.clone()),
         device,
-        arkret_mls::ArkretMlsSigner::from_ed25519_signing_key(SigningKey::from_bytes(
-            &seed,
-        )),
+        arkret_mls::ArkretMlsSigner::from_ed25519_signing_key(SigningKey::from_bytes(&seed)),
     )
     .unwrap()
     .with_endpoint_auth_bundle(endpoint)
@@ -1782,14 +1789,31 @@ async fn boundary_human_pcr_handoff(
     // Only the independent founding Device can revoke its child. Publish
     // and claim against the child using its own session and accepted chain.
     (human.holder_key, human.token) = Fixture::issue_session(
-        &human.state, &human.pcr, &target_id, &target_event, &human.introspection_slot, [182;32],
+        &human.state,
+        &human.pcr,
+        &target_id,
+        &target_event,
+        &human.introspection_slot,
+        [182; 32],
     );
-    let endpoint = human_persistence.endpoint_auth_bundle(
-        &human.pcr.history.account, &target_event, arkret_canonical::Timestamp::now(),
-    ).await.unwrap();
-    let reference = boxed_step(|| boundary_publish_endpoint(
-        &human, target_id.clone(), target.signing_seed, endpoint, &target.verification_method,
-    )).await;
+    let endpoint = human_persistence
+        .endpoint_auth_bundle(
+            &human.pcr.history.account,
+            &target_event,
+            arkret_canonical::Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let reference = boxed_step(|| {
+        boundary_publish_endpoint(
+            &human,
+            target_id.clone(),
+            target.signing_seed,
+            endpoint,
+            &target.verification_method,
+        )
+    })
+    .await;
     let mut command = claim_request_with_lifetime(
         authority,
         &human,
@@ -1825,14 +1849,9 @@ async fn boundary_human_pcr_handoff(
             authorization_event_ref: target_event.clone(),
             verification_method: method.clone(),
         },
-        committer: MlsJoinSigner {
-            actor_id: authority.actor_id.clone(),
-            endpoint: EndpointId::Device {
-                device_id: authority.device_id.clone(),
-            },
-            authorization_event_ref: authority.authorization_ref.event_id.clone(),
-            verification_method: committer_method.clone(),
-        },
+        committer: arkret_wire::MlsLeafCommitter::Current(
+            arkret_wire::MlsScopeMember::AnyCurrentScopeMember,
+        ),
         issued_at: arkret_canonical::normalize_timestamp_canonical(
             arkret_canonical::Timestamp::now(),
         ),
@@ -1975,10 +1994,7 @@ async fn boundary_human_pcr_handoff(
         received.claims[0].actor_id,
         ActorId::account(human.pcr.history.account.clone())
     );
-    assert_eq!(
-        received.claims[0].device_id.as_ref(),
-        Some(&target_id)
-    );
+    assert_eq!(received.claims[0].device_id.as_ref(), Some(&target_id));
     let before = boxed_step(|| obligation_mls_footprint(fixture)).await;
     let mut refused = boxed_step(|| {
         boundary_native_response(

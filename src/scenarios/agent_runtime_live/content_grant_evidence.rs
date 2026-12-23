@@ -703,7 +703,6 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         &expired,
         "Zero-duration source cannot authorize a message",
     )?;
-    let http = &scene.deployment.http;
     let issuer = scene.deployment.coauth.base_url();
     let denied_op = SessionBudgetOperation {
         grant: ceiling.grant_ref(),

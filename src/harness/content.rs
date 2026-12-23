@@ -65,11 +65,9 @@ pub async fn prepare_device(
     let method = arkret::DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
     let recovery_recipient = super::heap_future(|| {
-        crate::scenarios::agent_runtime_live::ensure_controller_recovery_policy(
-            client,
+        cotest_test_support::native_content::controller_recovery_recipient(
+            &http,
             &account,
-            principal,
-            &method,
             &source.binding().trust_domain,
         )
     })

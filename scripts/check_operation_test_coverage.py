@@ -474,6 +474,14 @@ def classify_non_registry_literal(
         ("cotest/tests/operation_registry_gate.rs", "operation_selector_is_exact_versioned_and_route_bound", "ak.server.read.unknown.v1"),
     }:
         return "security_negative_selector"
+    # Deliberately malformed selectors from the isolated in-memory registry.
+    # These are parser inputs, never evidence for a deployed operation.
+    if (
+        path == "cotest/tests/operation_registry_gate.rs"
+        and scope.name == "only_stream_subscriptions_with_an_event_stream_are_read_only_posts"
+        and token in {"ak.self.account.command.subscribe.v1", "ak.self.account.read.command.replace.v1"}
+    ):
+        return "synthetic_registry_fixture"
     if (path, scope.name, token) == (
         "cotest/tests/operation_registry_gate.rs",
         "rust_cfg_test_items_are_not_treated_as_production_operations",

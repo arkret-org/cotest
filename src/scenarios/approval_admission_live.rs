@@ -218,7 +218,7 @@ pub async fn approval_admission_run() -> Result<()> {
         request_attestation: None,
         recovery_policy_approval: None,
         mls_group_state_material: None,
-        mls_join_admission_receipt: None,
+        mls_join_keypackage_grant: None,
         event: target.clone(),
         approval_signatures: Some(vec![vote]),
         agent_runtime_key_claim: None,

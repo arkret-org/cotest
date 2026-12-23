@@ -30,6 +30,7 @@ import {
   wireErrCode,
 } from "../../helpers/coland-api";
 import { acceptInviteViaApi } from "../../helpers/api";
+import { createBoardWithCard } from "../../helpers/kanban-card";
 import { relationCreatePayload } from "../../helpers/relation-api";
 import {
   allowExplicitInviteNotifications,
@@ -141,121 +142,6 @@ async function readSpaceView(
   return (body.spaces ?? []).find(
     (row) => row.space_id === spaceId,
   );
-}
-
-// Create a board Space, a list Space parented to it, then a Card Strand. A
-// separate `ak.strand.move` places the accepted create-derived Strand id in the
-// List; create metadata is content only and never acts as a position cell.
-async function createBoardWithCard(
-  request: APIRequestContext,
-  token: string,
-  actorId: string,
-  realmId: string,
-  opts: {
-    boardTitle: string;
-    listTitle: string;
-    cardTitle: string;
-    dueDate?: string;
-  },
-): Promise<{ boardId: string; listId: string; cardId: string }> {
-  const createdAt = canonicalTimestamp();
-
-  const boardEnvelope = signedEventEnvelope({
-    actorId,
-    realmId,
-    kind: "ak.space.create",
-    createdAt,
-    payload: {
-      object: {
-        schema: "ak.schema.space.v1",
-        realm_id: realmId,
-        kind: "board",
-        title: opts.boardTitle,
-        created_by: accountActorId(actorId),
-        created_at: createdAt,
-      },
-    },
-  });
-  await submitSignedEventApi(
-    request,
-    token,
-    boardEnvelope,
-    { context: `create board ${opts.boardTitle}` },
-  );
-  const boardId = sdkEventDerivedObjectId(boardEnvelope);
-
-  const listEnvelope = signedEventEnvelope({
-    actorId,
-    realmId,
-    kind: "ak.space.create",
-    createdAt,
-    payload: {
-      object: {
-        schema: "ak.schema.space.v1",
-        realm_id: realmId,
-        kind: "list",
-        title: opts.listTitle,
-        parent_space_id: boardId,
-        rank: "r001",
-        created_by: accountActorId(actorId),
-        created_at: createdAt,
-      },
-    },
-  });
-  await submitSignedEventApi(
-    request,
-    token,
-    listEnvelope,
-    { context: `create list ${opts.listTitle}` },
-  );
-  const listId = sdkEventDerivedObjectId(listEnvelope);
-
-  const cardEnvelope = signedEventEnvelope({
-    actorId,
-    realmId,
-    kind: "ak.strand.create",
-    createdAt,
-    payload: {
-      object: {
-        schema: "ak.schema.strand.v1",
-        realm_id: realmId,
-        // Initial stage is derived by the authority. Later changes use
-        // ak.strand.stage.set, never metadata.fields.status.
-        metadata: {
-          title: opts.cardTitle,
-          ...(opts.dueDate ? { fields: { due_date: opts.dueDate } } : {}),
-        },
-        tracks: { discussion: { enabled: true, primary: true } },
-        created_by: accountActorId(actorId),
-        created_at: createdAt,
-      },
-    },
-  });
-  await submitSignedEventApi(
-    request,
-    token,
-    cardEnvelope,
-    { context: `create card ${opts.cardTitle}` },
-  );
-  const cardId = sdkEventDerivedObjectId(cardEnvelope);
-  await submitSignedEventApi(
-    request,
-    token,
-    signedEventEnvelope({
-      actorId,
-      realmId,
-      kind: "ak.strand.move",
-      payload: {
-        board_space_id: boardId,
-        strand_id: cardId,
-        target_space_id: listId,
-        rank: "r007",
-      },
-    }),
-    { context: `place card ${opts.cardTitle}` },
-  );
-
-  return { boardId, listId, cardId };
 }
 
 test.describe("project simulation", () => {
@@ -407,7 +293,7 @@ test.describe("project simulation", () => {
         },
       });
     await submitSignedEventApi(request, aliceToken, taskStrandEnvelope, {
-      context: "create todo card strand",
+      context: "create standalone workflow strand",
     });
     const taskStrandId = retypeEventDerivedId(
       String(taskStrandEnvelope.event_id),

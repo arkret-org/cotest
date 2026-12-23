@@ -114,6 +114,20 @@ fn endpoint_reconfirmation_phases_use_distinct_inputs() {
 #[test]
 fn mls_resolve_and_reconcile_bind_the_expected_audience() {
     binding(
+        "ak.self.mls.first_leaf.command.reconcile.v1",
+        "POST",
+        "/_arkret/self/mls/first-leaves/reconcile",
+        Some("schemas/keypackage-operations.schema.json#/$defs/mls_first_leaf_request_body"),
+        "schemas/keypackage-operations.schema.json#/$defs/mls_first_leaf",
+    );
+    binding(
+        "ak.peer.mls.first_leaf.command.reconcile.v1",
+        "POST",
+        "/_arkret/peer/mls/first-leaves/reconcile",
+        Some("schemas/keypackage-operations.schema.json#/$defs/mls_first_leaf_request_body"),
+        "schemas/keypackage-operations.schema.json#/$defs/mls_first_leaf",
+    );
+    binding(
         "ak.peer.mls.removal_target.read.resolve.v1",
         "POST",
         "/_arkret/peer/mls/removal-targets/resolve",

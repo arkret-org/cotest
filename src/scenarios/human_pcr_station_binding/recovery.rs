@@ -484,7 +484,20 @@ async fn prepare_word_policy(
             _ => None,
         })
         .context("registered words do not match the frozen policy")?;
-    let mut event = publish_word_policy(founding, &policy, None).await?;
+    let audit = founding
+        .sdk()
+        .principal_resolution_audit(
+            &arkret_models_identity::PrincipalResolutionAuditRequestBody::new(
+                policy.account_id.clone(),
+            ),
+        )
+        .await?;
+    audit.validate()?;
+    let mut event = audit.initial_recovery_policy_event;
+    ensure!(
+        event.payload["value"] == serde_json::to_value(&policy)?,
+        "founding policy differs from registered original"
+    );
     if let Some(service) = service {
         use arkret_signatures::endpoint_auth::{
             recovery_policy_certificate_input, sign_endpoint_input,
@@ -541,7 +554,7 @@ async fn prepare_word_policy(
             &recovery_policy_certificate_input(&cert)?,
             &seed,
         )?];
-        event = publish_word_policy(founding, &policy, Some(&cert)).await?;
+        event = publish_word_policy(founding, &policy, &cert).await?;
     }
     Ok(RecoveryAuthority {
         method,
@@ -554,13 +567,11 @@ async fn prepare_word_policy(
 async fn publish_word_policy(
     founding: &TestActorClient,
     policy: &RecoveryPolicy,
-    cert: Option<&RecoveryPolicyCert>,
+    cert: &RecoveryPolicyCert,
 ) -> Result<Event> {
     let custody = founding.principal.as_ref().context("founding custody")?;
     let mut payload = serde_json::json!({"policy_id":policy.policy_id,"value":policy});
-    if let Some(cert) = cert {
-        payload["recovery_policy_certificate"] = serde_json::to_value(cert)?;
-    }
+    payload["recovery_policy_certificate"] = serde_json::to_value(cert)?;
     let event = founding
         .author_event(
             custody.pcr_realm_id.as_str(),

@@ -776,7 +776,7 @@ fn governance_submit(world: &World, variant: &Value) -> Result<Value> {
                 endpoint_auth_bundles: vec![],
                 branch: CommittedReplicationBranch::CommittedReplication,
                 replications: vec![CommittedEventSubmission {
-                    join_admission_receipt_digest: None,
+                    join_grant: None,
                     event_submission: EventAdmissionSubmission::new(event.clone()),
                     source_commit: source_commit.clone(),
                     producer_signer_fact: None,
@@ -984,7 +984,7 @@ impl MemberStation {
             other => bail!("unknown item_event_kind {other}"),
         };
         let item = CommittedEventSubmission {
-            join_admission_receipt_digest: None,
+            join_grant: None,
             event_submission: EventAdmissionSubmission::new(event.clone()),
             source_commit: world.source_commit(
                 &event,

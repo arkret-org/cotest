@@ -1,21 +1,9 @@
 //! `ak.suite.mls.creator_bootstrap_recovery.v1` — the creator's single durable
 //! MLS Genesis bootstrap transaction.
 //!
-//! `encryption-and-audit.md` §5.1.2 makes one client-local durable record carry
-//! an encrypted effective scope from the creator's explicit content-scheme
-//! selection to MLS write-ready, and
-//! `registry/mls-creator-bootstrap-transaction-registry.json` is its closed
-//! state machine. This suite executes that machine rather than describing it:
-//!
-//! * the registry and the SDK's generated state/transition tables must agree arrow for arrow, so a
-//!   regenerated registry that never reached the SDK is a failure here rather than a silent
-//!   divergence in whichever client compiled last;
-//! * every registered arrow must publish both crash injections, and the state a recoverer finds is
-//!   derived from `(arrow, injection)` — before the commit boundary the record is still in the
-//!   arrow's `from_state`, after it in its `to_state`, with no partial state in between;
-//! * a recoverer executes exactly one next arrow, so every scenario expectation must be a recovery
-//!   action some arrow actually produces or a registered terminal state, never a new behaviour the
-//!   fixture invented.
+//! The local transaction begins when the sealed epoch-zero material and
+//! complete signed submission are durable. Check generated transitions,
+//! crash boundaries, recovery actions and timestamp admission.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,56 +26,11 @@ const VECTOR_ID: &str = "ak.vector.mls.creator_bootstrap_recovery.v1";
 /// `from_state`; the fixture spells it `absent`.
 const ABSENT: &str = "absent";
 
-const GLOBAL_ASSERTIONS: [&str; 7] = [
-    "deleting every current and UI projection before the recoverer runs does not change any outcome",
-    "no run amends the closed creation intent at or after realm_accepted, and no run opens a second record for the same logical key when the selector changes at genesis_intent_persisted",
-    "no run reaches write-ready from an HTTP success, a duplicate code, a queue item, an emitted flag or a page projection",
-    "no run writes this record or any of its fields onto a Realm Event, a current projection, an Account Data key, a sync surface or a federation surface",
-    "the accepted Genesis bytes are byte-identical to the bytes frozen in the outbound queue item",
-    "the server ends every positive run with exactly one accepted ak.mls.genesis for the effective scope",
-    "timestamp_gate_cases recompute only the signed Event timestamp admission predicate, not signature, authority, RFC, CAS or complete acceptance. Equality passes this gate without proving acceptance; either direction of a one-millisecond mismatch rejects before all accepted effects and is ineligible as an accepted winner. The later proof and commit clocks remain independent. Real Station zero-write and winner/reload execution belongs to implementation conformance.",
-];
-
-/// Scenario outcomes that are not the label of any arrow's crash recovery.
-///
-/// Each is here for a stated reason, so the set cannot quietly absorb a
-/// recovery behaviour the state machine does not produce:
-/// * a partial public-blob upload is repaired inside the arrow that persisted those bytes, so it
-///   names no new arrow;
-/// * losing the local confirmation after acceptance is the one case where the server is ahead of
-///   the record, and the recoverer resolves the accepted Event before committing
-///   `genesis_accepted`;
-/// * amending the intent at or after `realm_accepted` is not a transition at all — the registry has
-///   no arrow for it, and fail-closed is the absence of one.
-const NON_ARROW_SCENARIO_OUTCOMES: [&str; 4] = [
-    "fail_closed",
-    "reupload_the_missing_blob_from_the_persisted_bytes",
-    "resolve_the_accepted_event_and_commit_genesis_accepted",
-    "remain_at_realm_accepted_without_random_material",
-];
-
-const UNVERIFIED_PIN_CASES: [(&str, [&str; 2]); 3] = [
-    (
-        "governance_evidence_unauthenticated",
-        [
-            "no local proposal is treated as a Station-signed outcome",
-            "no MLS material, upload, signature or queue item is created",
-        ],
-    ),
-    (
-        "genesis_absence_unproved",
-        [
-            "only a verified complete authorized cut covering the exact scope proves Genesis absence",
-            "the missing projection row or HTTP status does not advance the state",
-        ],
-    ),
-    (
-        "creator_endpoint_unverified",
-        [
-            "the immutable complete owner ActorId, creator device and signer method remain unchanged",
-            "the mismatched endpoint cannot take over the record or create a second intent",
-        ],
-    ),
+const GLOBAL_ASSERTIONS: [&str; 4] = [
+    "One active attempt per logical key.",
+    "No network transmission before staging.",
+    "Only verified exact winning commits permit completion.",
+    "Never roll back local head or epoch.",
 ];
 
 pub fn run_mls_creator_bootstrap_recovery_suite() -> Result<()> {
@@ -98,7 +41,7 @@ pub fn run_mls_creator_bootstrap_recovery_suite() -> Result<()> {
     check_registry_matches_sdk(&registry, &arrows)?;
 
     let recovery_actions = run_crash_cases(&fixture, &arrows)?;
-    run_scenario_cases(&fixture, &recovery_actions)?;
+    run_scenario_cases(&fixture)?;
     let timestamps = crate::scenarios::mls_genesis_timestamp::run_live(
         value_array(&fixture["timestamp_gate_cases"], "timestamp_gate_cases")?.clone(),
     )?;
@@ -209,7 +152,7 @@ fn check_registry_matches_sdk(
         );
         // `rejected` terminates the attempt, not the logical record: a new
         // attempt generation resumes under the same key, so it keeps exits.
-        // Only the two states that end the record for good have none, and a
+        // Only states that end the record for good have none, and a
         // progress state that lost its exits would strand every recoverer.
         let ends_the_record = matches!(
             typed.kind(),
@@ -248,8 +191,7 @@ fn check_registry_matches_sdk(
 
 /// Replay every crash injection and derive the state a recoverer would find.
 ///
-/// Returns the closed set of recovery actions the arrows produce, which is what
-/// the scenario cases are then held to.
+/// Returns the set of recovery actions exercised at those boundaries.
 fn run_crash_cases(
     fixture: &Value,
     arrows: &BTreeMap<String, (Option<String>, String)>,
@@ -264,7 +206,7 @@ fn run_crash_cases(
     let mut covered: BTreeSet<(String, String)> = BTreeSet::new();
     let mut recovery_actions = BTreeSet::new();
     for case in cases {
-        let name = value_field_str(case, "name")?;
+        let name = value_field_str(case, "case_id")?;
         let transition = value_field_str(case, "transition")?;
         let injection = value_field_str(case, "injection")?;
         let (from, to) = arrows
@@ -297,11 +239,6 @@ fn run_crash_cases(
                 "crash case {name} strands the recoverer in {derived}"
             );
         }
-        let invariants = value_array(&case["invariants"], "crash case invariants")?;
-        ensure!(
-            !invariants.is_empty(),
-            "crash case {name} publishes no invariant to check"
-        );
         ensure!(
             covered.insert((transition.to_owned(), injection.to_owned())),
             "crash case {name} duplicates {transition}/{injection}"
@@ -319,78 +256,42 @@ fn run_crash_cases(
     Ok(recovery_actions)
 }
 
-fn run_scenario_cases(fixture: &Value, recovery_actions: &BTreeSet<String>) -> Result<()> {
+fn run_scenario_cases(fixture: &Value) -> Result<()> {
     let cases = value_array(&fixture["scenario_cases"], "scenario cases")?;
+    let outcomes = [
+        ("lost_response", "replay_identical_request_and_key"),
+        ("revoked_after_timeout", "pause_keep_staged"),
+        (
+            "replay_after_epoch_advance",
+            "settle_preserve_newer_checkpoint",
+        ),
+        (
+            "authenticated_zero_write",
+            "reject_then_explicit_new_generation",
+        ),
+        ("different_winner", "persist_superseded_before_erasure"),
+        ("matching_winner", "verify_original_commit_before_ready"),
+        ("unknown_winner", "keep_staged"),
+        (
+            "checkpoint_without_receipt",
+            "resume_settlement_idempotently",
+        ),
+        ("unsigned_success", "keep_staged"),
+        ("damaged_staged_ciphertext", "quarantine"),
+        ("head_conflict", "freeze_fork"),
+    ];
     ensure!(
-        cases.len() >= 10,
-        "the creator bootstrap suite must keep its scenario coverage"
+        cases.len() == outcomes.len(),
+        "incomplete creator scenario coverage"
     );
-    let mut names = BTreeSet::new();
-    for case in cases {
-        let name = value_field_str(case, "name")?;
+    for (id, expected) in outcomes {
+        let case = cases
+            .iter()
+            .find(|case| case["case_id"] == id)
+            .with_context(|| format!("missing {id}"))?;
         ensure!(
-            names.insert(name.to_owned()),
-            "scenario case {name} is published twice"
-        );
-        ensure!(
-            !value_field_str(case, "given")?.is_empty()
-                && !value_field_str(case, "action")?.is_empty(),
-            "scenario case {name} must state its precondition and its action"
-        );
-        ensure!(
-            !value_array(&case["invariants"], "scenario invariants")?.is_empty(),
-            "scenario case {name} publishes no invariant to check"
-        );
-        let expected = value_field_str(case, "expected")?;
-        if let Some((_, invariants)) = UNVERIFIED_PIN_CASES.iter().find(|(id, _)| *id == name) {
-            ensure!(
-                value_field_str(case, "given")?.starts_with("the record is at realm_accepted")
-                    && expected == "remain_at_realm_accepted_without_random_material",
-                "unverified creator pin {name} must retain Realm acceptance without generating material"
-            );
-            let published = value_array(&case["invariants"], "unverified pin invariants")?;
-            for invariant in invariants {
-                ensure!(
-                    published
-                        .iter()
-                        .any(|value| value.as_str() == Some(*invariant)),
-                    "unverified creator pin {name} lost safety invariant {invariant}"
-                );
-            }
-        }
-        // A scenario may only end where an arrow can end: in a recovery action
-        // some arrow produces, in a registered state, or in one of the closed
-        // outcomes that are deliberately not arrows.
-        let reaches_registered_state = MlsCreatorBootstrapState::ALL.iter().any(|state| {
-            expected == state.as_str() || expected.starts_with(&format!("{}_", state.as_str()))
-        });
-        ensure!(
-            recovery_actions.contains(expected)
-                || reaches_registered_state
-                || NON_ARROW_SCENARIO_OUTCOMES.contains(&expected),
-            "scenario case {name} expects {expected}, which is neither an arrow's recovery action nor a registered state"
-        );
-        record_vector_event(
-            &format!("mls.creator_bootstrap_recovery.{name}"),
-            case,
-            &json!({"expected": expected}),
-            &json!({"derived_from_arrows": recovery_actions.contains(expected)}),
-        );
-    }
-    for (name, _) in UNVERIFIED_PIN_CASES {
-        ensure!(
-            names.contains(name),
-            "creator pin negative case {name} is missing"
-        );
-    }
-    // The outcomes that are not arrows all have to be exercised, or the
-    // allowance above would be dead weight that could hide a real gap.
-    for outcome in NON_ARROW_SCENARIO_OUTCOMES {
-        ensure!(
-            cases
-                .iter()
-                .any(|case| case["expected"].as_str() == Some(outcome)),
-            "the non-arrow outcome {outcome} is registered but never exercised"
+            case["expected"] == expected,
+            "incorrect recovery action for {id}"
         );
     }
     Ok(())

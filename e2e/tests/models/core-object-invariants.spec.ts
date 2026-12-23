@@ -59,6 +59,7 @@ async function createStrandApi(
   actorId: string,
   realmId: string,
   title: string,
+  initialPlacement?: { board_space_id: string; target_space_id: string; rank: string },
 ): Promise<string> {
   const createdAt = canonicalTimestamp();
   // `ak.strand.create` derives the object id from the create Event, so the
@@ -70,6 +71,7 @@ async function createStrandApi(
     kind: "ak.strand.create",
     createdAt,
     payload: {
+      ...(initialPlacement ? { initial_placement: initialPlacement } : {}),
       object: {
         schema: "ak.schema.strand.v1",
         realm_id: realmId,
@@ -212,13 +214,6 @@ test.describe("core object invariants", () => {
       ownerId: alice.id,
     });
 
-    const strandId = await createStrandApi(
-      request,
-      aliceToken,
-      alice.id,
-      realmId,
-      `core-invariants strand ${stamp}`,
-    );
     const createSpace = async (kind: "board" | "list", title: string, parentSpaceId?: string) => {
       const createdAt = canonicalTimestamp();
       const event = signedEventEnvelope({
@@ -249,25 +244,15 @@ test.describe("core object invariants", () => {
       aliceToken,
       realmId,
     );
-    const initialMove = signedEventEnvelope({
-      actorId: alice.id,
-      realmId,
-      kind: "ak.strand.move",
-      payload: {
-        board_space_id: boardSpaceId,
-        strand_id: strandId,
-        target_space_id: sourceListId,
-        rank: "m",
-      },
-    });
-    await submitSignedEventApi(request, aliceToken, initialMove, {
-      context: "establish initial Strand position",
-    });
+    const strandId = await createStrandApi(
+      request, aliceToken, alice.id, realmId, `core-invariants strand ${stamp}`,
+      { board_space_id: boardSpaceId, target_space_id: sourceListId, rank: "m" },
+    );
 
     await expect
       .poll(() => fetchStreamCommitHead(request, aliceToken, realmId), {
         message:
-          "the initial Strand position move advances the Realm commit head",
+          "the positioned Strand create advances the Realm commit head",
         timeout: 30_000,
       })
       .not.toEqual(initialHead);
@@ -347,7 +332,7 @@ test.describe("core object invariants", () => {
     const scan = await scanRealmStreamApi(request, aliceToken, realmId);
     const acceptedMoves = scan.events.filter(event => event.kind === "ak.strand.move");
     expect(acceptedMoves.map(event => event.event_id)).toEqual([
-      initialMove.event_id, freshMove.event_id, freshReturn.event_id,
+      freshMove.event_id, freshReturn.event_id,
     ]);
     expect(scan.events.some(event => event.event_id === staleMoveEnvelope.event_id || event.event_id === staleReturn.event_id)).toBe(false);
   });
@@ -467,11 +452,10 @@ test.describe("core object invariants", () => {
     const board = await createSpace("board", `Lifecycle board ${stamp}`, parent);
     const list = await createSpace("list", `Lifecycle source list ${stamp}`, board);
     const otherList = await createSpace("list", `Lifecycle destination list ${stamp}`, board);
-    const strand = await createStrandApi(request, token, alice.id, realmId, `Lifecycle card ${stamp}`);
-    const move = envelope("ak.strand.move", {
-      board_space_id: board, strand_id: strand, target_space_id: list, rank: "m",
-    });
-    await submit(move, "establish live Strand placement");
+    const strand = await createStrandApi(
+      request, token, alice.id, realmId, `Lifecycle card ${stamp}`,
+      { board_space_id: board, target_space_id: list, rank: "m" },
+    );
     const snapshotEntries = async () => {
       const url = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshots/head/resolve`);
       const response = await request.post(url.toString(), { data: snapshotBody(realmId),

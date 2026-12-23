@@ -1,4 +1,5 @@
 import { writeFile } from "node:fs/promises";
+import { createBoardWithCard, createCardStrandApi } from "../../helpers/kanban-card";
 import { openNewBoard, addBoardList, fillCardNarrative, openArchivedBoardItems, acceptBoardLifecycle } from "../../helpers/kanban-product-ui";
 import type { StrandTracksUpdatePayload } from "../../helpers/generated/spec-wire-objects";
 // Kanban end-to-end
@@ -182,48 +183,6 @@ async function buildEncryptedBoardAndCard(
   await expect(column.locator(".kanban-card").filter({ hasText: cardTitle })).not.toHaveClass(/\bis-draft\b/, { timeout: 45_000 });
 }
 
-// API-level Card creation that mirrors kanban/project-simulation's active
-// ak.strand.create payload (full `object` with metadata.fields.status). Returns
-// the new strand id so the API-driven reject tests below can target it without
-// the brittle inkson kanban UI load path.
-async function createCardStrandApi(
-  request: APIRequestContext,
-  token: string,
-  actorId: string,
-  realmId: string,
-  title: string,
-): Promise<string> {
-  const createdAt = canonicalTimestamp();
-  const envelope = signedEventEnvelope({
-    actorId,
-    realmId,
-    kind: "ak.strand.create",
-    createdAt,
-    payload: {
-      object: {
-        schema: "ak.schema.strand.v1",
-        realm_id: realmId,
-        // `metadata.fields.status` is hard_reject forbidden wire
-        // (registry/forbidden-wire-fields.json, context strand_payload), and
-        // the create payload carries no `stage`: the progress axis is
-        // initialized only by `ak.strand.stage.set`
-        // (strand-and-message.md section 2; event-kind-registry ak.strand.create).
-        metadata: { title },
-        tracks: { discussion: { enabled: true, primary: true } },
-        created_by: accountActorId(actorId),
-        created_at: createdAt,
-      },
-    },
-  });
-  await submitSignedEventApi(
-    request,
-    token,
-    envelope,
-    { context: `create card strand ${title}` },
-  );
-  return sdkEventDerivedObjectId(envelope);
-}
-
 async function createSpaceApi(
   request: APIRequestContext,
   token: string,
@@ -391,11 +350,8 @@ test.describe("kanban end-to-end", () => {
   test("two moves of one card commit in order and the later commit wins", async ({
     request,
   }) => {
-    // A producer Event carries no stamp to go stale against: it names no
-    // predecessor, no position and no compare-and-swap basis. Two independently
-    // authored moves of the same card are therefore both admissible, and the
-    // governance Station decides between them by the order it commits them.
-    // Convergence is "the later commit wins", read off the Realm stream.
+    // Both later moves intentionally omit expected_position. The governor
+    // serializes them on the same position created with the original card.
     const stamp = Date.now();
     const alice = uniqueUser("kanban-cas-alice");
     await ensureRegistered(request, alice);
@@ -405,21 +361,12 @@ test.describe("kanban end-to-end", () => {
       title: `Kanban CAS ${stamp}`,
       ownerId: alice.id,
     });
-    const cardId = await createCardStrandApi(
-      request,
-      aliceToken,
-      alice.id,
-      realmId,
-      `CAS Card ${stamp}`,
-    );
-
-    const boardSpaceId = await createSpaceApi(
-      request,
-      aliceToken,
-      alice.id,
-      realmId,
-      "board",
-      `CAS Board ${stamp}`,
+    const { boardId: boardSpaceId, listId: todoListId, cardId } = await createBoardWithCard(
+      request, aliceToken, alice.id, realmId, {
+        boardTitle: `CAS Board ${stamp}`,
+        listTitle: `CAS Todo ${stamp}`,
+        cardTitle: `CAS Card ${stamp}`,
+      },
     );
     const inProgressListId = await createSpaceApi(
       request,
@@ -471,7 +418,7 @@ test.describe("kanban end-to-end", () => {
       aliceToken,
       alice.id,
       realmId,
-      `CAS frontier advance ${stamp}`,
+      { boardId: boardSpaceId, listId: todoListId, rank: "r008", cardTitle: `CAS frontier advance ${stamp}` },
     );
 
     // The second move of the same card is admitted too: nothing on the
@@ -529,19 +476,19 @@ test.describe("kanban end-to-end", () => {
       title: `Kanban Realm B ${stamp}`,
       ownerId: alice.id,
     });
-    const cardInA = await createCardStrandApi(
-      request,
-      aliceToken,
-      alice.id,
-      realmA,
-      `Card in A ${stamp}`,
+    const { cardId: cardInA } = await createBoardWithCard(
+      request, aliceToken, alice.id, realmA, {
+        boardTitle: `Card in A board ${stamp}`,
+        listTitle: `Card in A list ${stamp}`,
+        cardTitle: `Card in A ${stamp}`,
+      },
     );
-    const cardInB = await createCardStrandApi(
-      request,
-      aliceToken,
-      alice.id,
-      realmB,
-      `Card in B ${stamp}`,
+    const { cardId: cardInB } = await createBoardWithCard(
+      request, aliceToken, alice.id, realmB, {
+        boardTitle: `Card in B board ${stamp}`,
+        listTitle: `Card in B list ${stamp}`,
+        cardTitle: `Card in B ${stamp}`,
+      },
     );
     // Admission resolves endpoint home Realms from the accepted projection.
     // Observe both create Events before submitting the negative relation so
@@ -608,12 +555,12 @@ test.describe("kanban end-to-end", () => {
       title: `Kanban Archived ${stamp}`,
       ownerId: alice.id,
     });
-    const cardId = await createCardStrandApi(
-      request,
-      aliceToken,
-      alice.id,
-      realmId,
-      `Archived Card ${stamp}`,
+    const { cardId } = await createBoardWithCard(
+      request, aliceToken, alice.id, realmId, {
+        boardTitle: `Archived Card board ${stamp}`,
+        listTitle: `Archived Card list ${stamp}`,
+        cardTitle: `Archived Card ${stamp}`,
+      },
     );
 
     // Archive the Card (ak.strand.archive, target_ref). Accepted: the strand

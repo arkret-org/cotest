@@ -9,8 +9,7 @@ import type { EventAdmissionSubmission } from "../generated/spec-wire-objects";
 export type SignedEvent = EventAdmissionSubmission["event"];
 
 type CotestWireCommand =
-  | "mls-join-reservation"
-  | "mls-join-commitment"
+  | "mls-join-grant"
   | "mls-join-membership"
   | "canonical-json"
   | "sha256-canonical-json"

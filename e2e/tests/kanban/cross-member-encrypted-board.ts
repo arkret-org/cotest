@@ -5,7 +5,6 @@ import { decodeIngressEvents } from "../../helpers/event-ingress";
 import { expect, test, type Page } from "../../helpers/arkret-test";
 import { assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
 import { type JointUserPage } from "../../helpers/users";
-import { type CreatorRecoveryProof, waitForOriginalCreatorReady } from "./cross-member-encrypted-vault";
 
 
 export async function selectBoard(page: Page, realm: string, board: string, title: string): Promise<void> {
@@ -28,7 +27,6 @@ export async function buildEncryptedBoardListCard(
   listTitle: string,
   cardTitle: string,
   createCard = true,
-  creatorRecoveryProof?: CreatorRecoveryProof,
   afterCardSubmitted?: () => Promise<Page | void>,
 ): Promise<string> {
   await page.goto(`/kanban/${realmId}`, { waitUntil: "domcontentloaded" });
@@ -39,9 +37,6 @@ export async function buildEncryptedBoardListCard(
     return milliseconds;
   };
   await expect(page.locator(".kanban-panel")).toBeVisible({ timeout: remaining() });
-  if (creatorRecoveryProof) {
-    await waitForOriginalCreatorReady(page, realmId, creatorRecoveryProof, remaining);
-  }
   await openNewBoard(page, { timeout: remaining() });
   await page.locator(".board-create-dialog").getByRole("textbox").fill(boardTitle, { timeout: remaining() });
   await expect(page.locator(".create-board-space-button")).toBeEnabled({ timeout: remaining() });

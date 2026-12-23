@@ -265,7 +265,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         ).toBe(claimRequestsAtCrash);
 
         // The canonical binding is idempotent across the crash: every resolve
-        // returns the same Realm, main Strand and binding Event, so the generic
+        // returns the same Realm, main Strand and first exact-pair MLS Commit, so the generic
         // MLS reconciler never raced a second Direct Conversation into being.
         const resolvedBindings = await bindings.all();
         expect(resolvedBindings.length).toBeGreaterThan(0);
@@ -1109,7 +1109,8 @@ privatePairingTest("fresh Agent pairing gates the first send until binding and a
     if (route.request().postDataJSON()?.unit_kind === "direct_conversation_founding") foundingSubmitted = true;
     const submitted = eventSubmissions(route.request().postData());
     messages.push(...submitted.filter((event) => event.kind === "ak.message.create"));
-    const binding = submitted.find((event) => event.kind === "ak.direct_conversation.bound");
+    const pair = mlsTransactionEvents(route.request().postData()).find(event => event.nextEpoch === "1");
+    const binding = pair && submitted.find(event => event.event_id === pair.eventId);
     if (binding) {
       heldBinding = binding;
       await bindingGate;
@@ -1125,8 +1126,7 @@ privatePairingTest("fresh Agent pairing gates the first send until binding and a
     const slug = `cold-savfox-${Date.now().toString(36)}`;
     const pairing = await provisionAgent(inkson, slug);
     await pairManagedSavfoxAgent(inkson, savfox, pairing);
-    // Delay the actual binding submission, never fabricate resolver state.
-    // This exposes the durable-Welcome/unfinished-binding cold-start window.
+    // Hold the first pair Add until the founder has typed the first message.
     await inkson.route(`**${EVENTS_SUBMIT_PATH}`, holdBinding);
     await inkson.route(`**${DIRECT_CONVERSATIONS_RESOLVE_PATH}`, holdSecondResolve);
     const replyWrites = observeDirectReplyWrites(inkson);
@@ -1162,16 +1162,6 @@ privatePairingTest("fresh Agent pairing gates the first send until binding and a
     });
     releaseSecondResolve();
     await expect.poll(() => Boolean(heldBinding), { timeout: 180_000 }).toBe(true);
-    let phases: string[] = [];
-    await expect.poll(async () => {
-      phases = (await Promise.all(resolveBodies)).flatMap(text => {
-        if (text === null) return [];
-        const body = JSON.parse(text);
-        return [`${body.state}:${body.peer_mls_admission ?? ""}`];
-      });
-      return phases;
-    }, { timeout: 30_000 }).toContain("provisional:durable");
-    inkson.off("response", observeResolve);
     await expect(inkson.locator(".chat-panel")).toBeVisible();
     const send = inkson.locator(".send-chat-button");
     const input = inkson.locator(".chat-input");
@@ -1182,7 +1172,11 @@ privatePairingTest("fresh Agent pairing gates the first send until binding and a
     releaseBinding();
     await expect(send).toBeEnabled({ timeout: 180_000 });
     await expect(input).toHaveValue(prompt);
-    const mainStrand = heldBinding!.payload?.main_strand_id;
+    const resolutions = (await Promise.all(resolveBodies)).flatMap(text => text ? [JSON.parse(text)] : []);
+    inkson.off("response", observeResolve);
+    const phases = resolutions.map(body => body.state);
+    const foundCoordinates = resolutions.find(body => body.state === "found" && body.coordinates?.binding_event_id === heldBinding!.event_id)?.coordinates;
+    const mainStrand = foundCoordinates?.main_strand_id;
     if (typeof mainStrand !== "string") throw new Error("Direct binding lacks Chat coordinates");
     await allowDirectChatReplies(inkson, pairing.agentId, requireEventRealmId(heldBinding!), mainStrand, replyWrites);
     const accepted = inkson.waitForResponse((response) =>

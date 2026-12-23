@@ -713,6 +713,7 @@ impl TestActorClient {
                 realm_id.as_str(),
                 arkret_wire::event_kind_str::STRAND_CREATE,
                 serde_json::to_value(StrandCreatePayload {
+                    initial_placement: None,
                     object: strand,
                     participant_authority_digest: None,
                     audience_revision: None,
@@ -1199,10 +1200,13 @@ impl TestActorClient {
         )?
         .expect_verifiable();
         let request = arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry {
-            create_event,
-            main_strand_event,
             idempotency_key: arkret_wire::IdempotencyKey::new(key.to_owned())
                 .map_err(anyhow::Error::msg)?,
+            body: arkret_models_collaboration::sidecar_operations::SidecarEnsureHttpBody {
+                create_event: Some(create_event),
+                main_strand_event: Some(main_strand_event),
+                ..Default::default()
+            },
         };
         request.validate_shape()?;
         Ok(request)
@@ -1295,10 +1299,11 @@ impl TestActorClient {
         after: Option<&str>,
         realm: Option<&str>,
     ) -> Result<reqwest::RequestBuilder> {
-        use crate::harness::CanonicalJsonBody;
         use arkret_models_collaboration::sync_frames::account_subscribe::{
             AccountFilter, AccountSubscribeParameters,
         };
+
+        use crate::harness::CanonicalJsonBody;
         let filter = match realm {
             Some(id) => Some(AccountFilter {
                 realm_ids: Some(vec![RealmId::new(id.to_owned())?]),

@@ -19,6 +19,9 @@ struct NativeBinding {
     home: tempfile::TempDir,
     bootstrap_file: PathBuf,
     service: String,
+    candidate: std::sync::Mutex<
+        Option<arkret_models_collaboration::agent_operations::AgentRuntimeCandidatePop>,
+    >,
 }
 
 impl NativeBinding {
@@ -45,11 +48,30 @@ impl NativeBinding {
         verification_method: &DidUrl,
     ) -> Result<Self> {
         ensure!(worker.is_file(), "native binding worker is absent");
+        let actions = Self::runtime_actions(&worker)?;
+        let scope = requested_scope(&actions.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let target = arkret_models_collaboration::agent_operations::AgentRuntimeTargetConfig {
+            station_base_url: station.base_url().to_string(),
+            auth_base_url: auth_base_url.to_owned(),
+            agent_account_id: agent_account.clone(),
+            controller_account_id: controller.clone(),
+            principal_control_realm_id: agent_pcr.clone(),
+            key_id: arkret_wire::AgentKeyId::new(
+                verification_method
+                    .as_str()
+                    .split_once('#')
+                    .context("runtime key fragment")?
+                    .1,
+            )?,
+            controller_device_generation: 1,
+            proposed_key_scope: scope,
+        };
         let home = tempfile::tempdir()?;
         let bootstrap_file = home.path().join("owned-bootstrap.json");
         std::fs::write(
             &bootstrap_file,
             arkret_canonical::canonical_json_bytes(&json!({
+                "target": target,
                 "base_url": station.base_url(),
                 "auth_base_url": auth_base_url,
                 "service_id": station.service_id(),
@@ -63,6 +85,7 @@ impl NativeBinding {
             worker,
             home,
             bootstrap_file,
+            candidate: Default::default(),
             service: format!("cotest-agent-binding-{}", unique_uuid7()),
         })
     }
@@ -93,17 +116,26 @@ impl NativeBinding {
 
     fn candidate_proof(
         &self,
-        exchange: EndpointAgentCandidate,
+        proposal: EndpointCapabilityProposal,
     ) -> Result<EndpointCapabilityCandidateProof> {
-        std::fs::write(
-            self.home.path().join("endpoint-proposal.json"),
-            arkret_canonical::canonical_json_bytes(&exchange)?,
-        )?;
-        Ok(serde_json::from_value(self.invoke("endpoint-candidate")?)?)
+        let pop = self
+            .candidate
+            .lock()
+            .unwrap()
+            .clone()
+            .context("runtime enrollment missing")?;
+        ensure!(
+            pop.candidate == proposal.pop_input(),
+            "runtime candidate and controller target differ"
+        );
+        Ok(proposal.with_candidate_pop(pop.candidate_pop_signature)?)
     }
 
     fn claim(&self, operation: &str) -> Result<arkret_wire::AgentRuntimeKeyClaim> {
-        Ok(serde_json::from_value(self.invoke(operation)?)?)
+        let package: arkret_models_collaboration::agent_operations::AgentRuntimeEnrollmentPackage =
+            serde_json::from_value(self.invoke(operation)?)?;
+        *self.candidate.lock().unwrap() = Some(package.endpoint_capability_candidate_pop);
+        Ok(package.agent_runtime_key_claim)
     }
 }
 
@@ -209,8 +241,7 @@ async fn build_claim_submission(
         key: claim.public_key.key.clone(),
     };
     payload.audience = vec![station.service_id().to_string()];
-    payload.issued_at =
-        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    payload.issued_at = claim.proof_of_possession.created_at;
     payload.expected_control_commit_id = ctrl_view.key_state.control_commit_id;
     certify_runtime(controller, account, &mut payload, |exchange| {
         native.candidate_proof(exchange)

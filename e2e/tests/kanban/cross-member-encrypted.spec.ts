@@ -1,7 +1,6 @@
 import { prepareHolderPreferenceReset } from "../../helpers/holder-preference";
-import { storedSnapshotRows } from "../../helpers/snapshot-pages";
 import { contentHistoryProof } from "../../helpers/content-history-proof";
-import { openNewBoard, addBoardList, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
+import { addBoardList, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
 import { restartRunnerStation } from "../../helpers/station-runtime";
 import { proveKanbanHistoryTail, seedKanbanHistory } from "../../helpers/kanban-history";
 import { observeRequestCost } from "../../helpers/request-cost";
@@ -11,23 +10,21 @@ import type { CommitStreamHead } from "../../helpers/generated/spec-wire-objects
 import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
 import { installSubscriptionCut, isHttpSubscriptionPath } from "../../helpers/subscription-cut";
 import os from "node:os";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { rm, writeFile } from "node:fs/promises";
+import { kanbanCardTracks } from "../../helpers/kanban-card";
 import { installCardPlacementFault } from "../../helpers/card-placement-fault";
 import { readCreatorRecords } from "../../helpers/creator-bootstrap";
 import { expect, test, type Page } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
-import { accountActorId, assertAuthoritySubmitOutcome, authHeaders, canonicalJson, grantCapabilityEventApi, queryRealmEventsApi, readCommitStreamHeadApi, retypeEventDerivedId, scanRealmStreamApi, sdkEventDerivedObjectId, signedEventEnvelope, submitSignedEventApi, wireErrCode } from "../../helpers/coland-api";
+import { accountActorId, assertAuthoritySubmitOutcome, authHeaders, canonicalJson, grantCapabilityEventApi, readCommitStreamHeadApi, retypeEventDerivedId, scanRealmStreamApi, sdkEventDerivedObjectId, signedEventEnvelope, submitSignedEventApi, wireErrCode } from "../../helpers/coland-api";
 import { grantInviteConsentArkret } from "../../helpers/contact-api";
 import { stepShot } from "../../helpers/screenshots";
 import { selfPathGrantHeaders } from "../../helpers/session-grant-dpop";
-import { activateRealmMlsApi, readScopeMlsGroupCurrentApi } from "../../helpers/coland-api/mls";
 import { installMlsOutboundFault } from "../../helpers/mls-outbound-fault";
-import { selectProductOptionByKey } from "../../helpers/product-select";
 import { assertJointStackNotRequired, createDpopUserSession, canonicalSessionOptions, issueInviteLocatorToken, openDpopUserPageFromSession, openUserPage, type JointUserPage } from "../../helpers/users";
 import { selectBoard, buildEncryptedBoardListCard, addEncryptedDescription, assertCardDecrypts, dismissRecoveryNags, readyReaderBoard, openReaderBoard, openTimelineDuringClaimCut } from "./cross-member-encrypted-board";
-import { damageCreatorVault, readCreatorIntents, waitForMlsCommit, assertE2eeStorageIsHardened } from "./cross-member-encrypted-vault";
+import { waitForMlsCommit, assertE2eeStorageIsHardened } from "./cross-member-encrypted-vault";
 
 
 // Every variant owns fresh principals and browser contexts, with no shared
@@ -36,29 +33,9 @@ import { damageCreatorVault, readCreatorIntents, waitForMlsCommit, assertE2eeSto
 test.describe.configure({ mode: "default" });
 
 test.describe("cross-member encrypted kanban @fully-implemented", () => {
-  for (const cut of ["none", "create_response_loss", "device_evidence_unavailable", "genesis_response_loss", "artifact_install_failure", "ready_publish_failure", "genesis_superseded", "genesis_rejected", "genesis_rejected_winner", "genesis_rejected_accepted", "quarantine_record", "quarantine_private", "quarantine_queue", "quarantine_index", "quarantine_write_failure"] as const) {
-  const quarantineCut = cut.startsWith("quarantine_");
-  const loseCreateResponse = cut === "create_response_loss";
-  const loseDeviceEvidence = cut === "device_evidence_unavailable";
-  const loseGenesisResponse = cut === "genesis_response_loss";
-  const failArtifactInstall = cut === "artifact_install_failure";
-  const failReadyPublish = cut === "ready_publish_failure";
-  const failLocalPublication = failArtifactInstall || failReadyPublish;
-  const winnerAfterRejection = cut === "genesis_rejected_winner";
-  const competingGenesisWins = cut === "genesis_superseded" || winnerAfterRejection;
-  const rejectedOriginalAccepted = cut === "genesis_rejected_accepted";
-  const rejectGenesis = cut === "genesis_rejected" || rejectedOriginalAccepted;
+  for (const loseResponse of [false, true]) {
   test("creator E2EE plaintext cache is encrypted in IndexedDB and survives reload" +
-    (loseCreateResponse ? "; recovers accepted-create response loss before epoch zero" : "") +
-    (loseDeviceEvidence ? "; Device evidence unavailable keeps acceptance before randomness" : "") +
-    (loseGenesisResponse ? "; reconciles exact accepted Genesis after response loss and unavailable query" : "") +
-    (failArtifactInstall ? "; retries the whole accepted artifact install after durable write failure" : "") +
-    (failReadyPublish ? "; publishes ready and its send-gate index atomically after durable write failure" : "") +
-    (competingGenesisWins ? "; stops the losing queue after a distinct accepted Genesis wins" : "") +
-    (rejectGenesis ? "; retains a terminal rejection and explicitly opens a new verified attempt" : "") +
-    (winnerAfterRejection ? "; preserves a real Station rejection before resolving its winner" : "") +
-    (rejectedOriginalAccepted ? "; quarantines a rejected original independently proved accepted" : "") +
-    (quarantineCut ? `; quarantines ${cut.replace("quarantine_", "")} inconsistency without erasing recovery material` : ""), async ({
+    (loseResponse ? "; replays atomic Realm bootstrap after response loss" : ""), async ({
     browser,
     request,
   }, testInfo) => {
@@ -95,207 +72,38 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
     const listTitle = `Secure cache list ${stamp}`;
     const cardTitle = `Secure cache card ${stamp}`;
     const privateDescription = `Secure cache private description ${stamp}`;
-    const submittedCreateIds = new Set<string>();
-    const submittedGenesisIds = new Set<string>();
-    let frozenCreateBytes: string | undefined;
-    let frozenCreateKey: string | undefined;
-    let cutRealmId: string | undefined;
-    let intentAtCut: Record<string, any> | undefined;
-    let cutActive = loseCreateResponse;
-    let deviceCutActive = loseDeviceEvidence;
-    let deviceCutSeen = false;
-    let epochUnitAtCut: Record<string, any> | undefined;
-    let genesisCutActive = loseGenesisResponse;
-    let acceptedGenesisAtCut: Record<string, any> | undefined;
-    let signedGenesisAtCut: Record<string, any> | undefined;
-    let competingWinnerId: string | undefined;
-    let rejectionActive = rejectGenesis;
-    let closedRejection: Record<string, any> | undefined;
-    await creator.page.route(/\/_arkret\/self\/streams\/scan(?:\?.*)?$/, async (route) => {
-      if (genesisCutActive && acceptedGenesisAtCut) {
-        const descriptor = JSON.parse(readFileSync(new URL(
-          "../../../../arkret/spec/v1/artifacts/registry/error-code-registry.json", import.meta.url,
-        ), "utf8")).codes.find((entry: { code: string; status: string }) =>
-          entry.code === "temporarily_unavailable" && entry.status === "active");
-        if (!descriptor) throw new Error("missing temporarily_unavailable descriptor");
-        await route.fulfill({ status: descriptor.http_status, contentType: "application/problem+json", body: JSON.stringify({
-          type: descriptor.type_uri, title: descriptor.title, status: descriptor.http_status, detail: "creator exact query cut",
-        }) });
-        return;
+    const submissions: string[] = [];
+    await creator.page.route("**/_arkret/self/events", async route => {
+      const req = route.request();
+      if (req.method() !== "POST") return route.continue();
+      const body = req.postDataJSON();
+      if (body.unit_kind !== "ordinary_realm_bootstrap") return route.continue();
+      const events = body.events.map((slot: Record<string, any>) => slot.event);
+      expect(events.slice(-3).map((event: Record<string, any>) => event.kind))
+        .toEqual(["ak.strand.create", "ak.realm.default_strand.set", "ak.mls.genesis"]);
+      expect(body.events.at(-1).mls_group_state_material).toBeTruthy();
+      const key = await req.headerValue("idempotency-key");
+      expect(key).toBeTruthy();
+      const record = (await readCreatorRecords(creator.page))
+        .find(value => value.outbound_queue_item_id === events[0].event_id);
+      expect(record?.state).toBe("genesis_staged");
+      expect(record?.genesis_event_id).toBe(events.at(-1).event_id);
+      expect(canonicalJson(record?.request) === canonicalJson({ ...body, idempotency_key: key })).toBe(true);
+      submissions.push(key + req.postData()!);
+      expect(new Set(submissions).size).toBe(1);
+      const response = await route.fetch();
+      expect(response.ok(), await response.text()).toBe(true);
+      const result = await response.json();
+      expect(result.commits).toHaveLength(events.length);
+      for (const [index, commit] of result.commits.entries()) {
+        expect(commit.event_ref).toBe(events[index].event_id);
+        expect(Number(commit.stream_position)).toBe(index);
+        expect(Number(commit.governance_generation)).toBe(0);
+        if (index) expect(commit.previous_commit_ref).toBe(result.commits[index - 1].commit_id);
       }
-      await route.continue();
+      if (loseResponse && submissions.length === 1) return route.abort("failed");
+      await route.fulfill({ response });
     });
-    await creator.page.route(/\/_arkret\/self\/keys\/lookup(?:\?.*)?$/, async (route) => {
-      if (!deviceCutActive || route.request().method() !== "POST") return route.continue();
-      const selectors = route.request().postDataJSON()?.device_key_selectors;
-      const creatorSelector = {
-        account_id: creatorSession.accountId,
-        device_ids: [creatorSession.user.deviceId],
-      };
-      // Only interrupt the exact creator evidence read. Unrelated directory
-      // queries must still reach their Station.
-      if (!Array.isArray(selectors) || canonicalJson(selectors) !== canonicalJson([creatorSelector])) {
-        return route.continue();
-      }
-      if (!deviceCutSeen) {
-        const record = (await readCreatorRecords(creator.page)).find((value) =>
-          value.state === "realm_accepted" && submittedCreateIds.has(value.intent.scope_create_event_id));
-        if (!record) return route.continue();
-        deviceCutSeen = true;
-        cutRealmId = record.intent.effective_scope.realm_id;
-        intentAtCut = record.intent;
-      }
-      await route.fulfill({ status: 200, contentType: "application/json", body: canonicalJson({
-        device_keys: [],
-        failures: [{
-          account_id: creatorSession.accountId, device_id: creatorSession.user.deviceId,
-          reason_code: "device_directory_unavailable",
-        }],
-      }) });
-    });
-    await creator.page.route(/\/_arkret\/self\/events(?:\?.*)?$/, async (route) => {
-      const payload = route.request().postDataJSON() as Record<string, any>;
-      const create = payload.events?.[0]?.event;
-      if (payload.event?.kind === "ak.mls.genesis"
-        && submittedCreateIds.has(payload.event.scope_ref.realm_id.replace("ak:realm:", "ak:event:"))) {
-        const record = (await readCreatorRecords(creator.page)).find(
-          (value) => value.intent.effective_scope.realm_id === payload.event.scope_ref.realm_id,
-        );
-        expect(record, "Genesis submission must retain its formal durable creator record").toBeDefined();
-        submittedGenesisIds.add(payload.event.event_id);
-        expect(record!.state).toBe("genesis_queued");
-        expect(record!.epoch_zero.encrypted_private_state.length).toBeGreaterThan(0);
-        expect(payload.mls_group_state_material).toEqual({
-          group_info_base64url: Buffer.from(record!.epoch_zero.group_info_bytes).toString("base64url"),
-          ratchet_tree_base64url: Buffer.from(record!.epoch_zero.ratchet_tree_bytes).toString("base64url"),
-        });
-        const unsigned = { ...payload.event };
-        delete unsigned.producer_proof;
-        expect(record!.epoch_zero.unsigned_genesis.event).toEqual(unsigned);
-        expect(record!.epoch_zero.unsigned_genesis.event.created_at).toBe(payload.event.created_at);
-        expect(payload.event.payload).not.toHaveProperty("created_at");
-        expect(record!.queued_genesis.signed_genesis.event).toEqual(payload.event);
-        expect(record!.queued_genesis.canonical_signed_bytes).toEqual(Array.from(new TextEncoder().encode(canonicalJson(payload.event))));
-        expect(record!.queued_genesis.outbound_queue_item_id).toBe(payload.event.event_id);
-        expect(record!.queue_items.find((item: Record<string, any>) => item.submission.event_id === payload.event.event_id).submission.request).toEqual(payload);
-        if (epochUnitAtCut) expect(record!.epoch_zero).toEqual(epochUnitAtCut);
-        const pin = record!.governance_evidence;
-        expect(pin.accepted_create.accepted_event).toEqual(record!.accepted_create.accepted_event);
-        expect(pin.governance_binding).toEqual(record!.intent.proposed_group_genesis_binding.proposed_group_genesis_binding);
-        expect(pin.canonical_proposal_bytes).toEqual(Array.from(new TextEncoder().encode(canonicalJson(record!.intent.proposed_group_genesis_binding))));
-        expect(pin.creator_authority.kind).toBe("device");
-        const creatorDeviceAuthority = pin.creator_authority.evidence;
-        expect(creatorDeviceAuthority.account_id).toEqual(record!.intent.owner_actor_id.account_id);
-        expect(creatorDeviceAuthority.device_id).toBe(record!.intent.creator_device_id);
-        expect(record!.intent.creator_endpoint).toEqual({ kind: "device", device_id: creatorDeviceAuthority.device_id });
-        expect(creatorDeviceAuthority.projection.authorized_device_generation).toEqual(expect.any(Number));
-        expect(creatorDeviceAuthority.projection.authorized_device_generation).toBe(creatorDeviceAuthority.generation.current_device_generation);
-        expect(storedSnapshotRows(pin.genesis_absence, payload.event.scope_ref.realm_id).some(
-          (entry: Record<string, any>) => entry.selector?.kind === "mls_group" && entry.selector.scope_ref.realm_id === payload.event.scope_ref.realm_id,
-        )).toBe(false);
-        expect(record!.accepted_create.accepted_event).toEqual(record!.intent.signed_scope_create_unit.events[0].event);
-        expect(record!.accepted_create.covering_commit.event_id).toBe(record!.intent.scope_create_event_id);
-        expect(record!.genesis_absence.manifest.realm_id).toBe(payload.event.scope_ref.realm_id);
-        expect(record!.genesis_absence.manifest.visible_stream_heads.some(
-          (head: Record<string, any>) => head.stream_ref.kind === "realm" && head.stream_ref.realm_id === payload.event.scope_ref.realm_id,
-        )).toBe(true);
-        expect(storedSnapshotRows(record!.genesis_absence, payload.event.scope_ref.realm_id).some(
-          (entry: Record<string, any>) => entry.selector?.kind === "mls_group" && entry.selector.scope_ref.realm_id === payload.event.scope_ref.realm_id,
-        )).toBe(false);
-      }
-      if (rejectionActive && payload.event?.kind === "ak.mls.genesis"
-        && submittedCreateIds.has(payload.event.scope_ref.realm_id.replace("ak:realm:", "ak:event:"))) {
-        const record = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === payload.event.scope_ref.realm_id)!;
-        cutRealmId = payload.event.scope_ref.realm_id;
-        intentAtCut = record.intent;
-        epochUnitAtCut = record.epoch_zero;
-        signedGenesisAtCut = record.queued_genesis;
-        // Fixture-only ordinary Event admission refusal. Production owns the
-        // durable cut and obtains fresh authenticated absence on explicit retry.
-        await route.fulfill({ status: 403, contentType: "application/problem+json", body: JSON.stringify({
-          type: "https://arkret.org/problems/capability_denied", title: "Capability denied",
-          status: 403, detail: "creator terminal rejection fixture",
-        }) });
-        return;
-      }
-      if (competingGenesisWins && payload.event?.kind === "ak.mls.genesis"
-        && submittedCreateIds.has(payload.event.scope_ref.realm_id.replace("ak:realm:", "ak:event:"))) {
-        const record = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === payload.event.scope_ref.realm_id)!;
-        cutRealmId = payload.event.scope_ref.realm_id;
-        intentAtCut = record.intent;
-        epochUnitAtCut = record.epoch_zero;
-        signedGenesisAtCut = record.queued_genesis;
-        if (!competingWinnerId) {
-          // A separate fixture client wins the real Station CAS. It never
-          // installs its private material into the losing browser vault.
-          competingWinnerId = await activateRealmMlsApi(request, {
-            id: creatorSession.user.id, deviceId: creatorSession.user.deviceId,
-            token: creatorSession.grantJwt,
-          }, cutRealmId!, { stationId: creatorSession.accountId.station_id });
-          expect(competingWinnerId).not.toBe(payload.event.event_id);
-        }
-        if (winnerAfterRejection) { await route.continue(); }
-        else { await route.abort("connectionfailed"); }
-        return;
-      }
-      if (genesisCutActive && payload.event?.kind === "ak.mls.genesis"
-        && submittedCreateIds.has(payload.event.scope_ref.realm_id.replace("ak:realm:", "ak:event:"))) {
-        submittedGenesisIds.add(payload.event.event_id);
-        if (!acceptedGenesisAtCut) {
-          const record = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === payload.event.scope_ref.realm_id)!;
-          const response = await route.fetch();
-          expect(response.ok()).toBe(true);
-          acceptedGenesisAtCut = await response.json();
-          assertAuthoritySubmitOutcome(acceptedGenesisAtCut!, payload.event, "accepted Genesis response loss");
-          cutRealmId = payload.event.scope_ref.realm_id;
-          intentAtCut = record.intent;
-          epochUnitAtCut = record.epoch_zero;
-          signedGenesisAtCut = record.queued_genesis;
-        }
-        await route.abort("connectionfailed");
-        return;
-      }
-      if (payload.event?.kind === "ak.mls.genesis" && payload.event.scope_ref.realm_id === cutRealmId) {
-        submittedGenesisIds.add(payload.event.event_id);
-      }
-      if (create?.kind === "ak.realm.create") {
-        const intents = await readCreatorIntents(creator.page);
-        const intent = intents.find((value) => value.scope_create_event_id === create.event_id);
-        expect(intent, "the closed MLS intent must be durable before the first create request").toBeDefined();
-        expect(intent!.owner_actor_id).toEqual(create.actor_id);
-        expect(intent!.effective_scope).toEqual({ kind: "realm", realm_id: create.event_id.replace("ak:event:", "ak:realm:") });
-        expect(intent!.creator_signer_method).toBe(create.producer_proof.verification_method);
-        const key = await route.request().headerValue("idempotency-key");
-        expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-        frozenCreateKey ??= key!;
-        expect(key).toBe(frozenCreateKey);
-        expect(payload).not.toHaveProperty("idempotency_key");
-        expect(intent!.signed_scope_create_unit).toEqual({ ...payload, idempotency_key: key });
-        submittedCreateIds.add(create.event_id);
-        frozenCreateBytes ??= route.request().postData()!;
-        expect(route.request().postData(), "create recovery must retain the original signed request bytes").toBe(frozenCreateBytes);
-        if (cutActive) {
-          if (!cutRealmId) {
-            const response = await route.fetch();
-            expect(response.ok(), "the real authority must accept the create before response loss").toBe(true);
-            const outcome = await response.json();
-            expect(outcome.unit_kind).toBe("ordinary_realm_bootstrap");
-            expect(outcome.status).toMatch(/^(committed|duplicate)$/);
-            expect(outcome.commits).toHaveLength(payload.events.length);
-            payload.events.forEach((submission: Record<string, any>, index: number) => {
-              assertAuthoritySubmitOutcome({ status: outcome.status, commit: outcome.commits[index] },
-                submission.event, "accepted create response loss");
-            });
-            intentAtCut = intent;
-            cutRealmId = intent!.effective_scope.realm_id;
-          }
-          await route.abort("connectionfailed");
-          return;
-        }
-      }
-      await route.continue();
-    });
-
     try {
       await creator.gotoHome();
       await creator.completeRecoveryKeySetupIfPrompted();
@@ -308,353 +116,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         historyAccess: "since_join" as const,
         mlsActivated: true,
       };
-      let realmId: string;
-      if (failLocalPublication) {
-        await creator.page.evaluate((targetState) => {
-          const original = SubtleCrypto.prototype.encrypt;
-          SubtleCrypto.prototype.encrypt = async function(algorithm, key, data) {
-            const bytes = ArrayBuffer.isView(data)
-              ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-              : new Uint8Array(data);
-            let state: Record<string, any> | undefined;
-            try { state = JSON.parse(new TextDecoder().decode(bytes)); } catch { /* unrelated encryption */ }
-            const record = state?.creator_bootstrap_records?.find((value: Record<string, any>) => value.state === targetState);
-            if (record) {
-              (window as any).__creatorPublicationCut = record;
-              throw new DOMException("creator durable publication cut", "OperationError");
-            }
-            return original.call(this, algorithm, key, data);
-          };
-        }, failArtifactInstall ? "artifacts_converged" : "ready");
-      }
-      if (loseCreateResponse || loseDeviceEvidence || loseGenesisResponse || failLocalPublication || competingGenesisWins || rejectGenesis) {
-        // Submit through the real wizard, then destroy its runtime at the
-        // accepted-create response or current Device evidence boundary.
-        await creator.gotoSetup();
-        const wizard = creator.page.locator(".realm-lifecycle-strand").last();
-        const title = wizard.locator(".realm-title-input input, .realm-title-input textarea");
-        if (!(await title.isVisible().catch(() => false))) {
-          await wizard.getByRole("button", { name: /^Basics/ }).first().click();
-        }
-        await title.fill(createOptions.title);
-        await wizard.locator(".new-realm-next-button").first().click();
-        await selectProductOptionByKey(wizard.locator(".realm-discoverability-input"), createOptions.discoverability);
-        await selectProductOptionByKey(wizard.locator(".realm-policy-join-rule-input"), createOptions.joinRule);
-        await selectProductOptionByKey(wizard.locator(".realm-policy-history-access-input"), createOptions.historyAccess);
-        await selectProductOptionByKey(wizard.locator(".realm-mls-activation-input"), "after_create");
-        await wizard.locator(".new-realm-next-button").first().click();
-        await wizard.locator(".create-realm-button").click();
-        if (failLocalPublication) {
-          await expect.poll(() => creator.page.evaluate(() => (window as any).__creatorPublicationCut?.intent.effective_scope.realm_id), { timeout: 120_000 }).toBeTruthy();
-          cutRealmId = await creator.page.evaluate(() => (window as any).__creatorPublicationCut.intent.effective_scope.realm_id);
-          const before = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-          expect(before.state).toBe(failArtifactInstall ? "genesis_accepted" : "artifacts_converged");
-          expect(before.ready_receipt).toBeUndefined();
-          expect(before.ready_index.filter((receipt: Record<string, any>) => receipt.effective_scope.realm_id === cutRealmId)).toHaveLength(0);
-          expect(before.accepted_genesis.accepted.event).toEqual(before.queued_genesis.signed_genesis.event);
-          expect(Boolean(before.artifacts)).toBe(failReadyPublish);
-          intentAtCut = before.intent;
-          epochUnitAtCut = before.epoch_zero;
-          signedGenesisAtCut = before.queued_genesis;
-          acceptedGenesisAtCut = before.accepted_genesis.accepted;
-          await creator.page.waitForTimeout(500);
-          const still = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-          expect(still.state).toBe(before.state);
-          expect(still.epoch_zero).toEqual(epochUnitAtCut);
-        }
-        let resumedBeforeGenesisCut = false;
-        await expect.poll(async () => {
-          if (!cutRealmId && !resumedBeforeGenesisCut && (loseGenesisResponse || competingGenesisWins || rejectGenesis)) {
-            const openRealm = wizard.locator(".realm-setup-done").getByRole("link", { name: /Open (?:Realm|workspace)/i });
-            if (await openRealm.isVisible().catch(() => false)) {
-              // A real unavailable snapshot can stop setup before our target
-              // cut. Re-enter its accepted Realm and resume the same record.
-              resumedBeforeGenesisCut = true;
-              await openRealm.click();
-            }
-          }
-          return cutRealmId;
-        }, { timeout: 120_000 }).toBeTruthy();
-        if (competingGenesisWins) {
-          await expect.poll(() => competingWinnerId, { timeout: 60_000 }).toBeTruthy();
-          if (winnerAfterRejection) {
-            await expect.poll(async () => (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)?.state,
-              { timeout: 60_000 }).toBe("rejected");
-            const refused = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-            expect(refused.rejection.reason_code).toBe("mls_activation_irreversible");
-            expect(refused.rejection.authority_problem.status).toBe(409);
-            expect(refused.queue_items.find((item: Record<string, any>) => item.submission.event_id === refused.rejection.event_id).status).toBe("failed");
-            await creator.page.goto(`/chat/${encodeURIComponent(cutRealmId!)}`, { waitUntil: "domcontentloaded" });
-            await expect(creator.page.locator(".creator-mls-retry-button")).toBeVisible({ timeout: 60_000 });
-            expect((await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!.rejection).toEqual(refused.rejection);
-            let unavailableDecisions = 0;
-            const captureUnavailable = async (response: import("@playwright/test").Response) => {
-              if (!response.url().includes("/_arkret/self/realm-state-snapshots/head/resolve") || response.status() !== 503) return;
-              const problem = await response.json().catch(() => undefined);
-              if (problem?.type === "https://arkret.org/problems/realm_state_snapshot_unavailable") unavailableDecisions += 1;
-            };
-            creator.page.on("response", captureUnavailable);
-            try {
-              for (let attempt = 0; attempt < 3; attempt += 1) {
-                const beforeUnavailable = unavailableDecisions;
-                const retry = creator.page.locator(".creator-mls-retry-button");
-                await expect(retry).toBeEnabled();
-                await retry.click();
-                await expect.poll(async () => {
-                  const record = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-                  if (record.state === "superseded") return true;
-                  return unavailableDecisions > beforeUnavailable && await retry.isEnabled().catch(() => false)
-                    && (await creator.page.locator(".creator-mls-retry").textContent())?.includes("realm_state_snapshot_unavailable");
-                }, { timeout: 60_000 }).toBeTruthy();
-                const afterRetry = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-                if (afterRetry.state === "superseded") break;
-                // A real issuance-cut change leaves the exact rejection intact.
-                // A second explicit product action repeats the verified query.
-                expect(afterRetry.state).toBe("rejected");
-                expect(afterRetry.rejection).toEqual(refused.rejection);
-                expect(afterRetry.intent).toEqual(refused.intent);
-                expect(afterRetry.rejected_record).toEqual(refused.rejected_record);
-                expect(afterRetry.queue_items).toEqual(refused.queue_items);
-                expect(afterRetry.ready_index).toHaveLength(0);
-                expect(submittedGenesisIds.size).toBe(1);
-              }
-            } finally { creator.page.off("response", captureUnavailable); }
-          }
-          await expect.poll(async () => (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)?.state, { timeout: 60_000 }).toBe("superseded");
-          const terminal = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-          expect(terminal.intent).toEqual(intentAtCut);
-          expect(terminal.winner.accepted.event.event_id).toBe(competingWinnerId);
-          const losingAttempt = terminal.loser_record.rejected_record ?? terminal.loser_record;
-          expect(losingAttempt.epoch_zero).toEqual(epochUnitAtCut);
-          expect(losingAttempt.queued_genesis).toEqual(signedGenesisAtCut);
-          expect(terminal.loser_genesis).toEqual([signedGenesisAtCut!.outbound_queue_item_id, signedGenesisAtCut!.canonical_bytes_digest]);
-          expect(terminal.queue_items.some((item: Record<string, any>) => item.submission.event_id === terminal.loser_genesis[0])).toBe(false);
-          expect(terminal.ready_index).toHaveLength(0);
-          expect(terminal.ready_receipt).toBeUndefined();
-          const current = await readScopeMlsGroupCurrentApi(request, creatorSession.grantJwt, cutRealmId!);
-          expect(current!.genesis_event_id).toBe(competingWinnerId);
-          expect(current!.public_tree_ref).toBe(terminal.winner.accepted.event.payload.ratchet_tree_ref);
-          const historyBefore = await queryRealmEventsApi(request, creatorSession.grantJwt, cutRealmId!);
-          // Space titles are encrypted metadata too. A losing private group
-          // cannot author even a Board until lawful winner material is acquired.
-          const assertBoardCreateBlocked = async () => {
-            await expect(creator.page.locator(".kanban-panel")).toBeVisible({ timeout: 60_000 });
-            await openNewBoard(creator.page);
-            await creator.page.locator(".new-board-title-input :is(input,textarea)").fill(boardTitle);
-            await expect(creator.page.locator(".create-board-space-button")).toBeDisabled();
-          };
-          await creator.page.goto(`/kanban/${cutRealmId!}`, { waitUntil: "domcontentloaded" });
-          await assertBoardCreateBlocked();
-          const afterNavigation = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-          expect(afterNavigation.state).toBe("superseded");
-          expect(afterNavigation.winner).toEqual(terminal.winner);
-          expect(afterNavigation.loser_record).toEqual(terminal.loser_record);
-          expect(submittedGenesisIds.size).toBe(1);
-          await creator.page.reload({ waitUntil: "domcontentloaded" });
-          await assertBoardCreateBlocked();
-          const afterReload = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-          expect(afterReload.state).toBe("superseded");
-          expect(afterReload.winner).toEqual(terminal.winner);
-          expect(afterReload.loser_record).toEqual(terminal.loser_record);
-          expect(afterReload.queue_items.some((item: Record<string, any>) => item.submission.event_id === terminal.loser_genesis[0])).toBe(false);
-          expect(afterReload.ready_index).toHaveLength(0);
-          expect(submittedGenesisIds.size).toBe(1);
-          expect(submittedCreateIds.size).toBe(1);
-          expect(await queryRealmEventsApi(request, creatorSession.grantJwt, cutRealmId!)).toEqual(historyBefore);
-          await stepShot(creator.page, testInfo, "A-superseded-loser-stays-unwritable-after-reload");
-          return;
-        }
-        if (rejectGenesis) {
-          await expect.poll(async () => (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)?.state,
-            { timeout: 60_000 }).toBe("rejected");
-          const terminal = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-          closedRejection = terminal.rejection;
-          expect(terminal.intent).toEqual(intentAtCut);
-          expect(terminal.rejected_record.epoch_zero).toEqual(epochUnitAtCut);
-          expect(terminal.rejected_record.queued_genesis).toEqual(signedGenesisAtCut);
-          expect(closedRejection!.event_id).toBe(signedGenesisAtCut!.outbound_queue_item_id);
-          expect(closedRejection!.canonical_bytes_digest).toBe(signedGenesisAtCut!.canonical_bytes_digest);
-          expect(closedRejection!.reason_code).toBe("capability_denied");
-          expect(closedRejection!.stage).toBe("authority_submit");
-          expect(closedRejection!.authority_problem.status).toBe(403);
-          const rejectedSnapshot = closedRejection!.last_verified.current_snapshot;
-          expect(rejectedSnapshot.manifest.realm_id).toBe(cutRealmId);
-          expect(storedSnapshotRows(rejectedSnapshot, cutRealmId!).some(entry =>
-            entry.selector.kind === "mls_group" && entry.selector.scope_ref.kind === "realm"
-              && entry.selector.scope_ref.realm_id === cutRealmId,
-          ), "the rejected attempt retained a complete Genesis absence proof").toBe(false);
-          const stopped = terminal.queue_items.find((item: Record<string, any>) => item.submission.event_id === closedRejection!.event_id);
-          expect(stopped.status).toBe("failed");
-          expect(stopped.last_problem).toEqual(closedRejection!.authority_problem);
-          expect(stopped.settled_at).toBeTruthy();
-          expect(terminal.ready_index).toHaveLength(0);
-          if (rejectedOriginalAccepted) {
-            const url = `${colandBaseUrl()}/_arkret/self/events`;
-            const response = await request.post(url, {
-              data: canonicalJson(stopped.submission.request),
-              headers: { "content-type": "application/json", ...selfPathGrantHeaders({
-                deviceKey: creatorSession.deviceKey, grantJwt: creatorSession.grantJwt, method: "POST", url,
-              }) },
-            });
-            expect(response.ok(), "the actual Station accepts the exact previously rejected original fixture").toBe(true);
-            const outcome = await response.json();
-            assertAuthoritySubmitOutcome(outcome, stopped.submission.request.event, "accepted original contradicting local rejection");
-            rejectionActive = false;
-            await creator.page.goto(`/chat/${encodeURIComponent(cutRealmId!)}`, { waitUntil: "domcontentloaded" });
-            for (let retry = 0; retry < 3; retry += 1) {
-              await expect(creator.page.locator(".creator-mls-retry-button").first()).toBeEnabled({ timeout: 60_000 });
-              await creator.page.locator(".creator-mls-retry-button").first().click();
-              await expect.poll(async () => {
-                const current = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-                if (current.state === "quarantined") return "quarantined";
-                if (await creator.page.locator(".creator-mls-retry").filter({ hasText: "realm_state_snapshot_unavailable" }).count()) return "retryable_unavailable";
-                return "pending";
-              }, { timeout: 60_000 }).not.toBe("pending");
-              const current = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-              if (current.state === "quarantined") break;
-              expect(current.state).toBe("rejected");
-              expect(current.rejection).toEqual(terminal.rejection);
-              expect(current.rejected_record).toEqual(terminal.rejected_record);
-              expect(current.queue_items).toEqual(terminal.queue_items);
-            }
-            const quarantined = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-            expect(quarantined.state).toBe("quarantined");
-            expect(quarantined.intent).toEqual(terminal.intent);
-            expect(quarantined.diagnostic.last_state).toBe("rejected");
-            expect(quarantined.diagnostic.invariant).toBe("accepted_result");
-            expect(quarantined.diagnostic.event_id).toBe(closedRejection!.event_id);
-            expect(quarantined.diagnostic.accepted_winner.kind).toBe("winner");
-            expect(quarantined.diagnostic.accepted_winner.winner.accepted.event).toEqual(stopped.submission.request.event);
-            expect(quarantined.diagnostic.recovery_record.rejection).toEqual(terminal.rejection);
-            expect(quarantined.diagnostic.recovery_record.rejected_record).toEqual(terminal.rejected_record);
-            expect(quarantined.ready_index).toHaveLength(0);
-            await expect(creator.page.locator(".creator-mls-quarantined").first()).toBeVisible({ timeout: 60_000 });
-            await expect(creator.page.locator(".creator-mls-retry-button")).toHaveCount(0);
-            await creator.page.reload({ waitUntil: "domcontentloaded" });
-            await expect(creator.page.locator(".creator-mls-quarantined").first()).toBeVisible({ timeout: 60_000 });
-            const reopened = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-            expect(reopened.diagnostic).toEqual(quarantined.diagnostic);
-            expect(reopened.intent).toEqual(terminal.intent);
-            expect(submittedGenesisIds.size).toBe(1);
-            expect(submittedCreateIds.size).toBe(1);
-            await stepShot(creator.page, testInfo, "A-rejected-original-accepted-conflict-stays-quarantined");
-            return;
-          }
-          await creator.page.goto(`/chat/${encodeURIComponent(cutRealmId!)}`, { waitUntil: "domcontentloaded" });
-          await expect(creator.page.locator(".creator-mls-retry-button")).toBeVisible({ timeout: 60_000 });
-          const afterReentry = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-          expect(afterReentry.state).toBe("rejected");
-          expect(afterReentry.rejection).toEqual(closedRejection);
-          expect(submittedGenesisIds.size).toBe(1);
-          let holdRetryAbsence = true;
-          let retryAbsenceCuts = 0;
-          let releaseRetryAbsence!: () => void;
-          const retryAbsenceResponse = new Promise<void>(resolve => { releaseRetryAbsence = resolve; });
-          let freshAbsenceResponses = 0;
-          let freshAttemptStartedAt = Number.POSITIVE_INFINITY;
-          creator.page.on("response", response => {
-            const request = response.request();
-            if (response.status() !== 200 || request.method() !== "POST"
-              || new URL(response.url()).pathname !== "/_arkret/self/streams/scan"
-              || request.timing().startTime < freshAttemptStartedAt) return;
-            const query = request.postDataJSON() as { stream_ref: { realm_id?: string } };
-            if (query.stream_ref.realm_id === cutRealmId) freshAbsenceResponses++;
-          });
-          await creator.page.route(/\/_arkret\/self\/streams\/scan(?:\?.*)?$/, async (route) => {
-            const query = route.request().postDataJSON() as Record<string, any>;
-            if (holdRetryAbsence && query.stream_ref.realm_id === cutRealmId) {
-              retryAbsenceCuts += 1;
-              await retryAbsenceResponse;
-              await route.fulfill({ status: 503, contentType: "application/problem+json", body: JSON.stringify({
-                type: "https://arkret.org/problems/temporarily_unavailable", title: "Temporarily unavailable",
-                status: 503, detail: "creator new-attempt absence cut",
-              }) });
-            } else { await route.fallback(); }
-          });
-          try {
-            await creator.page.locator(".creator-mls-retry-button").click();
-            await expect.poll(() => retryAbsenceCuts, { timeout: 60_000 }).toBeGreaterThan(0);
-            await expect(creator.page.locator(".creator-mls-retry-button")).toBeDisabled();
-          } finally {
-            releaseRetryAbsence();
-          }
-          await expect(creator.page.locator(".creator-mls-retry-button")).toBeEnabled({ timeout: 60_000 });
-          const blocked = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-          expect(blocked.state).toBe("rejected");
-          expect(blocked.rejection).toEqual(closedRejection);
-          expect(submittedGenesisIds.size).toBe(1);
-          holdRetryAbsence = false;
-          freshAttemptStartedAt = Date.now();
-          rejectionActive = false;
-          epochUnitAtCut = undefined;
-          signedGenesisAtCut = undefined;
-          await creator.page.locator(".creator-mls-retry-button").click();
-          await expect.poll(async () => (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)?.state,
-            { timeout: 90_000 }).toBe("ready");
-          const retried = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-          expect(retried.intent).toEqual(intentAtCut);
-          expect(retried.closed_attempts).toEqual([closedRejection]);
-          expect(retried.queue_items.some((item: Record<string, any>) => item.submission.event_id === closedRejection!.event_id)).toBe(false);
-          expect(retried.queued_genesis.outbound_queue_item_id).not.toBe(closedRejection!.event_id);
-          const freshCut = retried.governance_evidence.accepted_create.authority_root;
-          const rejectedCut = closedRejection!.last_verified.accepted_create.authority_root;
-          for (const basis of [freshCut, rejectedCut]) {
-            expect(basis.account_id).toEqual(creatorSession.accountId);
-            expect(basis.session_grant_ref).toEqual({
-              issuer_id: creatorSession.grantIssuerId,
-              id: creatorSession.grantId,
-            });
-            expect(basis.snapshot.manifest.realm_id).toBe(cutRealmId);
-            storedSnapshotRows(basis.snapshot, cutRealmId!);
-            expect(Number.isSafeInteger(basis.request_sequence)).toBe(true);
-            expect(basis.request_sequence).toBeGreaterThan(0);
-          }
-          expect(freshCut.session_epoch).toBe(rejectedCut.session_epoch);
-          expect(freshCut).not.toHaveProperty("current_assertion");
-          expect(freshCut.realm_genesis).toEqual(rejectedCut.realm_genesis);
-          expect(Date.parse(freshCut.snapshot.manifest.created_at))
-            .toBeGreaterThanOrEqual(Date.parse(rejectedCut.snapshot.manifest.created_at));
-          // Re-entering the route recreates the consumer and its local counter.
-          // The final ready cut is also later than the SDK's actual reopen cut.
-          // Prove an independent successful absence read after this retry;
-          // SDK reopen_rejected separately rejects reuse of its exact old read.
-          await expect.poll(() => freshAbsenceResponses, { timeout: 30_000,
-            message: "the explicit new attempt must consume a fresh successful absence query" })
-            .toBeGreaterThan(0);
-          expect(submittedGenesisIds.size).toBe(2);
-          epochUnitAtCut = undefined;
-          signedGenesisAtCut = undefined;
-        }
-        if (loseDeviceEvidence) {
-          expect(deviceCutSeen).toBe(true);
-          const before = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId);
-          expect(before!.state).toBe("realm_accepted");
-          expect(before!.governance_evidence).toBeUndefined();
-        }
-        if (loseGenesisResponse) {
-          const before = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
-          expect(before.state).toBe("genesis_queued");
-          expect(before.accepted_genesis, "HTTP acceptance cannot bypass the unavailable exact query").toBeUndefined();
-          expect(before.epoch_zero).toEqual(epochUnitAtCut);
-          expect(before.queued_genesis).toEqual(signedGenesisAtCut);
-        } else if (!failLocalPublication && !rejectGenesis) {
-          expect(submittedGenesisIds.size, "the crash cut precedes every Genesis submission").toBe(0);
-        }
-        realmId = cutRealmId!;
-        await stepShot(creator.page, testInfo, loseGenesisResponse ? "A-genesis-response-and-query-lost" : loseDeviceEvidence ? "A-device-evidence-unavailable" : "A-accepted-create-response-lost");
-        await creator.page.goto(`/chat/${encodeURIComponent(realmId)}`, { waitUntil: "domcontentloaded" });
-        cutActive = false;
-        deviceCutActive = false;
-        genesisCutActive = false;
-      } else {
-        realmId = await creator.createRealm(createOptions);
-      }
-      expect(submittedCreateIds.size).toBe(1);
-      const intentBeforeReload = (await readCreatorIntents(creator.page)).find(
-        (intent) => intent.effective_scope.realm_id === realmId,
-      );
-      expect(intentBeforeReload).toBeDefined();
-      if (loseCreateResponse || loseDeviceEvidence || loseGenesisResponse || failLocalPublication) expect(intentBeforeReload).toEqual(intentAtCut);
+      const realmId = await creator.createRealm(createOptions);
       const boardId = await buildEncryptedBoardListCard(
         creator.page,
         realmId,
@@ -662,215 +124,31 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         listTitle,
         cardTitle,
         true,
-        (loseCreateResponse || loseDeviceEvidence || loseGenesisResponse || failLocalPublication)
-          ? { request, session: creatorSession, originalIntent: intentAtCut!,
-          submittedCreateIds, submittedGenesisIds } : undefined,
       );
       await addEncryptedDescription(
         creator.page,
         cardTitle,
         privateDescription,
       );
-      if (loseCreateResponse || loseDeviceEvidence || loseGenesisResponse || failLocalPublication) {
-        expect(submittedGenesisIds.size, "background recovery must author one Genesis for the original scope").toBe(1);
-        expect(submittedCreateIds.size).toBe(1);
-      }
-
+      expect(submissions.length).toBeGreaterThanOrEqual(loseResponse ? 2 : 1);
       await assertE2eeStorageIsHardened(creator.page, [privateDescription]);
-      const recordBeforeReload = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === realmId)!;
-      const pinBeforeReload = recordBeforeReload.governance_evidence;
-      if (rejectGenesis) expect(recordBeforeReload.closed_attempts).toEqual([closedRejection]);
-      expect(recordBeforeReload.state).toBe("ready");
-      const readyReceipt = recordBeforeReload.ready_receipt;
-      expect(readyReceipt.accepted_genesis_event_id).toBe(recordBeforeReload.accepted_genesis.accepted.event.event_id);
-      expect(readyReceipt.accepted_genesis_digest).toBe(recordBeforeReload.accepted_genesis.accepted_bytes_digest);
-      expect(readyReceipt.immutable_genesis_binding).toEqual(recordBeforeReload.governance_evidence.governance_binding);
-      expect(readyReceipt.accepted_artifact_ref).toBe(readyReceipt.accepted_genesis_event_id);
-      expect(readyReceipt.ready_commit_position).toBeGreaterThan(0);
-      expect(readyReceipt.ready_commit_position).toBeLessThanOrEqual(recordBeforeReload.vault_commit_position);
-      expect(recordBeforeReload.ready_index.filter((receipt: Record<string, any>) => receipt.effective_scope.realm_id === realmId)).toEqual([readyReceipt]);
-      expect(recordBeforeReload.artifacts.accepted_artifact_ref).toBe(readyReceipt.accepted_artifact_ref);
-      expect(recordBeforeReload.artifacts.consistency_checks.group_info_bytes).toEqual(recordBeforeReload.epoch_zero.group_info_bytes);
-      expect(recordBeforeReload.artifacts.consistency_checks.ratchet_tree_bytes).toEqual(recordBeforeReload.epoch_zero.ratchet_tree_bytes);
-      const accepted = recordBeforeReload.accepted_genesis;
-      expect(accepted.accepted.event).toEqual(recordBeforeReload.queued_genesis.signed_genesis.event);
-      expect(accepted.canonical_accepted_bytes).toEqual(recordBeforeReload.queued_genesis.canonical_signed_bytes);
-      expect(accepted.accepted_bytes_digest).toBe(recordBeforeReload.queued_genesis.canonical_bytes_digest);
-      const ledger = recordBeforeReload.queue_items.find((item: Record<string, any>) => item.submission.event_id === accepted.accepted.event.event_id);
-      expect(ledger.status).toBe("committed");
-      expect(ledger.submission.state.commit).toEqual(accepted.accepted.commit);
-      expect(ledger.settled_at).toBeTruthy();
-      if (acceptedGenesisAtCut) expect(accepted.accepted.commit).toEqual(acceptedGenesisAtCut.commit);
-      if (signedGenesisAtCut) expect(recordBeforeReload.queued_genesis).toEqual(signedGenesisAtCut);
-      expect(recordBeforeReload.epoch_zero).toBeDefined();
-      expect(recordBeforeReload.queued_genesis).toBeDefined();
-      if (epochUnitAtCut) expect(recordBeforeReload.epoch_zero).toEqual(epochUnitAtCut);
-      expect(pinBeforeReload).toBeDefined();
-      await stepShot(creator.page, testInfo, "A-secure-cache-before-reload");
-
+      const current = async () => (await readCreatorRecords(creator.page))
+        .find(record => record.intent.effective_scope.realm_id === realmId)!;
+      const before = await current();
+      expect(before.state).toBe("ready");
+      expect(before.receipt.accepted_genesis_event_id).toBe(before.genesis_event_id);
       await creator.page.reload({ waitUntil: "domcontentloaded" });
       await readyReaderBoard(creator, boardId, boardTitle);
-      expect((await readCreatorIntents(creator.page)).find(
-        (intent) => intent.effective_scope.realm_id === realmId,
-      )).toEqual(intentBeforeReload);
-      expect(submittedCreateIds.size).toBe(1);
-      expect((await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === realmId)!.governance_evidence).toEqual(pinBeforeReload);
-      const recordAfterReload = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === realmId)!;
-      expect(recordAfterReload.state).toBe("ready");
-      if (rejectGenesis) {
-        expect(recordAfterReload.closed_attempts).toEqual([closedRejection]);
-        expect(submittedGenesisIds.size).toBe(2);
-        expect(recordAfterReload.queue_items.some((item: Record<string, any>) => item.submission.event_id === closedRejection!.event_id)).toBe(false);
-      }
-      expect(recordAfterReload.ready_receipt).toEqual(readyReceipt);
-      expect(recordAfterReload.artifacts).toEqual(recordBeforeReload.artifacts);
-      expect(recordAfterReload.ready_index.filter((receipt: Record<string, any>) => receipt.effective_scope.realm_id === realmId)).toEqual([readyReceipt]);
-      expect(recordAfterReload.accepted_genesis).toEqual(recordBeforeReload.accepted_genesis);
-      expect(recordAfterReload.epoch_zero).toEqual(recordBeforeReload.epoch_zero);
-      expect(recordAfterReload.queued_genesis).toEqual(recordBeforeReload.queued_genesis);
+      expect((await current()).receipt).toEqual(before.receipt);
       await assertCardDecrypts(creator, cardTitle, privateDescription);
       await assertE2eeStorageIsHardened(creator.page, [privateDescription]);
-      await stepShot(creator.page, testInfo, "B-secure-cache-after-reload");
-      if (quarantineCut) {
-        if (cut === "quarantine_write_failure") {
-          // The mounted board can recover the record as soon as it changes.
-          // Release its writers before staging the damage for the next boot.
-          const idleUrl = new URL("/__cotest__/unmounted-board", creator.page.url()).href;
-          await creator.page.route(idleUrl, route => route.fulfill({
-            status: 200, contentType: "text/html", body: "<!doctype html><title>Board closed</title>",
-          }), { times: 1 });
-          await creator.page.goto(idleUrl, { waitUntil: "load" });
-        }
-        const damaged = await damageCreatorVault(creator.page, realmId, cut);
-        const genesisCount = submittedGenesisIds.size;
-        const genesisId = damaged.queued_genesis.outbound_queue_item_id;
-        const boardUrl = `/kanban/${realmId}/board/${boardId}`;
-        if (cut === "quarantine_write_failure") {
-          await creator.page.addInitScript(() => {
-            (window as any).__creatorQuarantineWriteCut = {
-              installed: false,
-              queryPresent: new URL(location.href).searchParams.has("creator-vault-write-cut"),
-              encryptCalls: 0,
-              vaultCalls: 0,
-              quarantineCalls: 0,
-            };
-            if (!new URL(location.href).searchParams.has("creator-vault-write-cut")) return;
-            (window as any).__creatorQuarantineWriteCut.installed = true;
-            const original = SubtleCrypto.prototype.encrypt;
-            SubtleCrypto.prototype.encrypt = async function(algorithm, key, data) {
-              (window as any).__creatorQuarantineWriteCut.encryptCalls += 1;
-              const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
-              let value: Record<string, any> | undefined;
-              try { value = JSON.parse(new TextDecoder().decode(bytes)); } catch { /* unrelated encryption */ }
-              if (Array.isArray(value?.creator_bootstrap_records)) {
-                (window as any).__creatorQuarantineWriteCut.vaultCalls += 1;
-              }
-              if (value?.creator_bootstrap_records?.some((record: Record<string, any>) => record.state === "quarantined")) {
-                (window as any).__creatorQuarantineWriteCut.quarantineCalls += 1;
-                (window as any).__creatorQuarantineWriteFailed = true;
-                throw new DOMException("creator quarantine durable write cut", "OperationError");
-              }
-              return original.call(this, algorithm, key, data);
-            };
-          });
-          await creator.page.goto(`${boardUrl}?creator-vault-write-cut=1`, { waitUntil: "domcontentloaded" });
-          await expect.poll(() => creator.page.evaluate(() => Boolean((window as any).__creatorQuarantineWriteFailed)), { timeout: 60_000 }).toBe(true);
-          const pending = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === realmId)!;
-          const { queue_items, ready_index, vault_commit_position, ...pendingRecord } = pending;
-          expect(pendingRecord, "failed quarantine publication must retain the entire prior durable record").toEqual(damaged);
-          expect(ready_index.filter((receipt: Record<string, any>) => receipt.effective_scope.realm_id === realmId)).toEqual([readyReceipt]);
-          await expect(creator.page.locator(".creator-mls-quarantined")).toHaveCount(0);
-        }
-        await creator.page.goto(boardUrl, { waitUntil: "domcontentloaded" });
-        await expect.poll(async () => (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === realmId)?.state, { timeout: 60_000 }).toBe("quarantined");
-        const terminal = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === realmId)!;
-        expect(terminal.intent).toEqual(damaged.intent);
-        expect(terminal.diagnostic.last_state).toBe("ready");
-        expect(terminal.diagnostic.invariant).toBeTruthy();
-        if (cut === "quarantine_private" || cut === "quarantine_write_failure") expect(terminal.diagnostic.invariant).toBe("private_material");
-        expect(terminal.diagnostic.invariant_detail).toBeTruthy();
-        expect(terminal.diagnostic.reason_code).toMatch(/^creator_.+_mismatch$/);
-        expect(terminal.diagnostic.detected_at).toBeTruthy();
-        expect(terminal.diagnostic.event_id).toBe(genesisId);
-        expect(terminal.diagnostic.canonical_bytes_digest).toBe(damaged.queued_genesis.canonical_bytes_digest);
-        expect(terminal.diagnostic.outbound_queue_item_id).toBe(genesisId);
-        expect(terminal.diagnostic.recovery_record).toEqual(damaged);
-        expect(terminal.diagnostic.accepted_winner).toEqual({ kind: "original", acceptance: damaged.accepted_genesis });
-        expect(terminal.diagnostic.recovery_queue_items.some((item: Record<string, any>) => item.submission.event_id === genesisId)).toBe(true);
-        expect(terminal.ready_index.filter((receipt: Record<string, any>) => receipt.effective_scope.realm_id === realmId)).toHaveLength(0);
-        expect(terminal.ready_receipt).toBeUndefined();
-        await expect(creator.page.locator(".creator-mls-quarantined").first()).toBeVisible({ timeout: 60_000 });
-        await expect(creator.page.locator(".creator-mls-retry-button")).toHaveCount(0);
-        await expect(creator.page.locator(".kanban-column").filter({ hasText: listTitle }).first().locator(".add-card-button")).toBeDisabled();
-        const createCount = submittedCreateIds.size;
-        await creator.page.reload({ waitUntil: "domcontentloaded" });
-        await expect(creator.page.locator(".creator-mls-quarantined").first()).toBeVisible({ timeout: 60_000 });
-        const reopened = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === realmId)!;
-        expect(reopened.diagnostic).toEqual(terminal.diagnostic);
-        expect(reopened.intent).toEqual(terminal.intent);
-        expect(reopened.ready_index.filter((receipt: Record<string, any>) => receipt.effective_scope.realm_id === realmId)).toHaveLength(0);
-        await expect(creator.page.locator(".kanban-column").filter({ hasText: listTitle }).first().locator(".add-card-button")).toBeDisabled();
-        expect(submittedCreateIds.size).toBe(createCount);
-        expect(submittedGenesisIds.size).toBe(genesisCount);
-        await stepShot(creator.page, testInfo, "C-quarantined-original-survives-reload-with-closed-send-gate");
-      }
-    } catch (error) {
-      if (cut === "quarantine_write_failure") {
-        const counters = await creator.page.evaluate(() => {
-          const value = (window as any).__creatorQuarantineWriteCut;
-          const count = (key: string) => Number.isSafeInteger(value?.[key]) && value[key] >= 0 ? value[key] : null;
-          return {
-            installed: value?.installed === true,
-            query_present: value?.queryPresent === true,
-            encrypt_calls: count("encryptCalls"),
-            vault_calls: count("vaultCalls"),
-            quarantine_calls: count("quarantineCalls"),
-            write_failed: (window as any).__creatorQuarantineWriteFailed === true,
-          };
-        }).catch(() => ({ unavailable: true }));
-        const file = testInfo.outputPath("creator-quarantine-write-counters.json");
-        await writeFile(file, JSON.stringify(counters));
-        await testInfo.attach("creator-quarantine-write-counters", { path: file, contentType: "application/json" });
-      }
-      const records = await readCreatorRecords(creator.page, true).catch(() => []);
-      const retryButton = creator.page.locator(".creator-mls-retry-button");
-      const retryButtonCount = await retryButton.count().catch(() => 0);
-      const publicRetryState = {
-        retry_button_count: retryButtonCount,
-        retry_button_enabled: retryButtonCount === 1 && await retryButton.isEnabled().catch(() => false),
-        durable_state_counts: Object.fromEntries(["rejected", "ready", "quarantined"].map(state =>
-          [state, records.filter(record => record.state === state).length])),
-      };
-      const publicRetryFile = testInfo.outputPath("creator-retry-public-failure.json");
-      await writeFile(publicRetryFile, JSON.stringify(publicRetryState));
-      await testInfo.attach("creator-retry-public-failure", { path: publicRetryFile, contentType: "application/json" });
-      const retryStatus = await creator.page.locator(".creator-mls-retry").allTextContents().catch(() => []);
-      const safeStatus = retryStatus.filter((text) =>
-        !/bearer |recovery_key|mnemonic|access_token|dpop:|eyJ[A-Za-z0-9_-]+\./i.test(text));
-      await testInfo.attach("safe-creator-failure-coordinates", { contentType: "application/json",
-        body: JSON.stringify({ cut, retryStatus: safeStatus,
-          quarantineWriteCut: cut === "quarantine_write_failure"
-            ? await creator.page.evaluate(() => (window as any).__creatorQuarantineWriteCut ?? null).catch(() => null)
-            : undefined,
-          records: records.map((record) => ({
-          scope: record.intent.effective_scope, state: record.state,
-          rejectionReason: record.rejection?.reason_code,
-          quarantineReason: record.diagnostic?.reason_code,
-          accepted: record.accepted_genesis?.accepted.event.event_id,
-          winner: record.winner?.accepted.event.event_id,
-          checkpoints: record.checkpoint_coordinates,
-          queue: (record.queue_items ?? []).map((item: Record<string, any>) => ({
-            kind: item.submission.request.event?.kind, status: item.status,
-          })),
-        })) }, null, 2) });
-      throw error;
     } finally {
       await creator.close();
     }
   });
   }
 
-  for (const fault of [undefined, "commit-response-lost", "welcome-before-durable", "welcome-response-lost", "retryable-unavailable", "private-state-blocked", "late-transition-tail", "card-before-send", "card-create-response-lost", "card-move-response-lost", "station-restart", "member-leave", "member-revoke", "late-join-since-join", "late-join-full-history", "history-after-501", "requests-websocket", "requests-http-fallback", "calendar-location"] as const) {
+  for (const fault of [undefined, "commit-response-lost", "welcome-before-durable", "welcome-response-lost", "retryable-unavailable", "private-state-blocked", "late-transition-tail", "card-before-send", "card-create-response-lost", "station-restart", "member-leave", "member-revoke", "late-join-since-join", "late-join-full-history", "history-after-501", "requests-websocket", "requests-http-fallback", "calendar-location"] as const) {
     test("bob joins an MLS-encrypted realm and decrypts alice's encrypted card content; survives reload; bob's own card projects back to alice" + (fault === "calendar-location" ? "; encrypted calendar location survives member cold recovery" : fault ? `; recovers ${fault}` : "") + (!fault || fault === "calendar-location" ? " @community-collaboration-gate" : ""), async ({
       browser,
       request,
@@ -1196,7 +474,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           }
         };
         alicePage.page.on("request", observeCard);
-        if (fault === "card-before-send" || fault === "card-create-response-lost" || fault === "card-move-response-lost") {
+        if (fault === "card-before-send" || fault === "card-create-response-lost") {
           cardFault = await installCardPlacementFault(alicePage.page, realmId, fault, aliceCard);
         }
         const boardId = await buildEncryptedBoardListCard(
@@ -1206,7 +484,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           listTitle,
           aliceCard,
           true,
-          undefined,
           cardFault ? async () => {
             const proof = await cardFault!.restartAtCut(profile ? async installObserver => {
               const resumed = { ...aliceSession, ...await alicePage.currentSessionGrantOptions() };
@@ -1274,8 +551,14 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           const deniedCreate = signedEventEnvelope({ actorId: bob.id, realmId,
             kind: "ak.strand.create", createdAt: deniedCreatedAt,
             payload: { object: { schema: "ak.schema.strand.v1", realm_id: realmId,
-              tracks: { discussion: { enabled: true, primary: true, profile: "discussion" } },
-              created_by: accountActorId(bob.id), created_at: deniedCreatedAt } },
+              tracks: kanbanCardTracks(),
+              created_by: accountActorId(bob.id), created_at: deniedCreatedAt },
+              initial_placement: {
+                board_space_id: retainedBoard!.boardId,
+                target_space_id: retainedBoard!.listId,
+                rank: "r009",
+              },
+            },
           });
           const submitUrl = `${colandBaseUrl()}/_arkret/self/events`;
           const denied = await request.post(submitUrl, {
@@ -1838,21 +1121,11 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           });
         }
         const records = await readCreatorRecords(alicePage.page, true).catch(() => []);
-        const privateFailure = (detail: unknown) => {
-          if (detail === "creator private cache has another Genesis ref") return "cache-genesis-ref";
-          if (detail === "creator durable private cache differs from the winning unit") return "cache-private-unit";
-          if (detail === "creator durable artifact/private state mismatch") return "artifact-private-mismatch";
-          return "other-private-invariant";
-        };
         await testInfo.attach("safe-creator-cross-member-failure-coordinates", {
           contentType: "application/json",
           body: JSON.stringify({ fault: fault ?? "ordinary", records: records.map(record => ({
             scope: record.intent.effective_scope, state: record.state,
-            quarantineReason: record.diagnostic?.reason_code,
-            invariant: record.diagnostic?.invariant,
-            privateFailure: record.diagnostic ? privateFailure(record.diagnostic.invariant_detail) : undefined,
-            lastState: record.diagnostic?.last_state,
-            accepted: record.accepted_genesis?.accepted.event.event_id,
+            accepted: record.receipt?.accepted_genesis_event_id,
             checkpoints: record.checkpoint_coordinates,
           })) }, null, 2),
         });

@@ -481,7 +481,6 @@ impl World {
                     },
                 },
             leaf_allocation: None,
-            mls_join_admission_receipt: None,
             target_membership_commit_id: None,
             requester_actor_id: None,
             target_actor_id: None,

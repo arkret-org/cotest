@@ -12,16 +12,10 @@
 //! * Before the scope's group Genesis no bootstrap phase exists, so Alice's first Message is
 //!   refused by the participant evaluator. The technical root's materialization mask admits Alice's
 //!   `ak.mls.genesis`.
-//! * Provisional phase: only the founder sends under the bootstrap source; Bob's attempt is
-//!   refused. Alice claims Bob's KeyPackage and Adds him with a Welcome, still under the bootstrap
-//!   source.
-//! * Bob joins from the Welcome and acknowledges it; before he consumes his claim a binding Event
-//!   is still refused. Once consumed, the completion phase admits the immutable binding: one naming
-//!   another group state is `direct_conversation_binding_invalid`, the founder's provisional
-//!   Message is refused, and Bob's exact confirmation wins and Alice's compatible new Event is
-//!   rejected.
+//! * The founder claims Bob's package, then commits the exact pair and Welcome. The accepted Add
+//!   establishes the immutable binding before Bob consumes the package.
 //! * Found: both participants send MLS ciphertext under the participant source citing the unique
-//!   binding Event and each decrypts the other's committed Message. The bootstrap source no longer
+//!   pair Commit and each decrypts the other's committed Message. The bootstrap source no longer
 //!   carries a Message, an invite of a third party is
 //!   `direct_conversation_third_party_member_forbidden` although it is also an invite, an invite of
 //!   the peer is `direct_conversation_invite_forbidden`, banning the peer relies on the technical
@@ -45,7 +39,6 @@ use arkret_models_collaboration::direct_conversation::{
     DirectConversationFoundingPlan, DirectConversationResolveRequestBody,
     DirectConversationResolveResponseBody,
 };
-use arkret_models_collaboration::events_payloads::direct_conversation::DirectConversationBoundPayload;
 use arkret_models_collaboration::governance::peer_contact::ContactIntroductionEvidence;
 use arkret_models_collaboration::objects::direct_conversation::{
     DirectConversationAuthorizationBasis, DirectConversationFoundingAuthorityEvidence,
@@ -1252,48 +1245,14 @@ pub(crate) async fn bind_recovery_direct(
         1,
     )
     .await?;
-    let (coordinates, basis) = tokio::time::timeout(Duration::from_secs(120), async {
-        loop {
-            if let Ok(DirectConversationResolveResponseBody::Provisional {
-                coordinates,
-                authorization_basis,
-                initial_exact_pair_group_state_ref: Some(head),
-                peer_mls_admission:
-                    arkret::direct_conversation::DirectConversationPeerMlsAdmission::Durable,
-                ..
-            }) = founder
-                .client
-                .sdk()
-                .direct_conversation_resolve(&query)
-                .await
-                && head == event.event_id
-            {
-                return (coordinates, authorization_basis);
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-    })
-    .await
-    .context("Direct pair did not reach durable peer admission")?;
-    let bound = DirectConversationBoundPayload {
-        pair_key: coordinates.pair_key,
-        unordered_participant_ids: vec![founder.actor.clone(), peer.actor.clone()],
-        main_strand_id: plan.main_strand_id.clone(),
-        founding_unit_digest: plan.founding_unit_digest.clone(),
-        authorization_basis: basis,
-        initial_exact_pair_group_state_ref: event.event_id,
-    };
-    bound.validate_shape()?;
-    let signed = authored(
-        peer,
-        arkret_wire::event_kind_str::DIRECT_CONVERSATION_BOUND,
-        scope,
-        serde_json::to_value(bound)?,
-        vec![],
-        Cites::Bootstrap(&create),
-    )?;
-    expect_committed(&submit(peer, &signed).await?, &signed)?;
-    wait_for_committed(&founder.client, &signed.event_id).await?;
+    let outcome = founder
+        .client
+        .sdk()
+        .direct_conversation_resolve(&query)
+        .await?;
+    ensure!(
+        matches!(outcome, DirectConversationResolveResponseBody::Found { coordinates, .. } if coordinates.binding_event_ref.as_ref()==Some(&event.event_id))
+    );
     Ok(original)
 }
 
@@ -1840,7 +1799,7 @@ async fn run(
                     DirectConversationFoundingFederationSubmission {
                         unit_kind: unit.unit_kind,
                         committed_events: std::array::from_fn(|index| CommittedEventSubmission {
-                            join_admission_receipt_digest: None,
+                            join_grant: None,
                             event_submission: unit.events[index].clone(),
                             source_commit: founded.commits[index].clone(),
                             producer_signer_fact: Some(original_facts[index].clone().into()),
@@ -1937,8 +1896,6 @@ async fn run(
         coordinates,
         authorization_basis,
         group_state_ref,
-        initial_exact_pair_group_state_ref,
-        peer_mls_admission,
     } = resolved
     else {
         bail!("founding slot did not resolve as provisional: {resolved:?}");
@@ -1947,10 +1904,7 @@ async fn run(
         coordinates.realm_id == realm_id
             && coordinates.main_strand_id == strand_id
             && coordinates.binding_event_ref.is_none()
-            && group_state_ref.is_none()
-            && initial_exact_pair_group_state_ref.is_none()
-            && peer_mls_admission
-                == arkret::direct_conversation::DirectConversationPeerMlsAdmission::Missing,
+            && group_state_ref.is_none(),
         "resolver did not return the accepted founding coordinates"
     );
     authorization_basis.validate_shape()?;
@@ -1964,17 +1918,6 @@ async fn run(
     let pair_key = coordinates.pair_key.clone();
     let realm_id = coordinates.realm_id;
     let strand_id = coordinates.main_strand_id;
-
-    // Section 7.2: before the group Genesis there is no provisional phase.
-    let early = authored(
-        &alice,
-        arkret_wire::event_kind_str::MESSAGE_CREATE,
-        scope.clone(),
-        crate::harness::message_create_text_payload_for_strand(strand_id.clone(), "too early")?,
-        Vec::new(),
-        Cites::Bootstrap(&create_ref),
-    )?;
-    expect_rejected(&alice, &early, PARTICIPANT_DENIED).await?;
 
     // Bob publishes a KeyPackage under his device key.
     let bob_identity = bob.mls_identity().await?;
@@ -2050,31 +1993,6 @@ async fn run(
     )
     .await?;
     let genesis_ref = mls_genesis.event_id.clone();
-
-    // Provisional: only the founder sends, under the bootstrap source.
-    let provisional = sealed_message(
-        &alice,
-        &mut alice_group,
-        &scope,
-        &strand_id,
-        &genesis_ref,
-        b"before Bob joins",
-        Cites::Bootstrap(&create_ref),
-    )
-    .await?;
-    expect_committed(&submit(&alice, &provisional).await?, &provisional)?;
-    let bob_early = authored(
-        &bob,
-        arkret_wire::event_kind_str::MESSAGE_CREATE,
-        scope.clone(),
-        crate::harness::message_create_text_payload_for_strand(
-            strand_id.clone(),
-            "not Bob's to send",
-        )?,
-        Vec::new(),
-        Cites::Bootstrap(&create_ref),
-    )?;
-    expect_rejected(&bob, &bob_early, PARTICIPANT_DENIED).await?;
 
     // Alice claims Bob's KeyPackage and Adds him with a Welcome.
     let group_id = scope.canonical_mls_group_id()?;
@@ -2206,14 +2124,9 @@ async fn run(
         .await
         .context("occupied leaf pending resolver")?;
     ensure!(
-        matches!(admission, DirectConversationResolveResponseBody::Provisional {
-        initial_exact_pair_group_state_ref: Some(ref initial),
-        peer_mls_admission: arkret::direct_conversation::DirectConversationPeerMlsAdmission::Pending,
-        ..
-    } if initial == &add_ref),
-        "resolver did not return the exact occupied leaf Pending cut"
+        matches!(admission, DirectConversationResolveResponseBody::Found { coordinates, .. } if coordinates.binding_event_ref.as_ref() == Some(&add_ref)),
+        "accepted pair did not bind at the Add Commit"
     );
-
     if cross_station {
         let peer_database = &peer_database
             .as_ref()
@@ -2272,29 +2185,6 @@ async fn run(
     }
     let server = group.server(0);
 
-    // Before Bob consumes his claim the Realm is still provisional.
-    let binding_payload = |group_state_ref: &EventId| -> Result<Value> {
-        let payload = DirectConversationBoundPayload {
-            pair_key: pair_key.clone(),
-            unordered_participant_ids: vec![alice.actor.clone(), bob.actor.clone()],
-            main_strand_id: strand_id.clone(),
-            founding_unit_digest: plan.founding_unit_digest.clone(),
-            authorization_basis: authorization_basis.clone(),
-            initial_exact_pair_group_state_ref: group_state_ref.clone(),
-        };
-        payload.validate_shape()?;
-        Ok(serde_json::to_value(payload)?)
-    };
-    let unconsumed = authored(
-        &bob,
-        arkret_wire::event_kind_str::DIRECT_CONVERSATION_BOUND,
-        scope.clone(),
-        binding_payload(&add_ref)?,
-        Vec::new(),
-        Cites::Bootstrap(&create_ref),
-    )?;
-    expect_rejected(&bob, &unconsumed, PARTICIPANT_DENIED).await?;
-
     consume_member_welcome(
         &bob,
         &claim_request.claim_request_token,
@@ -2305,95 +2195,7 @@ async fn run(
     )
     .await?;
 
-    // Cross-Station consumption and the source Welcome outbox acknowledgement
-    // converge independently. Require the same exact leaf's Durable cut rather
-    // than assuming both relay transactions finish with Bob's HTTP response.
-    let deadline = Instant::now() + Duration::from_secs(120);
-    let admission = loop {
-        let result = alice
-            .client
-            .sdk()
-            .direct_conversation_resolve(&DirectConversationResolveRequestBody {
-                peer: arkret::contact_operations::ContactPeer::Human {
-                    account_id: bob.account.clone(),
-                },
-            })
-            .await;
-        match result {
-            Ok(ref outcome) if !cross_station || matches!(outcome,
-                DirectConversationResolveResponseBody::Provisional {
-                    peer_mls_admission: arkret::direct_conversation::DirectConversationPeerMlsAdmission::Durable,
-                    ..
-                }) => break result?,
-            _ if cross_station && Instant::now() < deadline => {
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-            _ => break result?,
-        }
-    };
-    ensure!(
-        matches!(admission, DirectConversationResolveResponseBody::Provisional {
-        initial_exact_pair_group_state_ref: Some(ref initial),
-        peer_mls_admission: arkret::direct_conversation::DirectConversationPeerMlsAdmission::Durable,
-        ..
-    } if initial == &add_ref),
-        "resolver did not return the exact occupied leaf Durable cut"
-    );
-
-    // Completion accepts one exact binding. Naming another group state
-    // fails binding integrity, and the provisional Message no longer passes.
-    let wrong_state = authored(
-        &bob,
-        arkret_wire::event_kind_str::DIRECT_CONVERSATION_BOUND,
-        scope.clone(),
-        binding_payload(&genesis_ref)?,
-        Vec::new(),
-        Cites::Bootstrap(&create_ref),
-    )?;
-    expect_rejected(&bob, &wrong_state, "direct_conversation_binding_invalid").await?;
-    let late_provisional = sealed_message(
-        &alice,
-        &mut alice_group,
-        &scope,
-        &strand_id,
-        &add_ref,
-        b"provisional is over",
-        Cites::Bootstrap(&create_ref),
-    )
-    .await?;
-    expect_rejected(&alice, &late_provisional, PARTICIPANT_DENIED).await?;
-    let bob_binding = authored(
-        &bob,
-        arkret_wire::event_kind_str::DIRECT_CONVERSATION_BOUND,
-        scope.clone(),
-        binding_payload(&add_ref)?,
-        Vec::new(),
-        Cites::Bootstrap(&create_ref),
-    )?;
-    let winning_binding = submit(&bob, &bob_binding).await?;
-    expect_committed(&winning_binding, &bob_binding)?;
-    let alice_binding = authored(
-        &alice,
-        arkret_wire::event_kind_str::DIRECT_CONVERSATION_BOUND,
-        scope.clone(),
-        binding_payload(&add_ref)?,
-        Vec::new(),
-        Cites::Bootstrap(&create_ref),
-    )?;
-    expect_rejected(&alice, &alice_binding, "duplicate_conflict").await?;
-    let retry = submit(&bob, &bob_binding).await?;
-    let AuthoritySubmitResponseBody::Accepted {
-        commit: original_commit,
-        ..
-    } = &winning_binding
-    else {
-        bail!("the original binding did not commit");
-    };
-    ensure!(
-        matches!(&retry, AuthoritySubmitResponseBody::Accepted { status: AuthorityCommitStatus::Duplicate, commit } if commit == original_commit && commit.event_ref == bob_binding.event_id),
-        "exact binding retry allocated or substituted its original Commit"
-    );
-
+    let original_commit = &accepted_add.commit;
     let resolved = alice
         .client
         .sdk()
@@ -2418,7 +2220,7 @@ async fn run(
             && coordinates
                 .binding_event_ref
                 .as_ref()
-                .is_some_and(|event_ref| { event_ref == &bob_binding.event_id })
+                .is_some_and(|event_ref| { event_ref == &add_event.event_id })
             && group_state_ref == add_ref
             && send_blockers.is_empty(),
         "resolver did not return the accepted bound coordinates"
@@ -2435,18 +2237,32 @@ async fn run(
                 .as_ref()
                 .map(|database| database.connect_url.as_str()),
             &claim_request,
-            Some(&bob_binding),
+            Some(&add_event),
         ))
         .await?;
     }
 
-    // Found: both participants send under the binding and read each other.
-    if observe_dm_receipt {
+    // The retained read cursor must identify a real visible participant message.
+    let prior_visible = if observe_dm_receipt {
+        let visible = sealed_message(
+            &alice,
+            &mut alice_group,
+            &scope,
+            &strand_id,
+            &add_ref,
+            b"hello, Bob",
+            Cites::Participant(&add_event.event_id),
+        )
+        .await?;
+        expect_committed(&submit(&alice, &visible).await?, &visible)?;
         observer
             .context("client observation requires an explicit observer")?
             .block_direct_peer(&alice, &bob)
             .await?;
-    }
+        Some(visible.event_id)
+    } else {
+        None
+    };
     let bob_plaintext = b"hello, Alice".to_vec();
     let bob_message = sealed_message(
         &bob,
@@ -2455,7 +2271,7 @@ async fn run(
         &strand_id,
         &add_ref,
         &bob_plaintext,
-        Cites::Participant(&bob_binding.event_id),
+        Cites::Participant(&add_event.event_id),
     )
     .await?;
     let blocked_dm_sender = if observe_dm_receipt {
@@ -2483,7 +2299,7 @@ async fn run(
                 &bob_group,
                 &alice_group,
                 &bob_message.event_id,
-                &provisional.event_id,
+                prior_visible.as_ref().context("visible message cursor")?,
             )
             .await?;
         let unblocked_dm_message = sealed_message(
@@ -2493,7 +2309,7 @@ async fn run(
             &strand_id,
             &add_ref,
             b"after Alice unblocks",
-            Cites::Participant(&bob_binding.event_id),
+            Cites::Participant(&add_event.event_id),
         )
         .await?;
         let unblocked_dm_sender =
@@ -2562,7 +2378,7 @@ async fn run(
                 &strand_id,
                 &add_ref,
                 b"Contact terminal refused this request",
-                Cites::Participant(&bob_binding.event_id),
+                Cites::Participant(&add_event.event_id),
             )
             .await?;
             expect_rejected(&bob, &refused, PARTICIPANT_DENIED).await?;
@@ -2599,7 +2415,7 @@ async fn run(
         &strand_id,
         &add_ref,
         b"hello, Bob",
-        Cites::Participant(&bob_binding.event_id),
+        Cites::Participant(&add_event.event_id),
     )
     .await?;
     expect_committed(&submit(&alice, &alice_message).await?, &alice_message)?;
@@ -2610,39 +2426,20 @@ async fn run(
     );
 
     if cross_station {
-        // Both normal Messages above still use the original Station. A late
-        // exact binding retry and both private readers retain the same original.
-        let late = submit(&bob, &bob_binding).await?;
-        ensure!(matches!(late, AuthoritySubmitResponseBody::Accepted {
-            status: AuthorityCommitStatus::Duplicate, ref commit
-        } if commit == original_commit));
         for participant in [&alice, &bob] {
             let retained = participant
                 .client
                 .sdk()
-                .committed_event_get(&bob_binding.event_id)
+                .committed_event_get(&add_event.event_id)
                 .await?;
             ensure!(
-                retained.reducer_input() == Some(&bob_binding)
+                retained.reducer_input() == Some(&add_event)
                     && retained.commit() == original_commit,
-                "Direct original binding Event/Commit changed after rejected migration and Messages"
+                "Direct original exact-pair Commit changed after rejected migration and Messages"
             );
         }
         Box::pin(fixed_station_bundle(&alice, &realm_id)).await?;
     }
-
-    // A binding closes bootstrap authorization for later Messages.
-    let bootstrap_after = sealed_message(
-        &alice,
-        &mut alice_group,
-        &scope,
-        &strand_id,
-        &add_ref,
-        b"stale source",
-        Cites::Bootstrap(&create_ref),
-    )
-    .await?;
-    expect_rejected(&alice, &bootstrap_after, PARTICIPANT_DENIED).await?;
 
     // Registered precedence on double matches: a third-party invite is also
     // an invite, and a destroy by the technical root also relies on it.
@@ -2736,9 +2533,9 @@ async fn run(
             let value: arkret_models_collaboration::events_payloads::direct_conversation::DirectConversationBindingCurrentValue =
                 serde_json::from_value(binding.clone())?;
             ensure!(
-                value.binding_event_ref == bob_binding.event_id
-                    && serde_json::to_value(value.binding)?
-                        == serde_json::to_value(&bob_binding.payload)?,
+                value.binding_event_ref == add_event.event_id
+                    && value.binding.initial_exact_pair_group_state_ref == add_ref
+                    && value.binding.pair_key == pair_key,
                 "signed participant Snapshot did not retain the original accepted binding"
             );
         }
