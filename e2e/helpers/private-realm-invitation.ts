@@ -1,3 +1,4 @@
+import { admissionCut } from "./mls-admission-cut";
 import { readFile } from "node:fs/promises";
 import { expect, type Page, type Response } from "@playwright/test";
 import { selectProductOptionByLabel } from "./product-select";
@@ -73,6 +74,8 @@ async function acceptPrivateRealmMembership(committer: JointUserPage, target: Jo
   await committer.dismissPassiveBlockingPrompts();
   await expect(committer.page.locator(".mls-private-admission").getByRole("textbox", { name: "Realm ID", exact: true })).toHaveValue(realm);
   const settings = await step(committer.page, "settings", "Export my committer device and verified group state", [], "mls-reservation-settings.json");
+  const basis = admissionCut(JSON.parse(settings).group, realm);
+  expect(basis.covered, "reservation must start from a covered key-access revision").toBe(true);
   const reservation = await step(target.page, "sign", "Sign reservation with this device", [event, settings], "mls-join-reservation.json");
   const receipt = await step(committer.page, "issue", "Import reservation and request Station receipt", [event, reservation], "mls-join-admission-receipt.json");
   const original = JSON.parse(event);
@@ -88,7 +91,7 @@ async function acceptPrivateRealmMembership(committer: JointUserPage, target: Jo
   assertAuthoritySubmitOutcome(outcome, original, "reserved private membership");
   await committer.page.bringToFront();
   await target.page.bringToFront();
-  return { event_id: original.event_id as string, commit_id: String(outcome.commit.commit_id),
+  return { basis, event_id: original.event_id as string, commit_id: String(outcome.commit.commit_id),
     stream_position: Number(outcome.commit.stream_position) };
 }
 

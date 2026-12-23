@@ -9,7 +9,7 @@ import { eventIsInRealm, decodeIngressEvents, type IngressEvent } from "../../he
 import { colandServiceId, configuredServerCount, type ColandKey } from "../../helpers/env";
 import { prepareBrowserNetworkOutage } from "../../helpers/browser-network-outage";
 import { openRegisteredUserPage } from "../../helpers/users";
-import { uint64Decimal } from "../../helpers/uint64-decimal";
+import { admissionCut, coveredAfter, type AdmissionCut } from "../../helpers/mls-admission-cut";
 import { submitOrdinaryComposerDraft } from "../../helpers/composer-handoff";
 import { revealTimelineEvent } from "../../helpers/timeline-visibility";
 import { publicMlsRuntimeDiagnostic } from "../../helpers/mls-runtime-diagnostics";
@@ -26,7 +26,7 @@ const registeredReasons = new Set(problemVocabulary.reason_codes.map(value => va
 test.use({ trace: "off", video: "off", screenshot: "off" });
 
 type Flow = Awaited<ReturnType<typeof openRegisteredUserPage>> & { server: ColandKey };
-type Cut = { members: Set<string>; covered: boolean; epoch: string; revision: string };
+type Cut = AdmissionCut & { members: Set<string> };
 
 
 async function admitted(page: Page, kind: string, realm: string, action: () => Promise<unknown>) {
@@ -84,7 +84,8 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
   let releaseHeld: ((forward: boolean) => void) | undefined;
   let realm: string | undefined;
   let auditRealm: string | undefined;
-  let twoMemberEpoch: string | undefined;
+  let twoMemberCut: Cut | undefined;
+  let previousBasis: AdmissionCut | undefined;
   const checkpoint = (phase: string) => {
     phases.push({ phase, completed_at: new Date().toISOString() });
     writeFileSync(testInfo.outputPath("relief-progress.json"), JSON.stringify({ realm, audit_realm: auditRealm, admission, phases }, null, 2));
@@ -155,8 +156,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
             const mls = entries.find(entry => entry.selector?.kind === "mls_group" && entry.selector.scope_ref?.kind === "realm" && entry.selector.scope_ref.realm_id === target)?.value;
             if (target && mls) cuts.set(target, {
               members: new Set(entries.filter(entry => entry.selector?.kind === "member_state" && entry.value?.membership === "join").map(entry => canonicalJson(entry.selector.actor_id))),
-              covered: typeof mls.current_key_access_revision === "string" && mls.current_key_access_revision === mls.covered_key_access_revision,
-              epoch: uint64Decimal(mls.epoch), revision: mls.current_key_access_revision,
+              ...admissionCut(mls, target),
             });
           });
           if (index === 1) page.on("request", request => {
@@ -181,17 +181,21 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     await expect.poll(async () => (await shared.inputValue()).includes("lt=invite"), { timeout: 90_000 }).toBe(true);
     const link = await shared.inputValue();
     for (const member of [bob, carol]) {
-      await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link);
-      expect(joinIntents.get(member.server)!.size, "synchronization retries never author a second invitation acceptance").toBe(1);
+      const { basis, event_id } = await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link);
+      if (previousBasis) expect(basis.genesis).toBe(previousBasis.genesis);
+      if (twoMemberCut) expect(BigInt(basis.epoch)).toBeGreaterThanOrEqual(BigInt(twoMemberCut.epoch));
+      previousBasis = basis;
+      expect([...joinIntents.get(member.server)!], "synchronization retries keep the exact accepted invitation Event").toEqual([event_id]);
       writeFileSync(testInfo.outputPath(`relief-history-join-${member.server}.json`), JSON.stringify(await readOrdinaryHistoryDiagnostic(member.page.page, realm), null, 2));
       if (admission === "late-welcome" && member === bob) {
         await outage!.disconnect();
         await alice.page.gotoTimelineRealm(realm);
         await expect.poll(() => {
           const cut = cuts.get(realm!);
-          return cut?.covered && cut.members.size === 2;
+          return !!cut && coveredAfter(cut, basis) && cut.members.size === 2
+            && [alice, bob].every(flow => cut.members.has(canonicalJson(accountActorId(flow.user.id, flow.server))));
         }, { timeout: 180_000 }).toBe(true);
-        twoMemberEpoch = cuts.get(realm)!.epoch;
+        twoMemberCut = cuts.get(realm)!;
         checkpoint("logistics disconnects after joining while the coordinator covers the two-member MLS group");
       }
     }
@@ -201,7 +205,8 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     for (const flow of admission === "concurrent" ? flows : [alice, carol]) await flow.page.gotoTimelineRealm(realm);
     await expect.poll(() => {
       const cut = cuts.get(realm!);
-      return cut?.covered && (admission === "concurrent" || BigInt(cut.epoch) > BigInt(twoMemberEpoch!))
+      return !!cut && coveredAfter(cut, previousBasis!)
+        && (admission === "concurrent" || coveredAfter(cut, twoMemberCut!))
         && flows.every(flow => cut.members.has(canonicalJson(accountActorId(flow.user.id, flow.server))));
     }, { timeout: 180_000 }).toBe(true);
     const initialCut = cuts.get(realm)!;
@@ -342,9 +347,9 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     await alice.page.gotoTimelineRealm(realm);
     await expect.poll(() => {
       const cut = cuts.get(realm!);
-      return cut?.covered && cut.members.size === 2
+      return !!cut && coveredAfter(cut, initialCut) && cut.members.size === 2
         && !cut.members.has(canonicalJson(accountActorId(carol.user.id, "server3")))
-        && BigInt(cut.epoch) > BigInt(initialCut.epoch) && cut.revision !== initialCut.revision;
+        && cut.revision !== initialCut.revision;
     }, { timeout: 180_000 }).toBe(true);
     const final = `Relief operation completed after auditor departure; remaining Stations retain authorized access. ${stamp}`;
     const finalEvent = await observedDelivery(alice, [alice, bob], realm, final);
