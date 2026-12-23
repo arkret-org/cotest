@@ -189,6 +189,7 @@ export async function pairManagedSavfoxAgent(
 }
 
 type AuthorizedRuntime = {
+  signing_key: string;
   authorized_event_id: string;
   authority_commit_id: string;
   principal_control_realm_id: string;
@@ -247,6 +248,10 @@ export async function authorizeSavfoxRuntime(
   const parts = (await signed.textContent())?.match(/Signed AgentRuntimeKeyClaim \(digest (sha256:[a-f0-9]{64})\):\s*(\{[\s\S]*\})/);
   if (!parts) throw new Error("Savfox did not display the signed claim and key fingerprint");
   const claim = JSON.parse(parts[2]);
+  expect(claim.public_key.key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  // A replacement must use a fresh runtime key even when both gateways
+  // share an OS account. A new method fragment alone cannot rotate it.
+  if (previous) expect(claim.public_key.key).not.toBe(previous.signing_key);
   expect(claim.agent_account_id).toEqual(config.agent_account_id);
   expect(claim.controller_account_id).toEqual(config.controller_account_id);
   expect(claim.principal_control_realm_id).toBe(config.principal_control_realm_id);
@@ -272,6 +277,7 @@ export async function authorizeSavfoxRuntime(
   const proposal = JSON.parse(await verified.locator(".mono").filter({ hasText: /^\s*\{/ }).innerText());
   expect(proposal.candidate.account_id).toEqual(config.controller_account_id);
   expect(proposal.candidate.endpoint_subject.agent_id).toBe(pairing.agentId);
+  expect(proposal.candidate.endpoint_subject.signing_key).toBe(claim.public_key.key);
   // Runtime-self is an exact operation on the signed key ceiling. Neither
   // content-read capabilities nor a stream subscription can stand in for it.
   const runtimeSelf = "ak.self.agent.resource.get.v1";
@@ -332,6 +338,7 @@ export async function authorizeSavfoxRuntime(
   expect(candidate_pop_signature === proof.candidate_pop_signature).toBe(true);
   expect(typeof issuer_signature === "string" && issuer_signature.length > 0).toBe(true);
   expect(payload.agent_key_scope).toEqual(proposal.agent_key_scope);
+  expect(payload.public_key.key).toBe(claim.public_key.key);
   expect(payload.supersedes ?? []).toEqual(previous ? [{
     key_id: previous.key_id, authorized_event_id: previous.authorized_event_id,
   }] : []);
@@ -361,6 +368,7 @@ export async function authorizeSavfoxRuntime(
   await savfox.getByRole("button", { name: "Back to channels", exact: true }).click();
   expect(submission.event.scope_ref.realm_id).toBe(config.principal_control_realm_id);
   return { authorized_event_id: submission.event.event_id, authority_commit_id: outcome.commit.commit_id, key_id: payload.key_id,
+    signing_key: payload.public_key.key,
     principal_control_realm_id: config.principal_control_realm_id,
     verification_method: payload.verification_method };
 }
