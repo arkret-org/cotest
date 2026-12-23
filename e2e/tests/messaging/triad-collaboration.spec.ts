@@ -5,6 +5,7 @@
 //   - models/strand-and-message.md §8, §8.4, §8.5
 
 import { expect, test } from "../../helpers/arkret-test";
+import type { Response } from "@playwright/test";
 import {
   createRealmViaApi,
   createSharedRealmViaApi,
@@ -451,28 +452,49 @@ test.describe("single-server triad collaboration", () => {
         // submitting — that already defeats the RealmAdminPanel hydration race
         // that historically caused fresh-nav fails (see
         // scenarios/spaces/admin-section-route.md).
-        const firstDelivery = alicePage.page.waitForResponse((response) =>
-          new URL(response.url()).pathname === "/_arkret/self/invites/dispatch" &&
-          response.request().method() === "POST",
-        );
+        const dispatches: Response[] = [];
+        alicePage.page.on("response", (response) => {
+          if (new URL(response.url()).pathname === "/_arkret/self/invites/dispatch" &&
+              response.request().method() === "POST") dispatches.push(response);
+        });
         await alicePage.inviteFromAdmin(realmId, bob.id, undefined, locator);
-        const firstDeliveryBody = await (await firstDelivery).json();
+        expect(dispatches.length).toBe(1);
+        const first = dispatches[0]!;
+        expect(first.status()).toBe(200);
+        const firstDeliveryBody = await first.json();
+        const initial = first.request().postDataJSON();
+        const original = initial.introduction_evidence.principal_locator;
+        const createId = initial.signed_invite_event.event_id;
+        expect(createId).toMatch(/^ak:event:/);
+        const inviteId = createId.replace(/^ak:event:/, "ak:invite:");
 
         // Second issue for the same account. The client MUST NOT re-sign the
         // create under a fresh event_id — that only collides with the same
         // cell again — so it acts on the occupant instead and says so.
-        const repeatedDelivery = alicePage.page.waitForResponse((response) =>
-          new URL(response.url()).pathname === "/_arkret/self/invites/dispatch" &&
-          response.request().method() === "POST",
-        );
+        // Present the identical signed locator through the product's JSON
+        // input. Resolving the same token again can issue a different proof,
+        // which is not the introduction evidence bound to the first Event.
         await alicePage.inviteFromAdmin(
           realmId,
           bob.id,
           undefined,
-          locator,
+          { principalLocator: original },
           /already has a live invite/,
         );
-        const repeatedDeliveryBody = await (await repeatedDelivery).json();
+        expect(dispatches.length).toBe(3);
+        const refused = dispatches[1]!;
+        expect(refused.status()).toBe(409);
+        expect(await refused.json()).toMatchObject({
+          type: "https://arkret.org/problems/failed_precondition",
+          reason_code: "invite_live_target_occupied", invite_id: inviteId, create_event_id: createId,
+        });
+        const retry = dispatches[2]!;
+        const retried = retry.request().postDataJSON();
+        expect(retried.invite_id).toBe(inviteId);
+        expect("signed_invite_event" in retried).toBe(false);
+        expect(canonicalJson(retried.introduction_evidence) === canonicalJson(initial.introduction_evidence)).toBe(true);
+        expect(retry.status()).toBe(200);
+        const repeatedDeliveryBody = await retry.json();
         await testInfo.attach("invite-delivery-outcomes", {
           body: JSON.stringify([firstDeliveryBody, repeatedDeliveryBody].map((body) => ({
             status: body.status,

@@ -1199,11 +1199,13 @@ export class JointUserPage {
     realmId: string,
     targetId: string,
     expectedDisplayLabel?: string,
-    locator?: { token: string; serverUrl?: string },
+    locator?: { token: string; serverUrl?: string } | { principalLocator: Record<string, unknown> },
     expectStatus?: RegExp,
   ): Promise<string> {
     let targetInput: string;
-    if (locator) {
+    if (locator && "principalLocator" in locator) {
+      targetInput = canonicalJson(locator.principalLocator);
+    } else if (locator) {
       targetInput = buildInviteLocatorUrl(
         locator.serverUrl ?? this.serverUrl,
         locator.token,
@@ -1246,7 +1248,8 @@ export class JointUserPage {
     await expect(invite.locator(".invite-contacts-status")).toHaveText("", { timeout: 30_000 });
     const target = invite.locator(".invite-target-input :is(input,textarea)");
     await target.fill(targetInput);
-    await expect(target).toHaveValue(targetInput);
+    await expect.poll(async () => await target.inputValue() === targetInput,
+      { message: "invite target input must preserve the exact private material" }).toBe(true);
     await invite.locator(".send-invite-button").click();
     const status = members.locator(".member-command-status");
     const displayLabel = expectedDisplayLabel ?? targetId;
