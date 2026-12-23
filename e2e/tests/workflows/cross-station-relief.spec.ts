@@ -9,7 +9,7 @@ import { eventIsInRealm, decodeIngressEvents, type IngressEvent } from "../../he
 import { colandServiceId, configuredServerCount, type ColandKey } from "../../helpers/env";
 import { prepareBrowserNetworkOutage } from "../../helpers/browser-network-outage";
 import { openRegisteredUserPage } from "../../helpers/users";
-import { admissionCut, coveredAfter, type AdmissionCut } from "../../helpers/mls-admission-cut";
+import { snapshotAdmissionCut, coveredAfter, type AdmissionCut } from "../../helpers/mls-admission-cut";
 import { submitOrdinaryComposerDraft } from "../../helpers/composer-handoff";
 import { revealTimelineEvent } from "../../helpers/timeline-visibility";
 import { publicMlsRuntimeDiagnostic } from "../../helpers/mls-runtime-diagnostics";
@@ -153,10 +153,10 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
             const cut = await observeSnapshot(response);
             if (!cut) return;
             const { entries, realm: target } = cut;
-            const mls = entries.find(entry => entry.selector?.kind === "mls_group" && entry.selector.scope_ref?.kind === "realm" && entry.selector.scope_ref.realm_id === target)?.value;
+            const mls = entries.find(entry => entry.selector?.kind === "mls_group" && entry.selector.scope_ref?.kind === "realm" && entry.selector.scope_ref.realm_id === target);
             if (target && mls) cuts.set(target, {
               members: new Set(entries.filter(entry => entry.selector?.kind === "member_state" && entry.value?.membership === "join").map(entry => canonicalJson(entry.selector.actor_id))),
-              ...admissionCut(mls, target),
+              ...snapshotAdmissionCut(mls.selector, mls.value, target),
             });
           });
           if (index === 1) page.on("request", request => {

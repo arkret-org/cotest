@@ -1,6 +1,19 @@
 import type { MlsGroupValue } from "./generated/spec-wire-objects.ts";
 import { uint64Decimal } from "./uint64-decimal.ts";
 
+// Signed snapshot rows carry effective_scope only in selector.scope_ref.
+// Restore it only after the page digest has been verified.
+export function snapshotAdmissionCut(
+  selector: { kind: string; scope_ref: MlsGroupValue["effective_scope"] },
+  value: Omit<MlsGroupValue, "effective_scope">,
+  realm: string,
+) {
+  if (selector.kind !== "mls_group" || !selector.scope_ref || "effective_scope" in value) {
+    throw new Error("Invalid projected MLS group selector or duplicate scope");
+  }
+  return admissionCut({ ...value, effective_scope: selector.scope_ref }, realm);
+}
+
 // Retain only public coordinates from the private settings handoff.
 export function admissionCut(group: MlsGroupValue, realm: string) {
   if (group.effective_scope.kind !== "realm" || group.effective_scope.realm_id !== realm

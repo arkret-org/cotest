@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { admissionCut, coveredAfter } from "../helpers/mls-admission-cut.ts";
+import { admissionCut, coveredAfter, snapshotAdmissionCut } from "../helpers/mls-admission-cut.ts";
 
 const realm = "ak:realm:" + "r".repeat(44);
 const genesis = "ak:event:" + "g".repeat(44);
@@ -36,4 +36,13 @@ test("admission cuts preserve canonical full-width epoch coordinates", () => {
   const large = { ...basis, epoch: "9007199254740992" };
   assert.equal(coveredAfter({ ...added, epoch: "9007199254740993" }, large), true);
   assert.throws(() => admissionCut({ ...group, epoch: "01" }, realm));
+});
+
+test("snapshot MLS cuts restore only the signed selector scope", () => {
+  const { effective_scope, ...value } = group;
+  const selector = { kind: "mls_group", scope_ref: effective_scope };
+  assert.deepEqual(snapshotAdmissionCut(selector, value, realm), basis);
+  assert.throws(() => snapshotAdmissionCut(selector, group, realm), /duplicate scope/);
+  assert.throws(() => snapshotAdmissionCut(selector, value, "another Realm"), /selected Realm/);
+  assert.throws(() => snapshotAdmissionCut({ ...selector, kind: "other" }, value, realm));
 });
