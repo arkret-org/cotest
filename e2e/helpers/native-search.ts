@@ -25,7 +25,7 @@ export async function observeNativeSearch(
   const input = {
     outcome: {
       session_grant: session.grantJwt,
-      issuer_id: session.accountId.station_id,
+      issuer_id: session.grantIssuerId,
       session_grant_id: session.grantId,
       session_public_key: canonicalJson(session.deviceKey.publicJwk),
       audience_id: session.grantAudience,
