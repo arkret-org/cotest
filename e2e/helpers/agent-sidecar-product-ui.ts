@@ -1,3 +1,4 @@
+import { privateLiveFilter, verifyInitialReplyGrant, type PrivateReplyTarget } from "./private-reply-evidence";
 import { accountActorId, canonicalJson, retypeEventDerivedId } from "./coland-api";
 import { selectProductOptionByLabel, selectProductOptionByReference } from "./product-select";
 import { boardSwitcher, openNewBoard, addBoardList, prepareBoardTitle, submitBoardCardDraft } from "./kanban-product-ui";
@@ -460,14 +461,15 @@ export async function addAgentToRealm(page: Page, realmId: string, agentId: stri
 
 
 /** Send the retained draft, explicitly confirming this Agent's private enrollment. */
-export async function submitSidecarComposerDraft(card: Locator, agent: AccountId): Promise<void> {
+export async function submitSidecarComposerDraft(
+  card: Locator, target: Omit<PrivateReplyTarget, "sidecar">, ensured: Promise<string>, firstDraft: boolean,
+): Promise<void> {
   const page = card.page();
   const input = card.locator(".chat-input");
   const original = await input.inputValue();
   expect(original.length > 0, "the private draft must be prepared before Send").toBe(true);
   let started = false;
-  let published = false;
-  let ordinaryMessage = false;
+  const messages: SubmittedEvent[] = [];
   const observe = (request: Request) => {
     if (request.method() !== "POST") return;
     const path = new URL(request.url()).pathname;
@@ -475,9 +477,8 @@ export async function submitSidecarComposerDraft(card: Locator, agent: AccountId
     if (path === EVENTS_SUBMIT_PATH) {
       for (const event of eventSubmissions(request.postData())) {
         if (event.kind !== "ak.message.create") continue;
-        const privateScope = (event.scope_ref as { kind?: string } | undefined)?.kind === "sidecar";
-        ordinaryMessage ||= !privateScope;
-        published ||= privateScope;
+        started = true;
+        messages.push(event);
       }
     }
   };
@@ -485,7 +486,6 @@ export async function submitSidecarComposerDraft(card: Locator, agent: AccountId
   try {
     await page.bringToFront();
     await expect(async () => {
-      expect(ordinaryMessage, "a private intent must not fall through to ordinary publication").toBe(false);
       if (started) return;
       expect(await input.inputValue() === original, "retain the complete private draft before handoff").toBe(true);
       await expect(card.locator(".mention-chip")).toHaveCount(1, { timeout: 1_000 });
@@ -496,36 +496,50 @@ export async function submitSidecarComposerDraft(card: Locator, agent: AccountId
       if (!started) await send.click({ timeout: 2_000 });
       await expect.poll(() => started, { timeout: 2_000 }).toBe(true);
     }).toPass({ timeout: 30_000, intervals: [250, 500, 1_000] });
-    // Mentioning or adding an Agent to the project never enables private
-    // participation. Follow the controller's visible, separately signed action.
-    const consent = card.getByRole("button", {
-      name: `Allow ${agent.principal_id} to join this private Sidecar and reply`, exact: true,
-    });
-    await expect.poll(async () => published || await consent.isVisible(), {
+    const sidecar = await ensured;
+    expect(sidecar).not.toBe(target.project);
+    const editor = card.locator(".sidecar-permission-editor");
+    await expect.poll(async () => messages.length > 0 || await editor.isVisible(), {
       timeout: 120_000, message: "private publication or explicit owner enrollment",
     }).toBe(true);
-    if (!published) {
+    if (firstDraft) {
+      expect(messages, "the first private draft requires explicit owner review").toHaveLength(0);
       await expect(input).toHaveValue(original);
-      const accepted = page.waitForResponse(response => response.request().method() === "POST"
-        && new URL(response.url()).pathname === EVENTS_SUBMIT_PATH
-        && eventSubmissions(response.request().postData()).some(event => event.kind === "ak.sidecar.member.state"),
-      { timeout: 120_000 });
-      void accepted.catch(() => undefined);
-      await consent.click();
-      const response = await accepted;
-      const event = eventSubmissions(response.request().postData()).find(event => event.kind === "ak.sidecar.member.state")!;
-      expect(canonicalJson(event.payload?.agent_account_id) === canonicalJson(agent)).toBe(true);
-      expect(event.payload?.membership).toBe("join");
-      expect(event.payload?.private_reply_allowed).toBe(true);
-      expect((event.scope_ref as { kind?: string }).kind).toBe("sidecar");
-      expect(response.ok()).toBe(true);
-      assertAuthoritySubmitOutcome(await response.json(), event, "explicit private Agent enrollment");
+      const row = editor.locator(".sidecar-permissions");
+      await expect(row).toHaveCount(1);
+      await expect(row).toContainText(target.agent.principal_id);
+      await expect(row).toContainText(target.agent.station_id);
+      await row.getByRole("button", { name: "○ Reply", exact: true }).click();
+      await expect(row.getByRole("button", { name: "✓ Reply", exact: true })).toBeVisible();
+      const consent = editor.getByRole("button", { name: /^Confirm encrypted recipients / });
+      await expect(consent).toContainText(target.agent.principal_id);
+      const accepted = async (kind: string) => {
+        const response = await page.waitForResponse(candidate => candidate.request().method() === "POST"
+          && new URL(candidate.url()).pathname === EVENTS_SUBMIT_PATH
+          && eventSubmissions(candidate.request().postData()).some(event => event.kind === kind),
+        { timeout: 120_000 });
+        const event = eventSubmissions(response.request().postData()).find(event => event.kind === kind)!;
+        expect(response.ok()).toBe(true);
+        assertAuthoritySubmitOutcome(await response.json(), event, kind);
+        return event;
+      };
+      const [audience, permission] = await Promise.all([
+        accepted("ak.sidecar.audience.confirm"),
+        accepted("ak.sidecar.permission.set"),
+        consent.click(),
+      ]);
+      verifyInitialReplyGrant({ ...target, sidecar }, audience, permission);
       await expect(input).toHaveValue(original);
+      await expect(card.locator(".composer-send-scope")).toHaveText(PRIVATE_COMPOSER_SCOPE_LABEL);
       await expect(card.locator(".send-chat-button")).toBeEnabled();
+      expect(messages, "approval must retain the draft for explicit Send").toHaveLength(0);
       await card.locator(".send-chat-button").click();
-      await expect.poll(() => published, { timeout: 120_000 }).toBe(true);
+      await expect.poll(() => messages.length, { timeout: 120_000 }).toBeGreaterThan(0);
     }
-    expect(ordinaryMessage, "private intent never publishes to the ordinary project").toBe(false);
+    expect(messages.length, "the approved draft must publish").toBeGreaterThan(0);
+    for (const message of messages) {
+      expect(eventIsInRealm(message, sidecar), "private intent publishes only to the ensured Realm").toBe(true);
+    }
   } finally {
     page.off("request", observe);
   }
@@ -775,7 +789,7 @@ export { eventIdFromMessage } from "./message-evidence";
 
 
 // Observe authentic sockets from page startup, then suppress live data while
-// preserving handshakes, controls and independent HTTP resource reads.
+// preserving handshakes, independent controls and HTTP resource reads.
 export async function controlPrivateLiveHints(page: Page): Promise<{
   suppress: () => Promise<void>;
   observations: () => { blocked_http_subscriptions: number; observed_websockets: number; dropped_live_frames: number };
@@ -803,10 +817,14 @@ export async function controlPrivateLiveHints(page: Page): Promise<{
   await page.routeWebSocket(socketMatch, route => {
     sockets += 1;
     const server = route.connectToServer();
+    const withhold = privateLiveFilter();
     server.onMessage(message => {
       if (active) {
         const frame = JSON.parse(message.toString());
-        if (frame.kind === "data") { dropped += 1; return; }
+        if (withhold(frame)) {
+          if (frame.kind === "data") dropped += 1;
+          return;
+        }
       }
       route.send(message);
     });
@@ -815,7 +833,7 @@ export async function controlPrivateLiveHints(page: Page): Promise<{
     suppress: async () => {
       active = true;
       // Retire any old HTTP subscription; fresh WebSockets keep authentic
-      // welcome/open/control traffic and withhold only live data frames.
+      // welcome/open traffic but withhold live data and its dependent checkpoints.
       await page.context().setOffline(true);
       await page.context().setOffline(false);
       await expect.poll(() => sockets, { timeout: 60_000 }).toBeGreaterThan(0);

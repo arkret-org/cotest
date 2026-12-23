@@ -463,10 +463,11 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           throw error;
         }
         let ensureCutFaults = 0;
+        let initialEnsureAccepted = false;
         let frozenEnsureBody: string | undefined;
         const ensureCutFault = async (route: Route) => {
           const outgoing = route.request();
-          if (outgoing.method() === "POST") {
+          if (!initialEnsureAccepted && outgoing.method() === "POST") {
             const body = outgoing.postData()!;
             if (frozenEnsureBody === undefined) frozenEnsureBody = body;
             expect(body, "Sidecar cut recovery must replay the original signed request").toBe(frozenEnsureBody);
@@ -503,11 +504,18 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           }), { timeout: 120_000 }).then(response => response, () => null);
         let sidecarId: string;
         try {
-          const ensureResponsePromise = waitForSidecarEnsureAcceptance(inkson, testInfo);
+          // The retained draft may issue a new ensure after owner approval.
+          const ensureResponsePromise = waitForSidecarEnsureAcceptance(inkson, testInfo).then(id => {
+            initialEnsureAccepted = true;
+            return id;
+          });
           [sidecarId] = await Promise.all([
             ensureResponsePromise,
-            submitSidecarComposerDraft(sourceCard, { principal_id: firstPairing.agentId,
-              station_id: jointRealm.aliceSession.accountId.station_id }),
+            submitSidecarComposerDraft(sourceCard, {
+              controller: jointRealm.aliceSession.accountId,
+              agent: { principal_id: firstPairing.agentId, station_id: jointRealm.aliceSession.accountId.station_id },
+              project: jointRealm.realmId,
+            }, ensureResponsePromise, true),
           ]);
           expect(ensureCutFaults).toBe(1);
         } finally {

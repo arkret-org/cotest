@@ -65,6 +65,7 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
       const exchanges: Array<{ request: string; response: string; prompt: string }> = [];
       const replies = card.locator(".chat-message").filter({ has:
         page.locator(".content-block-text").filter({ hasText: /^pong(?:\r?\n|$)/ }) });
+      let ensure: Promise<string> | undefined;
       for (let index = 0; index < 3; index += 1) {
         await openCardMembers(card);
         const member = agentMemberRow(card, accountActorId(pairing.agentId).account_id);
@@ -75,7 +76,8 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
         await expect(card.locator(".composer-send-scope")).toHaveText(PRIVATE_COMPOSER_SCOPE_LABEL);
         await expect(card.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
         if (index === 0) await hints.suppress();
-        const ensure = index === 0 ? waitForSidecarEnsureAcceptance(page, info) : undefined;
+        ensure ??= waitForSidecarEnsureAcceptance(page, info);
+        void ensure.catch(() => undefined);
         const receipt = page.waitForResponse(response => {
           const outgoing = response.request();
           return outgoing.method() === "POST" && new URL(response.url()).pathname === "/_arkret/self/events"
@@ -83,11 +85,15 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
               .some(event => isPrivateMessage(event, sourceRealmId));
         }, { timeout: 180_000 });
         void receipt.catch(() => undefined);
-        await submitSidecarComposerDraft(card, accountActorId(pairing.agentId).account_id);
-        if (ensure) await ensure;
+        await submitSidecarComposerDraft(card, {
+          controller: accountActorId(user.id).account_id,
+          agent: accountActorId(pairing.agentId).account_id,
+          project: realm,
+        }, ensure, index === 0);
         const accepted = await receipt;
         const original = decodeIngressEvents(accepted.request().postData(), { context: "private signed original" })
           .find(event => isPrivateMessage(event, sourceRealmId))!;
+        expect(original.scope_ref).toEqual({ kind: "realm", realm_id: await ensure });
         expect(accepted.ok()).toBe(true);
         assertAuthoritySubmitOutcome(await accepted.json(), original, "real private UI accepted write");
         const authored = card.locator(".chat-message").filter({ hasText: prompt }).last();
