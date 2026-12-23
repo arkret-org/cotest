@@ -31,7 +31,7 @@ async function runHolderRevocation(
   test.setTimeout(1_200_000);
   const owner = await createDpopUserSession(request, "search-holder");
   if (!owner) throw new Error("search holder acceptance requires real Coauth sessions");
-  const sibling = await pairSiblingDeviceSession(request, owner);
+  const sessionSibling = revokedHolder === "session" ? await pairSiblingDeviceSession(request, owner) : undefined;
   const token = await issueUserSession(request, owner.user);
   const realm = await createRealmViaApi(request, token, {
     ownerId: owner.user.id, title: "Search holder sources", discoverability: "listed",
@@ -53,69 +53,60 @@ async function runHolderRevocation(
     return observed.view.results[0]!;
   };
   try {
-    for (const session of [owner, sibling]) {
-      const flow = await openDpopUserPageFromSession(browser, session, {
-        prepareMlsDevice: revokedHolder === "Device" && session === owner,
-      });
-      if (!flow) throw new Error("paired holder browser did not initialize");
-      flows.push(flow);
+    // The initial policy is committed by the founding certificate. Publish
+    // with that registration's words before a sibling changes the account
+    // into a multi-device recovery flow. Generating a new key here would
+    // require a separate staged handoff.
+    const founding = await openDpopUserPageFromSession(browser, owner, {
+      prepareMlsDevice: false, autoCompleteRecoveryKeySetup: false,
+    });
+    if (!founding) throw new Error("founding holder browser did not initialize");
+    flows.push(founding);
+    if (revokedHolder === "Device") {
+      const registered = owner.recoveryKey;
+      expect(registered?.trim().split(/\s+/).length).toBe(24);
+      const confirmed = await founding.page.completeRecoveryKeySetupIfPrompted(120_000);
+      expect(confirmed === registered,
+        "the founding Device must confirm the registered recovery material").toBe(true);
+      await founding.page.gotoAppPanel("/settings/recovery", ".recovery-panel");
+      await expect(founding.page.page.locator(".recovery-key-confirm-form")).toHaveCount(0);
+      const regenerate = founding.page.page.locator(".recovery-key-regenerate");
+      await expect(regenerate).toBeDisabled();
+      await expect(regenerate).toHaveText(/staged handoff required/i);
+      const policyUrl = `${colandBaseUrl()}/_arkret/self/recovery-policy`;
+      await expect.poll(async () => {
+        const response = await request.get(policyUrl, {
+          headers: selfPathHeadersForDpopSession(owner, "GET", policyUrl),
+        });
+        return response.ok() && Boolean((await response.json()).active_policy);
+      }, { timeout: 120_000 }).toBe(true);
+      const backupsUrl = `${colandBaseUrl()}/_arkret/self/keys/backups?backup_kind=secret_storage`;
+      await expect.poll(async () => {
+        const response = await request.get(backupsUrl, {
+          headers: selfPathHeadersForDpopSession(owner, "GET", backupsUrl),
+        });
+        if (!response.ok()) return false;
+        const current = await response.json();
+        const pointer = current.active_series?.secret_storage;
+        return pointer?.state === "active" && Array.isArray(current.backups)
+          && current.backups.some((backup: { backup_kind?: string; series_id?: string;
+            encryption?: { recipient_kind?: string } }) => backup.backup_kind === "secret_storage"
+            && backup.series_id === pointer.active_series_id
+            && backup.encryption?.recipient_kind === "recovery_public_key");
+      }, { timeout: 120_000 }).toBe(true);
+      observations.push({ step: "authoritative-secret-storage-series-before-device-rotation",
+        realRecoverySettingsUiCompleted: true,
+        activePolicyObserved: true, authoritativePointerAndEnvelopeObserved: true });
+    }
+    const sibling = sessionSibling ?? await pairSiblingDeviceSession(request, owner);
+    const paired = await openDpopUserPageFromSession(browser, sibling, { prepareMlsDevice: false });
+    if (!paired) throw new Error("paired holder browser did not initialize");
+    flows.push(paired);
+    for (const flow of flows) {
+      const session = flow.session;
       await postponeSearchEncryptionPrompts(flow.page.page, prompt =>
         observations.push({ step: "postpone-optional-encryption-prompt", prompt,
           device: session.user.deviceId }));
-      if (revokedHolder === "Device" && session === owner) {
-        // A plaintext-only account need not have an active recovery policy.
-        // Establish its first policy and backup through the full Settings
-        // custody-confirmation flow before requiring SecurityRotation.
-        const policyUrl = `${colandBaseUrl()}/_arkret/self/recovery-policy`;
-        const policy = await request.get(policyUrl, {
-          headers: selfPathHeadersForDpopSession(owner, "GET", policyUrl),
-        });
-        expect(policy.status()).toBe(200);
-        const activePolicy = (await policy.json()).active_policy;
-        if (activePolicy === null) {
-          await flow.page.gotoAppPanel("/settings/recovery", ".recovery-panel");
-          const page = flow.page.page;
-          await page.bringToFront();
-          await page.locator(".recovery-key-regenerate").click();
-          const words = page.locator(".recovery-key-current .rk-word");
-          await expect(words, "the actual generated custody material must be ready before reading it").toHaveCount(24);
-          const generated = (await words.allTextContents()).map(word => word.trim()).join(" ");
-          expect(generated.split(/\s+/).length).toBe(24);
-          const confirmation = page.locator(".recovery-key-confirm-input").locator("input, textarea");
-          await enterSecretText(page, confirmation, generated);
-          await page.locator(".recovery-key-clear-live").click();
-          await expect(page.locator(".recovery-key-confirm-form")).toHaveCount(0, { timeout: 120_000 });
-          await expect(page.locator(".recovery-key-regenerate")).toBeDisabled();
-          flow.page.session.onRecoveryKeyConfigured?.(generated);
-        } else {
-          expect(activePolicy).toBeTruthy();
-          await flow.page.completeMlsAccountBackupIfPrompted(owner.recoveryKey!, 1_000);
-        }
-        expect(owner.recoveryKey?.trim().split(/\s+/).length).toBe(24);
-        await expect.poll(async () => {
-          const response = await request.get(policyUrl, {
-            headers: selfPathHeadersForDpopSession(owner, "GET", policyUrl),
-          });
-          return response.ok() && Boolean((await response.json()).active_policy);
-        }, { timeout: 120_000 }).toBe(true);
-        const backupsUrl = `${colandBaseUrl()}/_arkret/self/keys/backups?backup_kind=secret_storage`;
-        await expect.poll(async () => {
-          const response = await request.get(backupsUrl, {
-            headers: selfPathHeadersForDpopSession(owner, "GET", backupsUrl),
-          });
-          if (!response.ok()) return false;
-          const current = await response.json();
-          const pointer = current.active_series?.secret_storage;
-          return pointer?.state === "active" && Array.isArray(current.backups)
-            && current.backups.some((backup: { backup_kind?: string; series_id?: string;
-              encryption?: { recipient_kind?: string } }) => backup.backup_kind === "secret_storage"
-              && backup.series_id === pointer.active_series_id
-              && backup.encryption?.recipient_kind === "recovery_public_key");
-        }, { timeout: 120_000 }).toBe(true);
-        observations.push({ step: "authoritative-secret-storage-series-before-device-rotation",
-          realRecoverySettingsUiCompleted: activePolicy === null,
-          activePolicyObserved: true, authoritativePointerAndEnvelopeObserved: true });
-      }
       await flow.page.gotoTimelineRealm(realm);
       await flow.page.completeRecoveryKeySetupIfPrompted(100);
       await flow.page.page.keyboard.press("Control+F");
