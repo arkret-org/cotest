@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, ensure};
+use arkret_canonical::Timestamp;
+use arkret_identifiers::protocol_time_tolerance_scenario;
 use serde_json::Value;
 
 use super::{
@@ -58,11 +60,18 @@ pub fn run_protocol_time_tolerance_suite() -> Result<SuiteExecutionResult> {
         let tolerance = *tolerances
             .get(tolerance_id)
             .ok_or_else(|| anyhow!("{case_id}: unknown tolerance {tolerance_id}"))?;
-        let direction = required_str(scenario, "direction")?;
-
-        let observed = accepts(direction, boundary, offset_ms, tolerance).ok_or_else(|| {
-            anyhow!("{case_id}: boundary {boundary} is not valid for direction {direction}")
-        })?;
+        let rule = protocol_time_tolerance_scenario(scenario_id)
+            .ok_or_else(|| anyhow!("{case_id}: SDK scenario absent"))?;
+        ensure!(
+            rule.tolerance_ms() == tolerance,
+            "{case_id}: SDK tolerance drift"
+        );
+        let observed = match boundary {
+            "future_not_before" => rule.accepts_future_offset_ms(offset_ms),
+            "past_expiry" => rule.accepts_past_expiry_offset_ms(-offset_ms),
+            "past" | "future" => rule.accepts_signed_offset_ms(offset_ms),
+            _ => anyhow::bail!("{case_id}: unknown boundary"),
+        };
         ensure!(
             observed == expected,
             "{case_id}: registry comparison produced accepted={observed}, expected {expected}"
@@ -90,16 +99,51 @@ pub fn run_protocol_time_tolerance_suite() -> Result<SuiteExecutionResult> {
             offset_ms.unsigned_abs() == (tolerance + beyond).unsigned_abs(),
             "{case_id}: offset is not tolerance plus its declared boundary delta"
         );
-        if direction == "future_only" {
-            ensure!(
-                accepts(direction, boundary, -86_400_000, tolerance) == Some(true),
-                "{case_id}: future_only was silently widened into a symmetric past bound"
-            );
-        }
-
         results.push(CaseExecutionResult {
             case_id: case_id.to_owned(),
-            assertions: 4,
+            assertions: 5,
+        });
+    }
+
+    let zero = Timestamp::from_millisecond(0)?;
+    for case in value_array(required_field(&fixture, "window_cases")?, "window_cases")? {
+        let case_id = required_str(case, "case_id")?;
+        let rule = protocol_time_tolerance_scenario(required_str(case, "scenario_id")?)
+            .ok_or_else(|| anyhow!("{case_id}: SDK scenario absent"))?;
+        let value = required_field(case, "value_ms")?
+            .as_i64()
+            .ok_or_else(|| anyhow!("{case_id}: non-integer boundary"))?;
+        let scenario = rule.scenario;
+        let observed = match required_str(case, "check")? {
+            "positive_lifetime" | "maximum_lifetime" => {
+                scenario.accepts_lifetime(zero, Timestamp::from_millisecond(value)?)
+            }
+            "minimum_delta" => rule.accepts_signed_offset_ms(value),
+            "now_minus_expiry" => scenario.before_expiry(Timestamp::from_millisecond(value)?, zero),
+            "elapsed" if rule.elapsed == "request" => scenario
+                .remaining(
+                    zero,
+                    Timestamp::from_millisecond(
+                        rule.max_lifetime_ms
+                            .ok_or_else(|| anyhow!("{case_id}: missing lifetime"))?,
+                    )?,
+                    zero,
+                    std::time::Duration::from_millis(value.try_into()?),
+                )
+                .is_some(),
+            "elapsed" if rule.elapsed == "challenge" => {
+                rule.max_elapsed_ms.is_some_and(|limit| value < limit)
+            }
+            "remaining" => rule.max_remaining_ms.is_some_and(|limit| value <= limit),
+            _ => anyhow::bail!("{case_id}: unknown clock check"),
+        };
+        ensure!(
+            observed == required_bool(case, "accepted")?,
+            "{case_id}: SDK returned {observed}"
+        );
+        results.push(CaseExecutionResult {
+            case_id: case_id.to_owned(),
+            assertions: 1,
         });
     }
 
@@ -110,17 +154,4 @@ pub fn run_protocol_time_tolerance_suite() -> Result<SuiteExecutionResult> {
     };
     execution.assert_complete_against(&fixture)?;
     Ok(execution)
-}
-
-fn accepts(direction: &str, boundary: &str, offset_ms: i64, tolerance: i64) -> Option<bool> {
-    match (direction, boundary) {
-        ("symmetric_timestamp", "future" | "past") => {
-            Some(offset_ms.unsigned_abs() <= tolerance.unsigned_abs())
-        }
-        ("past_only", "past") => Some(offset_ms >= -tolerance),
-        ("future_only", "future") => Some(offset_ms <= tolerance),
-        ("symmetric_not_before_and_expiry", "future_not_before") => Some(offset_ms <= tolerance),
-        ("symmetric_not_before_and_expiry", "past_expiry") => Some(offset_ms >= -tolerance),
-        _ => None,
-    }
 }

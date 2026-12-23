@@ -238,6 +238,7 @@ fn websocket_material_policy_before_state(websocket: &Value) -> Result<()> {
             anyhow::bail!("expected authenticate frame")
         };
         let verified = verify_websocket_auth_proof(&WebSocketAuthVerificationRequest {
+            challenge_elapsed: std::time::Duration::ZERO,
             compact_jws: dpop_proof,
             connection_id,
             session_grant,

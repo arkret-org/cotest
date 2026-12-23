@@ -481,6 +481,7 @@ impl DpopKat {
         challenge: &'a WebSocketChallengeRecord,
     ) -> WebSocketAuthVerificationRequest<'a> {
         WebSocketAuthVerificationRequest {
+            challenge_elapsed: std::time::Duration::ZERO,
             compact_jws,
             connection_id: &self.connection_id,
             session_grant: &self.session_grant,
@@ -596,6 +597,16 @@ fn run_dpop_kat<'a>(fixture: &'a WebSocketBindingFixture, env: &SchemaEnv) -> Re
     let challenge = kat.challenge();
     let verified = verify_websocket_auth_proof(&kat.verification(&kat.compact_jws, &challenge))
         .map_err(|error| anyhow!("dpop_kat must verify against its challenge: {error}"))?;
+    // Hold the wall clock and the exact signed proof fixed. Only the
+    // connection owner's observation of elapsed time may close this gate.
+    let lifetime = u64::try_from((challenge.expires_at - challenge.issued_at).as_millis())?;
+    for elapsed_ms in [lifetime - 1, lifetime, lifetime + 1] {
+        let mut request = kat.verification(&kat.compact_jws, &challenge);
+        request.challenge_elapsed = std::time::Duration::from_millis(elapsed_ms);
+        if verify_websocket_auth_proof(&request).is_ok() != (elapsed_ms < lifetime) {
+            bail!("unexpected WebSocket challenge decision at {elapsed_ms}ms");
+        }
+    }
     if verified.replay_ledger_key.as_triple().as_slice()
         != [
             kat.cnf_jkt.as_str(),
@@ -694,6 +705,10 @@ fn run_dpop_negative_cases(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> 
         }
         if let Some(now) = case.verification_time {
             request.now = now;
+            request.challenge_elapsed = std::time::Duration::from_millis(
+                u64::try_from(now.as_millisecond() - challenge.issued_at.as_millisecond())
+                    .unwrap_or(0),
+            );
         }
         if let Some(cnf_jkt) = &case.grant_cnf_jkt {
             request.grant_cnf_jkt = cnf_jkt;
@@ -1607,6 +1622,7 @@ fn run_reauth_trace(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> Result<
         if case.reuse_old_nonce || case.reuse_old_jti {
             // The old proof is presented verbatim against the new challenge.
             let request = WebSocketAuthVerificationRequest {
+                challenge_elapsed: std::time::Duration::ZERO,
                 compact_jws: &kat.compact_jws,
                 connection_id: &kat.connection_id,
                 session_grant: &kat.session_grant,
@@ -1655,6 +1671,7 @@ fn run_reauth_trace(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> Result<
             bail!("the refreshed proof must not reuse the old ath");
         }
         let verified = verify_websocket_auth_proof(&WebSocketAuthVerificationRequest {
+            challenge_elapsed: std::time::Duration::from_millis(within_ms as u64),
             compact_jws: &proof.compact_jws,
             connection_id: &kat.connection_id,
             session_grant: reauth_grant,

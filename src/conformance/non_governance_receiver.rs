@@ -480,7 +480,7 @@ impl World {
             last_handoff_ref: Some(handoff.handoff_id.clone()),
             realm_stream_head: head.clone(),
             nonce: b64u(NONCE.to_owned())?,
-            expires_at: start + SignedDuration::from_mins(10),
+            expires_at: start + SignedDuration::from_secs(60),
             signature: placeholder_signature(
                 DetachedSignatureContext::RealmAuthorityCurrentAssertion,
             )?,

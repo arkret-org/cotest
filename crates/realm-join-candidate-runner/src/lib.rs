@@ -543,7 +543,7 @@ fn issued_at() -> Timestamp {
 }
 
 fn expires_at() -> Timestamp {
-    arkret_canonical::Timestamp::from_parts(1_800_000_400, 0).unwrap()
+    issued_at() + SignedDuration::from_secs(60)
 }
 
 fn signing_key(seed: u8) -> SigningKey {

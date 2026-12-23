@@ -1150,7 +1150,8 @@ async fn coauth_introspect(req: &mut Request, depot: &mut Depot, res: &mut Respo
         );
         return;
     }
-    if arkret_canonical::Timestamp::now() >= binding.metadata.expires_at {
+    let evaluated_at = arkret_canonical::Timestamp::now();
+    if evaluated_at >= binding.metadata.expires_at {
         render_introspection(
             req,
             res,
@@ -1160,6 +1161,7 @@ async fn coauth_introspect(req: &mut Request, depot: &mut Depot, res: &mut Respo
     }
     let response = SessionGrantValidationResponseBody {
         active: true,
+        evaluated_at: Some(evaluated_at),
         status: SessionGrantAdminIntrospectionStatus::Active,
         proof_required: false,
         one_time_use_consumed: false,
@@ -1184,6 +1186,7 @@ fn inactive_grant_response(
 ) -> SessionGrantValidationResponseBody {
     SessionGrantValidationResponseBody {
         active: false,
+        evaluated_at: None,
         status,
         proof_required: false,
         one_time_use_consumed: false,

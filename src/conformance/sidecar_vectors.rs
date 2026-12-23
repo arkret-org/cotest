@@ -269,19 +269,33 @@ pub(super) fn run_access() -> Result<super::SuiteExecutionResult> {
                         .as_u64()
                         .ok_or_else(|| anyhow!("{id} missing {key}"))
                 };
-                let deadline = n("evaluated_ms")?
-                    .checked_add(60_000)
-                    .ok_or_else(|| anyhow!("deadline overflow"))?
-                    .min(n("expires_ms")?)
-                    .min(n("session_end_ms")?)
-                    .min(n("key_end_ms")?);
+                use arkret_wire::ProtocolTimeToleranceScenario as Time;
+                let at = |key| -> Result<_> {
+                    Ok(arkret_canonical::Timestamp::from_millisecond(
+                        n(key)?.try_into()?,
+                    )?)
+                };
+                let held = i64::try_from(n("held_ms")?)?;
+                let remaining = Time::ProjectHeadFreshness.remaining_ms(
+                    at("evaluated_ms")?,
+                    at("project_expires_ms")?,
+                    at("received_ms")?,
+                    std::time::Duration::from_millis(n("rtt_ms")?),
+                );
+                let now = at("now_ms")?;
                 let live = input["clock_known"] == true
                     && input["effective"] == true
                     && n("current_generation")? == n("admitted_generation")?
-                    && n("issued_ms")? <= n("now_ms")?
-                    && n("now_ms")?
-                        .checked_add(n("uncertainty_ms")?)
-                        .is_some_and(|now| now < deadline);
+                    && remaining.is_some_and(|budget| held < budget)
+                    && now
+                        < at("project_expires_ms")?
+                            .min(at("session_end_ms")?)
+                            .min(at("key_end_ms")?)
+                    && Time::CallMediaLease.accepts_window(
+                        at("issued_ms")?,
+                        at("expires_ms")?,
+                        now,
+                    );
                 json!({"media":live,"renew":live,"synthetic_leave":false})
             }
             _ => return Err(anyhow!("unexpected sidecar access vector {id}")),

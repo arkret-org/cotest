@@ -341,6 +341,7 @@ fn run_lineage_case(name: &str, case: &Value) -> Result<()> {
             max_lifetime_ms: 86_400_000,
             shorter_lifetime: None,
             session_anchor_at: None,
+            issuer_time: None,
             managed_role: None,
         },
         &sources,

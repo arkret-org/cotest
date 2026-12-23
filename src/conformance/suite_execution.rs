@@ -67,6 +67,14 @@ impl SuiteExecutionResult {
             .get("cases")
             .and_then(Value::as_array)
             .ok_or_else(|| anyhow::anyhow!("{} has no cases[]", self.fixture))?;
+        if let Some(windows) = fixture.get("window_cases") {
+            let windows = windows
+                .as_array()
+                .ok_or_else(|| anyhow::anyhow!("{} has invalid window_cases", self.fixture))?;
+            return self.assert_complete_against_cases(
+                &[declared.as_slice(), windows.as_slice()].concat(),
+            );
+        }
         self.assert_complete_against_cases(declared)
     }
 

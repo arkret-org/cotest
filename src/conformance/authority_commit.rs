@@ -855,7 +855,7 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
         last_handoff_ref: Some(handoff.handoff_id.clone()),
         realm_stream_head: realm_head.clone(),
         nonce: Base64UrlString::new(NONCE).map_err(anyhow::Error::msg)?,
-        expires_at: fixed_time(3600),
+        expires_at: fixed_time(60),
         signature: authority_signature(
             DetachedSignatureContext::RealmAuthorityCurrentAssertion,
             NEW_AUTHORITY_DID,

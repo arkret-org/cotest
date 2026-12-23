@@ -181,6 +181,7 @@ impl Fixture {
             .expect("actual accepted device StandardGrant metadata");
         let introspection = arkret_models_kernel::session_grants::SessionGrantValidationResponseBody {
             active: true,
+            evaluated_at: Some(arkret_canonical::Timestamp::now()),
             status: arkret_models_identity::admin_grant::SessionGrantAdminIntrospectionStatus::Active,
             proof_required: false,
             one_time_use_consumed: false,

@@ -168,9 +168,54 @@ fn object_identity_collision_named_suite_executes_all_current_cases() -> Result<
 }
 
 #[test]
+fn protocol_time_tolerance_layered_boundaries() -> Result<()> {
+    use arkret_canonical::Timestamp;
+    use arkret_identifiers::ProtocolTimeToleranceScenario as Rule;
+    let at = |ms| Timestamp::from_millisecond(ms).unwrap();
+    let cut = at(100_999);
+    let fast = at(155_999);
+    assert!(!Rule::HttpSignature.accepts_at(fast, cut));
+    assert!(!Rule::Dpop.accepts_at(fast, cut));
+    assert!(Rule::ChallengeProof.accepts_at(fast, cut));
+    assert!(Rule::HttpSignature.accepts_at(at(130_999), cut));
+    assert!(!Rule::HttpSignature.accepts_at(at(131_000), cut));
+
+    // Issuer is slow by 9 seconds. A one-second transfer reaches E exactly.
+    for (offset, delay, ok) in [(-9000, 999, true), (-9000, 1000, false), (-10001, 0, false)] {
+        assert_eq!(
+            Rule::ConsentAdmissionCut.accepts_window(at(offset), at(offset + 10_000), at(delay)),
+            ok
+        );
+    }
+    for rule in [Rule::CaptureStart, Rule::CaptureDek] {
+        for (offset, delay, ok) in [
+            (0, 35_000, false),
+            (20_000, 35_000, true),
+            (-25_000, 6_000, false),
+            (-25_000, 5_000, false),
+        ] {
+            let deadline = at(offset + 30_000);
+            assert_eq!(rule.accepts_window(at(offset), deadline, at(delay)), ok);
+            assert!(!rule.accepts_window(at(offset), deadline, deadline));
+        }
+    }
+    // A new receiving replica uses the same anchor, never its own receipt as t0.
+    use arkret_models_kernel::session_grants::IssuerTimeInterval;
+    let first = IssuerTimeInterval::synchronized(at(1000), 0).unwrap();
+    let second = IssuerTimeInterval::synchronized(at(2000), 0).unwrap();
+    assert_eq!(first.within(at(0), at(2000)), Some(true));
+    assert_eq!(second.within(at(0), at(2000)), Some(false));
+    assert!(IssuerTimeInterval::resolve(Some(first), Some(second)).is_none());
+    assert!(IssuerTimeInterval::resolve(None, None).is_none());
+    Ok(())
+}
+
+#[test]
 fn protocol_time_tolerance_named_suite_returns_one_result_per_case() -> Result<()> {
     let execution = run_protocol_time_tolerance_suite()?;
-    assert_eq!(execution.cases.len(), 52);
+    let fixture = cotest::conformance::load_fixture_value(execution.fixture)?;
+    execution.assert_complete_against(&fixture)?;
+    assert!(!fixture["window_cases"].as_array().unwrap().is_empty());
     Ok(())
 }
 
