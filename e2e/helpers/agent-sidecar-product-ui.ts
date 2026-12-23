@@ -1,4 +1,4 @@
-import { privateLiveFilter, verifyInitialReplyGrant, type PrivateReplyTarget } from "./private-reply-evidence";
+import { privateControlAttempt, privateLiveFilter, verifyInitialReplyGrant, type PrivateReplyTarget } from "./private-reply-evidence";
 import { accountActorId, canonicalJson, retypeEventDerivedId } from "./coland-api";
 import { selectProductOptionByLabel, selectProductOptionByReference } from "./product-select";
 import { boardSwitcher, openNewBoard, addBoardList, prepareBoardTitle, submitBoardCardDraft } from "./kanban-product-ui";
@@ -477,13 +477,19 @@ export async function approvePrivateAgentReply(
   const consent = editor.getByRole("button", { name: /^Confirm encrypted recipients / });
   await expect(consent).toContainText(target.agent.principal_id);
   const accepted = async (kind: string) => {
-    const response = await page.waitForResponse(candidate => candidate.request().method() === "POST"
-      && new URL(candidate.url()).pathname === EVENTS_SUBMIT_PATH
-      && eventSubmissions(candidate.request().postData()).some(event => event.kind === kind),
-    { timeout: 120_000 });
+    const attempt = privateControlAttempt();
+    const response = await page.waitForResponse(async candidate => {
+      const outgoing = candidate.request();
+      if (outgoing.method() !== "POST" || new URL(candidate.url()).pathname !== EVENTS_SUBMIT_PATH) return false;
+      const body = outgoing.postData();
+      if (!body || !eventSubmissions(body).some(event => event.kind === kind)) return false;
+      const problem = candidate.status() === 503 ? await candidate.json() : undefined;
+      return attempt(body, candidate.status(), wireErrCode(problem), problem);
+    }, { timeout: 120_000 });
     const event = eventSubmissions(response.request().postData()).find(event => event.kind === kind)!;
-    expect(response.ok()).toBe(true);
-    assertAuthoritySubmitOutcome(await response.json(), event, kind);
+    const outcome = await response.json();
+    expect(response.ok(), kind + " admission HTTP " + response.status() + " " + (wireErrCode(outcome) ?? "")).toBe(true);
+    assertAuthoritySubmitOutcome(outcome, event, kind);
     return event;
   };
   const [audience, permission] = await Promise.all([

@@ -67,3 +67,17 @@ export function privateLiveFilter() {
       && (frame.payload?.kind === "checkpoint" || frame.payload?.kind === "catchup_complete");
   };
 }
+
+// Each signed permission change has its own frozen submission. A transport
+// retry is not an admission receipt and cannot replace the original bytes.
+export function privateControlAttempt() {
+  let original: string | undefined;
+  return (body: string, status: number, code?: string, outcome?: unknown): boolean => {
+    original ??= body;
+    assert.ok(original === body, "private control retry changed its signed submission");
+    if (status !== 503 || code !== "temporarily_unavailable") return true;
+    assert.ok(outcome && typeof outcome === "object"
+      && !("commit" in outcome) && !("commits" in outcome), "temporary refusal included a commit");
+    return false;
+  };
+}

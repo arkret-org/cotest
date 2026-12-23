@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { privateLiveFilter, verifyInitialReplyGrant } from "../helpers/private-reply-evidence.ts";
+import { privateControlAttempt, privateLiveFilter, verifyInitialReplyGrant } from "../helpers/private-reply-evidence.ts";
 
 function grant() {
   const controller = { principal_id: "owner", station_id: "station" };
@@ -71,4 +71,15 @@ test("expanding the encrypted audience requires the complete expected reader set
   assert.throws(() => verifyInitialReplyGrant(target, confirmation, permission));
   verifyInitialReplyGrant(target, confirmation, permission, [existing]);
   assert.throws(() => verifyInitialReplyGrant(target, confirmation, permission, [{ ...existing, station_id: "other" }]));
+});
+
+test("private controls await unchanged retries only after a zero-write temporary refusal", () => {
+  const attempt = privateControlAttempt();
+  assert.equal(attempt("first", 503, "temporarily_unavailable", {}), false);
+  assert.throws(() => attempt("second", 200));
+  assert.throws(() => attempt("first", 503, "temporarily_unavailable", { commit: {} }));
+  assert.equal(attempt("first", 200), true);
+  assert.equal(attempt("first", 403, "capability_denied"), true);
+  assert.equal(attempt("first", 503, "other"), true);
+  assert.equal(privateControlAttempt()("independent", 200), true);
 });
