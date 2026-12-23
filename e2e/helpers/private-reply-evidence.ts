@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import assert from "node:assert/strict";
 import type { IngressEvent } from "./event-ingress";
 import type { AccountId } from "./generated/spec-wire-objects";
@@ -11,6 +12,7 @@ export interface PrivateReplyTarget {
 
 export function verifyInitialReplyGrant(
   target: PrivateReplyTarget, confirmation: IngressEvent, permission: IngressEvent,
+  existing: AccountId[] = [],
 ): void {
   const { controller, agent, project, sidecar } = target;
   assert.notEqual(project, sidecar);
@@ -30,9 +32,12 @@ export function verifyInitialReplyGrant(
   assert.deepEqual(cut.controller_account_id, controller);
   assert.match(cut.controller_join_event_id as string, /^ak:event:/);
   assert.ok(Array.isArray(cut.desired_agents));
-  assert.equal(cut.desired_agents.length, 1);
-  const [recipient] = cut.desired_agents;
-  assert.deepEqual(recipient.agent_account_id, agent);
+  assert.equal(cut.desired_agents.length, 1 + existing.length);
+  const recipients = cut.desired_agents;
+  const find = (account: AccountId) => recipients.find(row => isDeepStrictEqual(row.agent_account_id, account));
+  for (const prior of existing) assert.ok(find(prior));
+  const recipient = find(agent);
+  assert.ok(recipient);
   assert.match(recipient.agent_join_event_id, /^ak:event:/);
   assert.match(recipient.admission_generation, /^[0-9]+$/);
   assert.deepEqual(permission.payload, {

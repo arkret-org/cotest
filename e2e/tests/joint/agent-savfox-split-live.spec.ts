@@ -7,7 +7,7 @@ import { openCardMembers } from "../../helpers/kanban-product-ui";
 import { accountActorId } from "../../helpers/coland-api";
 import { agentMemberRow } from "../../helpers/product-locators";
 import { actorRow } from "../../helpers/product-locators";
-import { authorizeSavfoxRuntime, PRIVATE_COMPOSER_SCOPE_LABEL, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage } from "../../helpers/agent-sidecar-product-ui";
+import { authorizeSavfoxRuntime, PRIVATE_COMPOSER_SCOPE_LABEL, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, approvePrivateAgentReply, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage } from "../../helpers/agent-sidecar-product-ui";
 import { uint64Decimal } from "../../helpers/uint64-decimal";
 import { observeNativeSearch } from "../../helpers/native-search";
 import { openAndPairSecondController } from "../../helpers/paired-controller";
@@ -496,14 +496,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         // Ensure acceptance establishes the scope; it is not acceptance of
         // the original message. Observe that separate protocol boundary
         // before requiring the accepted-draft UI transition.
-        const privateAdmission = inkson.waitForResponse(response =>
-          response.request().method() === "POST"
-          && new URL(response.url()).pathname === EVENTS_SUBMIT_PATH
-          && eventSubmissions(response.request().postData()).some(event => {
-            const scope = event.scope_ref as { kind?: string } | undefined;
-            return event.kind === "ak.message.create" && scope?.kind === "realm"
-              && event.payload?.strand_id === privateSourceStrand;
-          }), { timeout: 120_000 }).then(response => response, () => null);
+        let privateSubmission: Request;
         let sidecarId: string;
         try {
           // The retained draft may issue a new ensure after owner approval.
@@ -511,7 +504,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             initialEnsureAccepted = true;
             return id;
           });
-          [sidecarId] = await Promise.all([
+          [sidecarId, privateSubmission] = await Promise.all([
             ensureResponsePromise,
             submitSidecarComposerDraft(sourceCard, {
               controller: jointRealm.aliceSession.accountId,
@@ -545,11 +538,12 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         );
         expect(readySidecar.access_readiness).toBe("ready");
         expect(readySidecar.effective_endpoints.map(row => row.agent_account_id)).toContainEqual(accountActorId(firstPairing.agentId).account_id);
-        const privateResponse = await privateAdmission;
+        const privateResponse = await privateSubmission.response();
+        expect(readySidecar.main_strand_id).not.toBe(privateSourceStrand);
         expect(privateResponse, "the original private Send must reach Event admission").not.toBeNull();
         if (!privateResponse) throw new Error("the original private Send did not reach Event admission");
         const privateEvent = eventSubmissions(privateResponse.request().postData()).find(event =>
-          event.kind === "ak.message.create" && event.payload?.strand_id === privateSourceStrand);
+          event.kind === "ak.message.create" && event.payload?.strand_id === readySidecar.main_strand_id);
         expect(privateEvent?.scope_ref).toEqual({ kind: "realm",
           realm_id: sidecarId });
         expect(privateResponse.status(), "private message admission response").toBe(200);
@@ -791,9 +785,17 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         await openCardMembers(privacyCard);
         const addressedAgentRow = agentMemberRow(privacyCard, accountActorId(firstPairing.agentId).account_id);
         await expect(addressedAgentRow).toBeVisible({ timeout: 120_000 });
-        // This source already has an accepted Sidecar mapping. Reopening it
-        // restores that private target and converges its native MLS roster;
-        // it does not require another ensure/context-attach action.
+        // Restore the mapping, then explicitly approve the expanded encrypted
+        // audience. Project membership alone cannot authorize a new reader.
+        const review = privacyCard.locator(".sidecar-review");
+        await expect(review).toBeVisible({ timeout: 120_000 });
+        await review.click();
+        await approvePrivateAgentReply(privacyCard, {
+          controller: jointRealm.aliceSession.accountId,
+          project: jointRealm.realmId,
+          sidecar: sidecarId,
+          agent: accountActorId(unaddressedAgent.agentId).account_id,
+        }, [accountActorId(firstPairing.agentId).account_id]);
         await expect(inkson.locator(".sidecar-security-state")).toBeAttached({
           timeout: 120_000,
         });
@@ -817,6 +819,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           sidecarId,
         );
         expect(privacySidecar.access_readiness).toBe("ready");
+        expect(privacySidecar.main_strand_id).toBe(readySidecar.main_strand_id);
         expect(privacySidecar.effective_endpoints.map(row => row.agent_account_id)).toEqual(
           expect.arrayContaining([
             accountActorId(firstPairing.agentId).account_id,
@@ -840,14 +843,14 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             const scope = event.scope_ref as { kind?: string; realm_id?: string } | undefined;
             return event.kind === "ak.message.create"
               && scope?.kind === "realm" && scope.realm_id === sidecarId
-              && event.payload?.strand_id === privateSourceStrand;
+              && event.payload?.strand_id === readySidecar.main_strand_id;
           }), { timeout: 120_000 }).then(response => response, () => null);
         await privacyCard.locator(".send-chat-button").click();
         const privacyResponse = await privacyAdmission;
         expect(privacyResponse, "the addressed-only private request must reach Event admission").not.toBeNull();
         if (!privacyResponse) throw new Error("the addressed-only private request did not reach Event admission");
         const privacyEvent = eventSubmissions(privacyResponse.request().postData()).find(event =>
-          event.kind === "ak.message.create" && event.payload?.strand_id === privateSourceStrand)!;
+          event.kind === "ak.message.create" && event.payload?.strand_id === readySidecar.main_strand_id)!;
         expect(privacyResponse.status(), "addressed-only private admission response").toBe(200);
         assertAuthoritySubmitOutcome(await privacyResponse.json() as Record<string, unknown>, privacyEvent, "addressed-only private Send");
         const privacyRequest = privacyCard
@@ -862,6 +865,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           privacyRequestId,
         );
         expect(privacyFold.projection.realm_id).toBe(sidecarId);
+        expect(privacyFold.projection.source_track_ref?.strand_id).toBe(privateSourceStrand);
         expect(privacyFold.projection.addressed_agent_ids).toEqual([
           firstPairing.agentId,
         ]);

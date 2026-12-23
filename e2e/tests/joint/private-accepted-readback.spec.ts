@@ -75,22 +75,16 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
         await expect(card.locator(".composer-send-scope")).toBeVisible();
         await expect(card.locator(".composer-send-scope")).toHaveText(PRIVATE_COMPOSER_SCOPE_LABEL);
         await expect(card.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
-        if (index === 0) await hints.suppress();
+        if (index === 0) await hints.retireHttp();
         ensure ??= waitForSidecarEnsureAcceptance(page, info);
         void ensure.catch(() => undefined);
-        const receipt = page.waitForResponse(response => {
-          const outgoing = response.request();
-          return outgoing.method() === "POST" && new URL(response.url()).pathname === "/_arkret/self/events"
-            && decodeIngressEvents(outgoing.postData(), { context: "private accepted receipt" })
-              .some(event => isPrivateMessage(event, sourceRealmId));
-        }, { timeout: 180_000 });
-        void receipt.catch(() => undefined);
-        await submitSidecarComposerDraft(card, {
+        const outgoing = await submitSidecarComposerDraft(card, {
           controller: accountActorId(user.id).account_id,
           agent: accountActorId(pairing.agentId).account_id,
           project: realm,
-        }, ensure, index === 0);
-        const accepted = await receipt;
+        }, ensure, index === 0, hints.suppress);
+        const accepted = await outgoing.response();
+        if (!accepted) throw new Error("Private publication did not receive an admission response");
         const original = decodeIngressEvents(accepted.request().postData(), { context: "private signed original" })
           .find(event => isPrivateMessage(event, sourceRealmId))!;
         expect(original.scope_ref).toEqual({ kind: "realm", realm_id: await ensure });
@@ -114,8 +108,8 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
         await expect(card.locator(".chat-input")).toHaveValue("");
       }
       const blockedHints = hints.observations();
-      expect(blockedHints.blocked_http_subscriptions + blockedHints.dropped_live_frames,
-        "the cut must block an actual live transport, including a legal HTTP fallback").toBeGreaterThan(0);
+      expect(blockedHints.dropped_live_frames,
+        "the cut must suppress live data after the authenticated baseline").toBeGreaterThan(0);
       expect(submissions.size).toBe(3);
       expect([...submissions.values()]).toEqual([1, 1, 1]);
       await info.attach("private-no-hint-evidence", { contentType: "application/json",

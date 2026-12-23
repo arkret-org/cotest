@@ -62,3 +62,13 @@ test("suppressing live data holds only dependent checkpoints on that socket and 
   assert.equal(withhold(control("heartbeat")), false);
   assert.equal(withhold({ kind: "error", channel_id: "a" }), false);
 });
+
+test("expanding the encrypted audience requires the complete expected reader set", () => {
+  const { target, confirmation, permission } = grant();
+  const existing = { ...target.agent, principal_id: "existing" };
+  const readers = confirmation.payload.participant_authority.desired_agents;
+  readers.unshift({ ...readers[0]!, agent_account_id: existing, agent_join_event_id: "ak:event:existing" });
+  assert.throws(() => verifyInitialReplyGrant(target, confirmation, permission));
+  verifyInitialReplyGrant(target, confirmation, permission, [existing]);
+  assert.throws(() => verifyInitialReplyGrant(target, confirmation, permission, [{ ...existing, station_id: "other" }]));
+});
