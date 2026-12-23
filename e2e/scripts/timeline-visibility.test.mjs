@@ -226,3 +226,36 @@ test("scrolling up before a queued latest-frame update preserves the reader", as
     assert.equal(positions.final, 200);
   } finally { await page.close(); }
 });
+
+test("a temporarily empty timeline drops its rows but restores the reader offset", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(`<div id="feed" style="height:400px;overflow:auto;overflow-anchor:none">
+      <div class="virtual-timeline"></div></div>`);
+    await loadLayout(page);
+    const result = await page.evaluate(async () => {
+      const feed = document.getElementById("feed");
+      const wait = () => new Promise(resolve => requestAnimationFrame(resolve));
+      const saved = [];
+      const timeline = mountVirtualTimeline({ feed_id: "feed" }, () => {},
+        (top, follows) => saved.push([top, follows]));
+      const keys = Array.from({ length: 256 }, (_, index) => String(index));
+      timeline.update({ keys, generation: 1 });
+      await wait();
+      await wait();
+      feed.scrollTop = 538;
+      await wait();
+      await wait();
+      timeline.update({ keys: [], generation: 2 });
+      await wait();
+      await wait();
+      const empty = feed.scrollHeight === feed.clientHeight;
+      timeline.update({ keys, generation: 3 });
+      await wait();
+      await wait();
+      timeline.dispose();
+      return { empty, top: feed.scrollTop, saved: saved.at(-1) };
+    });
+    assert.deepEqual(result, { empty: true, top: 538, saved: [538, false] });
+  } finally { await page.close(); }
+});
