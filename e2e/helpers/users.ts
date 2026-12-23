@@ -1370,27 +1370,30 @@ export class JointUserPage {
     if (!matchesRealmChatRoute(new URL(this.page.url()), realmId)) {
       await this.gotoTimelineRealm(realmId);
     }
+    // The composer mounts before the committed MemberState projection after
+    // a full navigation. Wait for that cut before opening a picker on the draft.
+    await this.page.bringToFront();
+    await expect(this.page.locator(".chat-panel.initial-sync-complete")).toBeVisible({ timeout: 120_000 });
     const input = this.page.locator(".chat-input");
-    await input.fill("");
-    const mentionButton = this.page.locator(".mention-trigger-button");
-    if (!await mentionButton.isVisible()) await this.page.locator(".attachment-menu-button").click();
-    await mentionButton.click();
+    await this.fillWithPassivePromptRetry(input, "@");
+    await expect(input).toHaveValue("@");
+    const picker = this.page.locator(".mention-suggestions");
+    await expect(picker).toBeVisible();
     const account = canonicalJson({ principal_id: principalId, station_id: stationId });
     const label = new RegExp(" — " + account.replace(/[^\w-]/g, "\\$&") + "$");
     const suggestion = agentSlug
-      ? this.page.locator(".mention-suggestion").filter({ hasText: agentSlug })
-      : this.page.getByRole("button", { name: label });
+      ? picker.locator(".mention-suggestion").filter({ hasText: agentSlug })
+      : picker.getByRole("button", { name: label });
     await expect(suggestion).toHaveCount(1);
     await expect(suggestion).toBeVisible({ timeout: 30_000 });
     await suggestion.click();
-    if (agentSlug) {
-      const chip = this.page.locator(".mention-chip");
-      await expect(chip).toContainText(principalId);
-      await expect(chip).toContainText(stationId);
-    }
+    const identity = this.page.locator(".mention-chip .mention-chip-identity");
+    const expectedIdentity = `Principal: ${principalId} · Station: ${stationId}`;
+    await expect(identity).toHaveText(expectedIdentity);
     const prefix = (await input.inputValue()).trimEnd();
     const body = `${prefix} ${suffix.trim()}`.trim();
     await input.fill(body);
+    await expect(identity).toHaveText(expectedIdentity);
     await submitOrdinaryComposerDraft(this.page, body, {
       click: () => this.clickWithPassivePromptRetry(this.page.locator(".send-chat-button")),
     });
