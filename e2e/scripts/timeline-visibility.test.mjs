@@ -11,7 +11,7 @@ after(async () => { await browser?.close(); });
 const layoutSource = readFileSync(new URL("../../../inkson/src/views/chat/timeline_window.js", import.meta.url), "utf8");
 
 async function loadLayout(page) {
-  await page.addScriptTag({ type: "module", content: `${layoutSource}\nglobalThis.TimelineLayout = TimelineLayout;` });
+  await page.addScriptTag({ type: "module", content: `${layoutSource}\nglobalThis.TimelineLayout = TimelineLayout; globalThis.mountVirtualTimeline = mountVirtualTimeline;` });
 }
 
 async function fixture(page) {
@@ -196,5 +196,33 @@ test("a cold production virtual timeline keeps the requested historical row read
     assert.equal(await row.count(), 1,
       "the initial all-row mount must not be mistaken for the settled virtual window");
     assert.equal(await intersectsFeed(row, feed), true);
+  } finally { await page.close(); }
+});
+
+test("scrolling up before a queued latest-frame update preserves the reader", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(`<div id="feed" style="height:200px;overflow:auto;overflow-anchor:none">
+      <div class="virtual-timeline"></div></div>`);
+    await loadLayout(page);
+    const positions = await page.evaluate(async () => {
+      const feed = document.getElementById("feed");
+      const timeline = mountVirtualTimeline({ feed_id: "feed" }, () => {});
+      const keys = Array.from({ length: 256 }, (_, index) => String(index));
+      const wait = () => new Promise(resolve => requestAnimationFrame(resolve));
+      timeline.update({ keys, generation: 1 });
+      await wait();
+      await wait();
+      const initial = feed.scrollTop;
+      timeline.update({ keys, generation: 2 });
+      feed.scrollTop = 200;
+      feed.dispatchEvent(new Event("scroll"));
+      await wait();
+      const final = feed.scrollTop;
+      timeline.dispose();
+      return { initial, final };
+    });
+    assert.ok(positions.initial > 10000);
+    assert.equal(positions.final, 200);
   } finally { await page.close(); }
 });
