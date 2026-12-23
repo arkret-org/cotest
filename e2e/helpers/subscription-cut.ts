@@ -1,4 +1,4 @@
-import { WebSocketChannels } from "./websocket-channels";
+import { WebSocketChannels } from "./websocket-channels.ts";
 import { expect, type Page } from "@playwright/test";
 
 const HTTP_SUBSCRIPTION_PATHS = [
@@ -13,7 +13,7 @@ export function isHttpSubscriptionPath(path: string): boolean {
 // Forward authentic Station frames. A replay uses the exact incoming bytes on
 // their original live channel. No frame content is written to evidence.
 export async function installSubscriptionCut(page: Page, forceHttp: boolean) {
-  let repeatAccountDataKey: string | undefined;
+  let repeatAccountEventId: string | undefined;
   let rejectedConnections = 0;
   let duplicatedFrames = 0;
   const receivedRefs = new Set<string>();
@@ -112,14 +112,14 @@ export async function installSubscriptionCut(page: Page, forceHttp: boolean) {
         collect(frame);
         const accepted = channels.received(frame);
         if (accepted) cost.opened_channels.push(accepted);
-        if (repeatAccountDataKey && frame.kind === "data" && frame.payload?.kind === "delta"
+        if (repeatAccountEventId && frame.kind === "data" && frame.payload?.kind === "delta"
             && channels.operation(frame.channel_id) === "ak.self.account.stream.subscribe.v1"
             && Object.keys(frame.payload.realms_page ?? {}).length === 0
             && frame.payload.account_data?.events?.some(
-              (event: { kind?: string; payload?: { key?: string } }) =>
-                event.kind === "ak.account_data.set" && event.payload?.key === repeatAccountDataKey,
+              (event: { kind?: string; event_id?: string }) =>
+                event.kind === "ak.account_data.set" && event.event_id === repeatAccountEventId,
             )) {
-          repeatAccountDataKey = undefined;
+          repeatAccountEventId = undefined;
           // A non-catchup Account read releases its channel after one delta.
           // Forward the copies before that channel can close.
           for (let index = 0; index < 20; index += 1) {
@@ -131,18 +131,18 @@ export async function installSubscriptionCut(page: Page, forceHttp: boolean) {
     });
   });
   return {
-    async repeatSameCut(accountDataKey: string, publish: () => Promise<unknown>) {
+    async repeatSameCut(eventId: string, publish: () => Promise<unknown>) {
       expect(forceHttp).toBe(false);
-      expect(repeatAccountDataKey).toBeUndefined();
+      expect(repeatAccountEventId).toBeUndefined();
       const before = duplicatedFrames;
-      repeatAccountDataKey = accountDataKey;
+      repeatAccountEventId = eventId;
       try {
         await Promise.all([
           publish(),
           expect.poll(() => duplicatedFrames - before, { timeout: 90_000 }).toBe(20),
         ]);
       } finally {
-        repeatAccountDataKey = undefined;
+        repeatAccountEventId = undefined;
       }
     },
     async httpProof() {

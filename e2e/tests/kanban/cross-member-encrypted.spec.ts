@@ -1,4 +1,4 @@
-import { prepareHolderPreference } from "../../helpers/holder-preference";
+import { prepareHolderPreferenceReset } from "../../helpers/holder-preference";
 import { storedSnapshotRows } from "../../helpers/snapshot-pages";
 import { contentHistoryProof } from "../../helpers/content-history-proof";
 import { openNewBoard, addBoardList, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
@@ -906,7 +906,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       const readerProfile = fault === "history-after-501"
         ? path.join(os.tmpdir(), readerProfileName) : undefined;
       const costs: Array<{ reader: string; cost: ReturnType<typeof observeRequestCost> }> = [];
-      let preference: Awaited<ReturnType<typeof prepareHolderPreference>> | undefined;
       let subscriptionCut: Awaited<ReturnType<typeof installSubscriptionCut>> | undefined;
       const requestCase = fault === "requests-websocket" || fault === "requests-http-fallback";
       const observeAlice = async (page: Page) => {
@@ -1692,7 +1691,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           await waitForDurableCurrentCut(alicePage.page,
             await readCommitStreamHeadApi(request, await currentAliceGrant(), realmId));
           if (fault === "requests-websocket") {
-            preference = await prepareHolderPreference(alicePage.page, aliceSession.accountId, realmId);
             await expect.poll(() => cost.boardReadsIdleFor(2_000), {
               timeout: 30_000, message: "initial Board inventory and historical proof reads must settle before replay",
             }).toBe(true);
@@ -1705,10 +1703,8 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
             const steadyStart = cost.mark("same-cut");
             // A real holder preference update wakes the Account channel while
             // leaving the Board's accepted Realm cut unchanged.
-            if (!preference) throw new Error("holder preference editor was not prepared");
-            await subscriptionCut!.repeatSameCut(preference.key, preference.save);
-            await preference.close();
-            preference = undefined;
+            const preference = prepareHolderPreferenceReset(request, aliceSession, currentAliceGrant);
+            await subscriptionCut!.repeatSameCut(preference.eventId, preference.submit);
             await alicePage.page.waitForTimeout(2_000);
             const steady = await cost.snapshot(steadyStart);
             await testInfo.attach("kanban-request-same-cut-20.json", { contentType: "application/json", body: JSON.stringify(steady) });
@@ -1864,7 +1860,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         await outboundFault?.dispose();
         await cardFault?.dispose();
         await Promise.allSettled([
-          preference?.close() ?? Promise.resolve(),
           bobPage?.close() ?? Promise.resolve(),
           carolPage?.close() ?? Promise.resolve(),
           alicePage.close(),
