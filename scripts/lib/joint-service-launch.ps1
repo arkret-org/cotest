@@ -8,7 +8,9 @@ function Start-ManagedSavfoxGateway {
         [Parameter(Mandatory = $true)][System.Collections.IList]$ManagedServices,
         [string]$TrustedCaFile,
         [string]$DnsSuffix,
-        [string]$NativeOwnerHome
+        [string]$NativeOwnerHome,
+        [string]$StationUrl,
+        [string]$AccountAuthorityUrl
     )
 
     $caPrefix = if ($TrustedCaFile) {
@@ -30,7 +32,12 @@ function Start-ManagedSavfoxGateway {
     } else {
         "Remove-Item Env:SAVFOX_ARKRET_NATIVE_OWNER_HOME -ErrorAction SilentlyContinue; "
     }
-    $command = $caPrefix + $noProxyPrefix + $nativeOwnerPrefix + ((
+    $stationPrefix = if ($TrustedCaFile -and $StationUrl -and $AccountAuthorityUrl) {
+        "`$env:COTEST_SAVFOX_STATION_URL={0}; `$env:COTEST_SAVFOX_ACCOUNT_AUTHORITY_URL={1}; " -f (Quote-PsLiteral $StationUrl), (Quote-PsLiteral $AccountAuthorityUrl)
+    } else {
+        "Remove-Item Env:COTEST_SAVFOX_STATION_URL,Env:COTEST_SAVFOX_ACCOUNT_AUTHORITY_URL -ErrorAction SilentlyContinue; "
+    }
+    $command = $caPrefix + $noProxyPrefix + $nativeOwnerPrefix + $stationPrefix + ((
             "`$env:SAVFOX_HOME={0}; `$env:RUST_LOG='info'; & {1} gateway --host 127.0.0.1 --port {2} --token {3}"
         ) -f (Quote-PsLiteral $Probe.Home), (Quote-PsLiteral $Binary), $Probe.Port, (Quote-PsLiteral $Probe.Token))
     $service = Start-ManagedCommand `

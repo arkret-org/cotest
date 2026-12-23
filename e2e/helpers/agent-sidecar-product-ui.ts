@@ -181,15 +181,24 @@ export async function pairManagedSavfoxAgent(
   inkson: Page,
   savfox: Page,
   pairing: { agentId: string },
-): Promise<void> {
-  await authorizeSavfoxRuntime(inkson, savfox, pairing);
+  previous?: AuthorizedRuntime,
+): Promise<AuthorizedRuntime> {
+  const binding = await authorizeSavfoxRuntime(inkson, savfox, pairing, previous);
   await verifySavfoxListener(savfox);
+  return binding;
 }
 
-type AuthorizedRuntime = { authorized_event_ref: string; authority_commit_id: string; key_id: string; verification_method: string };
+type AuthorizedRuntime = {
+  authorized_event_id: string;
+  authority_commit_id: string;
+  principal_control_realm_id: string;
+  key_id: string;
+  verification_method: string;
+};
 
 export async function authorizeSavfoxRuntime(
   inkson: Page, savfox: Page, pairing: { agentId: string }, previous?: AuthorizedRuntime,
+  loseReplacementReceipt = false,
 ): Promise<AuthorizedRuntime> {
   const target = inkson.locator(".agent-runtime-target");
   const config = JSON.parse(await target.innerText());
@@ -200,9 +209,9 @@ export async function authorizeSavfoxRuntime(
   ]);
   const approved = inkson.locator(".agent-runtime-connection");
   if (previous) {
-    await expect(approved).toBeVisible();
+    await expect(approved).toContainText(previous.authorized_event_id, { timeout: 90_000 });
     expect(JSON.parse(await approved.innerText())).toEqual({
-      ...config, authorized_event_id: previous.authorized_event_ref,
+      ...config, authorized_event_id: previous.authorized_event_id,
       authority_commit_id: previous.authority_commit_id, verification_method: previous.verification_method,
     });
   } else {
@@ -228,6 +237,23 @@ export async function authorizeSavfoxRuntime(
   const verified = inkson.locator(".agent-key-verified-box");
   await verified.locator(".agent-key-details-collapsible").getByRole("button").click();
   await expect(verified).toContainText(parts[1]);
+  // The runtime claim does not prove possession for this exact endpoint
+  // proposal. Transfer the controller's proposal and the runtime's proof
+  // through the two product surfaces before the controller countersigns.
+  const proposal = JSON.parse(await verified.locator(".mono").filter({ hasText: /^\s*\{/ }).innerText());
+  expect(proposal.candidate.account_id).toEqual(config.controller_account_id);
+  expect(proposal.candidate.endpoint_subject.agent_id).toBe(pairing.agentId);
+  const pairingCard = savfox.locator(".arkret-pairing");
+  await pairingCard.locator("textarea").fill(canonicalJson(proposal));
+  await pairingCard.getByRole("button", { name: "Confirm proposal and sign proof of possession", exact: true }).click();
+  const signedProof = pairingCard.getByText(/Return this signed proof to Inkson/);
+  await expect(signedProof).toBeVisible({ timeout: 120_000 });
+  const proofText = (await signedProof.textContent())?.match(/Authorization is still pending\.\s*(\{[\s\S]*\})/);
+  if (!proofText) throw new Error("Savfox did not display a signed endpoint proof");
+  const proof = JSON.parse(proofText[1]);
+  expect(canonicalJson(proof.proposal) === canonicalJson(proposal.candidate)).toBe(true);
+  await enterSecretText(inkson, verified.locator(".agent-key-candidate"), canonicalJson(proof));
+  await expect(verified.locator(".agent-key-response-verified")).toBeVisible();
   const authorizes = (request: Request) => request.method() === "POST"
     && new URL(request.url()).pathname === EVENTS_SUBMIT_PATH
     && request.postDataJSON()?.event?.kind === "ak.agent.key.authorize";
@@ -249,26 +275,34 @@ export async function authorizeSavfoxRuntime(
     lost = true;
     await route.abort("failed");
   };
-  if (previous) await inkson.route(isEventsSubmit, cut);
+  if (loseReplacementReceipt) {
+    expect(previous).toBeDefined();
+    await inkson.route(isEventsSubmit, cut);
+  }
   const accepted = inkson.waitForResponse(response => authorizes(response.request()), { timeout: 180_000 });
   await inkson.locator(".agent-key-authorize-submit").click();
-  if (previous) {
+  if (loseReplacementReceipt) {
     await expect.poll(() => lost, { timeout: 120_000 }).toBe(true);
     await inkson.reload({ waitUntil: "domcontentloaded" });
     await actorRow(inkson, ".agent-admin-row", accountActorId(pairing.agentId)).click();
   }
   const response = await accepted;
-  if (previous) await inkson.unroute(isEventsSubmit, cut);
+  if (loseReplacementReceipt) await inkson.unroute(isEventsSubmit, cut);
   expect(response.status()).toBe(200);
   const submission = response.request().postDataJSON();
   expect(canonicalJson(submission.agent_runtime_key_claim) === canonicalJson(claim)).toBe(true);
   expect(submission).not.toHaveProperty("expected_commit_id");
   const payload = submission.event.payload;
+  const { issuer_signature, candidate_pop_signature, ...certificate } = payload.endpoint_capability_certificate;
+  expect(canonicalJson(certificate) === canonicalJson(proposal.candidate)).toBe(true);
+  expect(candidate_pop_signature === proof.candidate_pop_signature).toBe(true);
+  expect(typeof issuer_signature === "string" && issuer_signature.length > 0).toBe(true);
+  expect(payload.agent_key_scope).toEqual(proposal.agent_key_scope);
   expect(payload.supersedes ?? []).toEqual(previous ? [{
-    key_id: previous.key_id, authorized_event_id: previous.authorized_event_ref,
+    key_id: previous.key_id, authorized_event_id: previous.authorized_event_id,
   }] : []);
   if (previous) {
-    expect(submission.event.event_id).not.toBe(previous.authorized_event_ref);
+    expect(submission.event.event_id).not.toBe(previous.authorized_event_id);
     expect(payload.verification_method).not.toBe(previous.verification_method);
     expect(payload.key_id).not.toBe(previous.key_id);
   }
@@ -284,7 +318,9 @@ export async function authorizeSavfoxRuntime(
   await savfox.getByRole("button", { name: "Verify runtime-self & Save", exact: true }).click();
   await expect(savfox.locator(".arkret-pairing")).toContainText("Agent runtime-self verified and channel saved", { timeout: 180_000 });
   await savfox.getByRole("button", { name: "Back to channels", exact: true }).click();
-  return { authorized_event_ref: submission.event.event_id, authority_commit_id: outcome.commit.commit_id, key_id: payload.key_id,
+  expect(submission.event.scope_ref.realm_id).toBe(config.principal_control_realm_id);
+  return { authorized_event_id: submission.event.event_id, authority_commit_id: outcome.commit.commit_id, key_id: payload.key_id,
+    principal_control_realm_id: config.principal_control_realm_id,
     verification_method: payload.verification_method };
 }
 

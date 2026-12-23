@@ -11,6 +11,7 @@ import { coauthBaseUrl, colandBaseUrl, mockEmailBaseUrl, requiredEnv } from "../
 import { grantInviteConsentArkret, deliverInviteWithConsentGrant } from "../../helpers/contact-api";
 import { assertAuthoritySubmitOutcome, buildCapabilityGrantEnvelope, canonicalJson, grantCapabilityEventApi, rawSubmitSignedEventApi, refreshEventEnvelopeProof, resolveDefaultStrandId, retypeEventDerivedId, signedEventEnvelope, wireErrCode } from "../../helpers/coland-api";
 import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
+import { waitForDurableCurrentCut } from "../../helpers/durable-current-cut";
 import { openDpopUserPageFromSession, type JointUserPage } from "../../helpers/users";
 import { ProvisioningBridge } from "../../helpers/provisioning-bridge";
 import { execFile } from "node:child_process";
@@ -25,8 +26,9 @@ type Footprint = { tables: Record<string, { count: number; sha256: string }>;
   candidate_absence?: Record<string, number> };
 
 function grantRow(scope: Locator, id: string, retained = false): Locator {
+  const exactId = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return scope.locator(retained ? ".event" : ".owned-agent-accepted-grant")
-    .filter({ hasText: `${id}；` });
+    .filter({ hasText: new RegExp(retained ? `${exactId}；` : `(?:Accepted ${exactId}, status |已接纳：${exactId}；状态：)`) });
 }
 
 async function footprint(realm: string, station: string, candidate?: string): Promise<Footprint> {
@@ -439,7 +441,20 @@ test("administrator Policy stale CAS and ordinary member edits refuse without ef
     await route.continue();
   });
   try {
+    const initialRead = stalePage.waitForResponse(response => {
+      if (response.request().method() !== "POST"
+          || new URL(response.url()).pathname !== "/_arkret/self/current-state/exact") return false;
+      const read = response.request().postDataJSON();
+      return read.stream_ref?.realm_id === realm && read.selector?.policy_id === id;
+    }, { timeout: 120_000 });
     const staleEditor = await loadPolicyEditor(sibling!.page, realm, id);
+    // The cold sibling's exact read can finish before Account sync has
+    // installed its first authoring baseline. Keep this null CAS draft.
+    const baseline = await (await initialRead).json();
+    expect(baseline.status).toBe("never_written");
+    await waitForDurableCurrentCut(stalePage, baseline.effective_stream_head);
+    await expect(staleEditor.getByLabel("Exact Policy id", { exact: true })).toHaveValue(id);
+    await expect(staleEditor.locator(".write-status")).toContainText("Authoritative never_written");
     await selectProductOptionByLabel(staleEditor.locator(".agent-policy-rules > .event").getByLabel("Effect", { exact: true }), "allow");
     const save = staleEditor.locator(".agent-policy-save");
     await expect(save).toBeEnabled();
@@ -447,9 +462,16 @@ test("administrator Policy stale CAS and ordinary member edits refuse without ef
     // Prove that the sibling has already authored and dispatched the original
     // null CAS before the competing save. Its response cannot arrive while
     // the route is held, so observe the response only when releasing it.
-    await expect.poll(() => originalStale !== undefined, {
+    await expect.poll(async () => {
+      if (originalStale !== undefined) return "held";
+      const status = await staleEditor.locator(".write-status").innerText();
+      return status.startsWith("Authoritative never_written") ? "awaiting dispatch"
+        : status.startsWith("No pending signed submission") ? "authoring failed"
+        : status.startsWith("Final outcome remains unknown") ? "submission unresolved"
+        : "editor status changed before dispatch";
+    }, {
       timeout: 120_000, message: "the signed stale Policy must reach the held route",
-    }).toBe(true);
+    }).toBe("held");
     await user.page.bringToFront();
     const first = await savePolicyEditor(user, editor, realm);
     expect(first.event.payload?.expected_commit_id).toBeNull();

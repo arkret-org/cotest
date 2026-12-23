@@ -178,7 +178,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         await savfox.getByRole("checkbox", { name: "Confirm disconnecting the current agent" }).click();
         await savfox.getByRole("button", { name: "Disconnect current agent", exact: true }).click();
         await expect(savfox.locator(".arkret-pairing")).toContainText("Disconnected.", { timeout: 60_000 });
-        const replacementBinding = await authorizeSavfoxRuntime(inkson, savfox, firstPairing, firstBinding);
+        const replacementBinding = await authorizeSavfoxRuntime(inkson, savfox, firstPairing, firstBinding, true);
         await verifySavfoxListener(savfox);
 
         // ── Phase 7: Direct Conversation materialization survives a crash ──
@@ -592,7 +592,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           response_event_id: await eventIdFromMessage(sidecarPongMessage),
           response_text: (await sidecarPongBody.innerText()).trim(),
           runtime_authorization_ref:
-            replacementBinding.authorized_event_ref ?? null,
+            replacementBinding.authorized_event_id,
         };
         expect(evidence.request_event_id).toMatch(/^ak:event:/);
         expect(evidence.response_event_id).toMatch(/^ak:event:/);

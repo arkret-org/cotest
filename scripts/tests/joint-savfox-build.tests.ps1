@@ -15,6 +15,36 @@ $calls = @($ast.FindAll({param($node)
     $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-JointSavfoxBuildCommand'
 }, $true))
 if ($calls.Count -ne 1) { throw 'Managed preparation must consume the tested builder exactly once' }
+. (Join-Path $PSScriptRoot '../lib/joint-service-launch.ps1')
+function Start-ManagedCommand {
+    param($Name, $Command, $WorkingDirectory, $LogDirectory)
+    [pscustomobject]@{ Command = $Command }
+}
+function Wait-HttpReady { param($Url, $TimeoutSeconds) }
+foreach ($selected in @($false, $true)) {
+    $probe = [pscustomobject]@{
+        Name='savfox'; Home='fixture'; Port=3012; Token='fixture'
+        BaseUrl='http://127.0.0.1:3012'; Services=[Collections.ArrayList]::new()
+    }
+    $argsForLaunch = @{
+        Probe=$probe; Binary='savfox'; WorkingDirectory='.'; LogDirectory='.'
+        ManagedServices=[Collections.ArrayList]::new(); TimeoutSeconds=1
+        StationUrl='https://coland-server1.localhost:29553'
+        AccountAuthorityUrl='https://coauth-server1.localhost:29553'
+    }
+    if ($selected) { $argsForLaunch.TrustedCaFile = 'run-local-ca.pem' }
+    Start-ManagedSavfoxGateway @argsForLaunch | Out-Null
+    $launched = $probe.Services[0]
+    foreach ($entry in @('COTEST_SAVFOX_STATION_URL', 'COTEST_SAVFOX_ACCOUNT_AUTHORITY_URL')) {
+        $base = if ($entry -eq 'COTEST_SAVFOX_STATION_URL') { $argsForLaunch.StationUrl } else { $argsForLaunch.AccountAuthorityUrl }
+        if ($launched.Command.Contains("`$env:${entry}='$base';") -ne $selected) {
+            throw "Managed discovery must bind the exact run-scoped TLS endpoints for $entry"
+        }
+        if (-not $selected -and -not $launched.Command.Contains("Env:$entry")) {
+            throw "Managed launch must clear inherited $entry without a run-specific CA"
+        }
+    }
+}
 $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $temporary = Join-Path $tempBase ('cotest-savfox-build-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $temporary
@@ -65,7 +95,7 @@ __COMMAND__
             if ($steps.Count -ne 1) { throw 'Cargo ran after web build failed' }
         } else {
             if ($steps.Count -ne 2 -or $steps[1].kind -cne 'cargo') { throw 'Expected exactly web then Cargo' }
-            $expected = @('build','--manifest-path',$savfoxManifest,'--bin','savfox','--features','savfox-gateway-server/arkret')
+            $expected = @('build','--manifest-path',$savfoxManifest,'--bin','savfox','--features','savfox-gateway-server/arkret-conformance')
             if ($case.windows) { $expected += @('--config','profile.dev.package.savfox-cli.debug=0') }
             if ((ConvertTo-Json -InputObject @($steps[1].arguments) -Compress) -cne (ConvertTo-Json -InputObject $expected -Compress)) { throw 'Normal command arguments or narrow Windows override changed' }
         }

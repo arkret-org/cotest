@@ -238,7 +238,7 @@ function Get-JointSavfoxBuildCommand {
     # The Windows final CLI link does not need a multi-gigabyte development
     # PDB. Keep the ordinary dev profile and every runtime/assertion setting.
     $debugOverride = if ($WindowsPlatform) { " --config 'profile.dev.package.savfox-cli.debug=0'" } else { "" }
-    return ("& {0} -NoProfile -File {1}; if (`$LASTEXITCODE -ne 0) {{ exit `$LASTEXITCODE }}; cargo build --manifest-path {2} --bin savfox --features savfox-gateway-server/arkret{3}" -f `
+    return ("& {0} -NoProfile -File {1}; if (`$LASTEXITCODE -ne 0) {{ exit `$LASTEXITCODE }}; cargo build --manifest-path {2} --bin savfox --features savfox-gateway-server/arkret-conformance{3}" -f `
         (Quote-PsLiteral $PowerShellPath), (Quote-PsLiteral $WebBuildPath), (Quote-PsLiteral $ManifestPath), $debugOverride)
 }
 
@@ -4482,6 +4482,8 @@ try {
         foreach ($probe in @($savfoxAddressedProbe, $savfoxUnaddressedProbe)) {
             Start-ManagedSavfoxGateway `
                 -Probe $probe `
+                -StationUrl $(if ($jointTlsManagedColand) { $ColandBaseUrl }) `
+                -AccountAuthorityUrl $(if ($jointTlsCoauth) { $CoauthBaseUrl }) `
                 -Binary $savfoxBinary `
                 -WorkingDirectory $SavfoxRoot `
                 -LogDirectory $serviceLogDir `
