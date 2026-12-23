@@ -89,10 +89,16 @@ test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reac
     const coldVisibleMs = Date.now() - started;
     cost.mark("history-visible");
     const seen = new Set<number>();
+    const positions: number[][] = [];
     await feed.evaluate(element => { element.scrollTop = 0; });
     await expect(feed.getByText("history-row-000", { exact: false })).toBeVisible({ timeout: 30_000 });
     for (let step = 0; step < count * 4 && seen.size < count; step++) {
       const sample = await sampleAndAdvanceTimeline(feed);
+      if (step < 128 || step % 32 === 0) positions.push(await feed.evaluate(element => [
+        element.scrollTop, element.clientHeight, element.scrollHeight,
+        element.querySelector(".virtual-timeline")?.getBoundingClientRect().height ?? -1,
+        element.querySelector(".chat-virtual-slice")?.getBoundingClientRect().top ?? -1,
+      ]));
       expect(sample.length, "mounted history window").toBeLessThanOrEqual(120);
       for (const text of sample) {
         const match = /history-row-(\d{3})/.exec(text);
@@ -102,8 +108,8 @@ test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reac
       // Allow the actual eval channel and Dioxus render to install each window.
       await page.waitForTimeout(75);
     }
-    await testInfo.attach("real-wasm-history-traversal", {
-      body: JSON.stringify({ seen: [...seen].sort((a, b) => a - b),
+    const traversal = testInfo.outputPath("real-wasm-history-traversal.json");
+    await writeFile(traversal, JSON.stringify({ positions, seen: [...seen].sort((a, b) => a - b),
         installed: await page.evaluate(() => {
           const record = (window as unknown as { timelineHistoryEvidence: {
             renderedRows: number[]; installedWindows: Array<{ top: number; rows: number[] }>;
@@ -117,7 +123,9 @@ test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reac
           const marker = /history-row-(\d{3})/.exec(row.textContent ?? "");
           return marker ? [Number(marker[1])] : [];
         }),
-      })) }, null, 2), contentType: "application/json",
+      })) }, null, 2));
+    await testInfo.attach("real-wasm-history-traversal", {
+      path: traversal, contentType: "application/json",
     });
     expect([...seen].sort((a, b) => a - b), "every accepted message is reachable through real scroll")
       .toEqual(Array.from({ length: count }, (_, index) => index));
