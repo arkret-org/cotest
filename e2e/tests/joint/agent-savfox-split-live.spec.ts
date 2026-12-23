@@ -11,7 +11,8 @@ import { authorizeSavfoxRuntime, PRIVATE_COMPOSER_SCOPE_LABEL, openSidecarDiscus
 import { uint64Decimal } from "../../helpers/uint64-decimal";
 import { observeNativeSearch } from "../../helpers/native-search";
 import { openAndPairSecondController } from "../../helpers/paired-controller";
-import { agentTopicChats, allowDirectChatReplies, setOwnedAgentLifecycleViaAdmin } from "../../helpers/direct-structure";
+import { allowDirectChatReplies, observeDirectReplyWrites } from "../../helpers/direct-replies";
+import { agentTopicChats, setOwnedAgentLifecycleViaAdmin } from "../../helpers/direct-structure";
 import { revealTimelineEvent } from "../../helpers/timeline-visibility";
 import {
   expect,
@@ -194,6 +195,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         const mlsSubmissions = trackMlsSubmissions(inkson);
         const keyPackageClaims = countRequests(inkson, KEYPACKAGES_CLAIM_PATH);
         const bindings = trackDirectConversationBindings(inkson);
+        const replyWrites = observeDirectReplyWrites(inkson);
         const openResponses: string[] = [];
         inkson.on("response", (response) => {
           if (new URL(response.url()).pathname.includes("direct-conversation")) {
@@ -273,7 +275,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
 
         // ── Phase 8: a real user message is answered by the live runtime ──
         // The controller grants this exact Chat permission before asking for a reply.
-        await allowDirectChatReplies(inkson, firstPairing.agentId, resolvedBindings[0].realm_id, resolvedBindings[0].main_strand_id);
+        await allowDirectChatReplies(inkson, firstPairing.agentId, resolvedBindings[0].realm_id, resolvedBindings[0].main_strand_id, replyWrites);
         const prompt = "请只回复 pong";
         await inkson.locator(".chat-input").fill(prompt);
         await jointRealm.alicePage.clickWithPassivePromptRetry(
@@ -1123,6 +1125,7 @@ privatePairingTest("fresh Agent pairing gates the first send until binding and a
     // This exposes the durable-Welcome/unfinished-binding cold-start window.
     await inkson.route(`**${EVENTS_SUBMIT_PATH}`, holdBinding);
     await inkson.route(`**${DIRECT_CONVERSATIONS_RESOLVE_PATH}`, holdSecondResolve);
+    const replyWrites = observeDirectReplyWrites(inkson);
     await openOwnAgentDirectChat(inkson, slug, pairing.agentId);
     await expect.poll(() => foundingAcceptedAt, { timeout: 180_000 }).toBeDefined();
     const founding = eventSubmissions(foundingResponse!.request().postData());
@@ -1177,7 +1180,7 @@ privatePairingTest("fresh Agent pairing gates the first send until binding and a
     await expect(input).toHaveValue(prompt);
     const mainStrand = heldBinding!.payload?.main_strand_id;
     if (typeof mainStrand !== "string") throw new Error("Direct binding lacks Chat coordinates");
-    await allowDirectChatReplies(inkson, pairing.agentId, requireEventRealmId(heldBinding!), mainStrand);
+    await allowDirectChatReplies(inkson, pairing.agentId, requireEventRealmId(heldBinding!), mainStrand, replyWrites);
     const accepted = inkson.waitForResponse((response) =>
       new URL(response.url()).pathname === EVENTS_SUBMIT_PATH && response.ok() &&
       eventSubmissions(response.request().postData()).some((event) => event.kind === "ak.message.create"),
@@ -1629,7 +1632,7 @@ async function forcePaginatedSidecarBackfill(
     ) {
       requests += 1;
       const body = { ...outgoing.postDataJSON(), limit: 1 };
-      await route.continue({ postData: JSON.stringify(body) });
+      await route.continue({ postData: canonicalJson(body) });
       return;
     }
     await route.fallback();
