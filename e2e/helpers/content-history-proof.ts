@@ -1,4 +1,4 @@
-import { eventIsInRealm } from "./event-ingress";
+import { eventIsInRealm } from "./event-ingress.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { scanRealmStreamApi } from "./coland-api";
 
@@ -15,7 +15,7 @@ function streamPosition(value: unknown): number {
 export function contentHistoryProof(
   scan: Awaited<ReturnType<typeof scanRealmStreamApi>>,
   expected: { realmId: string; sourceEventId: string; sourceKind: "ak.space.create" | "ak.strand.create"; issuerActor: unknown;
-    recipientActor: unknown; recipientDeviceId: string },
+    recipientActor: unknown; recipientDeviceId: string; currentListSpaceId?: string },
 ) {
   const requireFact = (value: boolean, message: string) => {
     if (!value) throw new Error(message);
@@ -27,13 +27,25 @@ export function contentHistoryProof(
     const granted = grant.payload as Record<string, any>;
     if (!isDeepStrictEqual(granted.recipient?.actor_id, expected.recipientActor)
         || granted.recipient?.endpoint?.device_id !== expected.recipientDeviceId) continue;
-    if (!granted.entries.some((entry: Record<string, any>) => entry.selector.kind === "content_key"
-        && entry.selector.source_event_ref === source.event_id
-        && entry.selector.content_path === "/payload/object/encrypted_metadata")) continue;
+    const titleBatch = granted.entries.length === 0;
+    if (titleBatch) {
+      // Only the exact current List title may be disclosed independently of
+      // historical keys. Its request names the SDK-derived Space, not the Board.
+      if (!expected.currentListSpaceId || source.kind !== "ak.space.create"
+          || (source.payload as Record<string, any>)?.object?.kind !== "list"
+          || typeof granted.sealed_list_titles_base64url !== "string"
+          || !granted.sealed_list_titles_base64url) continue;
+    } else if (granted.sealed_list_titles_base64url !== undefined
+        || !granted.entries.some((entry: Record<string, any>) => entry.selector.kind === "content_key"
+          && entry.selector.source_event_id === source.event_id
+          && entry.selector.content_path === "/payload/object/encrypted_metadata")) continue;
     const originalRequest = scan.events.find(event => event.kind === "ak.mls.history_request"
       && event.event_id === granted.recipient_key_event_id);
     if (!originalRequest) continue;
     const requested = originalRequest.payload as Record<string, any>;
+    const listIds = requested.current_list_space_ids;
+    if (titleBatch ? !Array.isArray(listIds) || listIds.length > 64 || new Set(listIds).size !== listIds.length
+        || !listIds.includes(expected.currentListSpaceId) : listIds !== undefined) continue;
     requireFact([source, originalRequest, grant].every(event => eventIsInRealm(event, expected.realmId)),
       "Content history originals must belong to the exact Realm");
     requireFact(isDeepStrictEqual(originalRequest.actor_id, expected.recipientActor)
@@ -50,7 +62,10 @@ export function contentHistoryProof(
     "Content history cut must bind the exact accepted Commit and stream");
     const [sourcePosition, cutPosition, requestPosition, grantPosition] =
       [sourceCommit, cutCommit, requestCommit, grantCommit].map(commit => streamPosition(commit.stream_position));
-    requireFact(sourcePosition <= cutPosition && cutPosition < requestPosition && requestPosition < grantPosition,
+    // The current-title request can use a cut before List creation. It is
+    // not evidence of any historical key for that List.
+    requireFact((titleBatch ? sourcePosition < requestPosition : sourcePosition <= cutPosition)
+      && cutPosition < requestPosition && requestPosition < grantPosition,
     "Content history source, cut, request and grant must have their accepted order");
     const created = Date.parse(String(originalRequest.created_at));
     const expires = Date.parse(String(requested.expires_at));

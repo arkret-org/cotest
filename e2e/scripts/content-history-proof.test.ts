@@ -7,16 +7,16 @@ import { contentHistoryProof } from "../helpers/content-history-proof.ts";
 function fixture() {
   const issuer = { kind: "account", id: "issuer" };
   const recipient = { kind: "account", id: "reader" };
-  const source = { event_id: "source", kind: "ak.space.create", realm_id: "realm" };
+  const source = { event_id: "source", kind: "ak.space.create", scope_ref: { kind: "realm", realm_id: "realm" } };
   const cut = { event_id: "source", commit_id: "commit-source", stream_position: 0,
     stream_ref: { kind: "realm", realm_id: "realm" } };
   const payload = { recipient: { actor_id: recipient, endpoint: { device_id: "device" }, authorization_event_id: "authorization" },
     recipient_hpke_key_base64url: "synthetic-key", history_cut: cut, expires_at: "2026-11-15T01:15:00Z" };
-  const request = { event_id: "request", kind: "ak.mls.history_request", realm_id: "realm",
+  const request = { event_id: "request", kind: "ak.mls.history_request", scope_ref: { kind: "realm", realm_id: "realm" },
     actor_id: recipient, created_at: "2026-11-15T01:00:00Z", payload };
-  const grant = { event_id: "grant", kind: "ak.mls.history_grant", realm_id: "realm", actor_id: issuer,
+  const grant = { event_id: "grant", kind: "ak.mls.history_grant", scope_ref: { kind: "realm", realm_id: "realm" }, actor_id: issuer,
     payload: { ...structuredClone(payload), recipient_key_event_id: "request", entries: [{ selector: {
-      kind: "content_key", source_event_ref: "source", content_path: "/payload/object/encrypted_metadata",
+      kind: "content_key", source_event_id: "source", content_path: "/payload/object/encrypted_metadata",
     } }] } };
   const scan = { truncated: false, events: [source, request, grant], eventSlots: [source, request, grant], commits: [
     { commit_id: "commit-source", stream_position: 0, committed_at: "2026-11-15T00:59:59Z" },
@@ -56,7 +56,8 @@ test("an absent original, wrong key selector or another recipient cannot establi
   for (const alter of [
     f => { f.scan.events.splice(0, 1); },
     f => { f.scan.events.splice(1, 1); },
-    f => { f.grant.payload.entries[0].selector.source_event_ref = "other-source"; },
+    f => { f.grant.payload.entries[0].selector.source_event_id = "other-source"; },
+    f => { Object.assign(f.grant.payload.entries[0].selector, { source_event_id: undefined, source_event_ref: "source" }); },
     f => { f.grant.payload.entries[0].selector.content_path = "/payload/encrypted_content"; },
     f => { f.grant.payload.recipient.endpoint.device_id = "other-device"; },
   ] satisfies Array<(f: ReturnType<typeof fixture>) => void>) {
@@ -68,7 +69,7 @@ test("an absent original, wrong key selector or another recipient cannot establi
 test("wrong request bindings, Realm, author, cut or missing accepted Commit slots fail closed", () => {
   for (const alter of [
     f => { f.scan.truncated = true; },
-    f => { f.grant.realm_id = "other-realm"; },
+    f => { f.grant.scope_ref.realm_id = "other-realm"; },
     f => { f.grant.actor_id = { kind: "account", id: "other-issuer" }; },
     f => { f.grant.payload.recipient.authorization_event_id = "other-authorization"; },
     f => { f.grant.payload.recipient_hpke_key_base64url = "other-key"; },
@@ -92,4 +93,23 @@ test("an expired or overlong original request cannot establish valid grant issua
     const f = fixture(); alter(f);
     assert.throws(() => contentHistoryProof(f.scan, f.expected), /original request TTL/);
   }
+});
+
+test("a sealed current List title may postdate the cut but cannot prove another object or a historical key", () => {
+  const f = fixture();
+  const list = { ...f.source, event_id: "list", payload: { object: { kind: "list" } } };
+  f.scan.events.splice(1, 0, list);
+  f.scan.eventSlots.splice(1, 0, list);
+  f.scan.commits.splice(1, 0, { commit_id: "list-create", stream_position: 1, committed_at: "2026-11-15T00:59:59Z" });
+  f.scan.commits.forEach((commit, i) => { commit.stream_position = i; });
+  f.grant.payload.entries.length = 0;
+  Object.assign(f.grant.payload, { sealed_list_titles_base64url: "synthetic" });
+  Object.assign(f.request.payload, { current_list_space_ids: ["space"] });
+  const expected = { ...f.expected, sourceEventId: "list", currentListSpaceId: "space" };
+  assert.equal(contentHistoryProof(f.scan, expected)?.grant, f.grant);
+  assert.equal(contentHistoryProof(f.scan, { ...expected, currentListSpaceId: "other" }), undefined);
+  assert.equal(contentHistoryProof(f.scan, { ...expected, currentListSpaceId: undefined }), undefined);
+  assert.equal(contentHistoryProof(f.scan, { ...f.expected, currentListSpaceId: "space" }), undefined);
+  Object.assign(f.request.payload, { current_list_space_ids: ["space", "space"] });
+  assert.equal(contentHistoryProof(f.scan, expected), undefined);
 });

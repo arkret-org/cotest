@@ -1369,7 +1369,8 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
             return event.kind === "ak.space.create" && object?.kind === "list" && object.parent_space_id === boardId;
           });
           expect(acceptedLists).toHaveLength(1);
-          expect(sdkEventDerivedObjectId(acceptedLists[0])).toMatch(/^ak:space:/);
+          const listSpaceId = sdkEventDerivedObjectId(acceptedLists[0]);
+          expect(listSpaceId).toMatch(/^ak:space:/);
           expect(decodeURIComponent(new URL(bobPage.page.url()).pathname)).toBe(`/kanban/${realmId}/board/${boardId}`);
           let historyProof: ReturnType<typeof contentHistoryProof>;
           const historyDeadline = Date.now() + 90_000;
@@ -1407,6 +1408,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
                 realmId, sourceEventId: String(item.eventId), sourceKind: item.kind,
                 issuerActor: accountActorId(alice.id), recipientActor: accountActorId(bob.id),
                 recipientDeviceId: bob.deviceId,
+                currentListSpaceId: item.kind === "ak.space.create" ? listSpaceId : undefined,
               });
               expect(!!proof, "no private List or Card metadata without its own exact accepted grant").toBe(true);
             }
