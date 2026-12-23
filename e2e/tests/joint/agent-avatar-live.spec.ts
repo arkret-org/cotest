@@ -89,6 +89,7 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
     let clientGeneration = 0;
     let retiredGeneration = 0;
     const profileBytes = new Set<string>();
+    let rejectedIntent: { key: string; bytes: string } | undefined;
     const idempotencyKeys = new Set<string>();
     const provisionBytes = new Set<string>();
     const allocatedAgents = new Set<string>();
@@ -122,14 +123,24 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
         expect(body.provision_event.event.producer_proof).toBeTruthy();
         const key = request.headers()["idempotency-key"];
         expect(key).toBeTruthy();
-        idempotencyKeys.add(key);
-        provisionBytes.add(canonicalJson(body));
+        const bytes = canonicalJson(body);
         if (rejectProvision) {
+          expect(rejectedIntent).toBeUndefined();
+          rejectedIntent = { key, bytes };
           return route.fulfill({ status: 403, contentType: "application/problem+json", body: JSON.stringify({
             type: "https://arkret.org/problems/capability_denied", title: "Capability denied",
             status: 403, detail: "Avatar test controller create denial",
           }) });
         }
+        // A terminal refusal retires the original intent. Only an explicit second
+        // submission can create a new one. Retries of that intent stay byte-identical.
+        if (mode === "provision-rejected") {
+          expect(rejectedIntent).toBeDefined();
+          expect(key).not.toBe(rejectedIntent?.key);
+          expect(bytes).not.toBe(rejectedIntent?.bytes);
+        }
+        idempotencyKeys.add(key);
+        provisionBytes.add(bytes);
         const response = await fetchLive(route, generation, "Agent provisioning");
         if (!response) return;
         expect(response.ok()).toBe(true);
@@ -233,9 +244,10 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
     }
     await page.locator(".agent-admin-provision-button").click();
     if (mode === "provision-rejected") {
-      await expect(page.locator(".agent-admin .write-status")).toContainText("Agent creation remains recoverable", { timeout: 180_000 });
+      await expect(page.locator(".agent-admin .write-status")).toContainText("Agent creation was rejected. Submitting again starts a new request", { timeout: 180_000 });
       await expect(page.locator(".agent-admin-provision-agent-slug").locator("input, textarea")).toHaveValue(slug);
       await expect(page.locator(".agent-admin .avatar-uploader-preview .avatar-img")).not.toHaveClass(/generated-avatar/);
+      expect(rejectedIntent).toBeDefined();
       expect(allocatedAgents.size).toBe(0);
       expect(profileAttempts).toBe(0);
       rejectProvision = false;
