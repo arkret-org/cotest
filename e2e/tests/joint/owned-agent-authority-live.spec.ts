@@ -249,7 +249,23 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     // though the ordinary snapshot/Agent roster read gate now refuses access.
     await bob.locator(".members-admin-menu").getByRole("button", { name: "Members", exact: true }).click();
     await expect(bob.locator(".member-row-leave-button")).toHaveCount(1);
-    await bob.locator(".member-row-leave-button").click();
+    // members() performs a document navigation. Let the original leave
+    // retire from the durable writer before destroying its browser owner.
+    const [leaveResponse] = await Promise.all([
+      bob.waitForResponse(response => response.request().method() === "POST"
+        && new URL(response.url()).pathname === "/_arkret/self/events"
+        && decodeIngressEvents(response.request().postData()).some(event => event.kind === "ak.member.state"
+          && eventIsInRealm(event, realm) && event.payload?.membership === "leave"), { timeout: 120_000 }),
+      bob.locator(".member-row-leave-button").click(),
+    ]);
+    const leave = decodeIngressEvents(leaveResponse.request().postData()).find(event =>
+      event.kind === "ak.member.state" && eventIsInRealm(event, realm) && event.payload?.membership === "leave")!;
+    expect(leave.actor_id).toEqual({ kind: "account", account_id: jointRealm.bobSession.accountId });
+    expect(leave.payload?.member_actor_id).toEqual(leave.actor_id);
+    expect(leaveResponse.status()).toBe(200);
+    assertAuthoritySubmitOutcome(await leaveResponse.json(), leave, "controller self-departure");
+    await expect(bob.locator(".realm-members-panel .member-command-status"))
+      .toContainText(`left ${realm}; local cache cleared`, { timeout: 120_000 });
     await members(bob, realm, agentId);
     const departed = grantRow(bob.locator(".owned-agent-withdrawal-ledger"), second, true);
     await expect(departed).toContainText("Active", { timeout: 120_000 });
@@ -294,6 +310,10 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     await bob.route(withdrawalPath, loseWithdrawalResponse);
     try {
       await departed.locator(".owned-agent-withdraw-retained").click();
+      await expect.poll(() => forwardedWithdrawals, {
+        message: "original controller withdrawal reached the Station and committed once",
+        timeout: 180_000,
+      }).toBe(1);
       await expect(departed).toContainText("Revoked", { timeout: 180_000 });
       await expect(departed.locator(".owned-agent-withdraw-retained")).toHaveCount(0);
       expect(forwardedWithdrawals).toBe(1);

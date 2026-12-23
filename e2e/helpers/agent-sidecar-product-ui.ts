@@ -220,6 +220,24 @@ export async function authorizeSavfoxRuntime(
   const field = (name: string) => savfox.locator(".form-group.form-field")
     .filter({ has: savfox.getByText(name, { exact: true }) })
     .locator("input, textarea");
+  // Managed gateways are reused across cases. Do not paste another
+  // controller's target over a saved binding or reuse its runtime key.
+  const gateway = new URL(savfox.url());
+  if (/^\/channels\/edit\/arkret-/.test(gateway.pathname)) {
+    const currentAgent = await field("Agent Core ID").inputValue();
+    if (currentAgent && currentAgent !== pairing.agentId) {
+      expect([process.env.COTEST_SAVFOX_BASE_URL, process.env.COTEST_SAVFOX_UNADDRESSED_BASE_URL]
+        .some(base => base && new URL(base).origin === gateway.origin)).toBe(true);
+      await expect(field("Arkret Service DID")).toHaveValue(config.agent_account_id.station_id);
+      await savfox.getByRole("checkbox", { name: "Confirm disconnecting the current agent", exact: true }).check();
+      await savfox.getByRole("button", { name: "Disconnect current agent", exact: true }).click();
+      await expect(savfox.locator(".arkret-pairing")).toContainText("Disconnected.", { timeout: 60_000 });
+      // Disconnect removes the authorization but retains the selected target.
+      for (const name of ["Agent Core ID", "Principal Control Realm ID", "Controller Account ID"]) {
+        await field(name).fill("");
+      }
+    }
+  }
   await field("Arkret Base URL").fill(config.station_base_url);
   await field("Arkret Service DID").fill(config.agent_account_id.station_id);
   await field("Trusted Agent target").fill(canonicalJson(config));
@@ -233,6 +251,17 @@ export async function authorizeSavfoxRuntime(
   expect(claim.controller_account_id).toEqual(config.controller_account_id);
   expect(claim.principal_control_realm_id).toBe(config.principal_control_realm_id);
   await inkson.locator(".agent-key-import-toggle").click();
+  // Each authorization starts empty, including replacement keys. Select
+  // the same messaging ceiling as provisioning, before freezing the claim.
+  const importForm = inkson.locator(".agent-key-import-form");
+  const capabilities = ["Read", "Reply as agent", "Subscribe events", "Scan catch-up", "Submit events", "Secure messaging"];
+  await expect(importForm.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  for (const name of capabilities) {
+    const option = importForm.getByRole("checkbox", { name, exact: true });
+    await option.check();
+    await expect(option).toBeChecked();
+  }
+  await expect(importForm.getByRole("checkbox", { checked: true })).toHaveCount(capabilities.length);
   await enterSecretText(inkson, inkson.locator(".agent-key-claim-input"), canonicalJson(claim));
   const verified = inkson.locator(".agent-key-verified-box");
   await verified.locator(".agent-key-details-collapsible").getByRole("button").click();
