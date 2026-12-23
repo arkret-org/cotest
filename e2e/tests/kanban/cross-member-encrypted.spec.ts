@@ -1387,8 +1387,11 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
             message: "an accepted exact Board metadata grant remains readable while the Welcome claim is cut" }).toBe(true);
           const { source, request: originalRequest, grant } = historyProof!;
           expect(canonicalJson(source).includes(boardTitle), "the original Board wire never contains its private title").toBe(false);
-          await expect(bobPage.page.locator(".kanban-panel")).toContainText(boardTitle,
-            { timeout: Math.max(1, historyDeadline - Date.now()) });
+          // The selected Board name lives in the Realm header. The panel only
+          // renders the grid and may legitimately have no readable List or Card.
+          const selectedBoard = bobPage.page.locator(".realm-context-bar .realm-content-selected-name");
+          await expect(selectedBoard).toBeVisible({ timeout: Math.max(1, historyDeadline - Date.now()) });
+          await expect(selectedBoard).toHaveText(boardTitle, { timeout: Math.max(1, historyDeadline - Date.now()) });
           // A Board key never authorizes another object. If later metadata is
           // already visible, require its own exact accepted grant immediately;
           // do not wait for a future grant to excuse an unauthorized disclosure.
