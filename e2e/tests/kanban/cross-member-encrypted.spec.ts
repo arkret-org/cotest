@@ -26,7 +26,7 @@ import { activateRealmMlsApi, readScopeMlsGroupCurrentApi } from "../../helpers/
 import { installMlsOutboundFault } from "../../helpers/mls-outbound-fault";
 import { selectProductOptionByKey } from "../../helpers/product-select";
 import { assertJointStackNotRequired, createDpopUserSession, canonicalSessionOptions, issueInviteLocatorToken, openDpopUserPageFromSession, openUserPage, type JointUserPage } from "../../helpers/users";
-import { selectBoard, buildEncryptedBoardListCard, addEncryptedDescription, assertCardDecrypts, dismissRecoveryNags, readyReaderBoard, openReaderBoard, openPendingTimeline } from "./cross-member-encrypted-board";
+import { selectBoard, buildEncryptedBoardListCard, addEncryptedDescription, assertCardDecrypts, dismissRecoveryNags, readyReaderBoard, openReaderBoard, openTimelineDuringClaimCut } from "./cross-member-encrypted-board";
 import { damageCreatorVault, readCreatorIntents, waitForMlsCommit, assertE2eeStorageIsHardened } from "./cross-member-encrypted-vault";
 
 
@@ -1106,7 +1106,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         if (lateJoin && prejoinBoard) {
           await bobPage.page.goto(`/kanban/${realmId}/board/${prejoinBoard}`, { waitUntil: "domcontentloaded" });
         } else if (holdPrivateState) {
-          await openPendingTimeline(bobPage, realmId);
+          await openTimelineDuringClaimCut(bobPage, realmId);
         } else {
           await bobPage.gotoTimelineRealm(realmId);
         }
@@ -1186,7 +1186,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         let latestCardEventId: string | undefined;
         let historyTailAfterPosition: number | null = null;
         const observeCard = (request: import("@playwright/test").Request) => {
-          if (!(fault === "history-after-501" || requestCase) || request.method() !== "POST"
+          if (!(fault === "history-after-501" || requestCase || holdPrivateState) || request.method() !== "POST"
               || new URL(request.url()).pathname !== "/_arkret/self/events") return;
           const event = request.postDataJSON()?.event;
           if (eventIsInRealm(event, realmId) && event?.kind === "ak.strand.create"
@@ -1423,11 +1423,23 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
               content_path: "/payload/object/encrypted_metadata", exact_request_binding: true,
               board_metadata_decrypted: true, private_claim_still_cut: holdPrivateState,
               fresh_card_write_disabled: true }) });
-          await openPendingTimeline(bobPage, realmId);
-          await expect(bobPage.page.locator(".chat-panel")).toHaveClass(/\binitial-sync-pending\b/);
+          // Public history readiness is independent of this device's private
+          // checkpoint. A nonempty draft must stay blocked across that boundary.
+          const cutsBeforeChat = privateReadCuts;
+          await bobPage.gotoTimelineRealm(realmId);
+          await expect.poll(() => privateReadCuts, { timeout: 90_000 }).toBeGreaterThan(cutsBeforeChat);
+          const warning = bobPage.page.locator(".chat-panel .epoch-update-required-banner");
+          const draft = bobPage.page.locator(".chat-input");
+          const send = bobPage.page.locator(".send-chat-button");
+          await expect(warning).toBeVisible();
+          await draft.fill("Private checkpoint readiness");
+          await expect(send).toBeDisabled();
           holdPrivateState = false;
           await bobPage.page.unroute(privateClaimResolve);
           privateClaimRouteOwner = undefined;
+          await expect(send).toBeEnabled({ timeout: 120_000 });
+          await expect(warning).toBeHidden();
+          await draft.fill("");
           await expect(bobPage.page.locator(".chat-panel")).toHaveClass(/\binitial-sync-complete\b/, { timeout: 120_000 });
           await openReaderBoard(bobPage, realmId, boardId, boardTitle);
         }

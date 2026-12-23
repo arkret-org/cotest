@@ -106,7 +106,8 @@ EventId 必须保持唯一且等于断点前原 ID，完整提交字节必须逐
 ## 私有安装 readiness
 
 `private-state-blocked` 延迟 Bob 的只读 KeyPackage claim 查询，保留正式 Account current、Commit、Welcome 和所有签名输入。
-已有唯一 accepted List 的结构仍可见时，不能按尚未解密的 title 查找；Board/List 标题与卡片明文必须不披露，Add Card 必须禁用，初始同步仍为 pending。恢复查询后必须完成私有安装、解密、双向编辑与 reload。
+已有唯一 accepted List 的结构仍可见时，按结构定位列表。按 content-history §4 检查 Board 标题的精确历史授权及解密结果。若 List 或 Card 标题已展示，必须有该对象独立的授权证据，List 允许匹配当前标题批次。
+公共详情同步完成后，Add Card 和带非空草稿的发送按钮都必须禁用。恢复查询后必须完成私有安装、解除发送限制、解密、双向编辑与 reload。
 该断点用于区分公共详情 baseline 与密码学可写状态，不用伪造成功响应或修改 current 值。
 
 ## 非终局 authority outcome 与重启

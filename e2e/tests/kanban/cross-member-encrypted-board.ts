@@ -356,9 +356,8 @@ export async function openReaderBoard(
   await readyReaderBoard(reader, boardId, boardLabel);
 }
 
-export async function openPendingTimeline(reader: JointUserPage, realmId: string): Promise<void> {
+export async function openTimelineDuringClaimCut(reader: JointUserPage, realmId: string): Promise<void> {
   await reader.page.goto(`/chat/${encodeURIComponent(realmId)}`, { waitUntil: "domcontentloaded" });
   await expect(reader.page.locator(".chat-panel")).toBeVisible({ timeout: 120_000 });
   await expect(reader.page.locator(".message-list")).toBeVisible({ timeout: 120_000 });
-  await expect(reader.page.locator(".chat-panel")).toHaveClass(/\binitial-sync-pending\b/);
 }
