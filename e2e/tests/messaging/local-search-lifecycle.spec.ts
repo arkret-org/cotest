@@ -102,15 +102,17 @@ test("0540 real local search rechecks late-join history and preserves revision s
       const native: NativeSearchObservation = await observeNativeSearch(reader, realmId, query,
         testInfo.outputPath("native-history-account.json"));
       expect(native.account_id).toEqual(reader.accountId);
-      expect(native.view.results).toHaveLength(count);
+      steps.push({ step, visible, native: nativeSearchEvidence(native) });
+      // An expired holder can also yield an empty view. Only a live read
+      // proves that an old revision or a pre-join Message was withdrawn.
+      expect(Date.parse(native.recheck_at!), `${step}: native holder deadline`).toBeGreaterThan(Date.now());
+      expect(native.view.results.length, `${step}: native search result count`).toBe(count);
       if (count) {
         const result = native.view.results[0]!;
         expect(result.content.body).toBe(query);
         expect(result.event_id).toBe(visible!.event_id);
         expect(result.covering_commit.commit_id).toBe(visible!.commit_id);
-        expect(Date.parse(native.recheck_at!)).toBeGreaterThan(Date.now());
       }
-      steps.push({ step, visible, native: nativeSearchEvidence(native) });
       return { visible, result: native.view.results[0] };
     };
     const initial = await paired("all-history-before-tightening", earlyBody, 1);
