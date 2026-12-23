@@ -21,6 +21,12 @@ fn verify_winning_claim(
             winner.commit.committed_at,
             join.commit_id
         );
+        eprintln!(
+            "signed claim {} precedes arrival at G by event order, H timestamp {}ms ahead of winning commit {}",
+            join.commit_id,
+            proof.claimed_at.as_millisecond() - winner.commit.committed_at.as_millisecond(),
+            winner.commit.commit_id
+        );
     }
     Ok(())
 }
@@ -71,6 +77,25 @@ pub(super) async fn run(
     third: &ActualAgentDeployment,
     lag: crate::harness::ScanGapControl,
 ) -> Result<()> {
+    if std::env::var("COTEST_MLS_REQUIRE_INVERTED_CLOCKS").as_deref() == Ok("1") {
+        let mut leases = std::collections::HashSet::new();
+        for (name, site) in [("governor", governor), ("home", home), ("retained", third)] {
+            let station = site.station.native_process_identity()?;
+            let issuer = site.coauth.server.native_process_identity()?;
+            for (process, database) in [
+                (
+                    station,
+                    site.station.owned_database_url().context("Station lease")?,
+                ),
+                (issuer, site.coauth.pg.connect_url.as_str()),
+            ] {
+                let lease = reqwest::Url::parse(database)?;
+                let identity = (lease.port_or_known_default(), lease.path().to_owned());
+                ensure!(leases.insert(identity.clone()), "shared database lease");
+                eprintln!("{name} {process} database={identity:?}");
+            }
+        }
+    }
     // The post-expiry exchange is the newcomer's first send. Fix its recovery
     // policy while the onboarding session is still fresh, before the test waits
     // out the signed reservation on the real clock.
@@ -157,6 +182,21 @@ async fn run_case(
     .await?;
     let base = current(&owner, &realm).await?;
     let head = &founding_add.event.event_id;
+    if !leave && std::env::var("COTEST_MLS_REQUIRE_INVERTED_CLOCKS").as_deref() == Ok("1") {
+        crate::harness::heap_future(|| {
+            consent::verify_cut(
+                governor,
+                &third.station,
+                &owner,
+                &peer,
+                &mut group,
+                &founding_add,
+                &strand,
+            )
+        })
+        .await
+        .context("signed peer consent admission window")?;
+    }
     let before_join = exchange(
         &owner,
         &peer,

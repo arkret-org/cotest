@@ -33,6 +33,23 @@ from livekit import rtc
 def owns_listener(pid, port):
     # A successful TCP handshake may belong to a different concurrent test.
     # Never hand the publisher token to a listener outside our SFU child.
+    if os.name == "nt":
+        import ctypes
+        table = ctypes.windll.iphlpapi.GetExtendedTcpTable
+        size = ctypes.c_ulong()
+        # TCP_TABLE_OWNER_PID_LISTENER for IPv4, with MIB_TCPROW_OWNER_PID rows.
+        if table(None, ctypes.byref(size), False, socket.AF_INET, 3, 0) != 122:
+            return False
+        buf = ctypes.create_string_buffer(size.value)
+        if table(buf, ctypes.byref(size), False, socket.AF_INET, 3, 0):
+            return False
+        rows, = struct.unpack_from("<I", buf)
+        for i in range(rows):
+            state, ip, local, owner = struct.unpack_from("<I4sI8xI", buf, 4 + i * 24)
+            if (state == 2 and ip == socket.inet_aton("127.0.0.1")
+                    and socket.ntohs(local & 0xffff) == port and owner == pid):
+                return True
+        return False
     root = Path("/proc") / str(pid)
     wanted = f"0100007F:{port:04X}"
     with (root / "net/tcp").open() as table:
@@ -51,15 +68,17 @@ def owns_listener(pid, port):
 def reserve_test_port(sock):
     # The child cannot inherit these listeners. Stay out of the ephemeral
     # range so outgoing connections cannot take a port during the handoff.
-    first = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
-    low = max(10000, int(Path("/proc/sys/net/ipv4/ip_unprivileged_port_start").read_text()))
+    first, low = 32768, 10000
+    if os.name != "nt":
+        first = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
+        low = max(low, int(Path("/proc/sys/net/ipv4/ip_unprivileged_port_start").read_text()))
     if first > low:
         for _ in range(32):
             try:
                 sock.bind(("127.0.0.1", low + secrets.randbelow(first - low)))
                 return
             except OSError as error:
-                if error.errno != errno.EADDRINUSE:
+                if error.errno != errno.EADDRINUSE and getattr(error, "winerror", 0) != 10013:
                     raise
     sock.bind(("127.0.0.1", 0))
 
@@ -74,6 +93,23 @@ def start_server(key, secret):
                       "rtc": {"tcp_port": tcp.getsockname()[1], "udp_port": udp.getsockname()[1],
                               "node_ip": "127.0.0.1", "use_external_ip": False},
                       "logging": {"level": "warn"}}
+        if os.name == "nt":
+            # The config never enters the command line or the filesystem.
+            server = subprocess.Popen([sys.argv[1]], env=dict(os.environ, LIVEKIT_CONFIG=json.dumps(config)),
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                for _ in range(100):
+                    if server.poll() is not None:
+                        raise RuntimeError(f"SFU startup exit {server.returncode}")
+                    if owns_listener(server.pid, config["port"]) and server.poll() is None:
+                        return server, config
+                    time.sleep(0.05)
+                raise TimeoutError("SFU readiness")
+            except BaseException:
+                server.kill()
+                server.wait()
+                raise
         with os.fdopen(os.memfd_create("livekit"), "wb") as cfg, os.fdopen(os.memfd_create("sfudiag"), "w+b") as diag:
             cfg.write(json.dumps(config).encode())
             cfg.flush()
@@ -215,12 +251,13 @@ async def capture(worker, binding):
                 return "EVICTED_DENIED"
     except (RuntimeError, TimeoutError, asyncio.CancelledError):
         # Only emit a fixed classification. SFU logs can include room data.
-        diagnostics = os.pread(server.diagnostics, 65536, 0)
+        diagnostics = os.pread(server.diagnostics, 65536, 0) if os.name != "nt" else b""
         if b"could not find any available nodes" in diagnostics:
             print("RTC_SFU_NO_AVAILABLE_NODE", file=sys.stderr, flush=True)
         raise
     finally:
-        os.close(server.diagnostics)
+        if os.name != "nt":
+            os.close(server.diagnostics)
         if task:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -243,7 +280,7 @@ async def run():
         packages, sys.argv[3], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         limit=512_004)  # PCM= plus four seconds of base64 mono s16le
     try:
-        if await child.stdout.readline() != b"ARMED\n":
+        if (await child.stdout.readline()).strip() != b"ARMED":
             raise RuntimeError("recorder unavailable")
         print("ARMED", flush=True)
         binding = json.loads(await asyncio.to_thread(sys.stdin.readline))

@@ -6,7 +6,7 @@ import base64
 import hashlib
 import json
 import math
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
 import subprocess
@@ -227,6 +227,86 @@ def account_identity_creation(evidence):
                 "native replay did not return the accepted original")
 
 
+def session_clock_evidence(evidence, refresh, exchanges, old, new):
+    registry = read(ROOT / "arkret/spec/v1/artifacts/registry/contract-registry.json")["protocol_time_tolerance_registry"]
+    scenarios = {row["scenario_id"]: row for row in registry["scenarios"]}
+    limits = {row["tolerance_id"]: row["value"] for row in registry["tolerances"] if row["unit"] == "milliseconds"}
+    device = scenarios["ak.time_tolerance.accepted_device_possession.v1"]
+    dpop = scenarios["ak.time_tolerance.dpop.v1"]
+    device_limit = limits[device["tolerance_id"]]
+    transport_limit = limits[dpop["tolerance_id"]]
+    lifetime = device["window"]["max_lifetime_ms"]
+    require(device["direction"] == "future_only" and device["window"]["expiry"] == "strict" and
+            dpop["direction"] == "symmetric_timestamp" and dpop["window"]["precision_ms"] == 1000,
+            "native session checks require the registered Device and DPoP time domains")
+
+    def ms(value):
+        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        require(instant.tzinfo == timezone.utc and instant.microsecond % 1000 == 0,
+                "session clock evidence is not a UTC millisecond timestamp")
+        return (instant - datetime(1970, 1, 1, tzinfo=timezone.utc)) // timedelta(milliseconds=1)
+
+    for metadata, operation in ((old, "issue"), (new, "refresh")):
+        rows = exchanges[operation]
+        proof = rows[0]["request_body"]["accepted_device_possession_proof"]
+        cut = ms(metadata["not_before"])
+        start, end = ms(proof["issued_at"]), ms(proof["expires_at"])
+        require(0 < end - start <= lifetime and start - cut <= device_limit and cut < end,
+                "Device original was not valid at first admission")
+        # The issuer checks the frozen inner original once. Each attempt carries
+        # a fresh HTTP proof for the exact same opaque credential.
+        seen = set()
+        for index, row in enumerate(rows):
+            headers = row["explicit_request_headers"]
+            authorization = headers["authorization"]
+            token = authorization.removeprefix("DPoP ")
+            require(authorization == "DPoP " + token and token and
+                    ("sha256:" + hashlib.sha256(token.encode("ascii")).hexdigest() == proof["account_handoff_grant_digest"]
+                     if operation == "issue" else token == exchanges["issue"][0]["response_body"]["session_grant"]),
+                    "session operation did not present its exact handoff or predecessor via Authorization")
+            protected, payload, signature = headers["dpop"].split(".")
+            header, claims = decoded_json(protected), decoded_json(payload)
+            jwk = json.loads(metadata["session_public_key"])
+            require(header["typ"] == "dpop+jwt" and header["alg"] == "Ed25519" and len(decoded_bytes(signature)) == 64 and
+                    all(header["jwk"][key] == jwk[key] for key in ("kty", "crv", "x")) and
+                    claims["htu"] == row["url"] and claims["htm"] == row["method"] == "POST" and
+                    decoded_bytes(claims["ath"]) == hashlib.sha256(token.encode("ascii")).digest() and
+                    claims["jti"] and claims["jti"] not in seen,
+                    "session DPoP did not bind the actual holder, credential, target and fresh attempt")
+            seen.add(claims["jti"])
+            reference = cut if index == 0 else ms(row["observed_at"])
+            require(type(claims["iat"]) is int and abs(claims["iat"] - reference // 1000) * 1000 <= transport_limit,
+                    "successful session request did not carry fresh DPoP")
+
+    clock = evidence["refresh_clock"]
+    proof = refresh["accepted_device_possession_proof"]
+    cut = ms(new["not_before"])
+    start = ms(proof["issued_at"])
+    deadline = ms(old["expires_at"])
+    require(type(clock["device_lead_ms"]) is int and clock["device_lead_ms"] == start - cut and
+            transport_limit < start - cut <= device_limit and
+            ms(proof["expires_at"]) == min(start + lifetime, deadline),
+            "refresh did not exercise the independent Device window and predecessor deadline")
+    future, expired, fast = (clock[key] for key in ("device_future", "device_expired", "dpop_future"))
+    for row, code in ((future, "proof_invalid"), (expired, "proof_invalid"), (fast, "signature_invalid")):
+        require(row["status"] == 401 and row["code"] == code and type(row["dpop_iat"]) is int and
+                re.fullmatch(r"sha256:[0-9a-f]{64}", row["request_digest"]) and
+                ms(row["issued_at"]) < ms(row["expires_at"]) == min(ms(row["issued_at"]) + lifetime, deadline),
+                "invalid first-admission control or wrong refusal layer")
+    require(len({row["request_digest"] for row in (future, expired, fast)}) == 3 and
+            ms(future["issued_at"]) - cut > device_limit and ms(expired["expires_at"]) <= cut and
+            all(abs(row["dpop_iat"] - cut // 1000) * 1000 <= transport_limit for row in (future, expired)),
+            "fresh transport did not isolate future and expired Device refusals")
+    # The immediately preceding expired probe ends at the real signing clock.
+    # The issuer's not_before follows the successful request. Together they
+    # bracket the +55 s signing instant without equating it to HTTP arrival.
+    require(ms(expired["expires_at"]) <= start - 55_000 <= cut and
+            fast["request_digest"] == "sha256:" + canonical_digest(refresh) and
+            all(fast[field] == proof[field] for field in ("issued_at", "expires_at")) and
+            fast["dpop_iat"] == start // 1000 and (fast["dpop_iat"] - cut // 1000) * 1000 > transport_limit,
+            "fast DPoP did not fail on the same +55 s Device original accepted with fresh DPoP")
+
+
 def account_device_sessions(evidence):
     account_logout(evidence["logout"], evidence)
     originals = evidence["authority_originals"]
@@ -240,10 +320,12 @@ def account_device_sessions(evidence):
     requests = {}
     outcomes = {}
     metadata_by_phase = {}
+    exchanges = {}
     for phase, operation in (("issued", "ak.gate.account.session_grant.command.issue.v1"),
                              ("refreshed", "ak.gate.account.session_grant.command.refresh.v1")):
         original = originals[phase]
         responses = [row for row in evidence["observations"]["exchanges"] if row["operation_id"] == operation]
+        exchanges["issue" if phase == "issued" else "refresh"] = responses
         require(len(responses) == 2 and len({row["request_json_base64url"] for row in responses}) == 1,
                 "native session operation did not replay the frozen request")
         request = decoded_json(responses[0]["request_json_base64url"])
@@ -291,20 +373,20 @@ def account_device_sessions(evidence):
                 metadata.get("scope_details") is None and metadata.get("proof_kind") == "account_handoff" and
                 metadata["account_id"] == body["account_id"] == proof["account_id"] == account and
                 metadata["audience_id"] == body["audience_id"] == grant["audience_id"] == proof["audience_id"] == issuer and
-                metadata["device_id"] == body["device_id"] == grant["device_id"] == device["device_id"] == request["device_id"] == proof["device_id"] and
+                metadata["device_id"] == body["device_id"] == grant["device_id"] == device["device_id"] == proof["device_id"] and
+                (request["device_id"] == proof["device_id"] if phase == "refreshed" else "device_id" not in request) and
                 device["device_generation"] > 0 and
                 device["authorization_event_id"] == evidence["station_readback"]["founding_device_authorize_event"]["event_id"] and
                 verified["station_viewer"]["principal_id"] == account["principal_id"] and
                 metadata["session_public_key"] == body["session_public_key"] == grant["session_public_key"] and
                 metadata["session_id"] == grant["session_id"] == ledger["session_id"] and
                 metadata["scopes"] == body["granted_scope"] == grant["scope_list"] ==
-                ["ak.self.account.read.describe.v1", "ak.self.committed_event.read.scan.v1"] and
+                ["ak.self.account.read.viewer.v1", "ak.self.committed_event.read.scan.v1"] and
                 metadata["cnf_jkt"] == proof["holder_jkt"],
                 "native session has no exact accepted Device and Station consumer closure")
         require(instant(metadata["not_before"]) <= instant(verified["verified_at"]) < instant(metadata["expires_at"]) and
                 instant(metadata["expires_at"]) == instant(body["expires_at"]) == instant(grant["expires_at"]) == instant(ledger["grant_expires_at"]) and
-                instant(metadata["not_before"]) == instant(ledger["grant_not_before"]) and
-                0 < (instant(proof["expires_at"]) - instant(proof["issued_at"])).total_seconds() <= 300,
+                instant(metadata["not_before"]) == instant(ledger["grant_not_before"]),
                 "native session expiry or accepted-device proof window changed")
         intent = canonical({"request": request, "holder_jkt": verified["holder_jkt"]})
         require(ledger["canonical_intent"].startswith("\\x" + b"sg1:".hex()) and
@@ -323,14 +405,17 @@ def account_device_sessions(evidence):
             originals["issued"]["grant"]["successor_grant_id"] == originals["refreshed"]["grant"]["grant_id"] and
             originals["refreshed"]["operation"]["target_session_grant_id"] == originals["issued"]["grant"]["grant_id"] and
             originals["refreshed"]["operation"]["operation_selector"] == {"predecessor_grant_id": old["id"]} and
+            old["session_anchor_at"] == new["session_anchor_at"] and
             all(old.get(field) == new.get(field) for field in ("issuer_id", "account_id", "audience_id", "device_id", "session_public_key", "cnf_jkt", "session_id", "scopes", "scope_details", "credential_class", "holder_binding", "device_binding", "proof_kind")),
             "refresh changed its exact predecessor, minted duplicate authority or widened immutable bindings")
     require(requests["issued"]["accepted_device_possession_proof"]["purpose"] == "session_grant_issue" and
             proof["purpose"] == "session_grant_refresh" and proof["predecessor_session_grant_ref"] == ref and
-            refresh["session_grant"] == issued["session_grant"] and
+            set(refresh) == {"device_id", "audience_id", "accepted_device_possession_proof"} and
+            refresh["audience_id"] == new["audience_id"] and
             proof["session_intent_digest"] == "sha256:" + canonical_digest({"operation": "refresh_session_grant", "session_grant_digest": digest(issued["session_grant"].encode("ascii")),
                 "predecessor_session_grant_ref": ref, "principal_id": account["principal_id"], "device_id": new["device_id"], "audience_id": new["audience_id"], "holder_jkt": new["cnf_jkt"]}),
             "refresh PoP omitted its original issuer reference, exact opaque predecessor or signed intent")
+    session_clock_evidence(evidence, refresh, exchanges, old, new)
     require(bool(evidence["observations"]["accepted_identity_material"]), "native Device prerequisite absent")
 
 

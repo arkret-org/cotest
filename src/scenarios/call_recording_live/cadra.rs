@@ -87,34 +87,47 @@ async fn run_owned() -> Result<()> {
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
-    let deployment = actual_agent_deployment_configured(
-        "cadra-upload",
-        false,
-        None,
-        &[
+    let mut station_options = vec![
+        (
+            "COLAND_CAPTURE_HOST_POLICY".into(),
+            governor_policy.to_string_lossy().into_owned(),
+        ),
+        (
+            "COLAND_OAUTH_CLIENT_ID".into(),
+            "01GFWR28C4KNE04WG3HKXB7C9R".into(),
+        ),
+        ("COLAND_LIVEKIT_API_KEY".into(), live_key.clone()),
+        ("COLAND_LIVEKIT_API_SECRET".into(), live_secret.clone()),
+        (
+            "COLAND_CAPTURE_LEASE_INBOX".into(),
+            lease_dir.to_string_lossy().into_owned(),
+        ),
+        ("COLAND_CAPTURE_BLOB_UPLOAD".into(), "true".into()),
+        (
+            "COLAND_DID_RESOLVER_ALLOW_METHODS".into(),
+            "webvh,web".into(),
+        ),
+    ];
+    let offset =
+        std::env::var("COTEST_CADRA_STATION_OFFSET_MS").map_or(Ok(0_i64), |v| v.parse())?;
+    if offset != 0 {
+        ensure!(
+            offset.unsigned_abs() <= 4000,
+            "outside the signed upload probe margin"
+        );
+        station_options.extend([
             (
-                "COLAND_CAPTURE_HOST_POLICY".into(),
-                governor_policy.to_string_lossy().into_owned(),
+                "COLAND_CONFORMANCE_UTC_OFFSET_MS".to_owned(),
+                offset.to_string(),
             ),
-            (
-                "COLAND_OAUTH_CLIENT_ID".into(),
-                "01GFWR28C4KNE04WG3HKXB7C9R".into(),
-            ),
-            ("COLAND_LIVEKIT_API_KEY".into(), live_key.clone()),
-            ("COLAND_LIVEKIT_API_SECRET".into(), live_secret.clone()),
-            (
-                "COLAND_CAPTURE_LEASE_INBOX".into(),
-                lease_dir.to_string_lossy().into_owned(),
-            ),
-            ("COLAND_CAPTURE_BLOB_UPLOAD".into(), "true".into()),
-            (
-                "COLAND_DID_RESOLVER_ALLOW_METHODS".into(),
-                "webvh,web".into(),
-            ),
-        ],
-    )
-    .await
-    .context("issuer and Station onboarding")?;
+            ("COLAND_ISSUER_RATE_ERROR_PPM".to_owned(), "100".to_owned()),
+            ("COLAND_ISSUER_SAMPLE_ERROR_MS".to_owned(), "2".to_owned()),
+        ]);
+    }
+    let deployment =
+        actual_agent_deployment_configured("cadra-upload", false, None, &station_options)
+            .await
+            .context("issuer and Station onboarding")?;
     let station = &deployment.station;
     let description: arkret_models_discovery::ServiceDescribe = station
         .http()
@@ -505,7 +518,9 @@ async fn run_owned() -> Result<()> {
         phase.as_str(),
         "transcript" | "publish" | "lease" | "rekey" | "track-loss"
     ) {
-        let mut cmd = if cfg!(windows) {
+        let mut cmd = if let Some(python) = std::env::var_os("COTEST_MEDIA_PYTHON") {
+            Command::new(python)
+        } else if cfg!(windows) {
             let mut wsl = Command::new("wsl.exe");
             wsl.args([
                 "-d",
@@ -557,7 +572,17 @@ async fn run_owned() -> Result<()> {
         None
     };
 
+    let sent = arkret_canonical::Timestamp::now();
     let start = submit(&member, &start_event).await?;
+    let received = arkret_canonical::Timestamp::now();
+    if offset != 0 {
+        let skew = jiff::SignedDuration::from_millis(offset);
+        ensure!(
+            (sent + skew..=received + skew).contains(&start.commit.committed_at),
+            "Start did not use the requested governor clock"
+        );
+        eprintln!("Verified Start signed on governor clock {offset:+} ms relative to Cadra");
+    }
     verify_owned_originals(&member, &[&policy_original]).await?;
     let verified = verify_owned_originals(&member, &[&genesis, &start]).await?;
     let bound = arkret::call_recording::BoundRecordingSource::bind(
@@ -622,9 +647,15 @@ async fn run_owned() -> Result<()> {
             origin: context.origin.clone(),
             transcript_start_event_id: start.event.event_id.clone(),
         };
-    let deadline = arkret_canonical::normalize_timestamp_canonical(
-        start.commit.committed_at + jiff::SignedDuration::from_secs(30),
-    );
+    let start_time = arkret_wire::ProtocolTimeToleranceScenario::CaptureStart;
+    let deadline = start.commit.committed_at
+        + jiff::SignedDuration::from_millis(
+            start_time
+                .rule()
+                .max_lifetime_ms
+                .context("missing capture Start bound")?,
+        );
+    ensure!(start_time.accepts_window(start.commit.committed_at, deadline, received));
     let stream = arkret_wire::StreamRef::Realm {
         realm_id: realm.clone(),
     };
