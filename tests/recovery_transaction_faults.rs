@@ -57,7 +57,7 @@ async fn three_station_concurrent_rekey() -> Result<()> {
 
 /// Tier: live. A member without an accepted leaf cannot interrupt existing writers.
 /// Set `COTEST_MLS_REQUIRE_INVERTED_CLOCKS=1` with a conformance build to run H
-/// five seconds ahead and require its signed claim after G's Commit time on join and rejoin.
+/// fifteen seconds ahead and require its signed claim after G's Commit time on join and rejoin.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
 async fn three_station_unkeyed_membership() -> Result<()> {

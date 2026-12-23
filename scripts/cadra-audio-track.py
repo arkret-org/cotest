@@ -204,6 +204,16 @@ async def capture(worker, binding):
         # Only Coland signs the subscriber JWT. SFU credentials stay with the fixture.
         cut, start, service = lease["cut"], lease["start"], lease["service"]
         lease.update(url=url, publisher="publisher", track=publication.sid, samples=192000 if speech else 12000)
+        # A governor ahead of this host can issue a not-yet-active SFU token.
+        # Delay delivery only. The recorder and SFU still validate the original
+        # token, and the original lease deadline never moves.
+        payload = lease["token"].split(".")[1]
+        not_before = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["nbf"]
+        delay = not_before - time.time()
+        if delay > 4:
+            raise RuntimeError("lease activation exceeds configured test drift")
+        if delay > 0:
+            await asyncio.sleep(delay)
         print("TRACK", json.dumps([lease["room"], lease["publisher"], publication.sid]), flush=True)
         worker.stdin.write(json.dumps(lease).encode() + b"\n")
         await worker.stdin.drain()

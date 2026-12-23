@@ -71,6 +71,34 @@ async fn exchange(
     Ok(forward.event_ref)
 }
 
+// Enrol each controller while its own authentication is fresh. Provisioning
+// two further sites and checking executable hashes can outlast that window.
+pub(super) async fn enroll(home: &ActualAgentDeployment) -> Result<()> {
+    let principal = home
+        .controller
+        .principal
+        .as_ref()
+        .context("controller custody")?;
+    let method = arkret::DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
+        .map_err(anyhow::Error::msg)?;
+    let sdk = home.controller.sdk();
+    let own_station = sdk
+        .own_station_result_client()?
+        .context("controller native session")?;
+    crate::harness::heap_future(|| {
+        crate::scenarios::agent_runtime_live::ensure_controller_recovery_policy(
+            &home.controller,
+            &home.account,
+            principal,
+            &method,
+            &own_station.binding().trust_domain,
+        )
+    })
+    .await?;
+
+    Ok(())
+}
+
 pub(super) async fn run(
     governor: &ActualAgentDeployment,
     home: &ActualAgentDeployment,
@@ -96,31 +124,6 @@ pub(super) async fn run(
             }
         }
     }
-    // The post-expiry exchange is the newcomer's first send. Fix its recovery
-    // policy while the onboarding session is still fresh, before the test waits
-    // out the signed reservation on the real clock.
-    let principal = home
-        .controller
-        .principal
-        .as_ref()
-        .context("newcomer custody")?;
-    let method = arkret::DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
-        .map_err(anyhow::Error::msg)?;
-    let sdk = home.controller.sdk();
-    let own_station = sdk
-        .own_station_result_client()?
-        .context("newcomer native session")?;
-    crate::harness::heap_future(|| {
-        crate::scenarios::agent_runtime_live::ensure_controller_recovery_policy(
-            &home.controller,
-            &home.account,
-            principal,
-            &method,
-            &own_station.binding().trust_domain,
-        )
-    })
-    .await?;
-
     let newcomer_keys = tempfile::tempdir()?;
     let mut outcomes = Vec::new();
     for leave in [true, false] {

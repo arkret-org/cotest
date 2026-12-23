@@ -124,7 +124,7 @@ async fn run_owned() -> Result<()> {
             ("COLAND_ISSUER_SAMPLE_ERROR_MS".to_owned(), "2".to_owned()),
         ]);
     }
-    let deployment =
+    let mut deployment =
         actual_agent_deployment_configured("cadra-upload", false, None, &station_options)
             .await
             .context("issuer and Station onboarding")?;
@@ -154,7 +154,6 @@ async fn run_owned() -> Result<()> {
     .await?
     .parse()?;
     eprintln!("Station capture enabled, issuer login and closed realm accepted");
-    let (cert, tls_key) = station.native_test_tls_identity_paths()?;
     let host = ArkretServer::spawn_with_env(
         "capture-host",
         &[
@@ -168,6 +167,14 @@ async fn run_owned() -> Result<()> {
         ],
     )
     .await?;
+    // Ready travels from the host to the governor. Both Stations must be
+    // able to verify the other service before applying capture assignment.
+    deployment
+        .station
+        .restart_with_federation_peers(&[host.base_url().as_str().trim_end_matches('/').to_owned()])
+        .await?;
+    let station = &deployment.station;
+    let (cert, tls_key) = station.native_test_tls_identity_paths()?;
     let mut port = crate::harness::reserve_port()?;
     let address = format!("127.0.0.1:{}", port.port());
     let did = arkret_wire::Did::new(format!("did:web:127.0.0.1%3A{}", port.port()))?;
@@ -293,6 +300,11 @@ async fn run_owned() -> Result<()> {
     if product && !desktop {
         getrandom::fill(&mut *seed)?;
         command.env("CADRA_KEY_PIPE", "1");
+    }
+    // env_clear removes the writable Windows temporary directory. Keep the
+    // anonymous ciphertext spool inside this isolated segment's private job.
+    if cfg!(windows) && !systemd {
+        command.env("TEMP", &job).env("TMP", &job);
     }
     let mut child = command
         .env(

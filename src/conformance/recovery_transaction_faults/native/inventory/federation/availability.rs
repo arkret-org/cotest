@@ -408,13 +408,16 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     case: &str,
 ) -> Result<()> {
     let governor = actual_agent_deployment("availability-governor").await?;
+    if case == "three_station_unkeyed_membership" {
+        crate::harness::heap_future(|| newcomer::enroll(&governor)).await?;
+    }
     let home = if case == "three_station_unkeyed_membership"
         && std::env::var("COTEST_MLS_REQUIRE_INVERTED_CLOCKS").as_deref() == Ok("1")
     {
         let environment = [
             (
                 "COLAND_CONFORMANCE_UTC_OFFSET_MS".to_owned(),
-                "5000".to_owned(),
+                "15000".to_owned(),
             ),
             ("COLAND_ISSUER_RATE_ERROR_PPM".to_owned(), "100".to_owned()),
             ("COLAND_ISSUER_SAMPLE_ERROR_MS".to_owned(), "2".to_owned()),
@@ -431,7 +434,13 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     } else {
         actual_agent_deployment("availability-departing").await?
     };
+    if case == "three_station_unkeyed_membership" {
+        crate::harness::heap_future(|| newcomer::enroll(&home)).await?;
+    }
     let third = actual_agent_deployment("availability-retained").await?;
+    if case == "three_station_unkeyed_membership" {
+        crate::harness::heap_future(|| newcomer::enroll(&third)).await?;
+    }
     crate::harness::heap_future(|| run_with_deployments(case, governor, home, third)).await
 }
 

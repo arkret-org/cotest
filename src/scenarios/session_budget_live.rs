@@ -19,7 +19,7 @@ use serde_json::json;
 use super::_helpers::canonical_api::CanonicalApiFixture;
 use super::_helpers::native_account::NativeAccountProvisioner;
 use crate::harness::ClientSession;
-use crate::harness::deployment::actual_agent_deployment;
+use crate::harness::deployment::actual_agent_deployment_configured;
 
 pub(super) async fn observation(
     database: &str,
@@ -50,7 +50,16 @@ pub(super) async fn observation(
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires owned Coland and Coauth binaries, PostgreSQL and product onboarding"]
 async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Result<()> {
-    let deployment = actual_agent_deployment("session-budget").await?;
+    // The test issuer and verifier run on the same host. Use authenticated
+    // samples with explicit uncertainty and lose them on every restart.
+    let bounds = [
+        ("COLAND_ISSUER_RATE_ERROR_PPM".to_owned(), "100".to_owned()),
+        ("COLAND_ISSUER_SAMPLE_ERROR_MS".to_owned(), "2".to_owned()),
+    ];
+    let deployment = crate::harness::heap_future(|| {
+        actual_agent_deployment_configured("session-budget", false, None, &bounds)
+    })
+    .await?;
     let (member, account) = NativeAccountProvisioner::new(&deployment)
         .provision(
             &deployment.station,
@@ -280,7 +289,16 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
             http.post(format!(
                 "{issuer_url}/_arkret/gate/account/session-grants/revoke"
             ))
-            .json(&json!({})),
+            .json(
+                &arkret_models_kernel::account_lifecycle::SessionRevokeRequestBody {
+                    target_session_grant_id: None,
+                    target_device_id: None,
+                    all_sessions: None,
+                    request_id: arkret_wire::RequestId::new(
+                        arkret_identifiers::new_prefixed_uuid7("ak:request:"),
+                    )?,
+                },
+            ),
         )?
         .send()
         .await?;
