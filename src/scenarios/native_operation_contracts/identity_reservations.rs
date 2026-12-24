@@ -9,9 +9,11 @@ use super::*;
 use crate::harness::deployment::ActualAgentDeployment;
 use crate::harness::expect_json;
 
-const SCOPE: [&str; 3] = [
+// Registration is a verified prerequisite. account_identity_creation owns
+// the operation's coverage and registry entry.
+const REGISTER: &str = "ak.gate.account.command.register.v1";
+const SCOPE: [&str; 2] = [
     "ak.gate.account.identity_creation.command.abandon.v1",
-    "ak.gate.account.command.register.v1",
     "ak.root.identity.did_operation.command.submit.v1",
 ];
 
@@ -189,10 +191,10 @@ pub(super) async fn run() -> Result<()> {
         let root_url=deployment.station.url("/_arkret/root/identity/did-operations");
         let frozen_native_request=arkret_canonical::canonical_json_bytes(&native_request)?;
         let issue=||deployment.station.http().post(root_url.clone()).bearer_auth(&deployment.webvh_registration_bearer).header("Content-Type","application/json").body(frozen_native_request.clone());
-        let published=cotest_test_support::operation_observation::send_json_exchange(SCOPE[2],issue()).await?;
+        let published=cotest_test_support::operation_observation::send_json_exchange(SCOPE[1],issue()).await?;
         let accepted:DidOperationSubmitResponseBody=serde_json::from_value(published.clone())?;
         accepted.validate_accepted_for_request(&native_request)?;
-        let root_replay=cotest_test_support::operation_observation::send_json_exchange(SCOPE[2],issue()).await?;
+        let root_replay=cotest_test_support::operation_observation::send_json_exchange(SCOPE[1],issue()).await?;
         let replayed:DidOperationSubmitResponseBody=serde_json::from_value(root_replay.clone())?;
         replayed.validate_accepted_for_request(&native_request)?;
         ensure!(replayed.accepted_at==accepted.accepted_at && replayed.operation_ref==accepted.operation_ref,"method replay changed its original acceptance");
@@ -200,8 +202,8 @@ pub(super) async fn run() -> Result<()> {
         ensure!(history.did==candidate.did && history.entries==vec![serde_json::to_value(&native_request.operation)?],"native publication does not retain the exact method original");
         arkret_signatures::webvh::validate_webvh_history_at(&history.did,&history.entries,accepted.accepted_at)?;
         let bind=&registration.register_body;
-        let binding=post(&charlie,deployment.coauth.base_url(),&published_handoff,SCOPE[1],"/_arkret/gate/account/register",bind).await?;
-        let binding_replay=post(&charlie,deployment.coauth.base_url(),&published_handoff,SCOPE[1],"/_arkret/gate/account/register",bind).await?;
+        let binding=post(&charlie,deployment.coauth.base_url(),&published_handoff,REGISTER,"/_arkret/gate/account/register",bind).await?;
+        let binding_replay=post(&charlie,deployment.coauth.base_url(),&published_handoff,REGISTER,"/_arkret/gate/account/register",bind).await?;
         let outcome=serde_json::from_value(binding.clone())?;
         garth::validate_identity_creation_outcome(&outcome,bind)?;
         ensure!(binding==binding_replay && derived.principal_id==bind.principal_id && derived.did==bind.did && derived.control_key_digest==candidate.control_proof.control_key_digest && candidate.initial_session.session_public_key.as_str()==published_handoff.device_key.canonical_public_jwk()?,"published registration changed its original, method or holder");
@@ -210,7 +212,7 @@ pub(super) async fn run() -> Result<()> {
     }).await;
     retain_attempt("identity-reservations", &observations)?;
     let mut artifact = result?;
-    validate_exchange_schemas(&observations, &SCOPE)?;
+    validate_exchange_schemas(&observations, &[SCOPE[0], REGISTER, SCOPE[1]])?;
     artifact["case"] = json!("identity_reservations");
 
     artifact["scope"] = json!(SCOPE);

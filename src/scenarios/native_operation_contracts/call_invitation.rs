@@ -473,6 +473,20 @@ fn verify_original(
     Ok(())
 }
 
+// Signal subscriptions expire independently of the invitation. Start a fresh
+// live window after preparing each envelope, before submitting it exactly once.
+async fn subscribe_recipient(bob: &Member) -> Result<arkret_http_client::SignalSubscribeFrameStream> {
+    let mut stream = bob.client.sdk().signal_subscribe_frames().await?;
+    let first = tokio::time::timeout(std::time::Duration::from_secs(25), stream.next_frame())
+        .await
+        .context("recipient initial Signal heartbeat did not arrive")??;
+    ensure!(
+        matches!(first, Some(SignalStreamFrame::Heartbeat)),
+        "recipient Signal rail was not connected"
+    );
+    Ok(stream)
+}
+
 // The live Signal subscriber retains the exact encrypted frame and its separate
 // product admission. Negative admission may still deliver ciphertext, never ring.
 async fn receive(
@@ -580,17 +594,19 @@ pub(super) async fn run() -> Result<()> {
         let remote=loop { if let Ok(view)=mls::accepted_full_view(&bob.client,&event.event_id).await { break view; } ensure!(tokio::time::Instant::now()<deadline,"holder never received accepted Call original");tokio::time::sleep(std::time::Duration::from_millis(100)).await; };
         ensure!(remote==call,"holder Call original differs from source");
         let grant=consent(&bob,&alice,true).await?;
-        let mut stream=bob.client.sdk().signal_subscribe_frames().await?;
-        ensure!(matches!(tokio::time::timeout(std::time::Duration::from_secs(25),stream.next_frame()).await.context("recipient initial Signal heartbeat did not arrive")??,Some(SignalStreamFrame::Heartbeat)),"recipient Signal rail was not connected");
         let before=json!([footprint(&source.station,false).await?,footprint(&holder.station,false).await?]);
         let (first,plain,first_basis,snapshot_first)=invitation(&source.station,&alice,&bob,&mut sender,&call,&state,1).await?;
+        let mut stream = subscribe_recipient(&bob).await?;
         let sent=expect_json(alice.client.post("/_arkret/self/calls/invitations").json(&first),reqwest::StatusCode::OK).await?;
         ensure!(serde_json::from_value::<CallInvitationSendResponseBody>(sent.clone())?.status==CallInvitationSendStatus::Deferred,"self invitation exposed private delivery result");
         let delivered=receive(&mut stream,&first,&alice,(&bob,&mut receiver),(&state,&first_basis.commit_id),&plain,true).await?;
+        drop(stream);
         let (second,plain,second_basis,snapshot_second)=invitation(&source.station,&alice,&bob,&mut sender,&call,&state,2).await?;
+        let mut stream = subscribe_recipient(&bob).await?;
         let (status,relayed)=peer(&holder.station,&source.station,"/_arkret/peer/calls/invitations/relay",&second).await?;
         ensure!(status==200 && relayed==json!({"status":"deferred"}),"peer invitation did not retain opaque Deferred");
         let peer_delivered=receive(&mut stream,&second,&alice,(&bob,&mut receiver),(&state,&second_basis.commit_id),&plain,true).await?;
+        drop(stream);
         let authority: SignalDeliveryAuthority = serde_json::from_value(peer_delivered["delivery_authority"].clone())?;
         let mut request = CallInvitationAdmissionRequestBody {
             invitation: *authority.call_invitation.context("recipient admission absent")?,
@@ -623,16 +639,20 @@ pub(super) async fn run() -> Result<()> {
         ensure!(status==200,"fresh denial did not return an actual authority verdict");
         let denied_at=arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let (third,plain,third_basis,snapshot_third)=invitation(&source.station,&alice,&bob,&mut sender,&call,&state,3).await?;
+        let mut stream = subscribe_recipient(&bob).await?;
         let denied_sent=expect_json(alice.client.post("/_arkret/self/calls/invitations").json(&third),reqwest::StatusCode::OK).await?;
         ensure!(denied_sent==sent,"inviter observed holder Consent revocation");
         let denied_delivery=receive(&mut stream,&third,&alice,(&bob,&mut receiver),(&state,&third_basis.commit_id),&plain,false).await?;
+        drop(stream);
         let negative_after=json!([footprint(&source.station,false).await?,footprint(&holder.station,false).await?]);
         ensure!(negative_before==negative_after,"revoked invitation re-created Consent or a durable participant");
         let restored=consent(&bob,&alice,true).await?;
         let (fourth,plain,fourth_basis,snapshot_fourth)=invitation(&source.station,&alice,&bob,&mut sender,&call,&state,4).await?;
+        let mut stream = subscribe_recipient(&bob).await?;
         let restored_sent=expect_json(alice.client.post("/_arkret/self/calls/invitations").json(&fourth),reqwest::StatusCode::OK).await?;
         ensure!(restored_sent==sent,"restoration disclosed a private admission outcome");
         let restored_delivery=receive(&mut stream,&fourth,&alice,(&bob,&mut receiver),(&state,&fourth_basis.commit_id),&plain,true).await?;
+        drop(stream);
         let sender_authorize=mls::accepted_full_view(&alice.client,&alice.authorize_event_id).await?;
         let holder_authorize=mls::accepted_full_view(&bob.client,&bob.authorize_event_id).await?;
         // Native issuer/account source material is retained by observe. Verify

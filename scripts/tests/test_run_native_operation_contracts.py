@@ -154,6 +154,18 @@ class FrozenProductTests(unittest.TestCase):
         bins = [self.command[i + 1] for i, value in enumerate(self.command[:-1]) if value == "--bin"]
         self.assertEqual(bins, ["coland", "coland-keystore-snapshot"])
 
+    def test_same_named_coland_library_neither_supplies_nor_shadows_the_binary(self):
+        product = self.build()
+        producer = runner.gate.read(self.output / product["producer_result"])
+        records = (self.output / producer["log"]).read_text().splitlines()
+        library = json.loads(records[0])
+        library["target"]["kind"] = ["lib"]
+        library["executable"] = None
+        parse = runner.gate.coland_custody_artifacts
+        self.assertEqual(parse("\n".join([json.dumps(library), *records])), parse("\n".join(records)))
+        with self.assertRaises(ValueError):
+            parse("\n".join([json.dumps(library), *records[1:]]))
+
     def test_custody_supply_rejects_wrong_role_artifact_metadata_and_both_omitted_sources(self):
         product = self.build()
         original = runner.gate.read(self.output / product["producer_result"])

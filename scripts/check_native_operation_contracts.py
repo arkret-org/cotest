@@ -1132,6 +1132,18 @@ def identity_reservations(evidence):
             evidence["published"]["operation_ref"]==evidence["root_replay"]["operation_ref"],
             "native method publication lacks its exact accepted history and retry")
     bind=evidence["binding_request"];challenge=evidence["binding"]
+    # Registration is not counted twice. Still verify its owning issuer, the
+    # two complete DPoP exchanges, and their exact published request and result.
+    issuer = evidence["processes"][0]["origin"].rstrip("/")
+    registrations = [row for row in evidence["observations"]["exchanges"]
+                     if row["operation_id"] == "ak.gate.account.command.register.v1"]
+    require(sum(row["request_body"] == bind for row in registrations) == 2 and
+            all(row["method"] == "POST" and row["url"] == issuer + "/_arkret/gate/account/register" and
+                row["response_status"] == 200 and row["explicit_request_headers"]["dpop"] and
+                decoded_json(row["request_json_base64url"]) == row["request_body"] and
+                decoded_json(row["decoded_response_bytes_base64url"]) == row["response_body"] and
+                (row["request_body"] != bind or row["response_body"] == challenge)
+                for row in registrations), "registration prerequisite changed its issuer, proof or exact replay")
     creation=bind["identity_creation"]
     records=[r for r in evidence["published_originals"]["identity_creation_leases"] if r["lease_id"]==creation["identity_creation_lease_id"]]
     anchor=evidence["validated_anchor"]
@@ -2679,6 +2691,9 @@ def coland_custody_artifacts(cargo_log):
             finished.append(record.get("success"))
         target = record.get("target", {})
         if record.get("reason") == "compiler-artifact" and target.get("name") in found:
+            # The server package also builds its same-named support library.
+            if target["name"] == "coland" and target.get("kind") == ["lib"] and record.get("executable") is None:
+                continue
             require(target.get("kind") == ["bin"] and record.get("profile", {}).get("test") is False
                     and record.get("executable"), "Coland custody supply is not an actual binary main")
             found[target["name"]].append(record)
