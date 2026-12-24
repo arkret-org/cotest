@@ -73,7 +73,7 @@ function Initialize-LockedCargoDependencyCache {
         # Fetch the exact lock before inspecting its complete graph offline.
         # A fresh Git revision is not guaranteed to exist in Cargo's cache.
         # --locked keeps missing/stale locks fatal and cannot select new inputs.
-        Write-Host "Preparing locked Cargo dependencies: $root"
+        [Console]::Error.WriteLine("Preparing locked Cargo dependencies: $root")
         Invoke-BuildInputNative -FilePath $cargo.Source -WorkingDirectory $root -Arguments @(
             'fetch', '--locked', '--manifest-path', (Join-Path $root 'Cargo.toml')
         ) | Out-Null
