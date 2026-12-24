@@ -368,7 +368,13 @@ export async function addRealmMlsMemberApi(
     `publish MLS KeyPackage for ${member.id}`,
   );
   expect(uploaded.accepted_count, `KeyPackage of ${member.id} was not published`).toBe(1);
-  expect(uploaded.rejections ?? []).toEqual([]);
+  expect(uploaded).not.toHaveProperty("rejections");
+  if (uploaded.keypackage_refs !== undefined) {
+    expect(uploaded.keypackage_refs).toEqual([expect.stringMatching(/^sha256:[0-9a-f]{64}$/)]);
+    expect(published.upload_request.keypackages).toMatchObject([
+      { keypackage_ref: uploaded.keypackage_refs[0] },
+    ]);
+  }
 
   const ownerAccount = accountActorId(owner.id, owner.server).account_id;
   const admission = privateAdmissions.get(admissionKey(realmId, accountActorId(member.id, member.server)));

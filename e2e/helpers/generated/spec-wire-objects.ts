@@ -11,12 +11,6 @@
 /** `keypackage-operations.schema.json#/$defs/keypackages_upload_response_body` — closed object schema. */
 export type KeyPackagesUploadResponseBody = {
   "accepted_count": number;
-  "rejections"?: Array<{
-    "keypackage_ref"?: string;
-    "device_id"?: string;
-    "reason_code": string;
-    "retry_after_ms"?: number;
-  }>;
   "keypackage_refs"?: string[];
 };
 
@@ -3336,35 +3330,28 @@ export type AppletAuthorityMaterialResponseBody = {
         "kind": "sidecar_exchange_controls";
         "realm_id": string;
         "strand_id": string;
+        "control_event_id": string;
       };
       "revision": {
         "commit_id": string;
         "stream_position": number;
       };
       "value": {
-        "assertions": Array<{
-          "tag_id": string;
-          "value": {
-            "strand_id": string;
-            "encrypted_payload": {
-              "version": "1.0";
-              "content_type": string;
-              "encryption_profile": "ak.encryption.epoch_content_aead.v1";
-              "encryption_context": {
-                "epoch": string;
-                "group_state_event_id": string;
-                "routing_context"?: {
-                  "target_ref": string;
-                  "routing_tag": string;
-                };
-                "content_key_salt": string;
-                "root_ref": string;
-                "key_commitment": string;
-              };
-              "ciphertext": string;
-            };
+        "version": "1.0";
+        "content_type": string;
+        "encryption_profile": "ak.encryption.epoch_content_aead.v1";
+        "encryption_context": {
+          "epoch": string;
+          "group_state_event_id": string;
+          "routing_context"?: {
+            "target_ref": string;
+            "routing_tag": string;
           };
-        }>;
+          "content_key_salt": string;
+          "root_ref": string;
+          "key_commitment": string;
+        };
+        "ciphertext": string;
       };
     };
     "attribution"?: {
@@ -3495,6 +3482,10 @@ export type RealmJoinPrepareRequestBody = {
   } | {
     "kind": "invite_link_accept";
     "realm_invite_link_id": string;
+  };
+  "link_proof"?: {
+    "signature_algorithm": "Ed25519";
+    "signature": string;
   };
 };
 
@@ -9154,6 +9145,12 @@ export type EventAdmissionSubmission = {
     "proposed_action": string;
     "target_descriptor": unknown;
   };
+  "authority_locator_hints"?: Array<{
+    "service_kind": "station";
+    "service_id": string;
+    "endpoint_url"?: string;
+    "source": "invite" | "directory" | "cache";
+  }>;
 };
 
 /** `current-state.schema.json#/$defs/mls_group_value` — closed object schema. */
