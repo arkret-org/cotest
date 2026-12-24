@@ -766,6 +766,50 @@ fn assert_closed_projection_matrix() -> Result<()> {
     let strand = sample["id"]
         .as_str()
         .ok_or_else(|| anyhow!("missing strand"))?;
+    let calendar = arkret_wire::SchemaId::CALENDAR_EVENT_V1;
+    let custom = "ak.schema.test_custom.v1";
+    let document = json!({"$schema":"https://json-schema.org/draft/2020-12/schema","$id":custom,
+        "x_arkret_extension_container":"strand_metadata_fields",
+        "properties":{"calendar":{"preservable_on_redaction":true},"label":{"preservable_on_redaction":true}}});
+    let mut shadow = document.clone();
+    shadow["$id"] = json!(calendar);
+    if arkret_schema::validate_schema_definition_payload(&json!({"value":shadow})).is_ok() {
+        bail!("ak.schema.define shadowed the calendar profile");
+    }
+    let mut outcomes = Vec::new();
+    for refs in [json!([calendar, custom]), json!([custom, calendar])] {
+        let bindings = arkret_schema::redaction_schema_bindings(strand, Some(&refs))?;
+        let paths = bindings.allowed_paths(std::slice::from_ref(&document))?;
+        if paths.iter().any(|path| path == "metadata.fields.calendar")
+            || !paths.iter().any(|path| path == "metadata.fields.label")
+        {
+            bail!("calendar erasure veto failed");
+        }
+        outcomes.push(paths);
+    }
+    if outcomes[0] != outcomes[1] {
+        bail!("schema_refs order changed redaction eligibility");
+    }
+    let exact = load_artifact_json("fixtures/exact-current-state-read-fixture.json")?;
+    let mut row = exact["valid_outcomes"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|case| case["case_id"] == "authorized_relation_present_snapshot_carrier")
+        })
+        .ok_or_else(|| anyhow!("missing exact Relation fixture"))?["value"]["current_state"]
+        .clone();
+    let validator = env.compile("schemas/current-state.schema.json#/$defs/current_relation")?;
+    if !validator.is_valid(&row)
+        || serde_json::from_value::<arkret_wire::CurrentState>(row.clone()).is_err()
+    {
+        bail!("invalid exact Relation current row");
+    }
+    row["value"].as_object_mut().unwrap().remove("id");
+    if validator.is_valid(&row) || serde_json::from_value::<arkret_wire::CurrentState>(row).is_ok()
+    {
+        bail!("missing Relation id escaped current row validation");
+    }
     let event = strand.replace(":strand:", ":event:");
     let scope = json!({"kind":"realm","realm_id":realm});
     for (family, mut original) in [

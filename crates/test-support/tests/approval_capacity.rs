@@ -1,0 +1,119 @@
+//! Detached signatures exercise the carrier and its exact byte budget.
+//! Current authorization and quorum membership remain Station checks.
+use anyhow::Result;
+use arkret_signatures::approval_signature::approval_signature_signing_bytes;
+use arkret_wire::{
+    ApprovalSignature, EventAdmissionSubmission, EventId, RealmId, ScopeRef, SpaceId,
+    StreamCommitId,
+};
+use ed25519_dalek::{Signer as _, SigningKey};
+use serde_json::json;
+
+#[test]
+fn independent_wip_and_management_layers_fit_the_event_carrier() -> Result<()> {
+    let id = |n| EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [n; 32]);
+    let realm = RealmId::from_event_id(&id(1));
+    let list = SpaceId::from_event_id(&id(2));
+    let commit = |n: u8| StreamCommitId::from_digest(arkret_canonical::sha256_bytes([n; 32]));
+    let scope = ScopeRef::Realm {
+        realm_id: realm.clone(),
+    };
+    for count in [17u8, 64, 65] {
+        let (kind, action, payload) = if count == 17 {
+            (
+                "ak.strand.move",
+                "ak.strand.move",
+                json!({"board_space_id":SpaceId::from_event_id(&id(5)),"strand_id":arkret_wire::StrandId::from_event_id(&id(3)),"target_space_id":list,"rank":"a0"}),
+            )
+        } else {
+            (
+                "ak.member.state",
+                "ak.agent.join",
+                json!({"membership":"join","member_actor_id":{"kind":"account","account_id":{"principal_id":"ak:did_core:web:owner.example","station_id":"ak:did_core:web:station.example"}}}),
+            )
+        };
+        let at: arkret_canonical::Timestamp = "2026-12-24T08:00:00.000Z".parse()?;
+        let event = arkret_wire::test_support::raw_event_at(
+            kind,
+            scope.clone(),
+            "ak:did_core:web:owner.example".parse()?,
+            "ak:did_core:web:station.example".parse()?,
+            payload,
+            at,
+        )?;
+        let mut authored = arkret_wire::AuthoredEvent::finalize_with_digest_suite(
+            event,
+            arkret_canonical::DigestSuite::Sha256,
+        )?;
+        let signer = arkret_signatures::Ed25519PayloadSigner::new(
+            SigningKey::from_bytes(&[101u8; 32]),
+            "did:web:owner.example".parse()?,
+            "did:web:owner.example#device".parse()?,
+        );
+        arkret_signatures::sign_event(
+            &mut authored,
+            &signer,
+            arkret_signatures::SignEventOptions::new().with_created_at(at),
+        )?;
+        let event = authored.into_event();
+        let digest = arkret_canonical::canonical_sha256(&event)?;
+        let mut votes = Vec::new();
+        for i in 0..count {
+            let context = match i {
+                0..8 => {
+                    json!({"context_kind":"grant","grant_id":arkret_wire::GrantId::from_event_id(&id(4))})
+                }
+                8..16 => json!({"context_kind":"realm_governance"}),
+                _ if count == 17 => {
+                    json!({"context_kind":"list_wip","list_space_id":list,"list_policy_revision":{"commit_id":commit(8),"stream_position":9}})
+                }
+                _ => {
+                    json!({"context_kind":"management","management_operation":"join","effective_scope":scope,"expected_commit_id":commit(i/8),"issued_at":"2026-12-24T08:00:00.000Z","expires_at":"2026-12-24T08:10:00.000Z"})
+                }
+            };
+            let did = format!("did:web:admin{i}.example");
+            let mut vote: ApprovalSignature = serde_json::from_value(json!({
+                "input":{"approval_context":context,"approval_target":{"target_kind":"event","event_id":event.event_id},
+                    "request_canonical_digest":digest,"operation":"ak.self.events.command.submit.v1",
+                    "action":action,"realm_id":realm,"initiating_actor_id":event.actor_id,"approver_did":did,
+                    "approved_at":"2026-12-24T08:01:00.000Z","nonce":format!("{count:02}{i:032}")},
+                "proof":{"verification_method":format!("{did}#key"),"signature":"A".repeat(86)}
+            }))?;
+            let key = SigningKey::from_bytes(&[i + 1; 32]);
+            let bytes = approval_signature_signing_bytes(&vote)?;
+            let signature = key.sign(&bytes);
+            vote.proof.signature = arkret_canonical::base64url_encode(signature.to_bytes());
+            vote.validate()?;
+            key.verifying_key()
+                .verify_strict(&approval_signature_signing_bytes(&vote)?, &signature)?;
+            if count == 17 && i == 16 {
+                vote.input.validate_list_wip_binding(
+                    &event,
+                    "ak.self.events.command.submit.v1",
+                    &list,
+                    &arkret_wire::CurrentRevision {
+                        commit_id: commit(8),
+                        stream_position: 9,
+                    },
+                )?;
+            }
+            votes.push(vote);
+        }
+        let mut submission = EventAdmissionSubmission::new(event);
+        submission.approval_signatures = Some(votes);
+        let bytes = arkret_canonical::canonical_json_bytes(&submission)?;
+        assert!(bytes.len() < 8_388_608);
+        let decoded = serde_json::from_slice::<EventAdmissionSubmission>(&bytes);
+        if count == 65 {
+            assert!(decoded.is_err());
+        } else {
+            let accepted = decoded?;
+            assert_eq!(
+                accepted.approval_signatures.unwrap().len(),
+                usize::from(count)
+            );
+            assert_eq!(arkret_canonical::canonical_sha256(&accepted.event)?, digest);
+        }
+    }
+    Ok(())
+}

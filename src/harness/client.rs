@@ -1108,7 +1108,7 @@ impl TestActorClient {
         let route = intent.push_route_id(gateway)?;
         let digest = intent.registration_intent_digest()?;
         let event=self.author_event(principal.pcr_realm_id.as_str(),"ak.device.push_route",serde_json::json!({
-            "account_id":account,"device_id":intent.device_id,"push_route":route,
+            "account_id":account,"device_id":self.device_id,"push_route":route,
             "push_gateway_id":gateway,"expected_server_revision":(revision).to_string(),
             "registration_intent_digest":digest,
             "encryption_key":arkret_canonical::base64url_encode(arkret::crypto::hpke::x25519_public_key(&[67;32])?),

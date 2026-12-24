@@ -168,13 +168,11 @@ pub async fn session_grant_presentation_uses_configured_coauth_introspection() -
                     "ak:request:{}",
                     uuid::Uuid::now_v7()
                 ))?,
-                device_id: arkret_wire::DeviceId::new(device_id.clone())?,
                 push_gateway_url: "https://floria.example/_arkret/edge/push/notify".to_owned(),
                 push_key: arkret_push::PushKey::new("webpush:opaque-token")
                     .map_err(anyhow::Error::msg)?,
                 platform: Some("web".to_owned()),
                 app_id: Some("inkson".to_owned()),
-                display_name: None,
                 visible_notification_opt_in: Some(false),
             },
             &arkret_wire::DidCoreId::new("ak:did_core:web:floria.example")?,

@@ -33,7 +33,6 @@ pub(super) async fn exercise(
         .await?;
     let intent = arkret_push::PushRegisterDeviceIntent {
         request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))?,
-        device_id: principal.device_id.clone(),
         push_gateway_url: format!("{}/_arkret/edge/push/notify", gateway.server.base_url),
         push_key: arkret_push::PushKey::new(format!(
             "native-private-{}",
@@ -42,7 +41,6 @@ pub(super) async fn exercise(
         .map_err(anyhow::Error::msg)?,
         platform: None,
         app_id: Some("org.arkret.native-push".into()),
-        display_name: None,
         visible_notification_opt_in: Some(false),
     };
     let registration = client

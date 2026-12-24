@@ -181,13 +181,11 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
                     "ak:request:{}",
                     uuid::Uuid::now_v7()
                 ))?,
-                device_id: arkret_wire::DeviceId::new(source.controller.device_id.clone())?,
                 push_gateway_url: format!("{}/_arkret/edge/push/notify", gateway.server.base_url),
                 push_key: arkret_push::PushKey::new(push_key.clone())
                     .map_err(anyhow::Error::msg)?,
                 platform: None,
                 app_id: Some("org.arkret.native-push".to_owned()),
-                display_name: None,
                 visible_notification_opt_in: Some(false),
             },
             &gateway.identity.service_id,

@@ -211,15 +211,21 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
     );
 
     // (5) retraction withholds every version from Bob and keeps its own Commit.
+    let mut retraction = message_redact_payload(message_event_id.as_str(), Some("retracted"))?;
+    let target = retraction["message_id"].clone();
+    let request = serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id},"selector":{"kind":"object_redaction","target_ref":target}});
+    let exact = || {
+        member
+            .post("/_arkret/self/current-state/exact")
+            .json(&request)
+    };
+    expect_json(exact(), StatusCode::NOT_FOUND).await?;
+    retraction["preserve"] = serde_json::json!(["created_at", "created_by"]);
     let redacted = expect_json(
         author.post("/_arkret/self/events").canonical_json(
             &crate::publication::initial_submission(
                 author
-                    .author_event(
-                        &realm_id,
-                        "ak.message.redact",
-                        message_redact_payload(message_event_id.as_str(), Some("retracted"))?,
-                    )
+                    .author_event(&realm_id, "ak.message.redact", retraction.clone())
                     .await?,
                 "",
             )?,
@@ -243,6 +249,61 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
         row(&after, redact_event_id.as_str())?.is_some(),
         "the redaction itself stays disclosed"
     );
+
+    let first = expect_json(exact(), StatusCode::OK).await?;
+    let initial = &first["current_state"]["value"]["redacted_message"];
+    ensure!(
+        initial["created_by"] == serde_json::json!(original.actor_id)
+            && initial.get("content").is_none()
+    );
+    retraction["preserve"] = serde_json::json!(["created_at"]);
+    author
+        .submit_event(&realm_id, "ak.message.redact", retraction)
+        .await?;
+    let after = committed_stream(&member, &realm_id).await?;
+    let tightened = expect_json(exact(), StatusCode::OK).await?;
+    let current = &tightened["current_state"];
+    let stub = &current["value"]["redacted_message"];
+    ensure!(
+        stub.get("created_by").is_none()
+            && stub["created_at"].is_string()
+            && stub["strand_id"] == serde_json::json!(strand_id)
+            && stub["redaction_event_id"] == redact_event_id.as_str()
+            && stub["state_changed_at"] == initial["state_changed_at"]
+    );
+    let assertions = current["value"]["assertions"]
+        .as_array()
+        .context("missing redaction assertions")?;
+    ensure!(assertions.len() == 2);
+    for assertion in assertions {
+        let id = assertion["tag_id"]
+            .as_str()
+            .and_then(|t| t.strip_suffix(":0"))
+            .context("bad redaction dot")?;
+        let event = row(&after, id)?
+            .as_ref()
+            .context("scan withheld redaction")?;
+        ensure!(event["payload"] == assertion["value"]);
+    }
+    let snapshot = super::strand_watch_live::signed_snapshot(
+        &member,
+        &arkret_wire::RealmId::new(realm_id.as_str())?,
+    )
+    .await?;
+    ensure!(
+        snapshot
+            .current_state_entries
+            .iter()
+            .any(|row| serde_json::to_value(row).ok().as_ref() == Some(current)),
+        "snapshot and scan baseline diverge"
+    );
+    expect_json(
+        outsider
+            .post("/_arkret/self/current-state/exact")
+            .json(&request),
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
 
     // (6) a retracted Message cannot be edited again.
     let too_late = author

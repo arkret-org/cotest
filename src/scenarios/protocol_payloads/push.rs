@@ -15,7 +15,6 @@
 
 use anyhow::{Context, Result, ensure};
 use arkret_push::{PushKey, PushRegisterDeviceIntent, PushUnregisterDeviceIntent};
-use arkret_wire::DeviceId;
 use reqwest::StatusCode;
 
 use crate::harness::{TestActorClient, expect_api_error, expect_response};
@@ -38,27 +37,39 @@ async fn register_with_not_onboarded_gateway(
     client: &TestActorClient,
     request_id: &arkret_wire::RequestId,
 ) -> Result<()> {
+    let signed = client
+        .signed_push_registration(
+            PushRegisterDeviceIntent {
+                request_id: request_id.clone(),
+                push_gateway_url: NOT_ONBOARDED_GATEWAY_URL.to_owned(),
+                push_key: PushKey::new("opaque").map_err(anyhow::Error::msg)?,
+                platform: Some("desktop".to_owned()),
+                app_id: Some(APP_ID.to_owned()),
+                visible_notification_opt_in: Some(false),
+            },
+            &arkret_wire::DidCoreId::new("ak:did_core:web:push.example")?,
+            0,
+        )
+        .await?;
+    for (field, value) in [
+        ("device_id", client.device_id.as_str()),
+        ("display_name", "legacy name"),
+    ] {
+        let mut legacy = serde_json::to_value(&signed)?;
+        legacy[field] = serde_json::json!(value);
+        expect_api_error(
+            client
+                .post("/_arkret/edge/push/device-registrations/register")
+                .json(&legacy),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "schema_violation",
+        )
+        .await?;
+    }
     let problem = expect_api_error(
         client
             .post("/_arkret/edge/push/device-registrations/register")
-            .json(
-                &client
-                    .signed_push_registration(
-                        PushRegisterDeviceIntent {
-                            request_id: request_id.clone(),
-                            device_id: DeviceId::new(client.device_id.clone())?,
-                            push_gateway_url: NOT_ONBOARDED_GATEWAY_URL.to_owned(),
-                            push_key: PushKey::new("opaque").map_err(anyhow::Error::msg)?,
-                            platform: Some("desktop".to_owned()),
-                            app_id: Some(APP_ID.to_owned()),
-                            display_name: None,
-                            visible_notification_opt_in: Some(false),
-                        },
-                        &arkret_wire::DidCoreId::new("ak:did_core:web:push.example")?,
-                        0,
-                    )
-                    .await?,
-            ),
+            .json(&signed),
         StatusCode::SERVICE_UNAVAILABLE,
         "push_gateway_unreachable",
     )

@@ -250,12 +250,10 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
                                 "ak:request:{}",
                                 uuid::Uuid::now_v7()
                             ))?,
-                            device_id: DeviceId::new(alice.device_id.clone())?,
                             push_gateway_url: "https://push.example".to_owned(),
                             push_key: PushKey::new("opaque").map_err(anyhow::Error::msg)?,
                             platform: Some("desktop".to_owned()),
                             app_id: Some("inkson".to_owned()),
-                            display_name: None,
                             visible_notification_opt_in: Some(false),
                         },
                         &arkret_wire::DidCoreId::new("ak:did_core:web:push.example")?,

@@ -189,13 +189,11 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
                             "ak:request:{}",
                             uuid::Uuid::now_v7()
                         ))?,
-                        device_id: arkret_wire::DeviceId::new(alice.device_id.clone())?,
                         push_gateway_url: "https://push.example/spotcheck".to_owned(),
                         push_key: arkret_push::PushKey::new("cotest-spotcheck-key")
                             .map_err(anyhow::Error::msg)?,
                         platform: Some("web".to_owned()),
                         app_id: None,
-                        display_name: None,
                         visible_notification_opt_in: Some(false),
                     },
                     &arkret_wire::DidCoreId::new("ak:did_core:web:push.example")?,
