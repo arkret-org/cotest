@@ -1,7 +1,5 @@
 //! Real same-key controller renewal and its commit-ordered signed basis.
 
-use arkret_models_collaboration::events_payloads::agent::AgentKeySupersession;
-
 use super::*;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores;
 
@@ -126,11 +124,6 @@ pub(super) async fn renew_with_real_issuer(
     );
     agent.runtime = runtime;
     agent.issuer_request = Some(request);
-    payload.supersedes = vec![AgentKeySupersession {
-        key_id: payload.key_id.clone(),
-        authorized_event_ref: agent.key_authorization.clone(),
-    }]
-    .into();
     payload.issued_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     payload.expected_control_commit_id = controller
@@ -327,11 +320,6 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
             && dot.expires_at == payload.expires_at
     );
     let mut next = payload.clone();
-    next.supersedes = vec![AgentKeySupersession {
-        key_id: dot.key_id.clone(),
-        authorized_event_ref: dot.authorized_event_ref.clone(),
-    }]
-    .into();
     next.issued_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     next.expected_control_commit_id = state.control_commit_id.clone();
@@ -343,7 +331,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     )
     .await?;
     let mut empty_basis = next.clone();
-    empty_basis.supersedes = Default::default();
+    empty_basis.expected_control_commit_id = arkret_wire::StreamCommitId::from_digest([41; 32]);
     refuse_without_effects(
         &controller,
         renewal(&controller, &agent, &empty_basis)?,
@@ -664,7 +652,6 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     let mut resurrect = payload.clone();
     resurrect.issued_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-    resurrect.supersedes = Default::default();
     resurrect.expected_control_commit_id = state.control_commit_id;
     certify_runtime(
         controller,

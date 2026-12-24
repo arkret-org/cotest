@@ -496,7 +496,7 @@ function eventActorId(
     return actor;
   }
   if (actor?.kind === "realm") {
-    requireDidCoreId(actor.realm_actor_id.principal_id);
+    if (!/^ak:bot:[A-Za-z0-9_-]{44}$/.test(actor.realm_actor_id.bot_id)) throw new Error("Realm Actor requires a BotId");
     if (!actor.realm_actor_id.realm_id) throw new Error("Realm Actor omits realm_id");
     return actor;
   }
@@ -510,7 +510,7 @@ export function eventPrincipalId(event: Record<string, unknown>): string {
   const actor = eventActorId(event);
   switch (actor.kind) {
     case "account": return actor.account_id.principal_id;
-    case "realm": return actor.realm_actor_id.principal_id;
+    case "realm": throw new Error("Realm Actors use their exact Bot identity, not an account principal");
     case "service": return actor.service_id;
     case "ghost": throw new Error("A Ghost Actor does not have a signing principal");
   }
@@ -705,25 +705,21 @@ export async function createRealmApi(
   // Whether content must be end-to-end encrypted is no longer a declared
   // profile: it follows from whether this scope has an accepted
   // `ak.mls.genesis`. The bundle therefore carries only what is still policy.
-  pushBootstrapEvent("ak.realm.policy_bundle", {
-    policy_revision: 1,
-    federation_policy: data.federation_policy ?? "restricted",
-  });
-  pushBootstrapEvent("ak.realm.join_rule", {
-    value: realmGenesis.initial_join_rule,
-  });
-  pushBootstrapEvent("ak.realm.history_access", {
-    from: null,
-    to: realmGenesis.initial_history_access,
-  });
-  pushBootstrapEvent("ak.realm.discovery", {
-    value: { discoverability: realmGenesis.initial_discoverability },
-  });
-  if (plaintextVisibleServices.length > 0) {
-    pushBootstrapEvent("ak.realm.plaintext_visible_services", {
-      services: plaintextVisibleServices,
-    });
-  }
+pushBootstrapEvent("ak.realm.settings.update", {
+  expected_commit_id:null,
+  settings:{
+    join_rule:realmGenesis.initial_join_rule,
+    discoverability:{discoverability:realmGenesis.initial_discoverability},
+    history_access:realmGenesis.initial_history_access,
+    schema_refs:["ak.schema.realm.v1"],default_strand_id:null,
+    preview_policy:{preview_kind:"none",audiences:["invited"],fields:["title"]},
+    asset_privacy_policy:{download_mode:"provider_proxy",direct_download_allowed:false,client_digest_check_required:true},
+    read_receipt_policy:{disclosure:"disabled"},
+    search_policy:{enabled_profile_refs:[],allowed_service_ids:[],data_classes:[]},
+    plaintext_visible_services:plaintextVisibleServices,media_service:null,
+    policy_components:{policy_revision:1,federation_policy:data.federation_policy??"restricted"},
+  },
+});
   const creatorServiceId =
     data.creator_id ?? colandServiceId(opts.server);
   const creatorActorId = {
@@ -910,50 +906,26 @@ export async function joinRealmMemberByInviteApi(
   return outcome;
 }
 
-// The current `realm_policy_bundle` typed result of a Realm.
-//
-// event-kind-registry.json projects every accepted `ak.realm.policy_bundle`
-// with `state_projection: {kind: "set", value: {field: "payload"}}`, and
-// authz/event-auth-state-resolution.md section 6 makes the last accepted write
-// on the Realm stream the current value. The committed stream scan
-// (`ak.self.realm_stream.read.list.v1` / `/_arkret/self/streams/scan`) is therefore
-// the read surface: the payload of the last committed bundle Event is the
-// complete current component set.
+// Take the settings value and its own revision from the same verified cut.
+export async function currentRealmSettings(request:APIRequestContext,token:string,realmId:string,opts:{server?:ColandKey}={}) {
+  const response=await readRealmSnapshotHead(request,token,colandBaseUrl(opts.server),realmId);
+  expect(response.status(),`Realm settings for ${realmId}`).toBe(200);
+  const rows=(await response.json()).entries as Array<{selector:{kind:string};revision:{commit_id:string};value:Record<string,unknown>}>;
+  const settings=rows.filter(row=>row.selector.kind==="realm_settings");
+  expect(settings).toHaveLength(1);
+  return {expected_commit_id:settings[0].revision.commit_id,settings:settings[0].value};
+}
+
 export async function readCurrentRealmPolicyBundleApi(
   request: APIRequestContext,
   token: string,
   realmId: string,
   opts: { server?: ColandKey } = {},
 ): Promise<Record<string, unknown>> {
-  const scan = await scanRealmStreamApi(request, token, realmId, { server: opts.server });
-  expect(scan.truncated, `Realm ${realmId} stream scan must reach the stream head`).toBe(false);
-  const bundles = scan.events.filter(
-    (event) => event?.kind === "ak.realm.policy_bundle",
-  );
-  expect(bundles.length, `Realm ${realmId} has an accepted policy bundle`).toBeGreaterThan(0);
-  const payload = bundles[bundles.length - 1].payload;
-  expect(
-    payload !== null && typeof payload === "object" && !Array.isArray(payload),
-    `Realm ${realmId} policy bundle payload is a closed object`,
-  ).toBe(true);
-  const policy = payload as Record<string, unknown>;
-  expect(typeof policy.policy_revision, `Realm ${realmId} policy_revision`).toBe("number");
-  return policy;
+const current=await currentRealmSettings(request,token,realmId,opts);
+  return current.settings.policy_components as Record<string,unknown>;
 }
 
-// join-policy.md §3 — write the per-Realm `join_policy` component as a
-// `ak.realm.policy_bundle` revision.
-//
-// The payload IS the flat closed `realm_policy_bundle_payload`
-// (`required: ["policy_revision"]`, `minProperties: 2`,
-// `additionalProperties: false`) — not a `{value: ...}` state-payload wrapper,
-// and it carries no `realm_id`: the governed Realm is the envelope's.
-//
-// Every revision restates the complete component set with a strictly
-// monotonic `policy_revision` (models/realm-and-space.md section 2.5).
-// Preserve every current component and change only `policy_revision` +
-// `join_policy`; omitting current components can violate one-way policy
-// ratchets.
 export async function writeJoinPolicyApi(
   request: APIRequestContext,
   token: string,
@@ -963,16 +935,16 @@ export async function writeJoinPolicyApi(
 ): Promise<string> {
   const actorId = await currentActorIdApi(request, token, opts);
   const digest = `sha256:${sha256CanonicalJson(joinPolicy)}`;
-  const currentPolicy = await readCurrentRealmPolicyBundleApi(request, token, realmId, opts);
+const update=await currentRealmSettings(request,token,realmId,opts);
+  const currentPolicy=update.settings.policy_components as Record<string,unknown>;
   const policyRevision = Number(currentPolicy.policy_revision) + 1;
   const policyEvent = signedEventEnvelope({
     actorId,
     realmId,
-    kind: "ak.realm.policy_bundle",
+    kind:"ak.realm.settings.update",
     payload: {
-      ...currentPolicy,
-      policy_revision: policyRevision,
-      join_policy: joinPolicy,
+      ...update,
+      settings:{...update.settings,policy_components:{...currentPolicy,policy_revision:policyRevision,join_policy:joinPolicy}},
     },
   });
   await submitSignedEventApi(request, token, policyEvent, {
@@ -2596,13 +2568,14 @@ export async function resolveDefaultStrandId(
   if (!current) throw new Error("Default Strand projection unavailable");
   if (current.defaultId) return current.defaultId;
   const strandId = await createDiscussionStrandApi(request, token, realmId, actorId, opts);
+  const update=await currentRealmSettings(request,token,realmId,opts);
+  expect(update.settings.default_strand_id).toBeNull();
   const setDefault = signedEventEnvelope({
     actorId,
     realmId,
-    kind: "ak.realm.default_strand.set",
+    kind:"ak.realm.settings.update",
     server: opts.server,
-    // An empty projection cannot distinguish a cleared pointer from a first write.
-    payload: { strand_id: strandId, expected_default_strand_id: null },
+    payload:{...update,settings:{...update.settings,default_strand_id:strandId}},
   });
   await submitSignedEventApi(request, token, setDefault, {
     server: opts.server,

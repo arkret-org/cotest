@@ -301,8 +301,9 @@ pub(super) async fn run_install_admission(pool: PgPool) {
         );
         assert_eq!(
             problem["type"],
-            "https://arkret.org/problems/applet_e2ee_join_unauthorized"
+            "https://arkret.org/problems/capability_denied"
         );
+        assert_eq!(problem["reason_code"], "applet_e2ee_join_unauthorized");
         assert_eq!(
             boxed_step(|| async { install_admission_footprint(&factory.fixture).await }).await,
             before
@@ -476,13 +477,12 @@ async fn install_admission_reproof_and_missing_creation(factory: &AppletAuthorin
         &factory.fixture,
         &first_registration.event_id,
         &arkret_wire::GrantId::from_event_id(&provision.event_id),
-        &service.archive,
     )
     .await;
     let pending = arkret_identity::managed_actor_authoring::author_realm_actor_create(
-        candidate.clone(),
+        candidate.payload.clone(),
         arkret_canonical::DigestSuite::Sha256,
-        candidate.control_signature.created_at,
+        candidate.issued_at,
         &signer,
     )
     .unwrap();
@@ -647,13 +647,12 @@ async fn install_admission_reproof_and_missing_creation(factory: &AppletAuthorin
         &factory.fixture,
         &body.authoring_request_basis.registration_event.event_id,
         &arkret_wire::GrantId::from_event_id(&wrong_source.event_id),
-        &service.archive,
     )
     .await;
     let original = arkret_identity::managed_actor_authoring::author_realm_actor_create(
-        candidate.clone(),
+        candidate.payload.clone(),
         arkret_canonical::DigestSuite::Sha256,
-        candidate.control_signature.created_at,
+        candidate.issued_at,
         &signer,
     )
     .unwrap();
@@ -700,11 +699,7 @@ async fn install_admission_reproof_and_missing_creation(factory: &AppletAuthorin
     );
 }
 
-pub(super) async fn policy_blocks_fresh_native_join(
-    fixture: &Fixture,
-    package: &AppletPackage,
-    manager_archive: &FixtureManagerArchive,
-) {
+pub(super) async fn policy_blocks_fresh_native_join(fixture: &Fixture, package: &AppletPackage) {
     let scope = ScopeRef::Realm {
         realm_id: fixture.realm.clone(),
     };
@@ -748,13 +743,12 @@ pub(super) async fn policy_blocks_fresh_native_join(
         fixture,
         &registration.event_id,
         &arkret_wire::GrantId::from_event_id(&creation.event_id),
-        manager_archive,
     )
     .await;
     let event = arkret_identity::managed_actor_authoring::author_realm_actor_create(
-        candidate.clone(),
+        candidate.payload.clone(),
         arkret_canonical::DigestSuite::Sha256,
-        candidate.control_signature.created_at,
+        candidate.issued_at,
         &signer,
     )
     .unwrap();
@@ -843,7 +837,7 @@ pub(super) async fn policy_blocks_fresh_native_join(
     );
     // A distinct accepted identity still joins after both provision sources
     // close. The original subject below is already created and authorized too.
-    boxed_step(|| admission_native_endpoint(fixture, package, 93, true, manager_archive)).await;
+    boxed_step(|| admission_native_endpoint(fixture, package, 93, true)).await;
     install_admission_policy(fixture, &package.applet_id, &package.service_id, "join").await;
     let metadata = AppletManagedDeviceMetadata {
         actor_id: candidate.actor_id,
@@ -899,11 +893,7 @@ pub(super) async fn admission_native_endpoint(
     package: &AppletPackage,
     key_seed: u8,
     close_creation: bool,
-    manager_archive: &FixtureManagerArchive,
-) -> (
-    RealmActorCreatePayload,
-    coland_storage::AppletManagedDeviceAuthority,
-) {
+) -> (BoundBot, coland_storage::AppletManagedDeviceAuthority) {
     let scope = ScopeRef::Realm {
         realm_id: fixture.realm.clone(),
     };
@@ -941,13 +931,13 @@ pub(super) async fn admission_native_endpoint(
         &arkret_wire::GrantId::from_event_id(
             &source(arkret_wire::CapabilityActionId::APPLET_BOT_PROVISION).event_id,
         ),
-        manager_archive,
     )
     .await;
+    let candidate = bind_endpoint(candidate.payload, candidate.issued_at, &signer, key_seed);
     let create = arkret_identity::managed_actor_authoring::author_realm_actor_create(
-        candidate.clone(),
+        candidate.payload.clone(),
         arkret_canonical::DigestSuite::Sha256,
-        candidate.control_signature.created_at,
+        candidate.issued_at,
         &signer,
     )
     .unwrap();
@@ -985,9 +975,6 @@ pub(super) async fn admission_native_endpoint(
             &candidate,
             &accepted.commit,
             key_seed,
-            arkret_canonical::normalize_timestamp_canonical(
-                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15),
-            ),
         )
     })
     .await;
@@ -1146,8 +1133,9 @@ pub(super) async fn admission_native_endpoint(
         );
         assert_eq!(
             problem["type"],
-            "https://arkret.org/problems/applet_e2ee_join_unauthorized"
+            "https://arkret.org/problems/capability_denied"
         );
+        assert_eq!(problem["reason_code"], "applet_e2ee_join_unauthorized");
         assert_eq!(after, before);
     }
 
@@ -1172,47 +1160,19 @@ pub(super) async fn admission_native_endpoint(
     (candidate, authority)
 }
 
-pub(super) async fn admission_pause_target(fixture: &Fixture, candidate: &RealmActorCreatePayload) {
-    let actor = &candidate.actor_id;
-    let status_ref = actor_current_ref(
-        fixture,
-        actor,
-        json!({"kind":"realm_actor_status","actor_id":actor,"gate":"owner"}),
-    )
-    .await;
-    let control_ref = actor_current_ref(
-        fixture,
-        actor,
-        json!({"kind":"realm_actor_control","actor_id":actor}),
-    )
-    .await;
-    let event = owner_status_event(
-        fixture,
-        candidate,
-        &status_ref,
-        &candidate.control_method_kid,
-        &[33; 32],
-        RealmActorStatusSetPayloadState::Paused,
+pub(super) async fn admission_pause_target(
+    fixture: &Fixture,
+    package: &AppletPackage,
+    candidate: &BoundBot,
+) {
+    let expected = current_commit_id(fixture, &candidate.actor_id, "realm_actor_state").await;
+    let event = bot_service_event(
+        package,
+        &fixture.realm,
+        EventKind::RealmActorStatusSet,
+        json!({"target_actor_id":candidate.actor_id,"gate":"owner","state":"paused","expected_commit_id":expected}),
     );
-    let metadata = RealmActorControlHttpMetadata {
-        actor_id: actor.clone(),
-        control_ref,
-    };
-    let request = arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
-        arkret_wire::EventAdmissionSubmission::new(event.clone()),
-    );
-    let (status, value) = boxed_step(|| async {
-        control_post(
-            fixture,
-            &metadata,
-            &candidate.control_method_kid,
-            "/_arkret/self/events",
-            arkret_wire::ServiceOperationId::SelfEventsCommandSubmitV1,
-            &json!(request),
-        )
-        .await
-    })
-    .await;
+    let (status, value) = bot_service_submit(fixture, package, &event).await;
     assert_eq!(
         status,
         StatusCode::OK,

@@ -501,7 +501,7 @@ pub async fn remaining_witness_and_rejoin() -> Result<()> {
 /// Revoke complete-byte policy and Realm membership through signed Events.
 /// No SQL fixture may manufacture a revoked authority verdict.
 pub async fn scope_and_policy_withdrawal() -> Result<()> {
-    use arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServicesPayload;
+    use arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleService;
 
     let Some(mut fixture) = current_origin_fixture("frozen-scope-policy-withdrawal").await? else {
         return Ok(());
@@ -525,11 +525,11 @@ pub async fn scope_and_policy_withdrawal() -> Result<()> {
         .iter()
         .find(|row| {
             row["realm_id"] == fixture.realm
-                && row["state_family"] == "realm_plaintext_visible_services"
+                && row["state_family"] == "realm_settings"
         })
-        .context("accepted plaintext policy")?["value"]
+        .context("accepted plaintext policy")?["value"]["plaintext_visible_services"]
         .clone();
-    let original_policy: PlaintextVisibleServicesPayload = serde_json::from_value(policy)?;
+    let original_policy: Vec<PlaintextVisibleService> = serde_json::from_value(policy)?;
     hold_schedule(&source, true).await?;
     let (_, pending_commit) = alice_message(
         &fixture.alice,
@@ -543,15 +543,12 @@ pub async fn scope_and_policy_withdrawal() -> Result<()> {
     frozen(&pending, 1)?;
     let mut withdrawn = original_policy.clone();
     withdrawn
-        .services
         .retain(|service| service.service_id != *fixture.group.server(1).service_id());
     let denied = fixture
         .bob
-        .author_event(
+        .author_realm_setting(
             &fixture.realm,
-            EventKind::RealmPlaintextVisibleServices.as_str(),
-            withdrawn.to_value()?,
-        )
+            "plaintext_visible_services",serde_json::to_value(&withdrawn)?)
         .await?;
     let before_denied = acceptance_rows(&source).await?;
     let response = fixture
@@ -570,11 +567,9 @@ pub async fn scope_and_policy_withdrawal() -> Result<()> {
     )?;
     let event = fixture
         .alice
-        .author_event(
+        .author_realm_setting(
             &fixture.realm,
-            EventKind::RealmPlaintextVisibleServices.as_str(),
-            withdrawn.to_value()?,
-        )
+            "plaintext_visible_services",serde_json::to_value(&withdrawn)?)
         .await?;
     let cut =
         submit_and_expect_commit(&fixture.alice, &fixture.alice_account, ALICE_DEVICE, &event)
@@ -599,11 +594,9 @@ pub async fn scope_and_policy_withdrawal() -> Result<()> {
         "source_before":before,"source_after":acceptance_rows(&source).await?,"receiver_unchanged":receiver_before});
     let event = fixture
         .alice
-        .author_event(
+        .author_realm_setting(
             &fixture.realm,
-            EventKind::RealmPlaintextVisibleServices.as_str(),
-            original_policy.to_value()?,
-        )
+            "plaintext_visible_services",serde_json::to_value(&original_policy)?)
         .await?;
     let restored =
         submit_and_expect_commit(&fixture.alice, &fixture.alice_account, ALICE_DEVICE, &event)

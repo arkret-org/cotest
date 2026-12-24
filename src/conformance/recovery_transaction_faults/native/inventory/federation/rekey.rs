@@ -187,7 +187,7 @@ pub(super) async fn run(
     ensure!(
         status.as_u16() == problem.status
             && matches!(
-                (status.as_u16(), problem.code()),
+                (status.as_u16(), problem.diagnostic_code()),
                 (403, "device_unauthorized") | (409, "device_revoked")
             )
     );

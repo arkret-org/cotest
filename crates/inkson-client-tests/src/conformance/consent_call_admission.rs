@@ -8,7 +8,7 @@ use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::call_invitation::*;
 use arkret_models_collaboration::events_payloads::call::{CallCreatePayload, CallInitialState};
 use arkret_models_kernel::events_payloads::consent::ConsentPermission;
-use arkret_models_kernel::events_payloads::realm::RealmMediaServicePayload;
+use arkret_models_kernel::events_payloads::realm::RealmMediaServiceValue;
 use arkret_wire::{ActorId, ConsentScope, EventAdmissionSubmission, EventKind, ScopeRef};
 use cotest::scenarios::mls_lifecycle_live::{Member, MlsClientObserver};
 
@@ -419,7 +419,7 @@ async fn exercise_token_invitation_mismatches(
         } else if broken_envelope_relation {
             (
                 reqwest::StatusCode::BAD_REQUEST,
-                "https://arkret.org/problems/param_invalid",
+                "https://arkret.org/problems/invalid_request",
             )
         } else {
             (
@@ -543,15 +543,15 @@ async fn run_at_accepted_mls(
         .base_url()
         .join("/_arkret/self/calls/media-tokens/issue")?
         .to_string();
-    let media: RealmMediaServicePayload = serde_json::from_value(
-        serde_json::json!({"value":{"service_id":holder.account.station_id,"foci":[{"focus_id":"consent-native","focus_kind":"arkret_native","token_endpoint":endpoint,"connect_url":holder.client.sdk().base_url().to_string()}]}}),
+    let media: RealmMediaServiceValue = serde_json::from_value(
+        serde_json::json!({"service_id":holder.account.station_id,"foci":[{"focus_id":"consent-native","focus_kind":"arkret_native","token_endpoint":endpoint,"connect_url":holder.client.sdk().base_url().to_string()}]}),
     )?;
     media.validate()?;
     let event = sender
         .client
-        .author_event(
+        .author_realm_setting(
             realm.as_str(),
-            EventKind::RealmMediaService.as_str(),
+            "media_service",
             serde_json::to_value(media)?,
         )
         .await?;

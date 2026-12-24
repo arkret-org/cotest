@@ -38,7 +38,7 @@ fn productivity_registry_entries_are_present_and_exact() {
         arkret_wire::event_kind_str::PIN_ADD,
         arkret_wire::event_kind_str::PIN_REMOVE,
         arkret_wire::event_kind_str::PIN_REORDER,
-        arkret_wire::event_kind_str::REALM_SEARCH_POLICY,
+        arkret_wire::event_kind_str::REALM_SETTINGS_UPDATE,
     ] {
         assert!(
             event_kinds.contains(expected),
@@ -58,7 +58,7 @@ fn productivity_registry_entries_are_present_and_exact() {
         "ak.pin.add",
         "ak.pin.remove",
         "ak.pin.reorder",
-        "ak.realm.search_policy",
+        arkret_wire::CapabilityActionId::RealmSearchPolicy.as_str(),
     ] {
         assert!(
             actions.contains(expected),
@@ -168,29 +168,36 @@ fn productivity_payload_validator_accepts_current_fields_and_rejects_drafts() {
         )
         .unwrap();
 
+    let acceptance: Value = serde_json::from_slice(
+        &std::fs::read(artifacts_root().join("fixtures/event-acceptance-fixture.json")).unwrap(),
+    )
+    .unwrap();
+    let mut payload = acceptance["event_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["case_id"] == "realm_settings_update")
+        .unwrap()["input"]["payload"]
+        .clone();
+    payload["settings"]["search_policy"] = json!({
+        "enabled_profile_refs": ["ak.profile.search.client_index.v1"],
+        "allowed_service_ids": ["ak:did_core:web:search.example"],
+        "data_classes": ["encrypted_index"],
+        "index_retention_ms": 86400000,
+        "revocation_behavior": "fail_closed"
+    });
     catalog
-        .validate_payload(
-            arkret_wire::event_kind_str::REALM_SEARCH_POLICY,
-            &json!({
-                "enabled_profile_refs": ["ak.profile.search.client_index.v1"],
-                "allowed_service_ids": ["ak:did_core:web:search.example"],
-                "data_classes": ["encrypted_index"],
-                "index_retention_ms": 86400000,
-                "revocation_behavior": "fail_closed"
-            }),
-        )
+        .validate_payload(arkret_wire::event_kind_str::REALM_SETTINGS_UPDATE, &payload)
         .unwrap();
+    payload["settings"]["search_policy"] = json!({
+        "profile_refs": ["ak.profile.search.blind_index.v1"],
+        "service_ids": ["did:web:search.example"],
+        "data_classes": ["encrypted_index"],
+        "shard_id": "old-field"
+    });
     assert!(
         catalog
-            .validate_payload(
-                arkret_wire::event_kind_str::REALM_SEARCH_POLICY,
-                &json!({
-                    "profile_refs": ["ak.profile.search.blind_index.v1"],
-                    "service_ids": ["did:web:search.example"],
-                    "data_classes": ["encrypted_index"],
-                    "shard_id": "old-field"
-                }),
-            )
+            .validate_payload(arkret_wire::event_kind_str::REALM_SETTINGS_UPDATE, &payload)
             .is_err(),
         "old search policy field names must not validate"
     );

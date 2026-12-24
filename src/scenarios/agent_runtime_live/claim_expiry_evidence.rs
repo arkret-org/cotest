@@ -1,6 +1,5 @@
 //! Direct Agent runtime key claim failure classifications on accepted controller authority.
 use arkret_models_collaboration::agent_operations::AgentGetResponseBody;
-use arkret_models_collaboration::events_payloads::agent::AgentKeySupersession;
 
 use super::*;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores;
@@ -117,20 +116,6 @@ pub(super) async fn replacement_material_with_scope(
     if let Some(scope) = scope {
         authorization.agent_key_scope = scope;
     }
-    let supersedes: Vec<_> = ctrl_view
-        .key_state
-        .active_authorizations
-        .iter()
-        .map(|dot| AgentKeySupersession {
-            key_id: dot.key_id.clone(),
-            authorized_event_ref: dot.authorized_event_ref.clone(),
-        })
-        .collect();
-    authorization.supersedes = if supersedes.is_empty() {
-        Default::default()
-    } else {
-        supersedes.into()
-    };
     authorization.key_id = NonEmptyString::new(
         method
             .as_str()

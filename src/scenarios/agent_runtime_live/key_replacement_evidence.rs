@@ -3,7 +3,6 @@
 use arkret_models_collaboration::agent_operations::{
     AgentControllerView, AgentGetResponseBody, AgentLifecycleState,
 };
-use arkret_models_collaboration::events_payloads::agent::AgentKeySupersession;
 use serde_json::Value;
 
 use super::*;
@@ -50,11 +49,11 @@ async fn view(
     Ok(*ctrl_view)
 }
 
-fn supersedes_request(
+fn revision_request(
     material: &claim_expiry_evidence::ReplacementMaterial,
     controller: &TestActorClient,
     agent: &AgentRuntimeSession,
-    supersedes: Vec<AgentKeySupersession>,
+    revision: arkret_wire::StreamCommitId,
 ) -> Result<arkret_wire::EventAdmissionSubmission> {
     let principal = controller
         .principal
@@ -63,11 +62,7 @@ fn supersedes_request(
     let method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
     let mut payload = AgentKeyAuthorizePayload::try_from(&material.submission.event)?;
-    payload.supersedes = if supersedes.is_empty() {
-        Default::default()
-    } else {
-        supersedes.into()
-    };
+    payload.expected_control_commit_id = revision;
     let event = sign(
         arkret_event_draft::build_agent_key_authorize_intent(
             &payload,
@@ -91,7 +86,7 @@ fn supersedes_request(
     )
 }
 
-async fn refused_supersedes(
+async fn refused_revision(
     controller: &TestActorClient,
     url: &str,
     submission: &arkret_wire::EventAdmissionSubmission,
@@ -106,13 +101,13 @@ async fn refused_supersedes(
         .await?;
     ensure!(
         response.status().is_client_error(),
-        "{label} supersedes was not rejected: {}",
+        "{label} revision was not rejected: {}",
         response.status()
     );
     let problem: arkret_wire::Problem = response.json().await?;
     ensure!(
         acceptance_rows_with_agent_stores(url, true).await? == before,
-        "{label} supersedes refusal changed full accepted/Agent state"
+        "{label} revision refusal changed full accepted/Agent state"
     );
     let conn_url = url.to_owned();
     let event_id = submission.event.event_id.to_string();
@@ -129,7 +124,7 @@ async fn refused_supersedes(
     })
     .await??;
     println!(
-        "[agent-key-replacement] rejected_supersedes={label}:{} full_business_footprint_unchanged=1",
+        "[agent-key-replacement] rejected_revision={label}:{} full_business_footprint_unchanged=1",
         problem.code()
     );
     Ok(())
@@ -274,29 +269,14 @@ pub async fn run_agent_key_replacement_production()
     let replacement =
         claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
     let original = AgentKeyAuthorizePayload::try_from(&replacement.submission.event)?
-        .supersedes
-        .into_value();
-    let wrong_ref = controller
-        .principal
-        .as_ref()
-        .context("controller")?
-        .founding_authorize_event_id
-        .clone();
-    let mut extra = original.clone();
-    extra.push(AgentKeySupersession {
-        key_id: NonEmptyString::new("unknown-runtime-key").map_err(anyhow::Error::msg)?,
-        authorized_event_ref: wrong_ref.clone(),
-    });
-    let mut wrong = original.clone();
-    wrong[0].authorized_event_ref = wrong_ref;
-    for (label, set) in [
-        ("partial", Vec::new()),
-        ("extra", extra),
-        ("wrong_authorized_event_ref", wrong),
-    ] {
-        let invalid = supersedes_request(&replacement, &controller, &agent, set)?;
-        refused_supersedes(&controller, &database_url, &invalid, label).await?;
-    }
+        .expected_control_commit_id;
+    let invalid = revision_request(
+        &replacement,
+        &controller,
+        &agent,
+        arkret_wire::StreamCommitId::from_digest([43; 32]),
+    )?;
+    refused_revision(&controller, &database_url, &invalid, "wrong_control_commit").await?;
     let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             controller
@@ -368,7 +348,7 @@ pub async fn run_agent_key_replacement_production()
             rows.len() == 1
                 && rows.iter().any(|row| {
                     let value: Value = row.get(0);
-                    value.get("supersedes") == Some(&superseded)
+                    value.get("expected_control_commit_id")==Some(&superseded)
                         && value.get("commit_id")
                             == Some(&serde_json::to_value(&commit.commit_id).expect("typed commit id"))
                         && value.get("agent_id").and_then(Value::as_str)
@@ -452,11 +432,9 @@ pub async fn run_agent_key_replacement_production()
     }
     let stale =
         claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
-    // The fixture now reads the current exact set when preparing a fresh
-    // candidate. Reuse the superseded original dots explicitly, while keeping
-    // the fresh candidate proof and current CAS coordinate.
-    let stale_request = supersedes_request(&stale, controller, &agent, original.clone())?;
-    refused_supersedes(&controller, &database_url, &stale_request, "stale").await?;
+    // Keep the original control revision and sign a new operation after replacement.
+    let stale_request = revision_request(&stale, controller, &agent, original.clone())?;
+    refused_revision(&controller, &database_url, &stale_request, "stale").await?;
     lifecycle(&controller, &agent, "deactivate").await?;
     let deactivated =
         claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;

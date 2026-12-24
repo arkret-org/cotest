@@ -77,7 +77,7 @@ pub async fn account_subscribe_rejects_stream_cursor_as_wait_for() -> Result<()>
     .await?;
     let wrong_purpose_problem: arkret_wire::Problem =
         serde_json::from_value(wrong_purpose.json()?)?;
-    assert_eq!(wrong_purpose_problem.code(), "param_invalid");
+    assert_eq!(wrong_purpose_problem.diagnostic_code(), "param_invalid");
 
     Ok(())
 }

@@ -70,6 +70,7 @@ pub(super) async fn project_head_recovery(pool: PgPool) {
         arkret_canonical::format_timestamp_canonical(strand.created_at)
     );
     strand = g.sign_admin(strand);
+    let source_strand=arkret_wire::StrandId::from_event_id(&strand.event_id);
     boxed_step(|| accepted_admin_domain_event(&g, strand)).await;
 
     boxed_step(|| join_foreign_project(&g, &h)).await;
@@ -99,7 +100,7 @@ pub(super) async fn project_head_recovery(pool: PgPool) {
             "genesis_salt":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","trust_domain":"ak:trust_domain:station.example",
             "security_class":"standard","governance_station_id":h.state.service_core_id(),
             "initial_join_rule":"closed","initial_history_access":"since_join","initial_discoverability":"invite_only",
-            "initial_encryption_backup_policy":"ak.encryption_backup.epoch_content_roots.v1","encryption_mode":"plaintext_allowed"}}),
+            "initial_encryption_backup_policy":"ak.encryption_backup.epoch_content_roots.v1"}}),
     );
     let id = arkret_wire::RealmId::from_event_id(&create.event_id);
     let at = arkret_canonical::Timestamp::now();
@@ -121,6 +122,22 @@ pub(super) async fn project_head_recovery(pool: PgPool) {
         .unwrap(),
     );
     let main_id = arkret_wire::StrandId::from_event_id(&main.event_id);
+    let key=ed25519_dalek::SigningKey::from_bytes(&h.pcr.history.founding_device_signing_seed);
+    let identity=arkret_mls::ArkretMlsIdentity::new_human_device(create.actor_id.clone(),h.pcr.history.founding_device_id.clone(),
+        arkret_mls::ArkretMlsSigner::from_ed25519_signing_key(key.clone())).unwrap().with_endpoint_auth_bundle(h.pcr.history.founding_endpoint()).unwrap();
+    let binding=arkret_models_crypto::MlsGovernanceBindingPayload::realm(id.clone(),None,0,0,0).unwrap();
+    let group=identity.create_group_with_governance_binding(&main.scope_ref,&binding).unwrap();
+    let (info,tree)=group.public_group_state_bytes().unwrap();
+    let authorization=h.pcr.history.events.iter().find(|e|e.kind==EventKind::DeviceAuthorize).unwrap();
+    let event=h.admin_event(EventKind::MlsGenesis,main.scope_ref.clone(),json!({
+        "cipher_suite":"MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
+        "group_info_ref":arkret_wire::BlobRef::from_bytes(&info),"ratchet_tree_ref":arkret_wire::BlobRef::from_bytes(&tree),
+        "creator_leaf_authority":{
+            "leaf_signature_key_base64url":arkret_canonical::base64url_encode(key.verifying_key().as_bytes()),
+            "endpoint":{"kind":"device","device_id":h.pcr.history.founding_device_id},
+            "authorization_event_id":authorization.event_id},
+        "governance_binding":binding
+    }));
     let (status, response) = h
         .admin_post(
             "/_arkret/self/sidecars/ensure",
@@ -128,6 +145,7 @@ pub(super) async fn project_head_recovery(pool: PgPool) {
             &json!({
                 "create_event":create,
                 "main_strand_event":main,
+                "mls_genesis_submission":{"event":event,"mls_group_state_material":arkret_wire::MlsGroupStateMaterial::from_bytes(&info,&tree)},
             }),
             Some(&uuid::Uuid::now_v7().to_string()),
         )
@@ -138,13 +156,8 @@ pub(super) async fn project_head_recovery(pool: PgPool) {
     let owner = &h.pcr.history.account;
     let project = &g.realm;
     let device = &h.pcr.history.founding_device_id;
-    let sign = |unsigned: arkret_models_collaboration::sidecar::SidecarAudienceUnsigned| {
-        unsigned
-            .into_authenticated_view(&owner.station_id)
-            .map_err(coland_storage::PersistenceError::wire_validation)
-    };
     let view = store
-        .sidecar_views_for_controller(owner, Some(project), device, &sign)
+        .sidecar_views_for_controller(owner, Some(project), device)
         .await
         .unwrap()
         .pop()
@@ -155,34 +168,21 @@ pub(super) async fn project_head_recovery(pool: PgPool) {
         view.access_readiness,
         arkret_models_collaboration::sidecar::SidecarAccessReadiness::Ready
     );
-    assert!(view.mls_context.is_none());
+    assert_eq!(view.mls_context.genesis_event_ref,event.event_id);
     let private = ScopeRef::Realm {
         realm_id: id.clone(),
     };
-    let message =
-        |body: &str, audience: &arkret_models_collaboration::sidecar::SidecarAudienceState| {
-            h.admin_event(
-                EventKind::MessageCreate,
-                private.clone(),
-                json!({
-                    "strand_id": main_id, "track_name":"discussion",
-                    "participant_authority_digest":audience.participant_authority_digest,
-                    "audience_revision":audience.audience_revision.to_string(),
-                    "content":{"kind":"ak.content.text","body":body,"format":"plain"}
-                }),
-            )
-        };
+    let mut attach=h.admin_event(EventKind::SidecarContextAttach,private.clone(),json!({
+        "source_context_ref":{"kind":"strand","strand_id":source_strand},"revision":1,
+    }));
+    attach.semantic_refs=vec![arkret_wire::SemanticRef::new(create.event_id.to_string(),"after")];
+    let attach=h.sign_admin(attach);
     let post = |event: Event| {
         json!(SelfAuthoritySubmitRequestBody::Event(
             arkret_wire::EventAdmissionSubmission::new(event)
         ))
     };
-    let event = message("retained at home", &view.audience_state);
     let op = arkret_wire::ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1;
-    let (status, response) = h
-        .admin_post("/_arkret/self/events", op, &post(event.clone()), None)
-        .await;
-    assert_eq!(status, StatusCode::OK, "{response}");
     let held = store
         .sidecar_participant_authority_cut(project, &id, owner)
         .await
@@ -220,15 +220,16 @@ pub(super) async fn project_head_recovery(pool: PgPool) {
     assert!(outage.is_connect(), "{outage}");
     tokio::time::sleep_until(deadline.into()).await;
     let frozen = store
-        .sidecar_views_for_controller(owner, Some(project), device, &sign)
+        .sidecar_views_for_controller(owner, Some(project), device)
         .await
         .unwrap()
         .pop()
         .unwrap();
     assert_eq!(
         frozen.access_readiness,
-        arkret_models_collaboration::sidecar::SidecarAccessReadiness::Failed
+        arkret_models_collaboration::sidecar::SidecarAccessReadiness::EpochUpdateRequired
     );
+    assert!(frozen.current_permissions.is_none());
     let stream = arkret_wire::StreamRef::Realm {
         realm_id: id.clone(),
     };
@@ -279,25 +280,25 @@ pub(super) async fn project_head_recovery(pool: PgPool) {
         .unwrap()
         .unwrap();
     assert_eq!(
-        held.participant_authority_digest,
-        restored.participant_authority_digest
+        held.desired_agents,
+        restored.desired_agents
     );
     let current = store
-        .sidecar_views_for_controller(owner, Some(project), device, &sign)
+        .sidecar_views_for_controller(owner, Some(project), device)
         .await
         .unwrap()
         .into_iter()
         .find(|view| view.sidecar.id == id)
         .unwrap();
     assert_eq!(
-        current.audience_state.participant_authority_digest,
-        restored.participant_authority_digest
+        current.current_permissions.as_ref().unwrap().len(),
+        restored.desired_agents.len()
     );
     let (status, response) = h
         .admin_post(
             "/_arkret/self/events",
             op,
-            &post(message("new private work", &current.audience_state)),
+            &post(attach),
             None,
         )
         .await;

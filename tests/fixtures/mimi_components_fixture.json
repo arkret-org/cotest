@@ -25,34 +25,39 @@
     "comment": "Selected registered result families from §9.1. `direction` values: bidirectional (round-trip-safe), arkret_only (facade emits private extension, no inverse).",
     "vectors": [
       {
-        "arkret_state_family": "realm_join_rule",
-        "arkret_kind": "ak.realm.join_rule",
+        "arkret_state_family": "realm_settings",
+        "arkret_kind": "ak.realm.settings.update",
         "mimi_path": "participation.join_policy",
-        "direction": "bidirectional"
+        "direction": "bidirectional",
+        "settings_field": "join_rule"
       },
       {
-        "arkret_state_family": "realm_history_access",
-        "arkret_kind": "ak.realm.history_access",
+        "arkret_state_family": "realm_settings",
+        "arkret_kind": "ak.realm.settings.update",
         "direction": "arkret_only",
-        "facade_media_type": "application/vnd.arkret.component+json"
+        "facade_media_type": "application/vnd.arkret.component+json",
+        "settings_field": "history_access"
       },
       {
-        "arkret_state_family": "realm_discovery",
-        "arkret_kind": "ak.realm.discovery",
+        "arkret_state_family": "realm_settings",
+        "arkret_kind": "ak.realm.settings.update",
         "mimi_path": "participation.discoverability",
-        "direction": "bidirectional"
+        "direction": "bidirectional",
+        "settings_field": "discoverability"
       },
       {
-        "arkret_state_family": "realm_asset_privacy_policy",
-        "arkret_kind": "ak.realm.asset_privacy_policy",
+        "arkret_state_family": "realm_settings",
+        "arkret_kind": "ak.realm.settings.update",
         "mimi_path": "asset",
-        "direction": "bidirectional"
+        "direction": "bidirectional",
+        "settings_field": "asset_privacy_policy"
       },
       {
-        "arkret_state_family": "realm_policy_bundle",
-        "arkret_kind": "ak.realm.policy_bundle",
+        "arkret_state_family": "realm_settings",
+        "arkret_kind": "ak.realm.settings.update",
         "mimi_path": "participation",
-        "direction": "bidirectional"
+        "direction": "bidirectional",
+        "settings_field": "policy_components"
       },
       {
         "arkret_state_family": "realm_alias",
@@ -61,22 +66,25 @@
         "facade_media_type": "application/vnd.arkret.component+json"
       },
       {
-        "arkret_state_family": "realm_plaintext_visible_services",
-        "arkret_kind": "ak.realm.plaintext_visible_services",
+        "arkret_state_family": "realm_settings",
+        "arkret_kind": "ak.realm.settings.update",
         "direction": "arkret_only",
-        "facade_media_type": "application/vnd.arkret.component+json"
+        "facade_media_type": "application/vnd.arkret.component+json",
+        "settings_field": "plaintext_visible_services"
       },
       {
-        "arkret_state_family": "realm_media_service",
-        "arkret_kind": "ak.realm.media_service",
+        "arkret_state_family": "realm_settings",
+        "arkret_kind": "ak.realm.settings.update",
         "direction": "arkret_only",
-        "facade_media_type": "application/vnd.arkret.component+json"
+        "facade_media_type": "application/vnd.arkret.component+json",
+        "settings_field": "media_service"
       },
       {
-        "arkret_state_family": "realm_schema",
-        "arkret_kind": "ak.realm.schema",
+        "arkret_state_family": "realm_settings",
+        "arkret_kind": "ak.realm.settings.update",
         "direction": "arkret_only",
-        "facade_media_type": "application/vnd.arkret.component+json"
+        "facade_media_type": "application/vnd.arkret.component+json",
+        "settings_field": "schema_refs"
       }
     ]
   }

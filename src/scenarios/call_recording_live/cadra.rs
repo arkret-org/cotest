@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 
 use arkret_models_kernel::events_payloads::realm::RealmPolicyBundlePayload;
 use arkret_models_kernel::governance::plaintext_visibility::{
-    PlaintextServiceVisibility, PlaintextVisibleService, PlaintextVisibleServicesPayload,
+    PlaintextServiceVisibility, PlaintextVisibleService,
 };
 use salvo::conn::rustls::{Keycert, RustlsConfig};
 use salvo::conn::{Listener, TcpListener};
@@ -391,7 +391,7 @@ async fn run_owned() -> Result<()> {
             "Independent Cadra signed twice, exact transport replay refused, no unauthorized storage"
         );
     }
-    let visible = PlaintextVisibleServicesPayload::new(vec![PlaintextVisibleService::new(
+    let visible = Vec::<PlaintextVisibleService>::from(vec![PlaintextVisibleService::new(
         source.clone(),
         "media",
         vec![arkret_wire::PlaintextDataClassKind::MediaPlaintext],
@@ -405,14 +405,6 @@ async fn run_owned() -> Result<()> {
         ],
         PlaintextServiceVisibility::PrivatePlaintext,
     )]);
-    owner_event(
-        &member,
-        &realm,
-        EventKind::RealmPlaintextVisibleServices,
-        visible.to_value()?,
-    )
-    .await
-    .context("publish exact plaintext visibility")?;
     let footprint = realm_business_footprint(&db, realm.as_str()).await?;
     let current: RealmPolicyBundlePayload = serde_json::from_value(
         footprint["realm_policy_bundle_current_states"][0]["value"].clone(),
@@ -420,32 +412,22 @@ async fn run_owned() -> Result<()> {
     let policy_revision = current.policy_revision + 1;
     let mut bundle = current.restate(policy_revision);
     bundle.media_service_decryption_allowed = Some(true);
-    let policy_original = owner_event(
-        &member,
-        &realm,
-        EventKind::RealmPolicyBundle,
-        serde_json::to_value(bundle)?,
-    )
-    .await
-    .context("publish Realm capture policy")?;
+    let base = format!("https://{address}");
+    let descriptor_payload = json!({"value":{"service_id":source,"recording_supported":true,"transcription_supported":transcript,
+        "foci":[{"focus_id":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",base),"connect_url":base.replace("https:","wss:")} ]}});
+    let policy_original=owner_event(&member,&realm,EventKind::RealmSettingsUpdate,
+        member.client.settings_update_payload(realm.as_str(),json!({
+            "policy_components":bundle,"media_service":descriptor_payload["value"],
+            "plaintext_visible_services":visible
+        })).await?).await.context("publish Realm capture policy, descriptor and visibility atomically")?;
     let grant = grant_start(&member, &realm, transcript)
         .await
         .context("publish recording capability")?;
     ensure!(grant.event.kind == EventKind::CapabilityGrant);
+    let initiator = GrantId::from_event_id(&grant.event.event_id);
     eprintln!(
         "Realm policy, exact service visibility and recording grant committed. No media capture claimed."
     );
-    let base = format!("https://{address}");
-    let initiator = GrantId::from_event_id(&grant.event.event_id);
-    let descriptor_payload = json!({"value":{"service_id":source,"recording_supported":true,"transcription_supported":transcript,
-        "foci":[{"focus_id":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",base),"connect_url":base.replace("https:","wss:")} ]}});
-    owner_event(
-        &member,
-        &realm,
-        EventKind::RealmMediaService,
-        descriptor_payload.clone(),
-    )
-    .await?;
     let create = owner_event(
         &member,
         &realm,
@@ -673,7 +655,7 @@ async fn run_owned() -> Result<()> {
     };
     let fresh = own.snapshot_head(&stream).await?;
     let snapshot = fresh.value()?;
-    snapshot.require_full_recovery()?;
+    snapshot.validate_coverage()?;
     ensure!(
         snapshot
             .visible_stream_heads
@@ -1265,7 +1247,6 @@ async fn run_owned() -> Result<()> {
         let frame = PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(
             PeerAuthorityForwardEventRequestBody::new(
                 arkret_wire::EventAdmissionSubmission::new(event.clone()),
-                None,
                 None,
                 None,
                 vec![],

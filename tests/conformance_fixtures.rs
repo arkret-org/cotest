@@ -561,14 +561,6 @@ conformance_test!(
     cotest::conformance::run_agent_membership_cascade_suite,
 );
 
-conformance_test!(
-    /// Durable accepted revocation blocks every closed action class, while
-    /// SessionGrant issue/refresh consume a fresh exact origin-PS receipt and
-    /// client material survives pending until a covering Seal is accepted.
-    device_revocation_pending,
-    "device_revocation_pending",
-    cotest::conformance::run_device_revocation_pending_suite,
-);
 
 conformance_test!(
     /// A missing verified route remains a durable per-target obligation and

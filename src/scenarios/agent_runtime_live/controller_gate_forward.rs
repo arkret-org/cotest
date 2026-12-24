@@ -872,7 +872,6 @@ pub async fn run_controller_gate_substituted_controller_rejected_at_origin_and_g
             branch: AuthorityForwardBranch::AuthorityForward,
             event_submission: EventAdmissionSubmission::new(gov_neg_event.clone()),
             mls_group_state_material: None,
-            content_backup_sources: None,
             producer_device_evidence: None,
             producer_agent_evidence: Some(tampered_evidence),
             successor_device_evidence: None,

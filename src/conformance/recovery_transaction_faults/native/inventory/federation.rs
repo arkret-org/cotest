@@ -218,14 +218,12 @@ async fn old_sidecar(
     let scope = ScopeRef::Realm {
         realm_id: accepted.clone(),
     };
-    let binding = arkret::MlsGovernanceBindingPayload::sidecar(
+    let binding = arkret::MlsGovernanceBindingPayload::realm(
         accepted,
         None,
         0,
         0,
-        0,
-        view.participant_authority.digest()?,
-    )?;
+        0)?;
     let mut group = member
         .mls_identity()
         .await?

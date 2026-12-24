@@ -4,29 +4,6 @@ use anyhow::ensure;
 use super::*;
 
 impl ArkretServer {
-    pub(crate) async fn query_join_terminal(
-        &self,
-        source: &ArkretServer,
-        query: &arkret_wire::MlsJoinFinalityRequestBody,
-    ) -> Result<Option<arkret_wire::MlsJoinClaimTerminalReceipt>> {
-        let (status, bytes) = self
-            .signed_peer_post(
-                source,
-                "/_arkret/peer/mls/join-finality/resolve",
-                &arkret_canonical::canonical_json_bytes(query)?,
-                self.service_id(),
-            )
-            .await?;
-        ensure!(status.is_success(), "join finality query returned {status}");
-        let result: arkret_wire::MlsJoinFinalityResponseBody = serde_json::from_slice(&bytes)?;
-        result.validate_for_request(query)?;
-        Ok(match result {
-            arkret_wire::MlsJoinFinalityResponseBody::Terminal { terminal_receipt } => {
-                Some(*terminal_receipt)
-            }
-            arkret_wire::MlsJoinFinalityResponseBody::Pending { .. } => None,
-        })
-    }
 
     pub fn reserve_public_base_target(&mut self) -> Result<Url> {
         let mut port = reserve_port()?;

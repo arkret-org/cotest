@@ -812,7 +812,7 @@ fn verify_checkpoint_never_outruns_projection(fixture: &Value) -> Result<()> {
     ensure!(
         undurable_cases
             == BTreeSet::from([
-                "sidecar_missing_tail_does_not_install_newer_current_or_checkpoint",
+                "sidecar_missing_tail_preserves_stream_checkpoint_and_advances_account_cursor",
                 "sidecar_projection_transaction_failure_preserves_prior_cut",
             ]),
         "undurable checkpoint obligations changed"
@@ -891,7 +891,7 @@ fn reconnect_verdict(server_outcome: &str) -> Result<&'static str> {
         anyhow!("reconnect outcome {server_outcome} is not a registered wire error code")
     })?;
     Ok(match code {
-        ErrorCode::CursorExpired | ErrorCode::CursorIntegrityInvalid => "reset",
+        ErrorCode::StreamResyncRequired => "reset",
         _ => "resume",
     })
 }
@@ -1234,7 +1234,6 @@ fn verify_segment_boundaries() -> Result<()> {
             "next_position":44,"limited":false,"max_window_event_count":2,"complete":true}),
         )?,
         committed_events: rows[..2].to_vec(),
-        audience_state: None,
     }]);
     let projected = project_delta(&frame)?;
     for window in [

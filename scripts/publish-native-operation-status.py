@@ -28,7 +28,7 @@ REQUIRED = (
     "account_device_sessions_preserve_issuer_originals_and_real_consumer",
     "account_device_pairing_retains_real_target_and_admitted_original",
     "account_policy_recovery_retains_accepted_unit_and_issuer_originals",
-    "account_security_rotation_retains_four_steps_and_continuation_originals",
+    "account_device_revoke_retains_original",
     "account_private_storage_retains_encryption_and_durable_effects",
     "mls_interop_retains_native_claims_mls_and_mimi_originals",
     "account_consent_retains_holder_current_and_admitted_quarantine",

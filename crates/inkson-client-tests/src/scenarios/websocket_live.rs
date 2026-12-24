@@ -12,7 +12,7 @@ use crate::harness::{ArkretServer, TestActorClient};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::human_device_producer_live::{database, standard_client};
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
-use crate::scenarios::security_rotation_live::rotation_station_env;
+use crate::scenarios::device_revoke_live::device_station_env;
 
 pub mod multistream;
 
@@ -129,7 +129,7 @@ async fn follower_socket_pump(
                 let frame = frame?;
                 match &frame {
                     WebSocketServerFrame::ChannelError { error, .. } if recovery.load(Ordering::SeqCst) == 3 => {
-                        ensure!(error.code == arkret_wire::ErrorCode::CursorIntegrityInvalid, "real SUT rejects the unrecognized typed cursor");
+                        ensure!(error.code == arkret_wire::ErrorCode::StreamResyncRequired, "real SUT rejects the unrecognized typed cursor");
                         recovery.store(4, Ordering::SeqCst);
                     }
                     WebSocketServerFrame::ChannelControl { payload: WebSocketChannelControlPayload::Events(control), .. }
@@ -467,7 +467,7 @@ async fn follower_observations(initial: Observation) -> Result<()> {
         HARNESS_INTERNAL_AUTHORITY_SECRET,
     )
     .await?;
-    let env = rotation_station_env(&issuer);
+    let env = device_station_env(&issuer);
     let refs = env
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -541,7 +541,7 @@ pub async fn run_bounded_drain() -> Result<()> {
         HARNESS_INTERNAL_AUTHORITY_SECRET,
     )
     .await?;
-    let mut env = rotation_station_env(&issuer);
+    let mut env = device_station_env(&issuer);
     env.push((
         "COLAND_WEBSOCKET_MAX_LIFETIME_SECS".to_owned(),
         "4".to_owned(),

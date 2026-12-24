@@ -7,9 +7,11 @@ mod applet_authoring;
 mod applet_completion_delivery;
 mod call_capture_result;
 mod call_removal_handoff;
+#[cfg(feature = "savfox")]
 mod consumer;
 mod realm_actor_control;
 
+#[cfg(feature = "savfox")]
 async fn run_case(rotate_during_reply: bool) {
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::WARN)
@@ -26,11 +28,13 @@ async fn run_case(rotate_during_reply: bool) {
     consumer.assert_completed();
 }
 
+#[cfg(feature = "savfox")]
 #[tokio::test]
 async fn realm_bot_consumes_native_mentions_and_publishes_own_reply() {
     run_case(false).await;
 }
 
+#[cfg(feature = "savfox")]
 #[tokio::test]
 async fn realm_bot_retains_output_across_mls_update_and_worker_restart() {
     run_case(true).await;

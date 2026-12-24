@@ -266,17 +266,14 @@ pub(super) async fn account_reads(fixture: &Fixture) {
         json!({"consent":accepted_original(&accepted),"holder_genesis":pcr_originals(&fixture.pcr),"peer_genesis":pcr_originals(&peer)}),
     );
 
-    let media: arkret_models_kernel::events_payloads::realm::RealmMediaServicePayload = serde_json::from_value(json!({
-        "value":{"service_id":fixture.state.service_core_id(),"foci":[{"focus_id":"native-read","focus_kind":"arkret_native",
-            "token_endpoint":format!("{base}/_arkret/self/rtc/media-tokens/issue"),"connect_url":base}]}
-    })).unwrap();
-    media.validate().unwrap();
+    let mut update = realm_settings_payload(fixture).await;
+    update["settings"]["media_service"] = json!({"service_id":fixture.state.service_core_id(),"foci":[{"focus_id":"native-read","focus_kind":"arkret_native","token_endpoint":format!("{base}/_arkret/self/rtc/media-tokens/issue"),"connect_url":base}]});
     let event = fixture.admin_event(
-        EventKind::RealmMediaService,
+        EventKind::RealmSettingsUpdate,
         ScopeRef::Realm {
             realm_id: fixture.realm.clone(),
         },
-        json!(media),
+        update,
     );
     accepted_admin_domain_event(fixture, event.clone()).await;
     let accepted = fixture

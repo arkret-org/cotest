@@ -3,7 +3,6 @@
 //! inputs; native method authority and live admission run in the PG/joint suite.
 mod recording_codec;
 
-use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
@@ -328,7 +327,7 @@ async fn bound_candidate(
     candidate: Value,
     epoch_change: bool,
     historical: Option<RealmSnapshotId>,
-    floor_commit: arkret_wire::StreamCommitId,
+    _floor_commit: arkret_wire::StreamCommitId,
 ) -> Result<bool> {
     let snapshot: RealmStateSnapshot = checked_checkpoint(candidate.clone())?;
     let mut bodies = prior.iter().cloned().collect::<Vec<_>>();
@@ -349,30 +348,15 @@ async fn bound_candidate(
             .await
         {
             Ok(response) => {
-                let head = &snapshot.visible_stream_heads[0];
-                let basis=arkret_models_collaboration::sync_frames::account_sync::StreamWindowStartBasis {anchor_position:head.stream_position,anchor_commit_ref:head.commit_id.clone(),snapshot_ref:reference,governance_generation:snapshot.governance_generation,accepted_dependency_refs:None};
-                let floor = arkret_wire::ReadableFloor {
-                    oldest_position: snapshot.retention_and_history_floor.stream_floors[0]
-                        .oldest_position,
-                    floor_commit_id: floor_commit,
-                    floor_reason: arkret_wire::ReadableFloorReason::MembershipJoin,
-                };
-                replica
-                    .install_bound_floor_predecessor(
-                        &head.stream_ref,
-                        &basis,
-                        &floor,
-                        response,
-                        &BTreeMap::new(),
-                    )
-                    .is_ok()
+                let original = response.into_value()?;
+                original.snapshot_id == reference && original == snapshot
             }
             Err(arkret_http_client::Error::Protocol(_)) => false,
             Err(error) => return Err(error.into()),
         };
         ensure!(
             replica.snapshot() == current_before.as_ref(),
-            "historical basis replaced accepted current coverage"
+            "snapshot by reference replaced accepted current coverage"
         );
         accepted
     } else {
@@ -720,14 +704,6 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
             sign_snapshot(&mut current)?;
             prior = Some(current);
             if name != "old_tenure_as_current" {
-                let head = snapshot["visible_stream_heads"][0].clone();
-                snapshot["snapshot_kind"] = json!("stream_history");
-                snapshot["history_basis"] = json!({
-                    "account_id": fixture["request_context"]["account_id"],
-                    "stream_ref": head["stream_ref"],
-                    "accepted_dependency_refs": []
-                });
-                sign_snapshot(&mut snapshot)?;
                 resign = false;
                 exact = Some(if name == "wrong_historical_ref" {
                     RealmSnapshotId::from_digest([99; 32])
@@ -780,7 +756,7 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
         let Ok(candidate) = checked_checkpoint(snapshot.clone()) else {
             return Ok("reject");
         };
-        if candidate.validate_purpose().is_err() {
+        if candidate.validate_coverage().is_err() {
             return Ok("reject");
         }
     }

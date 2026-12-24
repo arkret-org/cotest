@@ -7,14 +7,14 @@ use super::*;
 
 pub(in super::super) async fn extend(material: &Material) -> Result<()> {
     let create = &material.profile;
-    let mut profile = create.as_profile_create()?.materialize(create)?;
+    let mut profile=create.as_profile_create()?.materialize(create)?;
+    let mut revision=accepted_full_view(&material.owner.client,&create.event_id).await?.commit.commit_id;
     for ordinal in 0..256 {
         let mut patch = arkret_wire::Patch::new();
         patch.insert("display_name", format!("Recovery coverage {ordinal}"))?;
         let update = ActorProfileUpdatePayload {
-            expected_commit_id: None,
+            expected_commit_id:Some(Some(revision.clone())),
             actor_profile_id: arkret_wire::ActorProfileId::from_event_id(&create.event_id),
-            expected_state_digest: Some(ActorProfileUpdatePayload::state_digest(&profile)?),
             patch,
         };
         let event = private_event(
@@ -36,7 +36,8 @@ pub(in super::super) async fn extend(material: &Material) -> Result<()> {
         let commit: arkret_wire::StreamCommit = serde_json::from_value(response["commit"].clone())?;
         commit.validate_content_address()?;
         ensure!(commit.event_ref == event.event_id);
-        profile = update.apply(&event, &profile)?;
+        profile=update.apply_at(&event,&profile,Some(&revision))?;
+        revision=commit.commit_id;
     }
     Ok(())
 }

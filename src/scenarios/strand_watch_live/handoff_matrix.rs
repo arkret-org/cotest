@@ -307,7 +307,7 @@ pub(super) async fn run(
     let problem: serde_json::Value = serde_json::from_str(&body)?;
     ensure!(
         status == StatusCode::SERVICE_UNAVAILABLE
-            && problem["type"] == "https://arkret.org/problems/revision_unavailable"
+            && problem["type"] == "https://arkret.org/problems/temporarily_unavailable"
             && !body.contains("watcher_actor_id"),
         "old-tenure reply crossed handoff delivery: {status} {body}"
     );
@@ -352,10 +352,7 @@ pub(super) async fn run(
         bob,
         realm,
         &StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::All, None)
-            .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
-                level: StrandWatchLevel::Participating,
-                level_public: None,
-            })),
+            .with_expected_commit_id(original_commit.commit_id.clone()),
     )
     .await?;
     let account = selector

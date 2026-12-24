@@ -24,10 +24,7 @@ pub(super) async fn run(
         human::wait_for_committed(&c.controller, &observer_join.event_ref).await?;
         owner
             .client
-            .submit_event(
-                realm.as_str(),
-                "ak.realm.join_rule",
-                json!({"value":"knock"}),
+            .submit_realm_setting(realm.as_str(),"join_rule",json!("knock"),
             )
             .await?;
         super::intake::knock(&applicant, &g.station, &realm).await?;

@@ -13,16 +13,10 @@ function grant() {
   const recipient = {
     agent_account_id: agent, agent_join_event_id: "ak:event:agent", admission_generation: "1",
   };
-  const confirmation = {
-    ...base, kind: "ak.sidecar.audience.confirm",
-    payload: {
-      encryption_mode: "mls_required", genesis_event_id: "ak:event:genesis",
-      participant_authority: {
-        sidecar_kind: "project", source_realm_id: target.project, realm_id: target.sidecar,
-        controller_account_id: controller, controller_join_event_id: "ak:event:owner",
-        desired_agents: [recipient],
-      },
-    },
+  const view = {
+    sidecar:{id:target.sidecar,source_realm_id:target.project,controller_account_id:controller},
+    mls_context:{genesis_event_id:"ak:event:genesis"},
+    current_permissions:[{...recipient,controller_join_event_id:"ak:event:owner"}],
   };
   const permission = {
     ...base, kind: "ak.sidecar.permission.set",
@@ -32,21 +26,21 @@ function grant() {
       allowed_call_media: { audio_enabled: false, video_enabled: false, screen_share_enabled: false },
     },
   };
-  return { target, confirmation, permission };
+  return { target, view, permission };
 }
 
 test("private Reply accepts only the confirmed encrypted audience and matching admission", () => {
-  const { target, confirmation, permission } = grant();
-  verifyInitialReplyGrant(target, confirmation, permission);
+  const { target, view, permission } = grant();
+  verifyInitialReplyGrant(target, view, permission);
   for (const override of [
     { scope_ref: { kind: "realm" as const, realm_id: target.project } },
     { kind: "ak.sidecar.member.state" },
     { payload: { ...permission.payload, admission_generation: "2" } },
     { payload: { ...permission.payload, recording_allowed: true } },
     { payload: { ...permission.payload, agent_account_id: { ...target.agent, station_id: "other" } } },
-  ]) assert.throws(() => verifyInitialReplyGrant(target, confirmation, { ...permission, ...override }));
-  confirmation.payload.encryption_mode = "plaintext_allowed";
-  assert.throws(() => verifyInitialReplyGrant(target, confirmation, permission));
+  ]) assert.throws(() => verifyInitialReplyGrant(target, view, { ...permission, ...override }));
+  view.mls_context.genesis_event_id="missing";
+  assert.throws(() => verifyInitialReplyGrant(target, view, permission));
 });
 
 test("suppressing live data holds only dependent checkpoints on that socket and channel", () => {
@@ -63,14 +57,13 @@ test("suppressing live data holds only dependent checkpoints on that socket and 
   assert.equal(withhold({ kind: "error", channel_id: "a" }), false);
 });
 
-test("expanding the encrypted audience requires the complete expected reader set", () => {
-  const { target, confirmation, permission } = grant();
+test("private reply requires the original admission coordinates", () => {
+  const { target, view, permission } = grant();
   const existing = { ...target.agent, principal_id: "existing" };
-  const readers = confirmation.payload.participant_authority.desired_agents;
+  const readers = view.current_permissions;
   readers.unshift({ ...readers[0]!, agent_account_id: existing, agent_join_event_id: "ak:event:existing" });
-  assert.throws(() => verifyInitialReplyGrant(target, confirmation, permission));
-  verifyInitialReplyGrant(target, confirmation, permission, [existing]);
-  assert.throws(() => verifyInitialReplyGrant(target, confirmation, permission, [{ ...existing, station_id: "other" }]));
+  verifyInitialReplyGrant(target, view, permission, [existing]);
+  assert.throws(() => verifyInitialReplyGrant(target, view, permission, [{ ...existing, station_id: "other" }]));
 });
 
 test("private controls await unchanged retries only after a zero-write temporary refusal", () => {

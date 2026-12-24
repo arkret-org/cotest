@@ -54,9 +54,9 @@ def fixture():
              'actions': package['requested_scopes'], 'constraints': [quota]}}}, 'commit': {'commit_id': 'grant-commit'}}
 
     def original(role):
-        event = {'event_id': role + '-event', 'kind': 'ak.realm.actor.create', 'scope_ref': control,
+        event = {'event_id': 'ak:event:' + role, 'kind': 'ak.realm.actor.create', 'scope_ref': control,
                  'realm_id': realm, 'actor_id': actor, 'payload': {'actor_role': role, 'creation_scope': scope,
-                 'actor_id': {'kind': 'realm', 'realm_actor_id': {'realm_id': realm, 'principal_id': role}}}}
+                 'active_endpoint_keys':[{'device_public_key_did':'did:key:zBot','hpke_key':'zHPKE','possession_signature':'pop'}]}}
         return {'event': event, 'commit': {'event_id': event['event_id'], 'stream_ref': control, 'commit_id': role + '-commit'}}
 
     bot = original('bot')
@@ -108,13 +108,7 @@ def fixture():
     final = copy.deepcopy(common)
     final['events'].extend(['bot'])
     final['committed'].extend([bot])
-    for created in (bot,):
-        series_id = 'series-' + created['event']['event_id']
-        final['events'].append(series_id)
-        final['committed'].append({'event': {'kind': 'ak.key_backup.active_series', 'event_id': series_id, 'actor_id': actor,
-                                           'payload': {'actor_id': created['event']['payload']['actor_id'], 'effective_scope': scope, 'series_pointer_revision': '1'}},
-                                   'commit': {'commit_id': 'commit-' + series_id, 'event_id': series_id}})
-    final['actors'] = [{'event_id': x['event']['event_id'], 'commit_id': x['commit']['commit_id']} for x in (bot,)]
+    final['actors'] = [{'actor_id':{'kind':'realm','realm_actor_id':{'realm_id':realm,'bot_id':'ak:bot:bot'}},'event_id': x['event']['event_id'], 'commit_id': x['commit']['commit_id']} for x in (bot,)]
     final['completions'] = [{'creation_ref': {'event_id': x['event']['event_id']}, 'delivered_at': 'actual-time'} for x in (bot,)]
     final['quota_consumptions'] = [{'grant_id': 'grant', 'operation_identity': x} for x in ('bot',)]
     final['quota_counters'] = [{'grant_id': 'grant', 'consumed': 1}]
@@ -133,6 +127,8 @@ class NativeAppletManagementProofTests(unittest.TestCase):
     def test_orthogonal_link_and_effect_corruptions_are_rejected(self):
         changes = [
             lambda e: e['scope'].pop(),
+            lambda e: e['bot_committed']['event']['payload']['active_endpoint_keys'][0].update(possession_signature=''),
+            lambda e: e['snapshots']['after_conflict']['actors'][0]['actor_id']['realm_actor_id'].update(bot_id='ak:bot:forged'),
             lambda e: e.update(governor=e['account_station']),
             lambda e: e['installed'].update(registration_epoch='different-epoch'),
             lambda e: e['originals'][2]['event'].update(event_id='changed-original'),

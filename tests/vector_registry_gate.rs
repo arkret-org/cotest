@@ -110,7 +110,7 @@ fn fixture_backed_active_vector_is_certification_gate() -> Result<()> {
             "vectors": [
                 {
                     "name": "ak.vector.fixture_backed.v1",
-                    "expected_state_digest": expected_digest
+                    "expected_digest": expected_digest
                 }
             ]
         }),

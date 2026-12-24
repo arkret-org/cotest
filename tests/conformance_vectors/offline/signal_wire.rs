@@ -172,7 +172,6 @@ fn template() -> Result<SignalEnvelope> {
             signature: Some(base64url_encode([0u8; 64])),
             domain: None,
             audience: None,
-            jws: None,
         },
     })
 }
@@ -182,7 +181,6 @@ fn attach_proof(signal: &mut SignalEnvelope) -> Result<()> {
     let sig = SigningKey::from_bytes(&ALICE_SEED)
         .sign(&binding)
         .to_bytes();
-    signal.proof.jws = None;
     signal.proof.signature = Some(base64url_encode(sig));
     Ok(())
 }
@@ -364,7 +362,6 @@ pub fn run_signal_wire_clean_break() -> Result<SignalWireExecution> {
     let valid = fixture.seal(plaintext)?;
     let mut forged = valid.clone();
     let binding = forged.proof_binding_bytes()?;
-    forged.proof.jws = None;
     forged.proof.signature = Some(base64url_encode(
         SigningKey::from_bytes(&BOB_SEED).sign(&binding).to_bytes(),
     ));

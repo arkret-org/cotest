@@ -97,7 +97,7 @@ async fn refused(member: &Member, request: &MlsMemberRosterAuthorityReadRequestB
     ensure!(
         status.as_u16() == 503
             && problem.status == 503
-            && problem.code() == "revision_unavailable"
+            && problem.diagnostic_code() == "revision_unavailable"
             && body.get("roster").is_none()
             && body.get("recovery_signing_keys").is_none(),
         "{status} {body}"

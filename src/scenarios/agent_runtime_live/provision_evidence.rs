@@ -264,7 +264,7 @@ impl ProvisionEvidence {
                         .as_mut()
                         .context("controller proof absent")?;
                     proof.signature = None;
-                    proof.jws = Some("dev-proof".to_owned());
+                    proof.signature = Some("dev-proof".to_owned());
                     event
                 },
                 "schema_violation",
@@ -554,7 +554,6 @@ impl ProvisionEvidence {
             .as_mut()
             .context("controller provision has no producer proof")?;
         proof.signature = Some(arkret_canonical::base64url_encode([0u8; 64]));
-        proof.jws = None;
         let before = self.snapshot().await?;
         crate::harness::expect_api_error(
             controller

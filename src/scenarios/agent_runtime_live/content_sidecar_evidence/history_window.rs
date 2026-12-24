@@ -10,32 +10,12 @@ use garth::{CursorScope, CursorStore, FileStore};
 
 use super::*;
 
-async fn verify_window_audience(
+async fn verify_private_window(
     expected: &StreamRef,
     station: &crate::harness::ArkretServer,
     entry: &arkret_models_collaboration::sync_frames::account_subscribe::SidecarSyncEntry,
 ) -> Result<()> {
     ensure!(&entry.window.stream_ref == expected);
-    let resolution = serde_json::from_value(
-        crate::harness::expect_json(
-            station.http().get(station.url(&format!(
-                "/_arkret/open/services/{}/resolution",
-                station.service_id()
-            ))),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    garth::verify_sidecar_audience_state(
-        entry
-            .audience_state
-            .as_ref()
-            .context("missing current audience")?,
-        expected,
-        station.service_id(),
-        &resolution,
-        None,
-    )?;
     Ok(())
 }
 
@@ -59,7 +39,7 @@ async fn window(
         .flat_map(|f| f.sidecar_windows.iter().flatten())
         .find(|entry| &entry.window.stream_ref == stream)
         .context("missing selected personal history window")?;
-    verify_window_audience(stream, station, window).await?;
+    verify_private_window(stream, station, window).await?;
     Ok(window.window.clone())
 }
 
@@ -121,66 +101,37 @@ async fn websocket_window(
     else {
         bail!("unexpected private WebSocket streams")
     };
-    verify_window_audience(&expected.stream_ref, station, detail).await?;
+    verify_private_window(&expected.stream_ref, station, detail).await?;
     let actual = &detail.window;
     ensure!(
         actual.stream_ref == expected.stream_ref
             && actual.head_commit_ref == expected.head_commit_ref
-            && actual.preview_only != Some(true)
-    );
-    let delivered = actual
-        .window_start_basis
-        .as_ref()
-        .context("missing signed WebSocket start")?;
-    let prior = expected
-        .window_start_basis
-        .as_ref()
-        .context("missing signed HTTP start")?;
-    ensure!(
-        delivered.accepted_dependency_refs == prior.accepted_dependency_refs
-            && delivered.governance_generation == prior.governance_generation
-    );
-    let signed = reader
-        .sdk()
-        .realm_state_snapshot_by_ref(&actual.stream_ref, &delivered.snapshot_ref)
-        .await?;
-    signed.validate_purpose()?;
-    let basis = signed
-        .history_basis
-        .as_ref()
-        .context("missing signed WebSocket history basis")?;
-    ensure!(
-        signed.snapshot_id == delivered.snapshot_ref
-            && basis.stream_ref == actual.stream_ref
-            && basis.anchor_commit_ref == delivered.anchor_commit_ref
-            && basis.anchor_position == delivered.anchor_position
-            && Some(basis.accepted_dependency_refs.as_slice())
-                == delivered.accepted_dependency_refs.as_deref()
+            && actual.next_position == expected.next_position
     );
     let rows = detail.committed_events.as_slice();
-    let mut previous = &delivered.anchor_commit_ref;
-    let mut position = delivered.anchor_position;
-    for row in rows {
-        let commit = row.commit();
-        position = position
-            .checked_add(1)
-            .context("stream position overflow")?;
+    for pair in rows.windows(2) {
+        let before = pair[0].commit();
+        let after = pair[1].commit();
         ensure!(
-            commit.stream_ref == actual.stream_ref
-                && commit.stream_position == position
-                && commit.previous_commit_ref.as_ref() == Some(previous)
+            before.stream_ref == actual.stream_ref
+                && after.stream_ref == actual.stream_ref
+                && before.stream_position.checked_add(1) == Some(after.stream_position)
+                && after.previous_commit_ref.as_ref() == Some(&before.commit_id)
         );
-        previous = &commit.commit_id;
     }
+    let last = rows
+        .last()
+        .context("empty WebSocket history window")?
+        .commit();
     ensure!(
-        previous == &actual.head_commit_ref
-            && position.checked_add(1) == Some(actual.next_position)
+        last.stream_ref == actual.stream_ref
+            && last.commit_id == actual.head_commit_ref
+            && last.stream_position.checked_add(1) == Some(actual.next_position)
     );
     let native = reader
         .sdk()
         .own_station_result_client()?
         .context("missing WebSocket recipient session")?;
-    ensure!(&basis.account_id == native.session()?.account_id());
     let mut replica = garth::own_station_results::OwnStationReplica::for_sidecar(
         actual
             .stream_ref
@@ -188,9 +139,8 @@ async fn websocket_window(
             .context("private stream missing realm")?
             .clone(),
     );
-    let mut cache = garth::history_recovery::HistoryBasisCache::default();
     crate::harness::heap_future(|| {
-        garth::history_recovery::window_pages(&native, None, &mut replica, &mut cache, actual)
+        garth::history_recovery::window_pages(&native, None, &mut replica, actual)
     })
     .await?
     .context("could not replay the WebSocket window from its own signed start")?;
@@ -244,7 +194,7 @@ async fn resume_after_sibling_creation(
                     frame.validate()?;
                     ensure!(frame.realms_page.is_none());
                     for entry in frame.sidecar_windows.iter().flatten() {
-                        verify_window_audience(target, station, entry).await?;
+                        verify_private_window(target, station, entry).await?;
                         refreshed = true;
                         ensure!(
                             &entry.window.stream_ref == target
@@ -294,32 +244,16 @@ async fn reserve_creation(
     CommittedEventFullView,
 )> {
     let window = window(station, reader, stream).await?;
-    let basis = window
-        .window_start_basis
-        .as_ref()
-        .context("private history is preview only")?;
-    let snapshot = reader
+    let native = reader
         .sdk()
-        .realm_state_snapshot_by_ref(stream, &basis.snapshot_ref)
-        .await?;
-    snapshot.validate_purpose()?;
-    ensure!(
-        snapshot.snapshot_id == basis.snapshot_ref
-            && snapshot.governance_generation == basis.governance_generation
-    );
-    let signed = snapshot
-        .history_basis
-        .as_ref()
-        .context("missing signed history basis")?;
-    ensure!(
-        signed.stream_ref == *stream
-            && signed.account_id == *account
-            && signed.anchor_position == basis.anchor_position
-            && signed.anchor_commit_ref == basis.anchor_commit_ref
-            && basis.accepted_dependency_refs.as_deref()
-                == Some(&signed.accepted_dependency_refs[..])
-    );
-    ensure!(signed.accepted_dependency_refs.is_empty());
+        .own_station_result_client()?
+        .context("missing private reader session")?;
+    ensure!(native.session()?.account_id() == account);
+    let snapshot = reader.sdk().realm_state_snapshot_head(stream).await?;
+    snapshot.validate_coverage()?;
+    ensure!(matches!(snapshot.visible_stream_heads.as_slice(), [head]
+        if head.stream_ref == *stream && head.commit_id == window.head_commit_ref
+        && head.stream_position.checked_add(1) == Some(window.next_position)));
     let (create, _) = snapshot.sidecar_history_definition()?;
     ensure!(create.stream_ref == *stream && create.stream_position == 0);
     let CommittedEventView::Full(full) = reader.sdk().committed_event_get(&create.event_id).await?
@@ -383,9 +317,8 @@ async fn original(
             .context("private stream missing realm")?
             .clone(),
     );
-    let mut cache = garth::history_recovery::HistoryBasisCache::default();
     let pages = crate::harness::heap_future(|| {
-        garth::history_recovery::window_pages(&native, None, &mut replica, &mut cache, &window)
+        garth::history_recovery::window_pages(&native, None, &mut replica, &window)
     })
     .await?
     .context("signed personal window did not replay")?;
@@ -528,20 +461,18 @@ async fn remove_agent_leaf(
     let withdrawn = owner.client.sdk().sidecar_get(sidecar).await?;
     ensure!(
         withdrawn
-            .participant_authority
-            .desired_agents
+            .current_permissions
             .as_deref()
             .is_none_or(<[_]>::is_empty)
             && withdrawn.effective_endpoints.is_empty()
     );
     let epoch = base.epoch.checked_add(1).context("next Remove epoch")?;
-    let binding = arkret::MlsGovernanceBindingPayload::sidecar(
+    let binding = arkret::MlsGovernanceBindingPayload::realm(
         sidecar.clone(),
         Some(base.current_mls_commit_event_ref.clone()),
         base.epoch,
         epoch,
         base.current_key_access_revision,
-        withdrawn.participant_authority.digest()?,
     )?;
     let actor = ActorId::account(agent.agent_account.clone());
     let removed = group
@@ -697,7 +628,7 @@ pub(super) async fn verify(
                 &detail.window.stream_ref == stream,
                 "mixed filter disclosed another stream"
             );
-            verify_window_audience(stream, station, detail).await?;
+            verify_private_window(stream, station, detail).await?;
             delivered = true;
         }
     }
@@ -808,7 +739,7 @@ pub(super) async fn verify(
         .flat_map(|f| f.sidecar_windows.iter().flatten())
         .next()
         .context("owner initial window")?;
-    verify_window_audience(stream, station, prior).await?;
+    verify_private_window(stream, station, prior).await?;
     request.after = Some(initial.cursor);
     request.catchup = Some(true);
     let resumed = owner.sdk().account_subscribe_batch(&request).await?;
@@ -818,17 +749,7 @@ pub(super) async fn verify(
         .flat_map(|f| f.sidecar_windows.iter().flatten())
         .next()
         .context("owner reconnect window")?;
-    verify_window_audience(stream, station, same).await?;
-    let before = prior.audience_state.as_ref().context("initial audience")?;
-    let reconnected = same
-        .audience_state
-        .as_ref()
-        .context("reconnected audience")?;
-    garth::check_sidecar_audience_successor(before, reconnected)?;
-    ensure!(
-        before.audience_revision == reconnected.audience_revision
-            && before.confirmation_pending == reconnected.confirmation_pending
-    );
+    verify_private_window(stream, station, same).await?;
     ensure!(
         same.window.head_commit_ref == prior.window.head_commit_ref
             && same.committed_events.is_empty()
@@ -853,23 +774,8 @@ pub(super) async fn verify(
         )
         .await?;
         if membership == "leave" {
-            // Only the parent enrollment changed. No Remove or private business Event yet.
-            let changed = owner.sdk().account_subscribe_batch(&request).await?;
-            let next = changed
-                .frames
-                .iter()
-                .flat_map(|f| f.sidecar_windows.iter().flatten())
-                .next()
-                .context("missing audience-only update")?;
-            verify_window_audience(stream, station, next).await?;
-            ensure!(
-                next.window.stream_ref == *stream
-                    && next.window.head_commit_ref == same.window.head_commit_ref
-                    && next.committed_events.is_empty()
-            );
-            let updated = next.audience_state.as_ref().context("updated audience")?;
-            garth::check_sidecar_audience_successor(reconnected, updated)?;
-            ensure!(updated.audience_revision > reconnected.audience_revision);
+            let current=owner.sdk().sidecar_get(stream.realm_id().context("private Realm")?).await?;
+            ensure!(!current.effective_endpoints.iter().any(|endpoint|&endpoint.agent_account_id==agent));
             crate::harness::expect_api_error(
                 reader
                     .post("/_arkret/self/account/subscribe")
@@ -968,7 +874,7 @@ pub(super) async fn verify(
             (status == StatusCode::FORBIDDEN
                 && problem.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED)
                 || (status == StatusCode::SERVICE_UNAVAILABLE
-                    && problem.code() == arkret_wire::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE)
+                    && problem.diagnostic_code() == arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE)
         );
         window(station, reader, stream).await?;
         controller_message(controller, group, &second.state, strand).await?;
@@ -1022,7 +928,7 @@ async fn assert_prior_basis_refused(
         (status == StatusCode::FORBIDDEN
             && problem.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED)
             || (status == StatusCode::SERVICE_UNAVAILABLE
-                && problem.code() == arkret_wire::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE),
+                && problem.diagnostic_code() == arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE),
         "revoked Agent by-ref returned {status} {}",
         problem.code()
     );

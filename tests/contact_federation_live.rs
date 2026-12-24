@@ -9,8 +9,8 @@ async fn normal_contact_round_crosses_two_stations() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[serial]
-async fn concurrent_requests_complete_glare_round() -> Result<()> {
-    cotest::scenarios::contact_federation_live::concurrent_requests_complete_glare_round().await
+async fn concurrent_requests_complete_priority_round() -> Result<()> {
+    cotest::scenarios::contact_federation_live::concurrent_requests_complete_priority_round().await
 }
 
 #[tokio::test(flavor = "multi_thread")]

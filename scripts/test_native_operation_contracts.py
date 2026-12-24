@@ -393,7 +393,7 @@ class NativeOperationContractGates(unittest.TestCase):
     def test_registered_resource_paths_match_one_segment_only(self):
         template = "/_arkret/self/security-transactions/{transaction_id}"
         self.assertTrue(gate.matches_registered_path(template, "/_arkret/self/security-transactions/ak:transaction:123"))
-        for path in ("/_arkret/self/security-transactions/", "/_arkret/self/security-transactions/a/continue", "/_arkret/self/securityXtransactions/a"):
+        for path in ("/_arkret/self/security-transactions/", "/_arkret/self/security-transactions/a/extra", "/_arkret/self/securityXtransactions/a"):
             self.assertFalse(gate.matches_registered_path(template, path))
 
     def test_registered_obligations_are_not_native_coverage(self):

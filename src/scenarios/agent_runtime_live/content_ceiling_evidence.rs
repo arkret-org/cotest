@@ -134,8 +134,13 @@ pub async fn run_agent_content_ceiling_production()
         serde_json::to_value(&accepted.agent_key_scope)? == serde_json::to_value(&service_scope)?
     );
     ensure!(
-        accepted.supersedes.len() == 1
-            && accepted.supersedes[0].authorized_event_ref == agent.key_authorization
+        accepted.expected_control_commit_id
+            != controller
+                .sdk()
+                .agent_get(agent.agent_account.principal_id.as_str())
+                .await?
+                .key_state.context("accepted authorization has no current key state")?
+                .control_commit_id
     );
     let (credential, _) = coauth_session_evidence::issue_runtime_session(
         station,
@@ -219,7 +224,7 @@ pub async fn run_agent_content_ceiling_production()
     .await?;
     scene.read_exact(controller).await?;
     println!(
-        "[agent-content-ceiling] accepted_content_key_positive=1 original_content_full=1 signed_key_supersedes_exact_dot=1 current_service_holder_works=1 key_missing_content_issue_denied=1 old_holder_fresh_issue_denied=1 no_op_issuer_ledger=1"
+        "[agent-content-ceiling] accepted_content_key_positive=1 original_content_full=1 signed_key_control_commit=1 current_service_holder_works=1 key_missing_content_issue_denied=1 old_holder_fresh_issue_denied=1 no_op_issuer_ledger=1"
     );
 
     // The second Agent is born without content actions. The initial key and
@@ -404,8 +409,7 @@ pub async fn run_agent_content_ceiling_production()
     let actual = AgentKeyAuthorizePayload::try_from(&full.event)?;
     ensure!(
         actual.agent_key_scope == wider
-            && actual.supersedes.len() == 1
-            && actual.supersedes[0].authorized_event_ref == second.key_authorization
+            && actual.expected_control_commit_id != full.commit.commit_id
     );
     let read_actions = wider.actions.iter().map(String::as_str).collect::<Vec<_>>();
     let (credential, issued_request) = coauth_session_evidence::issue_runtime_session_with_scope(

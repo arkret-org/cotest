@@ -51,71 +51,37 @@ fn ensure_paired_calendar_source(entries: &[arkret_wire::CurrentState]) -> Resul
 
 /// A history window names an independently signed, Account-bound original,
 /// not the full-recovery object used as its same-cut issuance input.
-async fn ensure_history_basis_from_issued_cut(
+async fn ensure_issued_cut_and_current_head(
     author: &crate::harness::TestActorClient,
     issued: &arkret_wire::RealmStateSnapshot,
     window: &arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow,
 ) -> Result<()> {
-    ensure!(
-        issued.purpose == arkret_wire::RealmSnapshotPurpose::FullRecovery
-            && issued.history_basis.is_none(),
-        "the original head is a full recovery cut"
-    );
-    let basis = window
-        .window_start_basis
-        .as_ref()
-        .context("the exact window carries a history basis")?;
-    let [anchor] = issued.visible_stream_heads.as_slice() else {
-        anyhow::bail!("this fixture's issued cut has exactly one Realm stream");
-    };
-    ensure!(
-        window.stream_ref == anchor.stream_ref
-            && basis.anchor_position == anchor.stream_position
-            && basis.anchor_commit_ref == anchor.commit_id
-            && basis.governance_generation == issued.governance_generation
-            && basis.snapshot_ref != issued.snapshot_id,
-        "the window must name an independent history original for the exact issued cut"
-    );
+    issued.validate_coverage()?;
+    let head = issued
+        .visible_stream_heads
+        .iter()
+        .find(|h| h.stream_ref == window.stream_ref)
+        .context("issued stream")?;
+    ensure!(head.stream_position < window.next_position);
     let original = author
         .sdk()
-        .realm_state_snapshot_by_ref(&window.stream_ref, &basis.snapshot_ref)
-        .await
-        .context("the referenced history original is a closed signed snapshot")?;
-    original.validate_purpose()?;
-    let account = arkret_wire::AccountId::new(
-        arkret_wire::DidCoreId::new(cotest::harness::actor_core_id(&author.actor)?)?,
-        arkret_wire::DidCoreId::new(author.service_id().to_owned())?,
-    );
-    let coverage = original
-        .history_basis
-        .as_ref()
-        .context("the history original carries signed coverage")?;
+        .realm_state_snapshot_by_ref(&window.stream_ref, &issued.snapshot_id)
+        .await?;
+    original.validate_coverage()?;
+    cotest::scenarios::protocol_payloads::snapshot_head_disclosure::ensure_same_object(
+        issued, &original,
+    )?;
+    let current = author
+        .sdk()
+        .realm_state_snapshot_head(&window.stream_ref)
+        .await?;
     ensure!(
-        original.snapshot_id == basis.snapshot_ref
-            && original.snapshot_id != issued.snapshot_id
-            && original.realm_id == issued.realm_id
-            && original.governance_generation == basis.governance_generation
-            && original.purpose == arkret_wire::RealmSnapshotPurpose::StreamHistory
-            && coverage.account_id == account
-            && coverage.stream_ref == window.stream_ref
-            && coverage.anchor_position == basis.anchor_position
-            && coverage.anchor_commit_ref == basis.anchor_commit_ref
-            && coverage.accepted_dependency_refs.as_slice()
-                == basis
-                    .accepted_dependency_refs
-                    .as_deref()
-                    .unwrap_or_default(),
-        "the by-ref original must bind this Account, stream, anchor, tenure and exact dependencies"
-    );
-    ensure!(
-        original.visible_stream_heads == issued.visible_stream_heads
-            && original.current_state_entries == issued.current_state_entries
-            && original.retention_and_history_floor == issued.retention_and_history_floor,
-        "the history original must retain the actual issued cut's heads, rows and floors"
-    );
-    ensure!(
-        original.require_full_recovery().is_err(),
-        "the history original must not replace current recovery"
+        current
+            .visible_stream_heads
+            .iter()
+            .any(|head| head.stream_ref == window.stream_ref
+                && head.commit_id == window.head_commit_ref
+                && head.stream_position.checked_add(1) == Some(window.next_position))
     );
     Ok(())
 }
@@ -156,12 +122,12 @@ async fn account_detail_frames(
         .collect()
 }
 
-pub async fn preview_account_window_backfills_without_failing_its_sibling_realm() -> Result<()> {
+pub async fn limited_account_window_backfills_without_failing_its_sibling_realm() -> Result<()> {
     let SnapshotAuthor {
         _coauth,
         server: _server,
         author,
-    } = snapshot_author("account-window-preview-backfill", "window-frank").await?;
+    } = snapshot_author("account-window-limited-backfill", "window-frank").await?;
     let native = native_account_session(&author).await?;
     let bootstrap = |title: &str| {
         json!({
@@ -171,13 +137,13 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
             "plaintext_visible_services": []
         })
     };
-    let preview_id = author
-        .create_realm_bootstrap_with(bootstrap("Preview backfill"))
+    let limited_id = author
+        .create_realm_bootstrap_with(bootstrap("Limited backfill"))
         .await?["realm_id"]
         .as_str()
-        .context("preview realm_id")?
+        .context("limited realm_id")?
         .to_owned();
-    author.create_default_strand(&preview_id).await?;
+    author.create_default_strand(&limited_id).await?;
     let sibling_id = author
         .create_realm_bootstrap_with(bootstrap("Verified sibling"))
         .await?["realm_id"]
@@ -187,7 +153,7 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
 
     // Coland answers one Realm detail per subscribe turn; continue on the
     // returned cursor until both details arrived, as one projected batch.
-    let filter = json!({"realm_ids": [preview_id, sibling_id], "max_window_event_count": 8});
+    let filter = json!({"realm_ids": [limited_id, sibling_id], "max_window_event_count": 4});
     let mut batch = Vec::new();
     let mut after: Option<String> = None;
     for _ in 0..4 {
@@ -203,7 +169,7 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
                     .is_some_and(|realms| realms.entries.contains_key(realm))
             })
         };
-        if seen(&preview_id) && seen(&sibling_id) {
+        if seen(&limited_id) && seen(&sibling_id) {
             break;
         }
     }
@@ -218,20 +184,19 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
             })
             .with_context(|| format!("the Account batch carries the {realm} detail"))
     };
-    let preview_frame = frame_of(&preview_id)?;
+    let limited_frame = frame_of(&limited_id)?;
     let sibling_frame = frame_of(&sibling_id)?;
-    let preview = realm_detail(preview_frame, &preview_id)?;
-    let preview_window = &preview
+    let limited = realm_detail(limited_frame, &limited_id)?;
+    let limited_window = &limited
         .streams
         .as_deref()
-        .with_context(|| format!("preview window: {preview:?}"))?[0];
+        .with_context(|| format!("limited window: {limited:?}"))?[0];
     ensure!(
-        preview_window.limited
-            && preview_window.preview_only == Some(true)
-            && preview_window.window_start_basis.is_none()
-            && window_positions(&preview) == (1..=8).collect::<Vec<_>>()
-            && preview.current.is_some(),
-        "a limited window without an issued anchor is preview only: {preview_window:?}"
+        limited_window.limited
+            && limited_window.complete
+            && window_positions(&limited) == (2..=5).collect::<Vec<_>>()
+            && limited.current.is_some(),
+        "the limited stream retains its own current and exact tail: {limited_window:?}"
     );
     let sibling = realm_detail(sibling_frame, &sibling_id)?;
     let sibling_window = &sibling
@@ -239,21 +204,19 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
         .as_deref()
         .with_context(|| format!("sibling window: {sibling:?}"))?[0];
     ensure!(
-        !sibling_window.limited
-            && sibling_window.preview_only.is_none()
-            && window_positions(&sibling) == (0..=6).collect::<Vec<_>>(),
-        "the seven-Commit sibling fits its window: {sibling_window:?}"
+        !sibling_window.limited && window_positions(&sibling) == (0..=3).collect::<Vec<_>>(),
+        "the four-Commit sibling fits its window: {sibling_window:?}"
     );
 
     let http = native.client();
     // Inkson verifies every frame of the batch before projecting any; a
-    // preview frame must not reject the batch.
+    // limited frame must not reject the batch.
     let mut verified = Vec::new();
     for frame in &batch {
         verified.push(
             inkson::realm_events_engine::verify_account_frame_commits(&http, frame)
                 .await
-                .context("a preview window must not fail the Account batch")?,
+                .context("a limited window must not fail the Account batch")?,
         );
     }
     let proof_of = |target: &arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrame| {
@@ -264,18 +227,16 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
             .context("verified frame")
     };
     let sibling_proof = proof_of(sibling_frame)?;
-    let verified = proof_of(preview_frame)?;
-    let preview_stream = arkret_wire::StreamRef::Realm {
-        realm_id: arkret_wire::RealmId::new(preview_id.clone())?,
+    let verified = proof_of(limited_frame)?;
+    let limited_stream = arkret_wire::StreamRef::Realm {
+        realm_id: arkret_wire::RealmId::new(limited_id.clone())?,
     };
     let sibling_stream = arkret_wire::StreamRef::Realm {
         realm_id: arkret_wire::RealmId::new(sibling_id.clone())?,
     };
     ensure!(
-        verified.preview_streams().is_empty()
-            && verified.resolved_preview_streams()
-                == &std::collections::BTreeSet::from([preview_stream.clone()]),
-        "the creator's genesis replay settles the preview stream as exact"
+        verified.isolated_streams().is_empty(),
+        "the creator's genesis replay settles the limited stream as exact"
     );
     let positions = |stream: &arkret_wire::StreamRef| -> Result<Vec<u64>> {
         Ok(inkson::conformance::own_station_account_pages(verified)?
@@ -292,45 +253,52 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
             .collect::<Vec<_>>())
     };
     ensure!(
-        positions(&preview_stream)? == (0..=8).collect::<Vec<_>>()
-            && positions(&sibling_stream)? == (0..=6).collect::<Vec<_>>(),
+        positions(&limited_stream)? == (0..=5).collect::<Vec<_>>()
+            && positions(&sibling_stream)? == (0..=3).collect::<Vec<_>>(),
         "both streams are verified from genesis through their window heads"
     );
     ensure!(
-        sibling_proof.preview_streams().is_empty()
-            && sibling_proof.resolved_preview_streams().is_empty(),
-        "the full-history sibling has no preview stream"
+        sibling_proof.isolated_streams().is_empty(),
+        "the full-history sibling has no limited stream"
     );
     ensure!(
-        realm_detail(&verified.product_frame(preview_frame), &preview_id)?.current
-            == preview.current
+        realm_detail(&verified.product_frame(limited_frame), &limited_id)?.current
+            == limited.current
             && realm_detail(&sibling_proof.product_frame(sibling_frame), &sibling_id)?.current
                 == sibling.current,
-        "a backfilled preview stream keeps its same-cut current"
+        "a backfilled limited stream keeps its same-cut current"
     );
 
-    let mut forged = preview_frame.clone();
+    let mut forged = limited_frame.clone();
     let rows = forged
         .realms_page
         .as_mut()
-        .and_then(|realms| realms.entries.get_mut(&preview_id))
+        .and_then(|realms| realms.entries.get_mut(&limited_id))
         .and_then(|entry| entry.committed_events.as_mut())
-        .context("preview rows")?;
+        .context("limited rows")?;
     let arkret_wire::CommittedEventView::Full(row) = &mut rows[0] else {
-        anyhow::bail!("the creator reads full preview rows");
+        anyhow::bail!("the creator reads full limited rows");
     };
     row.commit.commit_id = arkret_wire::StreamCommitId::from_digest([0x5d; 32]);
-    let Err(error) =
-        inkson::realm_events_engine::verify_account_frame_commits(&http, &forged).await
-    else {
-        anyhow::bail!("a forged preview row must fail closed");
-    };
+    let isolated =
+        inkson::realm_events_engine::verify_account_frame_commits(&http, &forged).await?;
     ensure!(
-        error
-            .to_string()
-            .contains("differs from verified stream row"),
-        "forged preview row failed for another reason: {error}"
+        isolated.isolated_streams() == std::collections::BTreeSet::from([limited_stream.clone()]),
+        "a forged limited row must isolate only its own stream"
     );
+    let product = isolated.product_frame(&forged);
+    let held = realm_detail(&product, &limited_id)?;
+    ensure!(
+        held.current.is_none()
+            && held.committed_events.iter().flatten().all(|row| row.commit().stream_ref != limited_stream),
+        "a forged row escaped into the limited stream product"
+    );
+    if std::ptr::eq(limited_frame, sibling_frame) {
+        ensure!(
+            realm_detail(&product, &sibling_id)?.current == sibling.current,
+            "a limited stream fault suppressed an independent current"
+        );
+    }
     Ok(())
 }
 
@@ -364,8 +332,8 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
         .context("issued head must be a closed signed snapshot")?;
     ensure!(
         issued.visible_stream_heads.len() == 1
-            && issued.visible_stream_heads[0].stream_position == 6,
-        "bootstrap head is position 6"
+            && issued.visible_stream_heads[0].stream_position == 3,
+        "bootstrap head is position 3"
     );
     let strand_id = author.create_default_strand(&realm_id).await?;
 
@@ -379,15 +347,14 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
         anyhow::bail!("a single-member Realm has exactly its Realm stream window");
     };
     ensure!(
-        window.preview_only.is_none()
-            && window
-                .window_start_basis
-                .as_ref()
-                .is_some_and(|basis| basis.anchor_position == 6)
-            && window_positions(&entry) == vec![7, 8],
-        "the window must name the issued anchor and carry the Strand tail: {window:?}"
+        window_positions(&entry).len() == 2
+            && window_positions(&entry)
+                .last()
+                .and_then(|pos| pos.checked_add(1))
+                == Some(window.next_position),
+        "expected two contiguous tail commits: {window:?}"
     );
-    ensure_history_basis_from_issued_cut(&author, &issued, window).await?;
+    ensure_issued_cut_and_current_head(&author, &issued, window).await?;
     let current = entry.current.as_ref().context("same-cut current")?;
 
     let http = native.client();
@@ -395,7 +362,7 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
         .await
         .context("a StrandCreate/default-Strand tail must verify, not fail the frame")?;
     ensure!(
-        verified.preview_streams().is_empty(),
+        verified.isolated_streams().is_empty(),
         "the snapshot window settles as exact"
     );
     ensure!(
@@ -408,8 +375,8 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
             .filter(|row| row.commit().stream_ref == stream)
             .map(|row| row.commit().stream_position)
             .collect::<Vec<_>>()
-            == vec![7, 8],
-        "the verified tail is exactly the two Commits after the issued head"
+            == (0..=5).collect::<Vec<_>>(),
+        "the complete verified history includes the two Commits following the issued head"
     );
     let product_frame = verified.product_frame(&frame);
     let product_entry = realm_detail(&product_frame, &realm_id)?;
@@ -420,7 +387,7 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
         .entries
         .as_slice();
     ensure!(
-        folded.len() == 11 && folded == current.entries.as_slice(),
+        folded.len() == 7 && folded == current.entries.as_slice(),
         "the installed current must be the Station's same-cut current: {folded:?}"
     );
     ensure_paired_calendar_source(folded)?;
@@ -429,10 +396,10 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
         folded.iter().any(|row| matches!(
             row,
             arkret_wire::CurrentState::Value {
-                selector: arkret_wire::CurrentSelector::RealmSetDefaultStrand,
+                selector: arkret_wire::CurrentSelector::RealmSettings,
                 value,
                 ..
-            } if value == &json!({"default_strand_id": strand})
+            } if value["default_strand_id"]==json!(strand)
         )) && folded.iter().any(|row| matches!(
             row,
             arkret_wire::CurrentState::Value {
@@ -490,8 +457,8 @@ pub async fn message_tail_window_beyond_twenty_commits_verifies_through_inkson()
         author,
     } = snapshot_author("account-window-message-tail", "window-heidi").await?;
     let native = native_account_session(&author).await?;
-    // Plain-text messages need this Station in the plaintext-services facet;
-    // the helper also creates the default Strand (positions 8 and 9).
+    // Plaintext messages require this Station in settings.plaintext_visible_services.
+    // the helper also creates the default Strand (positions 4 and 5).
     let created = author
         .create_realm_with(json!({
             "title": "Message tail",
@@ -523,11 +490,11 @@ pub async fn message_tail_window_beyond_twenty_commits_verifies_through_inkson()
         .await
         .context("issued head must be a closed signed snapshot")?;
     ensure!(
-        issued.visible_stream_heads[0].stream_position == 10
+        issued.visible_stream_heads[0].stream_position == 6
             && issued.visible_stream_heads[0].stream_position == anchor_commit.stream_position
             && issued.visible_stream_heads[0].commit_id == anchor_commit.commit_id
-            && issued.current_state_entries.len() == 13,
-        "the anchor snapshot is the message cut at position 10: {issued:?}"
+            && issued.current_state_entries.len() == 8,
+        "the anchor snapshot is the message cut at position 6: {issued:?}"
     );
     ensure_paired_calendar_source(&issued.current_state_entries)?;
     for index in 0..20 {
@@ -544,19 +511,14 @@ pub async fn message_tail_window_beyond_twenty_commits_verifies_through_inkson()
     ensure!(
         window.limited
             && window.complete
-            && window.preview_only.is_none()
-            && window.next_position == 31
-            && window
-                .window_start_basis
-                .as_ref()
-                .is_some_and(|basis| basis.anchor_position == 10)
-            && window_positions(&entry) == (11..=30).collect::<Vec<_>>(),
-        "the default window must carry the twenty-message tail on the issued anchor: {window:?}"
+            && window_positions(&entry)
+                == (window.next_position - 20..window.next_position).collect::<Vec<_>>(),
+        "the default window must carry the twenty-message tail: {window:?}"
     );
-    ensure_history_basis_from_issued_cut(&author, &issued, window).await?;
+    ensure_issued_cut_and_current_head(&author, &issued, window).await?;
     let current = entry.current.as_ref().context("same-cut current")?;
     ensure!(
-        current.entries.len() == 33
+        current.entries.len() == 28
             && current
                 .entries
                 .iter()
@@ -578,7 +540,7 @@ pub async fn message_tail_window_beyond_twenty_commits_verifies_through_inkson()
         .await
         .context("a message tail on a message-bearing floor must verify")?;
     ensure!(
-        verified.preview_streams().is_empty(),
+        verified.isolated_streams().is_empty(),
         "the anchored window settles as exact"
     );
     let product_frame = verified.product_frame(&frame);
@@ -588,14 +550,14 @@ pub async fn message_tail_window_beyond_twenty_commits_verifies_through_inkson()
     );
     let at_head = author.sdk().realm_state_snapshot_head(&stream).await?;
     ensure!(
-        at_head.visible_stream_heads[0].stream_position == 30
+        at_head.visible_stream_heads[0].stream_position == 26
             && at_head.current_state_entries == current.entries,
         "the signed head at the window head equals the same-cut current"
     );
 
     // Live delta: two more messages continue the delivered window. The next
     // frame on the same cursor carries exactly those two Commits on an exact
-    // snapshot at the delivered head 30, and still verifies through Inkson.
+    // snapshot at the delivered head 26, and still verifies through Inkson.
     let delivered_head = window.head_commit_ref.clone();
     for index in 0..2 {
         author
@@ -625,15 +587,13 @@ pub async fn message_tail_window_beyond_twenty_commits_verifies_through_inkson()
         anyhow::bail!("a founder Realm delta has exactly its Realm stream window");
     };
     ensure!(
-        delta_window.preview_only.is_none()
-            && delta_window.next_position == 33
-            && delta_window
-                .window_start_basis
-                .as_ref()
-                .is_some_and(|basis| {
-                    basis.anchor_position == 30 && basis.anchor_commit_ref == delivered_head
-                })
-            && window_positions(&delta) == vec![31, 32],
+        delta
+            .committed_events
+            .as_ref()
+            .and_then(|rows| rows.first())
+            .is_some_and(|row| row.commit().previous_commit_ref.as_ref() == Some(&delivered_head))
+            && window_positions(&delta)
+                == (window.next_position..window.next_position + 2).collect::<Vec<_>>(),
         "the live delta must continue after the delivered head: {delta_window:?}"
     );
     let verified_delta =
@@ -641,7 +601,7 @@ pub async fn message_tail_window_beyond_twenty_commits_verifies_through_inkson()
             .await
             .context("a live delta on the auto-issued head snapshot must verify")?;
     ensure!(
-        verified_delta.preview_streams().is_empty(),
+        verified_delta.isolated_streams().is_empty(),
         "the live delta settles as exact"
     );
     Ok(())
@@ -684,22 +644,14 @@ pub async fn restricted_join_policy_floor_verifies_through_inkson() -> Result<()
         .await
         .context("a restricted founder cut must be a signed snapshot")?;
     ensure!(
-        issued.visible_stream_heads[0].stream_position == 6
+        issued.visible_stream_heads[0].stream_position == 3
             && issued.current_state_entries.iter().any(|row| matches!(
                 row,
                 arkret_wire::CurrentState::Value {
-                    selector: arkret_wire::CurrentSelector::RealmPolicyBundle,
+                    selector: arkret_wire::CurrentSelector::RealmSettings,
                     value,
                     ..
-                } if value.get("join_policy").is_some()
-            ))
-            && issued.current_state_entries.iter().any(|row| matches!(
-                row,
-                arkret_wire::CurrentState::Value {
-                    selector: arkret_wire::CurrentSelector::RealmJoinRule,
-                    value,
-                    ..
-                } if value == "restricted"
+                } if value["policy_components"].get("join_policy").is_some() && value["join_rule"]=="restricted"
             )),
         "the signed cut must carry the join policy and restricted rule: {issued:?}"
     );
@@ -714,21 +666,17 @@ pub async fn restricted_join_policy_floor_verifies_through_inkson() -> Result<()
         anyhow::bail!("a founder Realm has exactly its Realm stream window");
     };
     ensure!(
-        window.preview_only.is_none()
-            && window
-                .window_start_basis
-                .as_ref()
-                .is_some_and(|basis| basis.anchor_position == 6)
-            && window_positions(&entry) == vec![7, 8],
-        "the window must name the restricted cut as its basis: {window:?}"
+        window_positions(&entry)
+            == (window.next_position - 2..window.next_position).collect::<Vec<_>>(),
+        "restricted member receives exactly the allowed tail: {window:?}"
     );
-    ensure_history_basis_from_issued_cut(&author, &issued, window).await?;
+    ensure_issued_cut_and_current_head(&author, &issued, window).await?;
     let verified =
         inkson::realm_events_engine::verify_account_frame_commits(&native.client(), &frame)
             .await
             .context("a signed join policy floor must verify")?;
     ensure!(
-        verified.preview_streams().is_empty(),
+        verified.isolated_streams().is_empty(),
         "the restricted floor window settles as exact"
     );
     Ok(())

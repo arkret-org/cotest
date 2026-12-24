@@ -433,7 +433,8 @@ pub async fn device_ack_rejects_cross_binding_without_pruning(same_account: bool
         StatusCode::BAD_REQUEST,
     )
     .await?;
-    assert_eq!(denied["type"], "https://arkret.org/problems/param_invalid");
+    assert_eq!(denied["type"], "https://arkret.org/problems/invalid_request");
+        assert_eq!(denied["reason_code"],"param_invalid");
     assert_eq!(denied["reason_code"], "invalid_ack_token");
     assert_eq!(
         queue_ids(&poll_to_device(&server, first.expect_dev_bearer(), None).await?)?,
@@ -674,7 +675,8 @@ pub async fn invalid_device_message_expiry_rejects_the_whole_batch() -> Result<(
             StatusCode::BAD_REQUEST,
         )
         .await?;
-        assert_eq!(denied["type"], "https://arkret.org/problems/param_invalid");
+        assert_eq!(denied["type"], "https://arkret.org/problems/invalid_request");
+        assert_eq!(denied["reason_code"],"param_invalid");
         for client in [&first, &second] {
             assert!(
                 queue_ids(&poll_to_device(&server, client.expect_dev_bearer(), None).await?)?

@@ -601,7 +601,6 @@ impl AgentRuntimeSession {
             audience: vec![server.service_id().to_string()],
             issued_at: now,
             expires_at: None,
-            supersedes: Default::default(),
             revocation_check_ref: None,
             runtime_attestation: None,
             expected_control_commit_id: control_commit_id,
@@ -1691,7 +1690,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         super::mls_lifecycle_live::post_claim(&agent.runtime, &claim).await?;
     let rejected_body = String::from_utf8(rejected_bytes)?;
     let problem: arkret_wire::Problem = serde_json::from_str(&rejected_body)?;
-    let code = arkret_wire::ErrorCode::ClaimFailed;
+    let code = arkret_wire::ErrorCode::InvalidRequest;
     // Device lifecycle section 9.1 collapses policy and visibility failures;
     // exposing a membership-specific 403 would violate that outward contract.
     ensure!(
@@ -2216,8 +2215,8 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             "actor" => {
                 let record = &mut changed.claims[0];
                 record.actor_id = ActorId::account(controller_account.clone());
-                record.principal_id = controller_account.principal_id.clone();
-                record.agent_id = Some(record.principal_id.clone());
+                record.principal_id = Some(controller_account.principal_id.clone());
+                record.agent_id = Some(controller_account.principal_id.clone());
                 record.agent_verification_method = Some(controller_method.clone());
             }
             "station" => {

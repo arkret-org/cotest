@@ -9,7 +9,7 @@ use arkret_http_client::Client as SdkClient;
 use arkret_identifiers::{Did, DidCoreId, EventId, Hash, RealmId, project_did_to_core_id};
 use arkret_models_collaboration::events_payloads::agent::AgentParticipationSetPayload;
 use arkret_models_collaboration::events_payloads::{
-    RealmSetDefaultStrandPayload, StrandCreatePayload,
+    StrandCreatePayload,
 };
 use arkret_models_collaboration::objects::profiles::StrandTrack;
 use arkret_models_collaboration::objects::strand::Strand;
@@ -715,8 +715,6 @@ impl TestActorClient {
                 serde_json::to_value(StrandCreatePayload {
                     initial_placement: None,
                     object: strand,
-                    participant_authority_digest: None,
-                    audience_revision: None,
                 })?,
             )
             .await?;
@@ -750,10 +748,8 @@ impl TestActorClient {
         let strand_id = arkret_identifiers::StrandId::new(
             self.create_strand(realm_id.as_str(), "Discussion").await?,
         )?;
-        self.submit_event(
-            realm_id.as_str(),
-            arkret_wire::event_kind_str::REALM_DEFAULT_STRAND_SET,
-            serde_json::to_value(RealmSetDefaultStrandPayload::new(strand_id.clone()))?,
+        self.submit_realm_setting(
+            realm_id.as_str(),"default_strand_id",serde_json::to_value(&strand_id)?,
         )
         .await?;
         self.default_strands
@@ -1063,6 +1059,31 @@ impl TestActorClient {
         .await
     }
 
+    /// Read a verified revision and sign a full replacement without retrying a stale write.
+    pub async fn settings_update_payload(&self, realm_id: &str, changes: Value) -> Result<Value> {
+        let snapshot=crate::scenarios::strand_watch_live::signed_snapshot(self,&realm_id.parse()?).await?;
+        let mut rows=snapshot.current_state_entries.into_iter().filter_map(|row| match row {
+            arkret_wire::CurrentState::Value { selector: arkret_wire::CurrentSelector::RealmSettings, revision,value } => Some((revision,value)),
+            _=>None
+        });
+        let (revision, mut settings)=rows.next().ok_or_else(||anyhow::anyhow!("missing settings revision"))?;
+        anyhow::ensure!(rows.next().is_none(), "duplicate Realm settings");
+        for (field,value) in changes.as_object().ok_or_else(||anyhow::anyhow!("expected changed settings fields"))? {
+            *settings.get_mut(field).ok_or_else(||anyhow::anyhow!("unrecognized settings field {field}"))?=value.clone();
+        }
+        Ok(serde_json::json!({"expected_commit_id":revision.commit_id,"settings":settings}))
+    }
+
+    pub async fn author_realm_setting(&self, realm_id:&str, field:&str, value:Value) -> Result<Event> {
+        let payload=self.settings_update_payload(realm_id,serde_json::json!({(field):value})).await?;
+        self.author_event(realm_id,arkret_wire::EventKind::RealmSettingsUpdate.as_str(),payload).await
+    }
+
+    pub async fn submit_realm_setting(&self, realm_id:&str, field:&str, value:Value) -> Result<Value> {
+        let event=self.author_realm_setting(realm_id,field,value).await?;
+        self.submit_authored_event(&event).await
+    }
+
     pub async fn submit_event(&self, realm_id: &str, kind: &str, payload: Value) -> Result<Value> {
         let event = self.author_event(realm_id, kind, payload).await?;
         self.submit_authored_event(&event).await
@@ -1154,6 +1175,11 @@ impl TestActorClient {
         realm: &arkret_wire::RealmId,
         key: &str,
     ) -> Result<arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry> {
+        Ok(self.sidecar_unit_with_group(realm,key).await?.0)
+    }
+
+    pub async fn sidecar_unit_with_group(&self,realm:&arkret_wire::RealmId,key:&str)->Result<(arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry,arkret::ArkretMlsGroup)>{
+        use crate::scenarios::mls_lifecycle_live::{Member,ACTIVE_SUITE};
         use arkret_wire::EventKind;
         let station = DidCoreId::new(self.service_id.clone())?;
         let create_event = event_envelope_for_device(
@@ -1169,7 +1195,7 @@ impl TestActorClient {
                 "governance_station_id":self.service_id,
                 "initial_join_rule":"closed","initial_history_access":"since_join",
                 "initial_discoverability":"invite_only",
-                "source_realm_id":realm,"encryption_mode":"mls_required",
+                "source_realm_id":realm,
                 "initial_encryption_backup_policy":"ak.encryption_backup.epoch_content_roots.v1"
             }}),
         );
@@ -1199,17 +1225,35 @@ impl TestActorClient {
             arkret_canonical::DigestSuite::Sha256,
         )?
         .expect_verifiable();
+        let account=create_event.actor_id.as_account_id().context("missing controller")?.clone();
+        let member=Member::from_client(self.clone(),account)?;
+        let scope=main_strand_event.scope_ref.clone();
+        let binding=arkret::MlsGovernanceBindingPayload::realm(scope.require_realm_id()?.clone(),None,0,0,0)?;
+        let mut group=member.mls_identity().await?.create_group_with_governance_binding(&scope,&binding)?;
+        let leaf=crate::scenarios::cross_station_mls_welcome::genesis_creator_leaf_authority(&mut group,&member)?;
+        let(info,tree)=group.public_group_state_bytes()?;
+        let mut event=self.author_event(realm.as_str(),EventKind::MlsGenesis.as_str(),json!({
+            "cipher_suite":ACTIVE_SUITE,"group_info_ref":arkret_wire::BlobRef::from_bytes(&info),
+            "ratchet_tree_ref":arkret_wire::BlobRef::from_bytes(&tree),
+            "governance_binding":binding,"creator_leaf_authority":leaf
+        })).await?;
+        event.scope_ref=scope;
+        crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event,member.key.to_bytes())?;
+        let genesis=arkret_models_collaboration::sidecar_operations::SidecarMlsGenesisSubmission{
+            event,mls_group_state_material:arkret_wire::MlsGroupStateMaterial::from_bytes(&info,&tree),
+        };
         let request = arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry {
             idempotency_key: arkret_wire::IdempotencyKey::new(key.to_owned())
                 .map_err(anyhow::Error::msg)?,
             body: arkret_models_collaboration::sidecar_operations::SidecarEnsureHttpBody {
                 create_event: Some(create_event),
+                mls_genesis_submission:Some(genesis),
                 main_strand_event: Some(main_strand_event),
                 ..Default::default()
             },
         };
         request.validate_shape()?;
-        Ok(request)
+        Ok((request,group))
     }
 
     /// Sign a private selection with the controller device and read its accepted revision at H.

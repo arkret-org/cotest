@@ -104,7 +104,7 @@ class NativeOperationStatusTests(unittest.TestCase):
             "blob_presign": "blob_presign_retains_classified_native_object_and_live_policy",
             "peer_keypackage_claims": "peer_keypackage_claims_retain_two_native_authorities_and_original_cas",
             "peer_contacts": "peer_contacts_retain_two_native_authorities_and_nonempty_originals",
-            "account_security_rotation": "account_security_rotation_retains_four_steps_and_continuation_originals",
+            "account_device_revoke": "account_device_revoke_retains_original",
             "applet_installations": "applet_installations_retain_original_sources_and_exact_fenced_replays",
             "call_invitation": "call_invitation_retains_real_recipient_and_fresh_holder_verdict",
             "push_gateway": "push_gateway_retains_native_registration_receipt_and_provider_dispatch",

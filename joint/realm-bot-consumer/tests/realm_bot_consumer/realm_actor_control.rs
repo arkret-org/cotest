@@ -1,27 +1,7 @@
 //! Real HTTP lifecycle backed by accepted identity, installation and private control.
 use super::applet_authoring;
 #[tokio::test]
-async fn native_root_first_put_fixed_retry_and_recovery_source_advance_use_real_http() {
-    let _ = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_test_writer()
-        .try_init();
-    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
-    Box::pin(applet_authoring::realm_native_backup_custody(
-        database.pool(),
-    ))
-    .await;
-}
-#[tokio::test]
-async fn native_backup_head_and_exact_unlock_read_archived_realm_and_realm() {
-    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
-    Box::pin(applet_authoring::realm_native_backup_archived_realm(
-        database.pool(),
-    ))
-    .await;
-}
-#[tokio::test]
-async fn public_read_contracts_preserve_fourteen_native_authority_closures() {
+async fn public_read_contracts_preserve_native_authority_closures() {
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::WARN)
         .with_test_writer()
@@ -111,71 +91,6 @@ async fn applet_configuration_preserves_original_intent_and_candidate_over_real_
 }
 
 #[tokio::test]
-async fn bridge_bot_recovers_same_identity_after_admin_reenable_and_daily_key_loss() {
-    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
-    Box::pin(applet_authoring::realm_runtime_key_loss_recovery(
-        database.pool(),
-        true,
-    ))
-    .await;
-}
-
-#[tokio::test]
-async fn bridge_ghost_recovers_same_identity_after_admin_reenable_and_daily_key_loss() {
-    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
-    Box::pin(applet_authoring::realm_runtime_key_loss_recovery(
-        database.pool(),
-        false,
-    ))
-    .await;
-}
-
-#[tokio::test]
-async fn bridge_recovery_cancelled_before_publication_requires_a_new_intent() {
-    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
-    Box::pin(applet_authoring::realm_runtime_cancelled_recovery(
-        database.pool(),
-    ))
-    .await;
-}
-
-#[tokio::test]
-async fn bridge_recovery_replacement_requires_the_exact_pending_original() {
-    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
-    Box::pin(applet_authoring::realm_runtime_replaced_recovery(
-        database.pool(),
-    ))
-    .await;
-}
-
-#[tokio::test]
-async fn bridge_closes_an_unaccepted_recovery_only_after_a_proven_cas_fence() {
-    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
-    Box::pin(applet_authoring::realm_runtime_unaccepted_recovery(
-        database.pool(),
-    ))
-    .await;
-}
-
-#[tokio::test]
-async fn bridge_recovers_lost_daily_keys_with_an_unaccepted_control_rotation() {
-    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
-    Box::pin(
-        applet_authoring::realm_runtime_recovery_with_unresolved_control(database.pool(), false),
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn bridge_recovery_retains_the_original_accepted_control_rotation_receipt() {
-    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
-    Box::pin(
-        applet_authoring::realm_runtime_recovery_with_unresolved_control(database.pool(), true),
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn bridge_keeps_original_claim_across_real_governance_handoff_and_cold_welcome() {
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::WARN)
@@ -191,34 +106,6 @@ async fn bridge_completion_receiver_preserves_original_over_signed_retries_cold_
     let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
     Box::pin(applet_authoring::realm_bridge_completion_receiver(
         database.pool(),
-    ))
-    .await;
-}
-
-#[tokio::test]
-async fn bridge_ghost_transfers_management_between_independent_runtimes() {
-    let _ = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_test_writer()
-        .try_init();
-    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
-    Box::pin(applet_authoring::realm_runtime_manager_transfer(
-        database.pool(),
-        false,
-    ))
-    .await;
-}
-
-#[tokio::test]
-async fn bridge_bot_transfers_management_between_independent_runtimes() {
-    let _ = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_test_writer()
-        .try_init();
-    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
-    Box::pin(applet_authoring::realm_runtime_manager_transfer(
-        database.pool(),
-        true,
     ))
     .await;
 }

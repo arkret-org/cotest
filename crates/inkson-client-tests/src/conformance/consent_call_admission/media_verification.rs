@@ -18,7 +18,7 @@ pub(super) async fn binding(
     holder: &Member,
     scope: &ScopeRef,
 ) -> Result<arkret_models_identity::MediaServiceBindingResponseBody> {
-    // This fixture's accepted ak.realm.media_service explicitly names the
+    // This fixture's accepted settings.media_service explicitly names the
     // holder Station as media service; never take this anchor from the token.
     let query = arkret_models_identity::MediaServiceBindingRequestBody {
         request_id: format!("ak:request:{}", fresh_uuid_v7()).parse()?,

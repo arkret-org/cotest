@@ -682,7 +682,7 @@ impl Station {
                     event_wire_scope(event.kind.as_str()) == EventWireScope::ActorPrivateEvent,
                     "the model only executes the shared submit refusal of actor-private kinds"
                 );
-                Ok(Err(ErrorCode::UnsupportedEventKind))
+                Ok(Err(ErrorCode::Unsupported))
             }
             ServiceOperationId::SELF_ACTOR_PRIVATE_EVENTS_COMMAND_SUBMIT_V1 => {
                 Ok(self.submit_actor_private(world, caller, event, false))
@@ -728,7 +728,7 @@ impl Station {
         let decoded = decoded.ok_or(ErrorCode::SchemaViolation)?;
         let owner = select_owner(world, event)?;
         if owner.station_id != world.local_station {
-            return Err(ErrorCode::ParamInvalid);
+            return Err(ErrorCode::InvalidRequest);
         }
         if event.actor_id.as_account_id() != Some(caller)
             || event
@@ -794,7 +794,7 @@ impl Station {
                     .ok_or(ErrorCode::TemporarilyUnavailable)?;
                 let scope = arkret_canonical::canonical_json_string(&cursor.read_scope)
                     .map_err(|_| ErrorCode::InternalError)?;
-                let realm_id = event.realm_id().ok_or(ErrorCode::ParamInvalid)?;
+                let realm_id = event.realm_id().ok_or(ErrorCode::InvalidRequest)?;
                 let device = event
                     .account_device_producer()
                     .map_err(|_| ErrorCode::SchemaViolation)?
@@ -1010,7 +1010,7 @@ fn select_owner(world: &World, event: &Event) -> Result<AccountId, ErrorCode> {
         return actor
             .as_account_id()
             .cloned()
-            .ok_or(ErrorCode::ParamInvalid);
+            .ok_or(ErrorCode::InvalidRequest);
     }
     let field = source
         .strip_prefix("payload.")
@@ -1052,7 +1052,7 @@ fn admit_branch(
     match decoded {
         Decoded::AccountData(payload) => {
             let descriptor = arkret_schema::account_data_pattern(payload.key.as_str())
-                .ok_or(ErrorCode::ParamInvalid)?;
+                .ok_or(ErrorCode::InvalidRequest)?;
             let action = if payload.tombstone { "delete" } else { "put" };
             if !descriptor.holder_self_operations.contains(&action) {
                 return Err(ErrorCode::CapabilityDenied);
@@ -1069,7 +1069,7 @@ fn admit_branch(
                     .map_err(|_| ErrorCode::SchemaViolation)?
                     .is_none()
             {
-                return Err(ErrorCode::ParamInvalid);
+                return Err(ErrorCode::InvalidRequest);
             }
         }
         Decoded::Participation(payload) => {
@@ -1077,7 +1077,7 @@ fn admit_branch(
             controller_of(&payload.agent_id)?;
             if signer != owner || event.realm_id().as_ref() != Some(payload.target_scope.realm_id())
             {
-                return Err(ErrorCode::ParamInvalid);
+                return Err(ErrorCode::InvalidRequest);
             }
         }
         Decoded::PushRoute(_) => {
@@ -1091,7 +1091,7 @@ fn admit_branch(
             }
             controller_of(&payload.agent_id)?;
             if payload.expires_at <= event.created_at {
-                return Err(ErrorCode::ParamInvalid);
+                return Err(ErrorCode::InvalidRequest);
             }
         }
         Decoded::ActionReject(payload) => controller_of(&payload.agent_id)?,

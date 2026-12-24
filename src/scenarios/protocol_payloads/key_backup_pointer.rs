@@ -63,6 +63,7 @@ impl PointerSigner {
             ActorId::account(self.account.clone()),
             BackupKind::SecretStorage,
             series.clone(),
+            (version > 1).then(|| source.clone()),
             version,
             Vec::new(),
             source.clone(),
@@ -191,6 +192,7 @@ pub async fn key_backup_active_pointer_is_committed_and_listed_at_its_pcr_cut() 
     ensure!(
         active.active_series.secret_storage
             == BackupActiveSeriesPointer::Active {
+                current_commit_id: commit.commit_id.clone(),
                 active_series_id: series.clone(),
                 series_pointer_revision: 1,
                 series_tail_mutation_revision: 0,

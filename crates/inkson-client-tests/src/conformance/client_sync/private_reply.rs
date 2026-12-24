@@ -1,4 +1,4 @@
-//! Accepted private runtime reply recovered by one bounded Account attempt.
+//! Persist a missing private tail and recover exactly its target on a later Account window.
 
 use arkret_models_collaboration::events_payloads::agent::AgentParticipationSetPayload;
 use arkret_models_collaboration::sidecar::{
@@ -113,13 +113,6 @@ impl AccountSubscribeTransport for HealingRail {
     ) -> garth::Result<AccountSubscribeReadAction> {
         let attempt = {
             let mut requests = self.requests.lock().unwrap();
-            if let Some(first) = requests.first()
-                && serde_json::to_value(first).unwrap() != serde_json::to_value(request).unwrap()
-            {
-                return Err(garth::Error::Protocol(
-                    "automatic retry replaced its frozen Account request".into(),
-                ));
-            }
             requests.push(request.clone());
             requests.len()
         };
@@ -136,8 +129,10 @@ impl AccountSubscribeTransport for HealingRail {
                 let mut store = inkson::LocalStateStore::with_path(&self.path);
                 inkson::conformance::hydrate_native_private_cache(&mut store)?;
                 ensure!(
-                    store.sync_cursor().as_deref() == Some(self.cursor.as_str()),
-                    "missing tail advanced the Account checkpoint"
+                    store
+                        .sync_cursor()
+                        .is_some_and(|cursor| cursor != self.cursor),
+                    "missing private tail blocked the healthy Account checkpoint"
                 );
                 ensure!(
                     inkson::conformance::retained_sidecar_cut(&store, &self.scope)?
@@ -169,31 +164,13 @@ impl AccountSubscribeTransport for HealingRail {
                     changed_business_components(&self.business_before, &business_after)?
                 );
                 *self.initial_scans.lock().unwrap() = self.fault.scan_requests();
-                // Dependencies become available while the original Account call
-                // is still pending. No application refresh or request is issued.
+                // The next Account window can repair the missing private tail.
                 self.fault.clear();
             }
             Ok(())
         })();
         held.map_err(|error| garth::Error::Protocol(format!("private retry boundary: {error:#}")))?;
         let batch = self.http.account_subscribe_batch(request).await?;
-        let stream = arkret_wire::StreamRef::from_scope(&self.scope, None)
-            .map_err(|error| garth::Error::Protocol(error.to_string()))?;
-        for basis in batch
-            .frames
-            .iter()
-            .flat_map(|frame| &frame.realms_page)
-            .flat_map(|realms| realms.entries.values())
-            .flat_map(|entry| entry.streams.iter().flatten())
-            .filter(|window| window.stream_ref == stream)
-            .filter_map(|window| window.window_start_basis.as_ref())
-        {
-            if basis.accepted_dependency_refs.as_deref() != Some(&[]) {
-                return Err(garth::Error::Protocol(
-                    "private window must carry an empty cross-stream dependency list".into(),
-                ));
-            }
-        }
         Ok(AccountSubscribeReadAction::Batch(batch))
     }
 }
@@ -240,7 +217,12 @@ impl SidecarSyncObserver for PrivateReplyProbe {
         *self.relay.borrow_mut() = Some(station.install_scan_gap_relay().await?);
         Ok(())
     }
-    async fn before_genesis(&self, _controller: &Member, _scope: &ScopeRef) -> Result<()> {
+    async fn before_genesis(
+        &self,
+        _controller: &Member,
+        _project: &arkret_wire::RealmId,
+        _scope: &ScopeRef,
+    ) -> Result<()> {
         Ok(())
     }
     async fn after_genesis(
@@ -707,8 +689,26 @@ impl SidecarSyncObserver for PrivateReplyProbe {
         };
         host.catch_up_with_conformance_transport(&rail).await?;
         ensure!(
+            rail.requests.lock().unwrap().len() == 1,
+            "a stream gap must not replay the full Account request"
+        );
+        let isolated = state(&host)?;
+        let private_key = serde_json::to_string(&reply_accepted.commit.stream_ref)?;
+        let pending = &isolated["degraded_streams"][&private_key];
+        ensure!(
+            pending["reason"] == "stream_resync_required"
+                && pending["pending_target_head"]["commit_id"]
+                    == serde_json::to_value(&reply_accepted.commit.commit_id)?
+                && pending["last_valid_head"]
+                    == before["verified_commit_stream_cursors"][&private_key]
+                && isolated["verified_commit_stream_cursors"][&private_key]
+                    == before["verified_commit_stream_cursors"][&private_key],
+            "the missing reply must persist as a private target without moving its last verified head"
+        );
+        host.catch_up_with_conformance_transport(&rail).await?;
+        ensure!(
             rail.requests.lock().unwrap().len() == 2,
-            "same-call automatic recovery did not perform exactly one bounded retry"
+            "private repair did not complete on the next Account window"
         );
         let scans = fault.scan_requests();
         let initial_scans = {
@@ -792,6 +792,10 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             "automatic recovery repeated the private request or Agent execution"
         );
         let after = state(&host)?;
+        ensure!(
+            after["degraded_streams"][&private_key].is_null(),
+            "exact reply replay left a stale isolation target"
+        );
         let heads = before["verified_commit_stream_cursors"]
             .as_object()
             .context("original stream inventory")?;

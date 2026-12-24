@@ -100,9 +100,9 @@ async fn three_station_original_author_offline() -> Result<()> {
 /// A distinct successor governor accepts the external executor against the transferred activation.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
-async fn three_station_compensation_handoff() -> Result<()> {
+async fn three_station_pending_leaf_handoff() -> Result<()> {
     cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
-        "three_station_compensation_handoff",
+        "three_station_pending_leaf_handoff",
     )
     .await
 }
@@ -111,9 +111,9 @@ async fn three_station_compensation_handoff() -> Result<()> {
 /// opening.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
-async fn three_station_compensation_after_history_floor() -> Result<()> {
+async fn three_station_pending_leaf_after_history_floor() -> Result<()> {
     cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
-        "three_station_compensation_after_history_floor",
+        "three_station_pending_leaf_after_history_floor",
     )
     .await
 }

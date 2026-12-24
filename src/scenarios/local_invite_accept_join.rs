@@ -13,9 +13,7 @@
 //!    `ak.message.create`, after which it is committed and Alice's stream scan returns it in full;
 //! 4. Bob's own scan starts at his accepting Commit (`membership_join`); his `/head` Snapshot names
 //!    the same floor and carries the Invite, grant and roster rows; his Account window above that
-//!    floor names an independently issued exact `stream_history` Snapshot as its committed prefix
-//!    (`zh/sync/client-sync.md` §5.2); a current `/head` Snapshot cannot replace that historical
-//!    basis;
+//!    floor reports only the bounded tail and its target head.
 //! 5. Bob leaves by his own `ak.member.state`; his Account realm list removes the Realm and his
 //!    scan is refused.
 
@@ -126,75 +124,6 @@ fn window_positions(
         .flatten()
         .map(|row| row.commit().stream_position)
         .collect()
-}
-
-async fn exact_window_basis(
-    client: &TestActorClient,
-    realm: &RealmId,
-    stream: &StreamRef,
-    account: &AccountId,
-    basis: &arkret_models_collaboration::sync_frames::account_sync::StreamWindowStartBasis,
-) -> Result<arkret_wire::RealmStateSnapshot> {
-    let snapshot = client
-        .sdk()
-        .realm_state_snapshot_by_ref(
-            &arkret_wire::StreamRef::Realm {
-                realm_id: (realm).clone(),
-            },
-            &basis.snapshot_ref,
-        )
-        .await
-        .context("retrieve the window's exact original historical basis")?;
-    snapshot.validate_purpose()?;
-    ensure!(
-        &snapshot.realm_id == realm && snapshot.snapshot_id == basis.snapshot_ref,
-        "historical response does not bind the exact requested Realm and Snapshot"
-    );
-    let history = snapshot
-        .history_basis
-        .as_ref()
-        .context("historical window basis omitted its signed scope")?;
-    ensure!(
-        snapshot.purpose == arkret_wire::RealmSnapshotPurpose::StreamHistory
-            && snapshot.governance_generation == basis.governance_generation
-            && &history.account_id == account
-            && &history.stream_ref == stream
-            && history.anchor_position == basis.anchor_position
-            && history.anchor_commit_ref == basis.anchor_commit_ref
-            && history.accepted_dependency_refs.as_slice()
-                == basis
-                    .accepted_dependency_refs
-                    .as_deref()
-                    .unwrap_or_default(),
-        "the exact original does not cover the window's authenticated account and prefix"
-    );
-    let (_, seed) = crate::harness::test_service_signing_key("local-invite-accept-join");
-    let key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-        bytes: ed25519_dalek::SigningKey::from_bytes(&seed)
-            .verifying_key()
-            .to_bytes()
-            .to_vec(),
-    };
-    let unsigned = arkret_canonical::unsigned_value(&snapshot, &["signature"])?;
-    arkret_signatures::detached_object::verify_detached_object_signature(
-        &snapshot.signature,
-        &unsigned,
-        arkret_wire::DetachedSignatureContext::RealmSnapshot,
-        &key,
-    )?;
-    let identity = arkret_canonical::unsigned_value(&snapshot, &["signature", "snapshot_id"])?;
-    let expected_id = arkret_wire::RealmSnapshotId::from_digest(arkret_canonical::sha256_bytes(
-        &arkret_canonical::canonical_json_bytes(&identity)?,
-    ));
-    ensure!(
-        snapshot.snapshot_id == expected_id,
-        "history original is not content-addressed"
-    );
-    ensure!(
-        snapshot.require_full_recovery().is_err(),
-        "history must not replace current"
-    );
-    Ok(snapshot)
 }
 
 pub async fn local_invite_accept_join_run() -> Result<()> {
@@ -356,7 +285,7 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
             .context("Bob's /head is a closed signed Snapshot")?
             .start()?
             .finish()?;
-    head_snapshot.require_full_recovery()?;
+    head_snapshot.validate_coverage()?;
     let head_position = realm_head(&alice, &realm_id).await?;
     let realm_stream = StreamRef::Realm {
         realm_id: realm_id.clone(),
@@ -390,8 +319,7 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
         "Bob's Snapshot carries his Invite, membership and grant rows: {head_body}"
     );
 
-    // With no newer Commit, the tail is empty above Bob's join floor. Its
-    // independent historical basis must be read by the exact issued reference.
+    // The join floor and the signed current head are independent of the tail.
     let whole = realm_window(&bob, &realm, 20).await?;
     let whole_window = whole
         .streams
@@ -401,22 +329,9 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
     ensure!(
         window_positions(&whole).is_empty()
             && whole_window.limited
-            && whole_window.preview_only.is_none()
-            && whole_window.head_commit_ref == head_snapshot.visible_stream_heads[0].commit_id
-            && whole_window
-                .window_start_basis
-                .as_ref()
-                .is_some_and(|basis| basis.anchor_position == head_position
-                    && basis.anchor_commit_ref == whole_window.head_commit_ref),
+            && whole_window.head_commit_ref == head_snapshot.visible_stream_heads[0].commit_id,
         "Bob's empty tail must bind the exact committed head: {whole_window:?}"
     );
-    let whole_basis = whole_window
-        .window_start_basis
-        .as_ref()
-        .context("Bob's empty tail omitted its historical basis")?;
-    let original_basis =
-        exact_window_basis(&bob, &realm_id, &realm_stream, &bob_account, whole_basis).await?;
-
     // One more Commit: the one-row tail retains the same committed prefix.
     bob.send_message(&realm, &strand_id, "after the head")
         .await
@@ -427,25 +342,18 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
         .as_deref()
         .and_then(|streams| streams.first())
         .context("Bob's one-row window")?;
-    let basis = latest_window
-        .window_start_basis
-        .as_ref()
-        .with_context(|| format!("a window above the floor names a basis: {latest_window:?}"))?;
     ensure!(
         window_positions(&latest) == vec![head_position + 1]
             && latest_window.limited
-            && latest_window.preview_only.is_none()
-            && basis.anchor_position == head_position
-            && basis.anchor_commit_ref == whole_basis.anchor_commit_ref,
-        "the one-row window is backed by the original committed prefix: {latest_window:?}"
+            && latest_window.head_commit_ref != whole_window.head_commit_ref,
+        "one new commit must advance the advertised head: {latest_window:?}"
     );
-    exact_window_basis(&bob, &realm_id, &realm_stream, &bob_account, basis).await?;
     ensure!(
         bob.sdk()
-            .realm_state_snapshot_by_ref(&realm_stream, &whole_basis.snapshot_ref)
+            .realm_state_snapshot_by_ref(&realm_stream, &head_snapshot.snapshot_id)
             .await?
-            == original_basis,
-        "the later message or window replaced the earlier original historical basis"
+            == head_snapshot,
+        "a later window changed the exact previously issued snapshot"
     );
 
     // (5) Bob leaves by his own Event.

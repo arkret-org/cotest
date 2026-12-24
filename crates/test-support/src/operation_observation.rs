@@ -232,7 +232,7 @@ mod tests {
     async fn empty_response_is_closed_by_the_registered_shape_and_grants_no_authority() {
         let (_, observed) = observe(async {
             let request = reqwest::Client::new()
-                .post("https://station.example/_arkret/self/keys/backups/ak:backup:test/erase")
+                .post("https://station.example/_arkret/self/keys/backups/erase")
                 .json(&json!({"transport_test":true}))
                 .build()
                 .unwrap();

@@ -499,7 +499,7 @@ async fn assert_peer_endpoint(
 ) -> Result<()> {
     let mut previous = None;
     let deadline = Instant::now() + Duration::from_secs(120);
-    // Glare terminal delivery is asynchronous. Require the verified selector
+    // Request terminal delivery is asynchronous. Require the verified selector
     // before comparing two fresh reads, without client receipt caches.
     for _ in 0..2 {
         let endpoint = loop {
@@ -1393,13 +1393,13 @@ pub async fn cross_station_two_authorized_devices_race_founding() -> Result<()> 
     Ok(())
 }
 
-/// A glare round has two request heads and no normal response Event. Its
+/// A priority round has two request heads and no normal response Event. Its
 /// selected founder must still admit the same four-Event founding unit.
-pub async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
-    let Some(founder_database) = database("direct-conversation-glare-founding")? else {
+pub async fn cross_station_priority_founds_direct_conversation() -> Result<()> {
+    let Some(founder_database) = database("direct-conversation-priority-founding")? else {
         return Ok(());
     };
-    let Some(peer_database) = database("direct-conversation-glare-founding")? else {
+    let Some(peer_database) = database("direct-conversation-priority-founding")? else {
         return Ok(());
     };
     ensure!(founder_database.connect_url != peer_database.connect_url);
@@ -1412,18 +1412,18 @@ pub async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
         station_env(&peer_database.connect_url, &coauth),
     ];
     let Some(group) = TestServerGroup::try_multi_external_with_node_envs(
-        "direct-conversation-glare-founding",
+        "direct-conversation-priority-founding",
         &node_envs,
     )
     .await?
     else {
         return skip_or_fail(
-            "direct-conversation-glare-founding",
+            "direct-conversation-priority-founding",
             "prebuilt Coland unavailable",
         );
     };
-    let first = Member::provision(group.server(0), &coauth, "dc-glare-a", ALICE_DEVICE).await?;
-    let second = Member::provision(group.server(1), &coauth, "dc-glare-b", BOB_DEVICE).await?;
+    let first = Member::provision(group.server(0), &coauth, "dc-priority-a", ALICE_DEVICE).await?;
+    let second = Member::provision(group.server(1), &coauth, "dc-priority-b", BOB_DEVICE).await?;
     let first_locator = issued_locator(&first).await?;
     let second_locator = issued_locator(&second).await?;
     let (first_request, second_request) = tokio::join!(
@@ -1448,12 +1448,38 @@ pub async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
     let (second_request, _) = second_request?;
     ensure!(
         first_request.event_id != second_request.event_id,
-        "glare requests share an Event ref"
+        "priority requests share an Event ref"
     );
+    let first_wins =
+        arkret_models_collaboration::contact_operations::contact_outgoing_has_priority(
+            &arkret_wire::ActorId::account(first.account.clone()),
+            &arkret_wire::ActorId::account(second.account.clone()),
+        )?;
+    let (winner, responder) = if first_wins {
+        (&first, &second)
+    } else {
+        (&second, &first)
+    };
+    wait_contact_state(
+        responder,
+        &winner.account,
+        arkret::ContactState::PendingIncoming,
+    )
+    .await?;
+    responder.client.accept_contact(&winner.client).await?;
     wait_contact_state(&first, &second.account, arkret::ContactState::Accepted).await?;
     wait_contact_state(&second, &first.account, arkret::ContactState::Accepted).await?;
-    assert_peer_endpoint(&first, &second, Some(&second_request.event_id)).await?;
-    assert_peer_endpoint(&second, &first, Some(&first_request.event_id)).await?;
+    assert_peer_endpoint(winner, responder, None).await?;
+    assert_peer_endpoint(
+        responder,
+        winner,
+        Some(if first_wins {
+            &first_request.event_id
+        } else {
+            &second_request.event_id
+        }),
+    )
+    .await?;
     let first_resolution = resolve_after_contact(
         &first.client,
         arkret::contact_operations::ContactPeer::Human {
@@ -1478,7 +1504,7 @@ pub async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
     ) = (&first_resolution, &second_resolution)
     else {
         bail!(
-            "both peers need founding evidence after glare: {first_resolution:?}, {second_resolution:?}"
+            "both peers need founding evidence after priority: {first_resolution:?}, {second_resolution:?}"
         )
     };
     let (_, governor) = first_input
@@ -1505,13 +1531,13 @@ pub async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
         ..
     } = &input.founding_authority_evidence
     else {
-        bail!("glare founder did not receive Contact authority evidence");
+        bail!("priority founder did not receive Contact authority evidence");
     };
     let round = contact_round_evidence.contact_round_id.clone();
     ensure!(
         accepted_round_id(founder, &peer.account).await? == round
             && accepted_round_id(peer, &founder.account).await? == round,
-        "glare founding input differs from accepted Contact round"
+        "priority founding input differs from accepted Contact round"
     );
     let (realm_id, unit) = founding_unit_for(
         founder,
@@ -1528,7 +1554,7 @@ pub async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
             commit.stream_position == position as u64
                 && commit.event_ref == unit.events[position].event.event_id
                 && commit.realm_id() == Some(&realm_id),
-            "glare founding Commit {position} differs from its Event"
+            "priority founding Commit {position} differs from its Event"
         );
     }
     let (other, governance) = if governor == first.actor {
@@ -1580,11 +1606,11 @@ async fn accepted_round_id(holder: &Member, peer: &AccountId) -> Result<arkret_w
         .contacts
         .into_iter()
         .find(|row| row.peer.contact_actor_id() == ActorId::account(peer.clone()))
-        .context("glare Contact row is listed")?;
+        .context("priority Contact row is listed")?;
     ensure!(row.state == arkret::ContactState::Accepted);
     Ok(row
         .next_prepare_input
-        .context("accepted glare round has no prepare input")?
+        .context("accepted priority round has no prepare input")?
         .contact_round_id)
 }
 

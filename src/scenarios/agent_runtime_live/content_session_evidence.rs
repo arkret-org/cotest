@@ -634,7 +634,7 @@ pub async fn run_agent_session_content_production()
         let status = response.status();
         let problem: arkret_wire::Problem = response.json().await?;
         ensure!(
-            status == StatusCode::BAD_REQUEST && problem.code() == "json_invalid",
+            status == StatusCode::BAD_REQUEST && problem.diagnostic_code() == "json_invalid",
             "refresh accepted an expanded request or refused at the wrong boundary: {field} {status} {problem:?}"
         );
         ensure!(
@@ -683,7 +683,7 @@ pub async fn run_agent_session_content_production()
         &issued,
         &agent.runtime_key,
         None,
-        arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_TERMINAL,
+        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
         None,
     )
     .await?;

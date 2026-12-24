@@ -51,11 +51,6 @@ async fn material(
             root_ref: root_ref.clone(),
         })
         .await?;
-    let protection = ContentProtection {
-        root_refs: vec![root_ref.clone()],
-        blob_refs: vec![],
-        backup_refs: vec![backup.backup_id.clone()],
-    };
     let intent = arkret_event_draft::EventIntent::from_authored(original);
     let salt = vault
         .reserve_salt(
@@ -67,7 +62,6 @@ async fn material(
                 root_ref: &root_ref,
                 producer: &producer,
                 content_type: "application/vnd.arkret.message+json",
-                protection: &protection,
                 plaintext,
             },
         )
@@ -89,7 +83,6 @@ async fn material(
             &key,
         )?,
         content_context,
-        protection,
     })
 }
 
@@ -155,7 +148,12 @@ pub fn agent_first_crypto_worker() -> Result<()> {
                 context,
                 group.original_content_endpoint(&expected)?,
             )?;
-            ensure!(m.protection.backup_refs == [backup.backup_id]);
+            ensure!(
+                backup.contents[0]
+                    .root_ref
+                    .as_ref()
+                    .is_some_and(|r| r.as_str() == m.content_context.root_ref.as_str())
+            );
             let domain = arkret::mls_basic_credential_identity(expected.actual_signer())?;
             let header = envelope.reconstruct_pre_encryption_header(
                 arkret::EncryptedPayloadScheme::EpochContentAead,
@@ -233,7 +231,7 @@ pub(super) async fn join_and_publish(
         "pending Agent received the root inputs"
     );
     let (state, receiver) = heap_future(|| {
-        private_reply::join_agent_and_consume(&controller, &agent, &mut group, &genesis, None, true)
+        private_reply::join_agent_and_consume(&controller, &agent, &mut group, &genesis, None, true,true)
     })
     .await?;
     let source_realm = enrollment.require_realm_id()?;
@@ -349,7 +347,7 @@ async fn reject_other_root_inputs(
             Some(
                 arkret_wire::ErrorCode::SchemaViolation
                     | arkret_wire::ErrorCode::CapabilityDenied
-                    | arkret_wire::ErrorCode::ParamInvalid
+                    | arkret_wire::ErrorCode::InvalidRequest
             )
         ),
         "unexpected mixed-root refusal: {status} {}",

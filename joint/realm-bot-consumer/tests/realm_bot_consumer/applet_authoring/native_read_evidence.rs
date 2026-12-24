@@ -172,7 +172,7 @@ fn validate_original_addresses(value: &Value) {
 
 async fn bot_actor_read(pool: PgPool) {
     realm_native_fixture::boxed_step(|| {
-        realm_native_fixture::run_bridge(pool, false, true, false, None)
+        realm_native_fixture::run_bridge(pool, false, true, false)
     })
     .await;
 }
@@ -187,9 +187,10 @@ pub async fn verify_bot_actor_read(pool: PgPool) {
     let read = records.get(operation.as_str()).expect("real Bot lookup");
     let creation = &read["accepted_originals"]["creation"]["event"];
     assert_eq!(creation["payload"]["actor_role"], "bot");
+    let event: Event = serde_json::from_value(creation.clone()).unwrap();
     assert_eq!(
         read["response_body"]["actor_id"],
-        creation["payload"]["actor_id"]
+        json!(realm_native_fixture::BoundBot::from_event(&event).actor_id)
     );
 }
 
@@ -207,7 +208,7 @@ pub async fn run(pool: PgPool) {
                 .await;
             let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
             realm_native_fixture::boxed_step(|| {
-                realm_native_fixture::run_bridge(database.pool(), false, false, false, None)
+                realm_native_fixture::run_bridge(database.pool(), false, false, false)
             })
             .await;
         })

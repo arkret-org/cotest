@@ -383,8 +383,8 @@ pub async fn run() -> Result<Value> {
     owner_event(
         &member,
         &realm,
-        EventKind::RealmMediaService,
-        descriptor_payload.clone(),
+        EventKind::RealmSettingsUpdate,
+        member.client.settings_update_payload(realm.as_str(),json!({"media_service":descriptor_payload["value"]})).await?,
     )
     .await?;
     let (create, call, scope) = joined_owner_call(&member, &realm).await?;
@@ -477,8 +477,8 @@ pub async fn run() -> Result<Value> {
     let descriptor = owner_event(
         &member,
         &realm,
-        EventKind::RealmMediaService,
-        descriptor_payload,
+        EventKind::RealmSettingsUpdate,
+        member.client.settings_update_payload(realm.as_str(),json!({"media_service":descriptor_payload["value"]})).await?,
     )
     .await?;
     let current = own

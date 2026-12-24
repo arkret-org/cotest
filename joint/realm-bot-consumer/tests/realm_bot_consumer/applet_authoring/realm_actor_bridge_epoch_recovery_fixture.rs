@@ -109,7 +109,6 @@ fn bridge_epoch_config(
             "trusted_server_did":fixture.state.service_did(),
             "applet_namespaces":package.namespaces,
             "managed_actor_authoring":{
-                "principal_endpoint":package.base_url,
                 "key_encryption_key_hex":"53".repeat(32),
                 "device":{"actions":["ak.message.create"],"lifetime_seconds":3600,"mls":false,
                     "key_package_inventory_target":0}
@@ -187,7 +186,6 @@ pub(super) async fn bridge_epoch_ack_loss_recovers_original(pool: PgPool) {
         fixture,
         &a_install.registration_event_ref,
         &provision,
-        &native.archive,
     )
     .await;
     let create = authority_admission_create(&actor, &actor_signer);

@@ -28,16 +28,14 @@ pub(super) async fn run(
         .join("/_arkret/self/calls/media-tokens/issue")?
         .to_string();
     let media = author
-        .author_event(
+        .author_realm_setting(
             &realm,
-            EventKind::RealmMediaService.as_str(),
-            json!({
+            "media_service",(json!({
                 "value":{"service_id":station.service_id(),"foci":[{
                     "focus_id":"device-final-cut","focus_kind":"arkret_native",
                     "token_endpoint":endpoint,"connect_url":station.base_url()
                 }]}
-            }),
-        )
+            }))["value"].clone())
         .await?;
     submit_and_expect_commit(author, account, DEVICE_A, &media).await?;
     let call = author

@@ -287,7 +287,7 @@ impl Scene {
         *tree.last_mut().context("nonempty native ratchet tree")? ^= 1;
         body["mls_group_state_material"]["ratchet_tree_base64url"] =
             json!(arkret_canonical::base64url_encode(&tree));
-        self.refuse_inline_material(&publication, &body, arkret_wire::ErrorCode::DigestMismatch)
+        self.refuse_inline_material(&publication, &body, arkret_wire::ErrorCode::SchemaViolation)
             .await?;
         println!("[native-mls-variant] {HOLDING_CASE}/inline_bytes_do_not_address_the_ref");
         crate::harness::heap_future(|| self.submit(&publication)).await?;

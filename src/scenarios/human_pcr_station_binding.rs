@@ -326,59 +326,9 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         .principal
         .as_ref()
         .context("accepted paired custody")?;
-    let (author, old, source) =
-        super::security_rotation_live::RotationAuthor::prepare_for_client(&anchor, &coauth_url)
-            .await?;
-    let seed = anchor
-        .principal
-        .as_ref()
-        .context("accepted anchor custody")?
-        .device_signing_key
-        .to_bytes();
-    let (request, _) = author
-        .rotation(
-            "2343",
-            principal.device_id.as_str(),
-            seed,
-            seed,
-            &old,
-            &source,
-        )
-        .await?;
-    let mut transaction = super::security_rotation_live::create(&anchor, &request).await?;
-    ensure!(
-        transaction.revoke_proposal.is_some(),
-        "actual revoke proposal was not accepted: {transaction:?}"
-    );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while transaction.accepted_steps.len() < 4 && transaction.terminal_outcome.is_none() {
-        ensure!(
-            std::time::Instant::now() < deadline,
-            "rotation worker did not complete native steps"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        transaction = serde_json::from_value(
-            crate::harness::expect_json(
-                anchor.get(&format!(
-                    "/_arkret/self/security-transactions/{}",
-                    transaction.transaction_id
-                )),
-                reqwest::StatusCode::OK,
-            )
-            .await?,
-        )?;
-    }
-    ensure!(
-        transaction.accepted_steps.len() == 4,
-        "native rotation aborted: {transaction:?}"
-    );
-    ensure!(
-        matches!(
-            transaction.terminal_outcome,
-            Some(arkret_models_crypto::SecurityTransactionTerminalOutcome::Completed { .. })
-        ),
-        "actual revoke did not reach the completed server state: {transaction:?}"
-    );
+    let author = super::device_revoke_live::DeviceAuthor::from_client(&anchor)?;
+    let request = author.revoke(principal.device_id.as_str()).await?;
+    super::device_revoke_live::create(&anchor, &request).await?;
     // Issuer time and current PCR admission have independent owners. Even a
     // still-live issuer credential must not let this frozen Device write.
     let rejected = fixture
@@ -415,7 +365,7 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
     ensure!(
         matches!(
             issue_denial.as_str(),
-            "device_revoked" | "device_revocation_pending" | "device_generation_fenced"
+            "device_revoked" | "device_generation_fenced"
         ),
         "fresh account authentication did not reach the revoked-device gate: {issue_denial}"
     );
@@ -468,7 +418,6 @@ fn require_device_denial<T>(result: Result<T>, operation: &str) -> Result<String
     ensure!(
         [
             "device_revoked",
-            "device_revocation_pending",
             "device_generation_fenced",
             "session_revoked",
             "unauthenticated",

@@ -230,18 +230,9 @@ fn pinned_r3_2_inputs() -> (
 #[test]
 fn r3_2_identity_digests_match_pinned_baseline() {
     use arkret_models_identity::{
-        member_display_state_digest, member_identity_effective_set_digest,
+        member_display_state_digest,
     };
     let (realm, actor, events, claims) = pinned_r3_2_inputs();
-
-    // `expected_state_digest` — writer-observed effective-set guard over the
-    // exact signed payloads; its byte-exact known answers live
-    // in expected-state-digest-kat-fixture.json. The empty set digests `[]`.
-    let effective_set = member_identity_effective_set_digest(&[]).expect("effective-set digest");
-    assert_eq!(
-        effective_set, "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-        "member_identity_effective_set_digest of the empty set drifted"
-    );
 
     // Roster projection binds the complete tagged Account actor and canonical
     // UTC milliseconds. Pin the JCS digest of that exact current projection.
@@ -252,11 +243,6 @@ fn r3_2_identity_digests_match_pinned_baseline() {
         "member_display_state_digest baseline drifted (R3.2 VECT-COT-5)"
     );
 
-    // The two digests MUST be distinct (different formula + inputs).
-    assert_ne!(
-        effective_set, display_state,
-        "expected_state_digest and member_display_state_digest MUST differ"
-    );
 }
 
 /// Walk a JSON value and reverse the key order of every object. Used

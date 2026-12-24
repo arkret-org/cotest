@@ -1,9 +1,8 @@
-import { createHash, type KeyObject } from "node:crypto";
-import { ed25519PrivateKeySeedB64url } from "../../helpers/encoding";
+import { createHash, randomBytes, type KeyObject } from "node:crypto";
 import { expect, test, type APIRequestContext } from "../../helpers/arkret-test";
 import { mockAppletRegistryBaseUrl, colandBaseUrl } from "../../helpers/env";
 import { canonicalEventTimestamp, canonicalTimestamp, canonicalJson, cotestWire, sdkEventEnvelopeProof, projectDidToCoreId, typedId } from "../../helpers/coland-api";
-import { generateWebvhKey, submitPrincipalGenesisEntry, type BuiltWebvhGenesis } from "../../helpers/webvh-api";
+import { submitPrincipalGenesisEntry, type BuiltWebvhGenesis } from "../../helpers/webvh-api";
 import type { ActorId, AppletInstallResponseBody } from "../../helpers/generated/spec-wire-objects";
 
 
@@ -45,34 +44,29 @@ export type AppletRegistration = {
 
 export type ManagedActorId = Extract<ActorId, { kind: "realm" }>;
 
-export type RealmActorIdentity = BuiltWebvhGenesis & { control_seed_b64url: string };
+export type RealmActorIdentity = {
+  device_id: string;
+  display_name: string;
+  endpoint_seed_b64url: string;
+  hpke_private_key_b64url: string;
+  creation_event_id?: string;
+};
 
-export async function buildRealmActorIdentity(request: APIRequestContext, baseUrl: string, localId: string): Promise<RealmActorIdentity> {
-  const root = generateWebvhKey();
-  const next = generateWebvhKey();
-  const control = generateWebvhKey();
-  const controlSeed = ed25519PrivateKeySeedB64url(control.privateKey);
-  const response = await request.post(`${requireMockAppletRegistry()}/inspect/realm-actor-inception`, {
-    data: {
-      base_url: baseUrl, local_id: localId,
-      root_seed_b64url: ed25519PrivateKeySeedB64url(root.privateKey),
-      next_root_public_key_multibase: next.multibase,
-      control_seed_b64url: controlSeed, version_created_at: canonicalTimestamp(),
-    },
-  });
-  expect(response.status(), "native manager must retain its independent archive key before inception").toBe(200);
-  const inception = await response.json() as BuiltWebvhGenesis;
+export async function buildRealmActorIdentity(_request: APIRequestContext, _baseUrl: string, localId: string): Promise<RealmActorIdentity> {
   return {
-    ...inception,
-    control_seed_b64url: controlSeed,
+    device_id: typedId("device"), display_name: localId,
+    endpoint_seed_b64url: randomBytes(32).toString("base64url"),
+    hpke_private_key_b64url: randomBytes(32).toString("base64url"),
   };
 }
 
-export function managedActorId(identity: BuiltWebvhGenesis, realmId: string): ManagedActorId {
+export function managedActorId(identity: RealmActorIdentity, realmId: string): ManagedActorId {
+  if (!identity.creation_event_id?.startsWith("ak:event:")) throw new Error("Bot creation not accepted");
   return { kind: "realm", realm_actor_id: {
-    realm_id: realmId, principal_id: projectDidToCoreId(identity.did),
+    realm_id: realmId, bot_id: identity.creation_event_id.replace(/^ak:event:/, "ak:bot:"),
   } };
 }
+
 
 export function botActorId(signed: SignedPackage, realmId: string): ManagedActorId {
   if (!signed.bot_actor_operation) throw new Error("Bot identity is absent");

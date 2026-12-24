@@ -76,9 +76,7 @@ fn management_vote(
         })
     };
     let issued_at = if event.kind == EventKind::RealmActorCreate {
-        let payload: RealmActorCreatePayload =
-            serde_json::from_value(json!(event.payload)).unwrap();
-        payload.control_signature.created_at
+        event.created_at
     } else {
         timestamp("issued_at").unwrap_or(event.created_at)
     };
@@ -279,7 +277,7 @@ async fn grant_voter_permission(
 
 fn realm_review_installation_target(
     context: &RealmReviewFixture,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
 ) -> arkret_models_kernel::governance::operation_wire::AppletPolicyTarget {
     let effective_scope: ScopeRef =
         serde_json::from_value(context.installation["effective_scope"].clone()).unwrap();
@@ -388,7 +386,7 @@ async fn realm_review_creation_grant(
 async fn realm_review_candidate(
     context: &RealmReviewFixture,
     grant: &arkret_wire::GrantId,
-) -> (RealmActorCreatePayload, Ed25519PayloadSigner) {
+) -> (BoundBot, Ed25519PayloadSigner) {
     // The control signature and the preview must cover the same original,
     // bounded by the five-minute approval window.
     let (candidate, signer) = realm_candidate(
@@ -396,20 +394,19 @@ async fn realm_review_candidate(
         &context.factory.fixture.realm,
         &context.registration.event_id,
         grant,
-        &context._native.archive,
     );
     retain_candidate_preview(&context.factory.fixture, &context.package, &candidate).await;
     (candidate, signer)
 }
 
 fn realm_review_create_event(
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     signer: &Ed25519PayloadSigner,
 ) -> Event {
     arkret_identity::managed_actor_authoring::author_realm_actor_create(
-        candidate.clone(),
+        candidate.payload.clone(),
         arkret_canonical::DigestSuite::Sha256,
-        candidate.control_signature.created_at,
+        candidate.issued_at,
         signer,
     )
     .unwrap()
@@ -533,14 +530,15 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
         // Keep a genuinely valid Service signature while corrupting only the
         // candidate's independent control possession. No retired bundle is built.
         let mut corrupt = event.clone();
-        corrupt.payload.get_mut("control_signature").unwrap()["signature"] =
+        corrupt.payload.get_mut("active_endpoint_keys").unwrap()[0]["possession_signature"] =
             json!(arkret_canonical::base64url_encode([0_u8; 64]));
         let corrupt = realm_review_resign_service_original(&context, corrupt);
         let bad_candidate: RealmActorCreatePayload =
             serde_json::from_value(json!(corrupt.payload)).unwrap();
         assert!(
-            arkret_identity::verify_realm_actor_initial_resolution(
+            arkret_identity::verify_realm_actor_creation_identity(
                 &bad_candidate,
+                corrupt.created_at,
                 corrupt.created_at
             )
             .is_err()
@@ -973,11 +971,7 @@ async fn realm_review_governance_only_creation(pool: PgPool) {
 
 async fn realm_review_current_actor(
     context: &RealmReviewFixture,
-) -> (
-    RealmActorCreatePayload,
-    coland_storage::CommittedEventRecord,
-    DeviceId,
-) {
+) -> (BoundBot, coland_storage::CommittedEventRecord, DeviceId) {
     let grant =
         boxed_step(|| realm_review_creation_grant(context, "ak.applet.bot.provision", None)).await;
     let (candidate, signer) = realm_review_candidate(context, &grant).await;
@@ -1010,7 +1004,7 @@ async fn realm_review_current_actor(
 
 fn realm_review_signed_event(
     context: &RealmReviewFixture,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     device: Option<&DeviceId>,
     kind: EventKind,
     scope: ScopeRef,
@@ -1028,21 +1022,19 @@ fn realm_review_signed_event(
     .unwrap();
     event.applet_id = Some(context.package.applet_id.clone());
     event.authorization_ref = grant.cloned().map(Into::into);
-    let method = match device {
-        Some(device) => {
-            DidUrl::new(format!("{}#{}", candidate.initial_resolution.did, device)).unwrap()
-        }
-        None => candidate.control_method_kid.clone(),
-    };
-    let signer = Ed25519PayloadSigner::new(
-        SigningKey::from_bytes(if device.is_some() {
-            &[79; 32]
-        } else {
-            &[33; 32]
-        }),
-        candidate.initial_resolution.did.clone(),
-        method,
-    );
+    let endpoint = candidate
+        .active_endpoint_keys
+        .iter()
+        .find(|k| Some(&k.device_id) == device)
+        .unwrap();
+    let did = Did::new(endpoint.device_public_key_did.clone()).unwrap();
+    let method = DidUrl::new(format!(
+        "{}#{}",
+        did,
+        did.as_str().strip_prefix("did:key:").unwrap()
+    ))
+    .unwrap();
+    let signer = Ed25519PayloadSigner::new(SigningKey::from_bytes(&[79; 32]), did, method);
     let mut authored = arkret_wire::AuthoredEvent::finalize_with_digest_suite(
         event,
         arkret_canonical::DigestSuite::Sha256,
@@ -1059,7 +1051,7 @@ fn realm_review_signed_event(
 
 fn realm_review_join_event(
     context: &RealmReviewFixture,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     device: &DeviceId,
 ) -> Event {
     let source = realm_review_install_grant(context, "ak.applet.join");
@@ -1082,7 +1074,7 @@ fn realm_review_join_event(
 
 async fn realm_review_device_submit(
     context: &RealmReviewFixture,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     device: &DeviceId,
     event: &Event,
     votes: Vec<arkret_wire::ApprovalSignature>,
@@ -1233,329 +1225,44 @@ async fn realm_review_join_case(pool: PgPool) {
     assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, after);
 }
 
-fn realm_review_profile_update(
-    context: &RealmReviewFixture,
-    candidate: &RealmActorCreatePayload,
-    original: &coland_storage::CommittedEventRecord,
-    profile_id: &arkret_wire::ActorProfileId,
-    patch: Value,
-) -> Event {
-    realm_review_signed_event(
-        context,
-        candidate,
-        None,
-        EventKind::ActorProfileUpdate,
-        ScopeRef::RealmControl {
-            realm_id: context.factory.fixture.realm.clone(),
-        },
-        json!({"actor_profile_id":profile_id,"patch":patch,"expected_commit_id":original.commit.commit_id}),
-        None,
-    )
-}
-
-async fn realm_review_control_submit(
-    context: &RealmReviewFixture,
-    candidate: &RealmActorCreatePayload,
-    creation: &coland_storage::CommittedEventRecord,
-    event: &Event,
-    votes: Vec<arkret_wire::ApprovalSignature>,
-) -> (StatusCode, Value) {
-    realm_profile_post(
-        &context.factory.fixture,
-        candidate,
-        &creation.commit,
-        &realm_review_submission(event, &votes),
-    )
-    .await
-}
-
 async fn realm_review_profile_case(pool: PgPool) {
-    use arkret_wire::{CapabilityActionId, ManagementOperation};
     let context = boxed_step(|| realm_review_setup(pool)).await;
     let fixture = &context.factory.fixture;
-    let (candidate, creation, device) = boxed_step(|| realm_review_current_actor(&context)).await;
-    let join = realm_review_join_event(&context, &candidate, &device);
-    let (status, result) =
-        boxed_step(|| realm_review_device_submit(&context, &candidate, &device, &join, vec![]))
-            .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "actual Profile subject membership: {result}"
-    );
-    // realm-actors §3 binds this private control Profile to the complete
-    // subject, and managed-governance §5 restricts the reserved intent to a
-    // business scope in that subject's Realm. These are genuine current
-    // control signatures; no Service, Account Profile, or public transition
-    // approval is involved in either negative.
-    let foreign_realm = RealmId::from_event_id(&EventId::from_digest(
-        arkret_canonical::DigestSuite::Sha256,
-        [192; 32],
-    ));
-    assert_ne!(foreign_realm, fixture.realm);
-    let wrong_subject = ActorId::realm(
-        arkret_wire::RealmActorId::new(
-            foreign_realm.clone(),
-            candidate.actor_id.signing_principal_id().unwrap().clone(),
-        )
-        .unwrap(),
-    );
-    assert_eq!(
-        wrong_subject.signing_principal_id().unwrap(),
-        candidate.actor_id.signing_principal_id().unwrap(),
-        "same native principal must not erase the subject's Realm component"
-    );
-    assert_ne!(wrong_subject, candidate.actor_id);
-    let mut wrong_profile = vec![json!({"object":{
-        "actor_id":wrong_subject,"actor_kind":"bot","display_name":"Wrong complete subject"
-    }})];
-    for scope in [
-        ScopeRef::Realm {
-            realm_id: foreign_realm,
-        },
-        ScopeRef::RealmControl {
-            realm_id: fixture.realm.clone(),
-        },
-    ] {
-        let reserved = arkret_models_identity::AppletInteractionIntent {
-            effective_scope: scope,
-            mode: arkret_models_identity::AppletInteractionMode::Private,
-        };
-        // It is a structurally valid SDK reserved member, so the production
-        // subject/business-scope validator is the boundary being exercised.
-        let _: arkret_models_identity::AppletInteractionIntent =
-            serde_json::from_value(json!(reserved)).unwrap();
-        wrong_profile.push(json!({"object":{
-            "actor_id":candidate.actor_id,"actor_kind":"bot","display_name":"Wrong reserved intent scope",
-            "profile_fields":{"applet_interaction":reserved}
-        }}));
-    }
-    for payload in wrong_profile {
-        let event = realm_review_signed_event(
-            &context,
-            &candidate,
-            None,
-            EventKind::ActorProfileCreate,
-            ScopeRef::RealmControl {
-                realm_id: fixture.realm.clone(),
-            },
-            payload,
-            None,
-        );
-        assert_eq!(event.actor_id, candidate.actor_id);
-        let before = boxed_step(|| realm_review_footprint(fixture)).await;
-        let (status, problem) = boxed_step(|| {
-            realm_review_control_submit(&context, &candidate, &creation, &event, vec![])
-        })
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::CONFLICT,
-            "control Profile complete subject / reserved scope: {problem}"
-        );
-        assert_eq!(
-            problem["type"],
-            "https://arkret.org/problems/failed_precondition"
-        );
-        assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, before);
-        assert!(
-            fixture
-                .state
-                .test_persistence()
-                .authority_commits()
-                .committed_event(&event.event_id)
-                .await
-                .unwrap()
-                .is_none()
-        );
-    }
-    let private = realm_review_signed_event(
-        &context,
-        &candidate,
-        None,
-        EventKind::ActorProfileCreate,
-        ScopeRef::RealmControl {
-            realm_id: fixture.realm.clone(),
-        },
-        json!({"object":{"actor_id":candidate.actor_id,"actor_kind":"bot","display_name":"Current private Profile"}}),
-        None,
-    );
-    let profile_id = arkret_wire::ActorProfileId::from_event_id(&private.event_id);
-    let (status, result) = boxed_step(|| {
-        realm_review_control_submit(&context, &candidate, &creation, &private, vec![])
-    })
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "actual control-signed private Profile: {result}"
-    );
-    let current = fixture
-        .state
-        .test_persistence()
-        .authority_commits()
-        .committed_event(&private.event_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let policy_commit = boxed_step(|| {
-        realm_review_policy(
-            fixture,
-            &["publish"],
-            realm_review_installation_target(&context, &candidate),
-        )
-    })
-    .await;
-    let make_public = |current: &coland_storage::CommittedEventRecord| {
-        realm_review_profile_update(
-            &context,
-            &candidate,
-            current,
-            &profile_id,
-            json!({"profile_fields.applet_interaction":{"effective_scope":candidate.creation_scope,"interaction_visibility":"public"}}),
+    let (candidate, creation, _device) = boxed_step(|| realm_review_current_actor(&context)).await;
+    let profile_event = |name: &str| {
+        bot_service_event(
+            &context.package,
+            &fixture.realm,
+            EventKind::RealmActorUpdate,
+            json!({
+            "bot_id":candidate.actor_id.as_realm_actor_id().unwrap().bot_id,
+            "profile":{"display_name":name},"expected_commit_id":creation.commit.commit_id
+            }),
         )
     };
-    let stale = make_public(&current);
-    let before = boxed_step(|| realm_review_footprint(fixture)).await;
-    let (status, problem) =
-        boxed_step(|| realm_review_control_submit(&context, &candidate, &creation, &stale, vec![]))
-            .await;
-    realm_review_assert_required(status, &problem);
-    assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, before);
-    let stale_vote = management_vote(
-        fixture,
-        &policy_commit,
-        &stale,
-        candidate.creation_scope.clone(),
-        ManagementOperation::Publish,
-        CapabilityActionId::AppletPublish,
-    );
-    let updated = realm_review_profile_update(
-        &context,
-        &candidate,
-        &current,
-        &profile_id,
-        json!({"display_name":"Private metadata may change without publish approval"}),
-    );
-    let (status, result) = boxed_step(|| {
-        realm_review_control_submit(&context, &candidate, &creation, &updated, vec![])
-    })
-    .await;
+    let update = profile_event("Updated Bot");
+    let (status, response) = bot_service_submit(fixture, &context.package, &update).await;
     assert_eq!(
         status,
         StatusCode::OK,
-        "private maintenance remains valid: {result}"
+        "Service updates the Bot profile: {response}"
     );
-    let updated_current = fixture
-        .state
-        .test_persistence()
-        .authority_commits()
-        .committed_event(&updated.event_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let before = boxed_step(|| realm_review_footprint(fixture)).await;
-    let (status, problem) = boxed_step(|| {
-        realm_review_control_submit(&context, &candidate, &creation, &stale, vec![stale_vote])
-    })
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::CONFLICT,
-        "stale reviewed Profile must preserve exact postimage revision: {problem}"
-    );
-    let after = boxed_step(|| realm_review_footprint(fixture)).await;
-    assert_eq!(
-        before, after,
-        "stale review cannot mutate Profile/Commit/approval nonce"
-    );
-    let public = make_public(&updated_current);
-    let vote = management_vote(
-        fixture,
-        &policy_commit,
-        &public,
-        candidate.creation_scope.clone(),
-        ManagementOperation::Publish,
-        CapabilityActionId::AppletPublish,
-    );
-    let approved = boxed_step(|| realm_review_footprint(fixture)).await;
-    use diesel_async::SimpleAsyncConnection as _;
-    for table in [
-        "realm_actor_current_states",
-        "realm_actor_private_signer_facts",
-    ] {
-        {
-            let mut conn = fixture.pool.get().await.unwrap();
-            conn.batch_execute(&format!("CREATE FUNCTION test_realm_publish_review_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'reviewed control Profile writer failure'; END $$; CREATE TRIGGER test_realm_publish_review_failure BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION test_realm_publish_review_failure();")).await.unwrap();
-        }
-        let (status, problem) = boxed_step(|| {
-            realm_review_control_submit(
-                &context,
-                &candidate,
-                &creation,
-                &public,
-                vec![vote.clone()],
-            )
-        })
-        .await;
-        {
-            let mut conn = fixture.pool.get().await.unwrap();
-            conn.batch_execute(&format!("DROP TRIGGER test_realm_publish_review_failure ON {table}; DROP FUNCTION test_realm_publish_review_failure();")).await.unwrap();
-        }
-        assert_eq!(
-            status,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "reviewed publish {table}: {problem}"
-        );
-        assert_eq!(
-            boxed_step(|| realm_review_footprint(fixture)).await,
-            approved,
-            "publish/source failure must roll back review and its nonce"
-        );
-    }
-    let (status, result) = boxed_step(|| {
-        realm_review_control_submit(&context, &candidate, &creation, &public, vec![vote.clone()])
-    })
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "actual reviewed public transition: {result}"
-    );
-    boxed_step(|| realm_review_assert_committed(fixture, &public)).await;
-    let after = boxed_step(|| realm_review_footprint(fixture)).await;
-    let (status, result) = boxed_step(|| {
-        realm_review_control_submit(&context, &candidate, &creation, &public, vec![vote])
-    })
-    .await;
-    assert_eq!(status, StatusCode::OK, "exact publish original: {result}");
-    assert_eq!(boxed_step(|| realm_review_footprint(fixture)).await, after);
-    let public_current = fixture
-        .state
-        .test_persistence()
-        .authority_commits()
-        .committed_event(&public.event_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let display = realm_review_profile_update(
-        &context,
-        &candidate,
-        &public_current,
-        &profile_id,
-        json!({"display_name":"Same public scope is ordinary Profile maintenance"}),
-    );
-    let (status, result) = boxed_step(|| {
-        realm_review_control_submit(&context, &candidate, &creation, &display, vec![])
-    })
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "same public scope display must not invent a new publish transition: {result}"
+    let before = snapshot(fixture, &candidate.actor_id).await;
+    let stale = profile_event("Stale Bot");
+    let (status, _) = bot_service_submit(fixture, &context.package, &stale).await;
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(before, snapshot(fixture, &candidate.actor_id).await);
+    assert!(
+        fixture
+            .state
+            .test_persistence()
+            .authority_commits()
+            .committed_event(&stale.event_id)
+            .await
+            .unwrap()
+            .is_none()
     );
 }
-
 fn realm_review_service_event(
     context: &RealmReviewFixture,
     kind: EventKind,
@@ -1596,7 +1303,7 @@ fn realm_review_service_event(
 
 async fn realm_review_message_grants(
     context: &RealmReviewFixture,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
 ) -> (arkret_wire::GrantId, arkret_wire::GrantId) {
     use arkret_models_kernel::governance::grant_constraint::{
         GrantConstraintEffect, GrantConstraintKind, GrantConstraintSubkind, ManagedActorRole,

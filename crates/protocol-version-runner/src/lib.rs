@@ -121,7 +121,7 @@ fn carrier_value(carrier: Carrier) -> Result<Value> {
 }
 
 fn classify_decode_error(case_id: &str, message: &str) -> Result<&'static str> {
-    if message.contains(ErrorCode::UNSUPPORTED_PROTOCOL_VERSION) {
+    if message.contains(arkret_wire::ReasonCode::UNSUPPORTED_PROTOCOL_VERSION) {
         return Ok("unsupported_protocol_version");
     }
     if case_id.ends_with("_missing") {

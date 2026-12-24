@@ -188,27 +188,17 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
         .unwrap();
     let package: AppletPackage = serde_json::from_value(record["package"].clone()).unwrap();
     let scope = install.effective_scope.clone();
-    let visible = factory.fixture.admin_event(
-        EventKind::RealmPlaintextVisibleServices, scope.clone(),
-        json!({"services":[{"service_id":package.service_id,"service_kind":"media",
+    let mut update = realm_settings_payload(&factory.fixture).await;
+    update["settings"]["media_service"] = json!({"service_id":package.service_id,"recording_supported":true,"foci":[{"focus_id":"capture-focus","focus_kind":"livekit","token_endpoint":"https://media.example/token","connect_url":"wss://media.example/connect"}]});
+    update["settings"]["plaintext_visible_services"] = json!([{"service_id":package.service_id,"service_kind":"media",
             "purposes":["recording"],"data_classes":[arkret_wire::PlaintextDataClassKind::MediaPlaintext],
-            "visibility":"private_plaintext"}]}));
-    realm_native_fixture::boxed_step(|| accepted_admin_domain_event(&factory.fixture, visible))
-        .await;
-    let mut bundle = {
-        let mut conn = pool.get().await.unwrap();
-        diesel::sql_query("SELECT value FROM realm_policy_bundle_current_states WHERE realm_id=$1")
-            .bind::<Text, _>(factory.fixture.realm.as_str())
-            .get_result::<Current>(&mut *conn)
-            .await
-            .unwrap()
-            .value
-    };
+"visibility":"private_plaintext"}]);
+    let bundle = &mut update["settings"]["policy_components"];
     bundle["policy_revision"] = json!(bundle["policy_revision"].as_u64().unwrap() + 1);
     bundle["media_service_decryption_allowed"] = json!(true);
     let policy = factory
         .fixture
-        .admin_event(EventKind::RealmPolicyBundle, scope.clone(), bundle);
+        .admin_event(EventKind::RealmSettingsUpdate, scope.clone(), update);
     realm_native_fixture::boxed_step(|| accepted_admin_domain_event(&factory.fixture, policy))
         .await;
     let (_, parent_key) =
@@ -224,10 +214,6 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
     let initiator = arkret_wire::GrantId::from_event_id(&permission.event_id);
     realm_native_fixture::boxed_step(|| accepted_admin_domain_event(&factory.fixture, permission))
         .await;
-    let media = factory.fixture.admin_event(EventKind::RealmMediaService, scope.clone(), json!({"value":{
-        "service_id":package.service_id,"recording_supported":true,"foci":[{"focus_id":"capture-focus","focus_kind":"livekit",
-        "token_endpoint":"https://media.example/token","connect_url":"wss://media.example/connect"}]}}));
-    realm_native_fixture::boxed_step(|| accepted_admin_domain_event(&factory.fixture, media)).await;
     let create = factory.fixture.admin_event(
         EventKind::CallCreate,
         scope.clone(),
@@ -513,7 +499,6 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
                 arkret_wire::EventAdmissionSubmission::new(event),
                 None,
                 None,
-                None,
                 Vec::new(),
             )
             .unwrap(),
@@ -769,7 +754,6 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
             arkret_wire::EventAdmissionSubmission::new(ready.clone()),
             None,
             None,
-            None,
             Vec::new(),
         )
         .unwrap(),
@@ -872,23 +856,14 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
     assert_eq!(status, StatusCode::OK, "exact ready replay: {replay}");
     assert_eq!(consumption_count(&pool, &initiator).await, 1);
     if matches!(scenario, CaptureScenario::DeactivatedActor) {
-        let mut policy = {
-            let mut conn = pool.get().await.unwrap();
-            diesel::sql_query(
-                "SELECT value FROM realm_policy_bundle_current_states WHERE realm_id=$1",
-            )
-            .bind::<Text, _>(factory.fixture.realm.as_str())
-            .get_result::<Current>(&mut *conn)
-            .await
-            .unwrap()
-            .value
-        };
+        let mut update = realm_settings_payload(&factory.fixture).await;
+        let policy = &mut update["settings"]["policy_components"];
         policy["policy_revision"] = json!(policy["policy_revision"].as_u64().unwrap() + 1);
         policy["account_deactivation"] = json!({"member_action":"retain_membership"});
         let retain =
             factory
                 .fixture
-                .admin_event(EventKind::RealmPolicyBundle, scope.clone(), policy);
+                .admin_event(EventKind::RealmSettingsUpdate, scope.clone(), update);
         realm_native_fixture::boxed_step(|| accepted_admin_domain_event(&factory.fixture, retain))
             .await;
         realm_native_fixture::boxed_step(|| deactivate_actor_checkpoint(&factory)).await;
@@ -943,7 +918,7 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
         assert_eq!(problem.status, status.as_u16());
         assert_eq!(
             problem.error_code(),
-            Some(arkret_wire::ErrorCode::AccountDeactivated),
+            Some(arkret_wire::ErrorCode::AccountStateBlocked),
             "inactive Account refusal must be a typed protocol failure, not a server error"
         );
         assert!(

@@ -101,13 +101,13 @@ fn endpoint_reconfirmation_phases_use_distinct_inputs() {
         response,
     );
     binding(
-        "ak.gate.account.security_rotation_approval.command.issue.v1",
+        "ak.gate.account.device_revoke_approval.command.issue.v1",
         "POST",
-        "/_arkret/gate/account/security-rotation-approvals",
+        "/_arkret/gate/account/device-revoke-approvals",
         Some(
-            "schemas/security-transaction.schema.json#/$defs/security_rotation_approval_request_body",
+            "schemas/security-transaction.schema.json#/$defs/device_revoke_approval_request_body",
         ),
-        "schemas/security-transaction.schema.json#/$defs/security_rotation_aa_approval",
+        "schemas/security-transaction.schema.json#/$defs/device_revoke_approval",
     );
 }
 

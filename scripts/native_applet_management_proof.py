@@ -96,27 +96,25 @@ def check(e, *, require, digest, decode):
         require(all(state[left][key] == state[right][key] for key in canonical),
                 'configuration replay altered actual canonical/current/quota effects')
     final = state['after_conflict']
-    series = [row for row in final['committed'] if row['event'].get('kind') == 'ak.key_backup.active_series']
-    require(len(series) == 1 and all(
-            sum(row['event']['actor_id'] == service_actor and row['event']['payload']['actor_id'] == e[name]['event']['payload']['actor_id'] and
-                row['event']['payload']['effective_scope'] == effective_scope and row['event']['payload']['series_pointer_revision'] == '1'
-                for row in series) == 1 for name in ('bot_committed',)),
-            'manager did not establish exactly one initial backup series for each accepted actor')
     require(len(final['actors']) == len(final['completions']) == len(final['quota_consumptions']) == 1 and
             sum(row['consumed'] for row in final['quota_counters']) == 1 and
             all(row['grant_id'] == install['capability_grant_ids'][0] for row in final['quota_consumptions']) and
-            len(final['committed']) == len(state['after_previews']['committed']) + 1 + len(series) and
-            len(final['events']) == len(state['after_previews']['events']) + 1 + len(series),
+            len(final['committed']) == len(state['after_previews']['committed']) + 1 and
+            len(final['events']) == len(state['after_previews']['events']) + 1,
             'native creation/quota charged or accepted another operation')
     completion_exchanges = rows(transaction_operation)
     cold_rows = [json.loads(row[1]) for row in e['cold']['records']['originals']]
     for name, role in [('bot_committed', 'bot')]:
         original = e[name]
         event, commit = original['event'], original['commit']
-        actor = event['payload']['actor_id']
+        actor = final['actors'][0]['actor_id']
+        expected = {'kind': 'realm', 'realm_actor_id': {'realm_id': realm, 'bot_id': 'ak:bot:' + event['event_id'].removeprefix('ak:event:')}}
+        keys = event['payload']['active_endpoint_keys']
         require(event['scope_ref'] == control_scope and commit['stream_ref'] == control_scope and
                 event['kind'] == 'ak.realm.actor.create' and event['actor_id'] == service_actor and
-                event['payload']['actor_role'] == role and actor['kind'] == 'realm' and
+                event['payload']['actor_role'] == role and actor == expected and
+                event['event_id'].startswith('ak:event:') and 'actor_id' not in event['payload'] and
+                keys and all(key['possession_signature'] and key['device_public_key_did'].startswith('did:key:') and key['hpke_key'] for key in keys) and
                 actor['realm_actor_id']['realm_id'] == realm and event['payload']['creation_scope'] == effective_scope and
                 commit['event_id'] == event['event_id'] and final['committed'].count(original) == 1,
                 'accepted native creation changed its full Realm identity or original Event/Commit')

@@ -11,7 +11,7 @@ use anyhow::{Result, anyhow, ensure};
 use arkret_crypto::sframe::MlsExporterSource;
 use arkret_models_crypto::MlsGovernanceBindingPayload;
 use arkret_models_kernel::governance::plaintext_visibility::{
-    PlaintextServiceVisibility, PlaintextVisibleService, PlaintextVisibleServicesPayload,
+    PlaintextServiceVisibility, PlaintextVisibleService,
 };
 use arkret_wire::PlaintextDataClassKind;
 use inkson::media::rtc::{
@@ -226,14 +226,14 @@ fn media_join_request(
         "media_service_decryption_allowed": policy_authorized
     }));
     let media_service_id = arkret_wire::DidCoreId::new("ak:did_core:web:media.example".to_owned())?;
-    let plaintext_visible_services_payload = service_allowlisted.then(|| {
-        PlaintextVisibleServicesPayload::new(vec![PlaintextVisibleService::new(
+    let plaintext_visible_services = service_allowlisted.then(|| {
+        vec![PlaintextVisibleService::new(
             media_service_id,
             "media_service",
             vec![PlaintextDataClassKind::MediaPlaintext],
             vec!["video_transcoding".to_owned()],
             PlaintextServiceVisibility::PrivatePlaintext,
-        )])
+        )]
     });
     Ok(MediaJoinRequest {
         account_id: arkret_wire::AccountId::new(
@@ -277,7 +277,7 @@ fn media_join_request(
                 }]
             }),
             policy_bundle_payload,
-            plaintext_visible_services_payload,
+            plaintext_visible_services,
             media_plaintext_ui_confirmed: warning_acknowledged,
         }),
         media_service_decryption_requested: true,

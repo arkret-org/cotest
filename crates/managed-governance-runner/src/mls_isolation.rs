@@ -150,8 +150,7 @@ fn encrypt(
     seed: u8,
 ) -> arkret_models_crypto::EncryptedPayload {
     use arkret_models_crypto::{
-        ContentEncryptionAlgorithm, ContentProtection, ContentPurpose, ContentRootContext,
-        EventContentMaterial,
+        ContentEncryptionAlgorithm, ContentPurpose, ContentRootContext, EventContentMaterial,
     };
     let reference = EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [seed; 32]);
     let root_context = ContentRootContext {
@@ -182,13 +181,6 @@ fn encrypt(
             .unwrap(),
         outer_event: serde_json::json!({"kind":"ak.message.create", "scope_ref":scope,
             "actor_id":group.local_actor_id(), "created_at":"2026-11-09T00:00:00.000Z"}),
-        protection: ContentProtection {
-            root_refs: vec![root_ref],
-            blob_refs: vec![],
-            backup_refs: vec![
-                arkret_wire::BackupId::new(arkret_wire::new_prefixed_uuid7("ak:backup:")).unwrap(),
-            ],
-        },
         content_context: context,
     };
     let header = arkret_models_crypto::EventContentPreEncryptionHeader::reconstruct(

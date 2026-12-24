@@ -118,22 +118,26 @@ def check(e, *, require, digest, decode):
     def current(snapshot, field, original):
         cells = snapshot[field]
         require(len(cells) == 1 and cells[0]["current_commit_id"] == original["commit"]["commit_id"] and
-                cells[0]["value"] == original["event"]["payload"].get("value", original["event"]["payload"]),
+                cells[0]["value"] == (original["event"]["payload"]["settings"] if field == "policy" else original["event"]["payload"]),
                 "asset current no longer covers its real accepted original: " + field)
         if field == "binding":
             require(cells[0]["current_event_id"] == original["event"]["event_id"], "Room current source Event changed")
+    for label in ("allowed","tightened","restored"):
+        require(e[label]["event"]["kind"] == "ak.realm.settings.update", "asset policy requires a complete settings update")
+    for prior, next_label in (("allowed","tightened"), ("tightened","restored")):
+        require(e[next_label]["event"]["payload"]["expected_commit_id"] == e[prior]["commit"]["commit_id"], "asset settings CAS basis mismatch")
     current(before, "binding", e["binding"])
     current(before, "policy", e["allowed"])
     message = e["message"]["event"]["payload"]
     require(message["strand_id"] == strand and message["track_name"] == "discussion" and
             message["blob_refs"] == refs[:3] and "encrypted_content" not in message,
             "proxy object is not referenced by the actual accepted discussion message")
-    require(e["allowed"]["event"]["payload"]["value"]["download_mode"] == "direct" and
-            e["allowed"]["event"]["payload"]["value"]["direct_download_allowed"] is True and
-            e["tightened"]["event"]["payload"]["value"]["download_mode"] == "provider_proxy" and
-            e["tightened"]["event"]["payload"]["value"]["direct_download_allowed"] is False and
-            e["restored"]["event"]["payload"]["value"]["download_mode"] == "direct" and
-            e["restored"]["event"]["payload"]["value"]["direct_download_allowed"] is True and
+    require(e["allowed"]["event"]["payload"]["settings"]["asset_privacy_policy"]["download_mode"] == "direct" and
+            e["allowed"]["event"]["payload"]["settings"]["asset_privacy_policy"]["direct_download_allowed"] is True and
+            e["tightened"]["event"]["payload"]["settings"]["asset_privacy_policy"]["download_mode"] == "provider_proxy" and
+            e["tightened"]["event"]["payload"]["settings"]["asset_privacy_policy"]["direct_download_allowed"] is False and
+            e["restored"]["event"]["payload"]["settings"]["asset_privacy_policy"]["download_mode"] == "direct" and
+            e["restored"]["event"]["payload"]["settings"]["asset_privacy_policy"]["direct_download_allowed"] is True and
             int(e["allowed"]["commit"]["stream_position"]) < int(e["tightened"]["commit"]["stream_position"]) < int(e["restored"]["commit"]["stream_position"]),
             "current asset policy was not changed through its accepted native owner")
     revoked = e["revoked"]["event"]["payload"]

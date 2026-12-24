@@ -134,7 +134,7 @@ pub(super) async fn run(
     let (status, body) = response(old, old_message).await?;
     let problem: arkret_wire::Problem = serde_json::from_value(body)?;
     ensure!(matches!(
-        (status.as_u16(), problem.code()),
+        (status.as_u16(), problem.diagnostic_code()),
         (403, "device_unauthorized") | (409, "device_revoked")
     ));
     ensure!(occurrences(governor_db, &old_message.event_id).await? == (0, 0));

@@ -186,9 +186,9 @@ impl<'a> EntryGate<'a> {
         let digest = arkret_canonical::canonical_sha256(&next.join_policy)?;
         owner
             .client
-            .submit_event(
+            .submit_realm_setting(
                 realm.as_str(),
-                EventKind::RealmPolicyBundle.as_str(),
+                "policy_components",
                 serde_json::to_value(next)?,
             )
             .await?;
@@ -219,11 +219,10 @@ impl<'a> EntryGate<'a> {
             audience: None,
             proof_purpose: None,
             signature: None,
-            jws: None,
         };
         proof.signature = Some(arkret_signatures::sign_native_ed25519(
             &self.station.federation_signing_key()?,
-            &arkret_canonical::canonical_json_bytes(&claim.proof_binding_object(&proof)?)?,
+            &arkret_wire::native_signing_bytes(arkret_wire::ProofContextId::JOIN_GATE_PROOF_V1, &claim.proof_binding_object(&proof)?)?,
         ));
         claim.proofs.push(proof);
         let mut payload = serde_json::to_value(original.payload)?;
@@ -550,10 +549,7 @@ pub(super) async fn run(
         };
         owner
             .client
-            .submit_event(
-                realm.as_str(),
-                "ak.realm.join_rule",
-                json!({"value":if route == "reviewer" { "knock" } else { "knock_restricted" }}),
+            .submit_realm_setting(realm.as_str(),"join_rule",json!(if route == "reviewer" { "knock" } else { "knock_restricted" }),
             )
             .await?;
         let request =

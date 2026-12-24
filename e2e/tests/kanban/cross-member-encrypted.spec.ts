@@ -80,7 +80,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       if (body.unit_kind !== "ordinary_realm_bootstrap") return route.continue();
       const events = body.events.map((slot: Record<string, any>) => slot.event);
       expect(events.slice(-3).map((event: Record<string, any>) => event.kind))
-        .toEqual(["ak.strand.create", "ak.realm.default_strand.set", "ak.mls.genesis"]);
+        .toEqual(["ak.strand.create", "ak.realm.settings.update", "ak.mls.genesis"]);
       expect(body.events.at(-1).mls_group_state_material).toBeTruthy();
       const key = await req.headerValue("idempotency-key");
       expect(key).toBeTruthy();

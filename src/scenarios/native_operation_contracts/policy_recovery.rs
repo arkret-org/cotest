@@ -76,7 +76,6 @@ pub(super) async fn run() -> Result<()> {
             let transaction = station.query_one("SELECT to_jsonb(t), canonical_request FROM security_transactions t WHERE id::text=$1 AND principal_id=$2 AND station_id=$3", &[&raw_id,&principal_id,&account_station_id])?;
             let canonical: Vec<u8> = transaction.get(1);
             let sessions = station.query("SELECT to_jsonb(s) FROM recovery_sessions s WHERE transaction_id::text=$1", &[&raw_id])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
-            let steps = station.query("SELECT to_jsonb(s) FROM security_transaction_step_outcomes s WHERE transaction_id::text=$1", &[&raw_id])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
             let mut issuer = postgres::Client::connect(&issuer_database, postgres::NoTls)?;
             let issuance = issuer.query_one("SELECT to_jsonb(i)-'canonical_request'-'canonical_outcome', encode(o.outcome_digest,'hex')
                 FROM recovery_completion_grant_issuances i JOIN oauth_session_grant_operations o ON o.id=i.session_grant_operation_id AND o.issuer_id=i.issuer_id
@@ -88,7 +87,7 @@ pub(super) async fn run() -> Result<()> {
             metadata.validate()?;
             ensure!(arkret_canonical::canonical_json_bytes(&metadata)? == metadata_bytes, "issuer metadata was not stored as its exact canonical record");
             Ok(json!({"transaction":transaction.get::<_,Value>(0), "transaction_request":serde_json::from_slice::<Value>(&canonical)?, "transaction_request_bytes":arkret_canonical::base64url_encode(&canonical),
-                "sessions":sessions,"steps":steps,"issuance":issuance.get::<_,Value>(0),"issuance_outcome_digest":issuance.get::<_,String>(1),"grant":grant.get::<_,Value>(0),"metadata":metadata,"metadata_bytes":arkret_canonical::base64url_encode(&metadata_bytes)}))
+                "sessions":sessions,"issuance":issuance.get::<_,Value>(0),"issuance_outcome_digest":issuance.get::<_,String>(1),"grant":grant.get::<_,Value>(0),"metadata":metadata,"metadata_bytes":arkret_canonical::base64url_encode(&metadata_bytes)}))
         }).await??;
         let metadata: SessionGrantMetadata = serde_json::from_value(originals["metadata"].clone())?;
         let binding = metadata.device_binding.as_ref().context("completion Device binding absent")?;
@@ -102,8 +101,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(originals["issuance"]["canonical_request_digest"] == json!(completed.request.canonical_request_digest()?)
             && originals["issuance_outcome_digest"] == json!(arkret_canonical::sha256_hex(arkret_canonical::canonical_json_bytes(&issued)?))
             && durable_native == *native
-            && originals["transaction"]["prepared_plan"].is_null() && originals["transaction"]["terminal_outcome"].is_null()
-            && originals["steps"].as_array().is_some_and(Vec::is_empty), "Recovery native ledgers retained a prepared branch or differ from served originals");
+             , "Recovery native closure differs from served originals");
         ensure!(originals["sessions"].as_array().is_some_and(|rows| rows.len()==1 && rows[0]["state"]=="completed"), "recovery session did not complete durably");
         Ok::<_, anyhow::Error>(json!({"policy":policy,"transaction":transaction,"completion_request":completed.request,"issued":issued,"metadata":metadata,"reanchor":reanchor,"reanchor_refusal":reanchor_refusal,"authorize":authorize,"authority_originals":originals,"processes":[deployment.coauth.server.native_process_identity()?,fixture.server.native_process_identity()?]}))
     }).await;

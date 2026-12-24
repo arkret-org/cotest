@@ -18,7 +18,7 @@ use crate::harness::{ArkretServer, ClientSession, TestActorClient};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::human_device_producer_live::{database, standard_client};
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
-use crate::scenarios::security_rotation_live::rotation_station_env;
+use crate::scenarios::device_revoke_live::device_station_env;
 
 pub struct Socket {
     stream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
@@ -561,7 +561,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
         HARNESS_INTERNAL_AUTHORITY_SECRET,
     )
     .await?;
-    let env = rotation_station_env(&issuer);
+    let env = device_station_env(&issuer);
     let refs = env
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -706,7 +706,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
     .await?;
     until(&mut socket, |frame| {
         matches!(frame,WebSocketServerFrame::ChannelError {channel_id,error,..}
-        if channel_id=="bad-cursor" && error.code==arkret_wire::ErrorCode::CursorInvalid)
+        if channel_id=="bad-cursor" && error.code==arkret_wire::ErrorCode::InvalidRequest)
     })
     .await?;
     until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_id,..} if channel_id=="bad-cursor")).await?;
@@ -719,7 +719,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
                 .into(),
         ))
         .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError {channel_id,error,..} if channel_id=="missing-selector" && error.code==arkret_wire::ErrorCode::OperationSelectorRequired)).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError {channel_id,error,..} if channel_id=="missing-selector" && error.code==arkret_wire::ErrorCode::InvalidRequest)).await?;
     until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_id,..} if channel_id=="missing-selector")).await?;
     send(
         &mut socket,
@@ -739,7 +739,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
         },
     )
     .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError {channel_id,error,..} if channel_id=="events-1" && error.code==arkret_wire::ErrorCode::Conflict)).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError {channel_id,error,..} if channel_id=="events-1" && error.code==arkret_wire::ErrorCode::FailedPrecondition)).await?;
     open(
         &mut socket,
         "events-2",
@@ -1202,7 +1202,7 @@ pub async fn run_production_discovery() -> Result<()> {
         HARNESS_INTERNAL_AUTHORITY_SECRET,
     )
     .await?;
-    let mut env = rotation_station_env(&issuer);
+    let mut env = device_station_env(&issuer);
     env.push(("COLAND_DEVELOPMENT_MODE".to_owned(), "false".to_owned()));
     let refs = env
         .iter()

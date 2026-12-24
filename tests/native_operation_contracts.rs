@@ -44,9 +44,9 @@ async fn account_policy_recovery_retains_accepted_unit_and_issuer_originals() ->
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn account_security_rotation_retains_four_steps_and_continuation_originals() -> anyhow::Result<()>
+async fn account_device_revoke_retains_original() -> anyhow::Result<()>
 {
-    cotest::scenarios::native_operation_contracts::account_security_rotation().await
+    cotest::scenarios::native_operation_contracts::account_device_revoke().await
 }
 
 #[tokio::test(flavor = "multi_thread")]

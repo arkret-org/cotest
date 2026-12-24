@@ -200,7 +200,7 @@ pub(in super::super) async fn run(
                     .post(arkret_wire::PATH_SELF_MLS_ROSTER_AUTHORITY)
                     .canonical_json(&wrong_member)?,
                 reqwest::StatusCode::BAD_REQUEST,
-                arkret_wire::ErrorCode::CURSOR_INTEGRITY_INVALID,
+                arkret_wire::ReasonCode::CURSOR_INTEGRITY_INVALID,
             )
             .await?;
             let mut wrong_peer = peer_request.clone();
@@ -217,7 +217,7 @@ pub(in super::super) async fn run(
             ensure!(
                 status == reqwest::StatusCode::BAD_REQUEST
                     && problem.status == 400
-                    && problem.code() == arkret_wire::ErrorCode::CURSOR_INTEGRITY_INVALID,
+                    && problem.diagnostic_code() == arkret_wire::ReasonCode::CURSOR_INTEGRITY_INVALID,
                 "governor accepted or misclassified an Account Station cursor: {status} {problem:?}"
             );
         }

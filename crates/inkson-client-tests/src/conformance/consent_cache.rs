@@ -301,10 +301,10 @@ async fn install_media(context: &ConsentCallContext, kind: &str, connect: &str) 
     let event = context
         .caller
         .client
-        .author_event(
+        .author_realm_setting(
             context.realm.as_str(),
-            EventKind::RealmMediaService.as_str(),
-            serde_json::json!({"value":value}),
+            "media_service",
+            serde_json::to_value(value)?,
         )
         .await?;
     cotest::scenarios::human_device_producer_live::submit_and_expect_commit(

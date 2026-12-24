@@ -65,10 +65,10 @@
       "test": "peer_contacts_retain_two_native_authorities_and_nonempty_originals",
       "artifact": "peer-contacts.json"
     },
-    "account_security_rotation": {
+    "account_device_revoke": {
       "target": "native_operation_contracts",
-      "test": "account_security_rotation_retains_four_steps_and_continuation_originals",
-      "artifact": "account-security-rotation.json"
+      "test": "account_device_revoke_retains_original",
+      "artifact": "account-device-revoke.json"
     },
     "applet_installations": {
       "target": "native_operation_contracts",
@@ -238,10 +238,6 @@
     {
       "operation_id": "ak.self.keys.keypackages.command.revoke.v1",
       "native_case": "mls_interop"
-    },
-    {
-      "operation_id": "ak.self.security_transaction.command.continue.v1",
-      "native_case": "account_security_rotation"
     },
     {
       "operation_id": "ak.self.security_transaction.command.create.v1",
@@ -472,8 +468,8 @@
       "native_case": null
     },
     {
-      "operation_id": "ak.gate.account.security_rotation_approval.command.issue.v1",
-      "native_case": null
+      "operation_id": "ak.gate.account.device_revoke_approval.command.issue.v1",
+      "native_case": "account_device_revoke"
     },
     {
       "operation_id": "ak.peer.mls.removal_target.read.resolve.v1",

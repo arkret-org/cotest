@@ -136,7 +136,7 @@ async fn obligation_close_grant(fixture: &Fixture, grant: &GrantId) {
 pub(super) async fn run_installed_quota(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     device: &DeviceId,
     record: &Value,
 ) {
@@ -810,7 +810,10 @@ async fn realm_device_claim_writer_wait_crosses_deadline(
         "signed claim expired at actual writer: {}",
         reply.1
     );
-    assert_eq!(reply.1["type"], "https://arkret.org/problems/claim_failed");
+    assert_eq!(
+        reply.1["type"],
+        "https://arkret.org/problems/invalid_request"
+    );
     assert_eq!(
         boxed_step(|| obligation_mls_footprint(fixture)).await,
         before
@@ -841,7 +844,7 @@ async fn realm_device_claim_writer_wait_crosses_deadline(
 async fn realm_device_prepared_add_writer_wait_crosses_claim_deadline(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     device: &DeviceId,
     authority: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
@@ -1365,10 +1368,8 @@ async fn realm_device_owned_query_prepared_guard_crosses_deadline(
         StatusCode::NOT_FOUND,
         "expired native owned query: {problem}"
     );
-    assert_eq!(
-        problem["type"],
-        "https://arkret.org/problems/keypackage_unknown"
-    );
+    assert_eq!(problem["type"], "https://arkret.org/problems/not_found");
+    assert_eq!(problem["recovery_class"], "fail_terminal_no_retry");
     assert_eq!(
         boxed_step(|| obligation_mls_footprint(fixture)).await,
         before
@@ -1479,559 +1480,27 @@ async fn obligation_install_native_roster(
     .unwrap();
 }
 
-#[derive(Clone, Copy, Debug)]
-enum NativeConsumeExpiryBoundary {
-    InitialCurrent,
-    Finalization,
-}
-
-async fn realm_device_consume_writer_wait_crosses_physical_device_expiry(
+async fn realm_device_endorsement_survives_creation_expiry(
     fixture: &Fixture,
-    package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
-    device: &DeviceId,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     authority: &coland_storage::AppletManagedDeviceAuthority,
-    child: &GrantId,
-    group: &mut arkret_mls::ArkretMlsGroup,
 ) {
-    for boundary in [
-        NativeConsumeExpiryBoundary::InitialCurrent,
-        NativeConsumeExpiryBoundary::Finalization,
-    ] {
-        boxed_step(|| {
-            realm_device_consume_writer_wait_crosses_device_expiry_at(
-                fixture, package, candidate, device, authority, child, group, boundary,
-            )
-        })
-        .await;
-    }
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "The fixture keeps independent signed originals, accepted references and source-time coordinates explicit."
-)]
-async fn realm_device_consume_writer_wait_crosses_device_expiry_at(
-    fixture: &Fixture,
-    package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
-    device: &DeviceId,
-    authority: &coland_storage::AppletManagedDeviceAuthority,
-    child: &GrantId,
-    group: &mut arkret_mls::ArkretMlsGroup,
-    boundary: NativeConsumeExpiryBoundary,
-) {
-    let recipient_seed = match boundary {
-        NativeConsumeExpiryBoundary::InitialCurrent => 82,
-        NativeConsumeExpiryBoundary::Finalization => 84,
-    };
-    let recipient_signing_seed = [recipient_seed; 32];
-    let creation = fixture
-        .state
-        .test_persistence()
-        .authority_commits()
-        .applet_realm_actor_creations(&fixture.realm, &candidate.applet_id, None)
+    let later = candidate.expires_at + jiff::SignedDuration::from_secs(1);
+    let owner = fixture.state.test_persistence();
+    let devices = owner.device_revocations();
+    let accepted = devices
+        .applet_managed_device_authority(&candidate.actor_id, &authority.device_id, later)
         .await
         .unwrap()
-        .into_iter()
-        .find(|original| original.event.payload.get("actor_id") == Some(&json!(candidate.actor_id)))
-        .expect("the actual accepted native actor creation");
-    // Legal producer-declared Device lifetime, no mutation of an accepted row.
-    // Its own expiry is earlier than the original four-minute claim intent.
-    let expires_at = arkret_canonical::normalize_timestamp_canonical(
-        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(45),
-    );
-    let recipient_device = boxed_step(|| {
-        super::realm_native_fixture::authorize_obligation_device(
-            fixture,
-            candidate,
-            &creation.commit,
-            recipient_seed,
-            expires_at,
-        )
-    })
-    .await;
-    assert_ne!(&recipient_device, device);
-    let recipient_authority = fixture
-        .state
-        .test_persistence()
-        .device_revocations()
-        .applet_managed_device_authority(
-            &candidate.actor_id,
-            &recipient_device,
-            arkret_canonical::Timestamp::now(),
-        )
-        .await
-        .unwrap()
-        .expect("the second independently authorized Device is actually current");
-    assert_eq!(recipient_authority.expires_at, expires_at);
-    assert_ne!(recipient_authority.public_key, authority.public_key);
-    assert_ne!(
-        recipient_authority.public_key,
-        SigningKey::from_bytes(&[81; 32]).verifying_key().to_bytes(),
-        "the independent native endpoint must differ from the already accepted foreign Human leaf",
-    );
-    let recipient_method = DidUrl::new(format!(
-        "{}#{}",
-        recipient_authority.native_did, recipient_device
-    ))
-    .unwrap();
-    let identity = Box::new(
-        arkret_mls::ArkretMlsIdentity::new_realm_device(
-            recipient_authority.actor_id.clone(),
-            recipient_device.clone(),
-            arkret_mls::ArkretMlsSigner::from_ed25519_signing_key(SigningKey::from_bytes(
-                &recipient_signing_seed,
-            )),
-        )
-        .unwrap(),
-    );
-    let record = identity.key_package_record().unwrap();
-    let mut upload = identity
-        .signed_key_packages_upload_request(&[record], recipient_method.as_str())
-        .unwrap();
-    upload.mls_group_id = Some(candidate.creation_scope.canonical_mls_group_id().unwrap());
-    let (status, value) = boxed_step(|| {
-        obligation_recipient_post(
-            fixture,
-            &recipient_authority,
-            &recipient_signing_seed,
-            "/_arkret/self/keys/keypackages/upload",
-            ServiceOperationId::SelfKeysKeypackagesCommandUploadV1,
-            json!(upload),
-        )
-    })
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "actual independent recipient publishes its own scoped KeyPackage: {value}"
-    );
-    assert_eq!(
-        serde_json::from_value::<arkret_models_crypto::KeyPackagesUploadResponseBody>(
-            value.clone()
-        )
-        .unwrap()
-        .accepted_count,
-        1
-    );
-    let mut request = claim_request_with_lifetime(
-        authority,
-        fixture,
-        upload.keypackages[0].keypackage_ref.as_str(),
-        jiff::SignedDuration::from_mins(4),
-    );
-    request.target_account_id = None;
-    request.target_actor_id = Some(recipient_authority.actor_id.clone());
-    request.target_device_ids = vec![recipient_device.clone()];
-    let input = keypackage_claim_authorization_signing_bytes(
-        &request.unsigned_request(),
-        &request.service_binding,
-        &request.requester_authorization,
-    )
-    .unwrap();
-    let PeerKeyPackageRequesterAuthorization::RealmDevice {
-        verification_method,
-        signature,
-        ..
-    } = &mut request.requester_authorization
-    else {
-        unreachable!()
-    };
-    *signature = arkret_signatures::keypackages::sign_keypackage_signing_input(
-        &[79; 32],
-        verification_method.as_str(),
-        &input,
-    )
-    .unwrap();
-    request.validate_shape().unwrap();
-    let (status, value) = boxed_step(|| {
-        device_post(
-            fixture,
-            authority,
-            "/_arkret/self/keys/keypackages/claim",
-            ServiceOperationId::SelfKeysKeypackagesCommandClaimV1,
-            json!(request),
-        )
-    })
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "actual source Device claims the independent native recipient: {value}"
-    );
-    let claim: KeyPackagesClaimResponseBody = serde_json::from_value(value).unwrap();
-    assert_eq!(claim.claims.len(), 1);
-    assert_eq!(claim.claims[0].actor_id, recipient_authority.actor_id);
-    assert_eq!(claim.claims[0].device_id.as_ref(), Some(&recipient_device));
-    assert_eq!(
-        claim.claims[0].device_authorize_event_id.as_ref(),
-        Some(&recipient_authority.authorization_ref.event_id)
-    );
+        .expect("creation freshness only gates admission");
+    assert_eq!(accepted.authorization_ref, authority.authorization_ref);
+    assert_eq!(accepted.public_key, authority.public_key);
+    let unrelated = arkret_wire::DeviceId::new_v7_at(later.as_millisecond().try_into().unwrap());
     assert!(
-        claim.claim_receipt.expires_at > expires_at + jiff::SignedDuration::from_mins(2),
-        "the claim itself remains alive through Device expiry"
-    );
-    let scope = candidate.creation_scope.clone();
-    let key = SigningKey::from_bytes(&[79; 32]);
-    let signer = Ed25519PayloadSigner::new(
-        key.clone(),
-        authority.native_did.clone(),
-        DidUrl::new(format!("{}#{}", authority.native_did, device)).unwrap(),
-    );
-    let groups = coland_storage_postgres::PgMlsGroupCurrentStore {
-        pool: fixture.pool.clone(),
-    };
-    let current = groups.current(&scope).await.unwrap().unwrap().value;
-    let binding = MlsGovernanceBindingPayload::new(
-        scope.clone(),
-        Some(current.current_mls_commit_event_ref.clone()),
-        current.epoch,
-        current.epoch + 1,
-        current.current_key_access_revision,
-    )
-    .unwrap();
-    let package_record = arkret_mls::mls_key_package_record_from_claim(&claim.claims[0]).unwrap();
-    let added = group
-        .add_member_with_governance_binding(&package_record, &binding)
-        .unwrap();
-    let (payload, material) = super::realm_actor_mls_fixture::commit_payload(
-        group,
-        current.current_mls_commit_event_ref.clone(),
-        current.current_key_access_revision,
-        &added.commit,
-        binding,
-    )
-    .unwrap();
-    let event = signed_event(
-        package,
-        candidate.actor_id.clone(),
-        scope.clone(),
-        EventKind::MlsCommit,
-        json!(payload),
-        Some(child),
-        &signer,
-    );
-    let at = event.created_at;
-    let mut welcome = arkret_wire::MlsWelcomeDelivery {
-        welcome_id: arkret_wire::MlsWelcomeDeliveryId::new(format!(
-            "ak:mls_welcome_delivery:{}",
-            uuid::Uuid::now_v7()
-        ))
-        .unwrap(),
-
-        effective_scope: scope.clone(),
-        commit_event_ref: event.event_id.clone(),
-        recipient_actor_id: recipient_authority.actor_id.clone(),
-        recipient_endpoint: arkret_wire::EndpointId::Device {
-            device_id: recipient_device.clone(),
-        },
-        keypackage_claim_ref: added.welcome.keypackage_claim_ref,
-        ciphertext_base64url: added.welcome.ciphertext_base64url,
-        producer_proof: arkret_signatures::detached_object::sign_detached_object(
-            &Value::Null,
-            arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
-            DidUrl::new(format!("{}#{}", authority.native_did, device)).unwrap(),
-            at,
-            &key,
-        )
-        .unwrap(),
-    };
-    welcome.producer_proof = arkret_signatures::detached_object::sign_detached_object(
-        &arkret_canonical::unsigned_value(&welcome, &["producer_proof"]).unwrap(),
-        arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
-        welcome.producer_proof.verification_method.clone(),
-        at,
-        &key,
-    )
-    .unwrap();
-    let submission = SelfAuthoritySubmitRequestBody::MlsCommit(arkret_wire::MlsCommitSubmission {
-        mls_group_state_material: Some(material.clone()),
-        approval_signatures: None,
-
-        recovery_source: None,
-
-        commit_event: event.clone(),
-        welcomes: vec![welcome.clone()],
-        idempotency_key: arkret_wire::UuidV7::new(uuid::Uuid::now_v7()).unwrap(),
-    });
-    assert!(
-        arkret_canonical::Timestamp::now() < expires_at,
-        "the real Add/Welcome must be authored while the independent recipient is current"
-    );
-    let (status, value) = boxed_step(|| {
-        device_post(
-            fixture,
-            authority,
-            "/_arkret/self/events",
-            ServiceOperationId::SelfEventsCommandSubmitV1,
-            json!(submission),
-        )
-    })
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "actual Add/Welcome for independent native recipient: {value}"
-    );
-    let record = fixture
-        .state
-        .test_persistence()
-        .authority_commits()
-        .committed_event(&event.event_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.event, event);
-    let accepted = arkret_wire::CommittedEventFullView {
-        event: record.event,
-        commit: record.commit,
-    };
-    group.install_accepted_commit(&accepted, &current).unwrap();
-    // Same-Station Add provenance is durable in the accepted Commit transaction.
-    boxed_step(|| {
-        obligation_install_native_roster(fixture, authority, &[79; 32], &accepted, group)
-    })
-    .await;
-    let actual_queue = boxed_step(|| obligation_mls_footprint(fixture)).await;
-    let queue = actual_queue["mls_welcome_deliveries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["welcome_id"] == json!(welcome.welcome_id))
-        .expect("the accepted Add really queued the exact Welcome");
-    assert_eq!(queue["delivery_json"], json!(welcome));
-    assert_eq!(queue["recipient_device_id"], json!(recipient_device));
-    assert_eq!(
-        queue["recipient_authorization_event_ref"],
-        json!(recipient_authority.authorization_ref.event_id)
-    );
-    assert_eq!(queue["state"], "queued");
-    let producer_key = arkret_signatures::PublicKeyMaterial::Ed25519Multibase {
-        value: arkret_canonical::ed25519_pubkey_to_did_key_multibase(&authority.public_key),
-    };
-    arkret_signatures::detached_object::verify_detached_object_signature(
-        &welcome.producer_proof,
-        &arkret_canonical::unsigned_value(&welcome, &["producer_proof"]).unwrap(),
-        arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
-        &producer_key,
-    )
-    .unwrap();
-    let mut joined = Box::new(
-        arkret_mls::ArkretMlsGroup::join_from_verified_welcome_delivery(
-            *identity, &welcome, &accepted,
-        )
-        .unwrap(),
-    );
-    boxed_step(|| {
-        obligation_install_native_roster(
-            fixture,
-            &recipient_authority,
-            &recipient_signing_seed,
-            &accepted,
-            &mut joined,
-        )
-    })
-    .await;
-    let private = joined.export_state_record().unwrap();
-    let path = std::env::temp_dir().join(format!(
-        "arkret-native-consume-expiry-{}.json",
-        uuid::Uuid::now_v7()
-    ));
-    {
-        use std::io::Write;
-        let mut file = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&path)
-            .unwrap();
-        file.write_all(&serde_json::to_vec(&private).unwrap())
-            .unwrap();
-        file.sync_all().unwrap();
-    }
-    let restored = Box::new(
-        arkret_mls::ArkretMlsGroup::restore_from_state_record(
-            &serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap(),
-        )
-        .unwrap(),
-    );
-    assert_eq!(restored.epoch(), current.epoch + 1);
-    assert_eq!(
-        restored.export_state_record().unwrap().serialized_state,
-        private.serialized_state
-    );
-    std::fs::remove_file(path).unwrap();
-    let receipt = RecipientMlsDurableReceipt {
-        claim_id: welcome.keypackage_claim_ref.clone(),
-        domain: arkret_wire::NonEmptyString::new(
-            arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
-        )
-        .unwrap(),
-        claim_request_token: claim.claim_request_token.clone(),
-        keypackage_ref: arkret_wire::NonEmptyString::new(claim.claims[0].keypackage_ref.clone())
-            .unwrap(),
-        recipient: RecipientMlsDurableSigner::RealmDevice {
-            recipient_actor_id: recipient_authority.actor_id.clone(),
-            recipient_device_id: recipient_device.clone(),
-            device_verification_method: recipient_method.clone(),
-        },
-        recipient_id: fixture.state.service_core_id(),
-        effective_scope: welcome.effective_scope.clone(),
-        mls_epoch: restored.epoch(),
-        welcome_ref: welcome.welcome_id.clone(),
-        welcome_digest: welcome.durable_receipt_digest().unwrap(),
-        durable_at: arkret_canonical::normalize_timestamp_canonical(
-            arkret_canonical::Timestamp::now(),
-        ),
-        signature: KeyOperationSignature {
-            kid: arkret_wire::NonEmptyString::new(recipient_method.to_string()).unwrap(),
-            signature_algorithm: None,
-            signature: arkret_wire::Base64UrlString::new("AA").unwrap(),
-        },
-    };
-    let command = restored
-        .identity()
-        .sign_recipient_mls_durable_receipt(receipt)
-        .unwrap();
-    command.validate_shape().unwrap();
-    {
-        let input = command.canonical_signing_bytes().unwrap();
-        let signature = &command.signature;
-        arkret_signatures::keypackages::verify_keypackage_signing_input(
-            &recipient_authority.public_key,
-            recipient_method.as_str(),
-            &input,
-            signature,
-        )
-        .unwrap();
-    }
-    let frozen = arkret_canonical::canonical_json_bytes(&command).unwrap();
-    let query = KeyPackagesClaimQueryRequestBody {
-        claim_id: command.claim_id.clone(),
-    };
-    let (status, read) = boxed_step(|| {
-        obligation_recipient_post(
-            fixture,
-            &recipient_authority,
-            &recipient_signing_seed,
-            "/_arkret/self/keys/keypackage-claims/resolve",
-            ServiceOperationId::SelfKeysKeypackageClaimReadResolveV1,
-            json!(query),
-        )
-    })
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "before-expiry actual recipient Body+HTTP and original read: {read}"
-    );
-    assert_eq!(read, json!(claim));
-    assert!(
-        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(5) < expires_at,
-        "the valid body+transport must enter writer wait while the Device is genuinely live"
-    );
-    let (reply, before, other_before) = boxed_step(|| {
-        obligation_post_through_held_cut(
-            fixture,
-            fixture,
-            expires_at,
-            match boundary {
-                NativeConsumeExpiryBoundary::InitialCurrent => {
-                    NativeWriterWaitTarget::ConsumePackage {
-                        keypackage_ref: command.keypackage_ref.as_str(),
-                        actor_id: &recipient_authority.actor_id,
-                        public_key: &recipient_authority.public_key,
-                    }
-                }
-                NativeConsumeExpiryBoundary::Finalization => {
-                    NativeWriterWaitTarget::ConsumeFinalization {
-                        source_id: claim.claim_receipt.source_id.as_str(),
-                        claim_request_token: claim.claim_request_token.as_str(),
-                        actor_id: &recipient_authority.actor_id,
-                        public_key: &recipient_authority.public_key,
-                        lock_key: rand::random::<i64>(),
-                    }
-                }
-            },
-            obligation_recipient_post(
-                fixture,
-                &recipient_authority,
-                &recipient_signing_seed,
-                "/_arkret/self/keys/keypackages/consume",
-                ServiceOperationId::SelfKeysKeypackagesCommandConsumeV1,
-                json!(command),
-            ),
-        )
-    })
-    .await;
-    assert_eq!(
-        reply.0,
-        StatusCode::FORBIDDEN,
-        "native consume Device expires at {boundary:?} behind its actual writer wait: {}",
-        reply.1
-    );
-    assert_eq!(
-        reply.1["type"],
-        "https://arkret.org/problems/device_unauthorized"
-    );
-    assert_eq!(
-        reply.1["detail"], "native consume current Device is unavailable",
-        "the authenticated request must be refused by the actual consume writer after its wait",
-    );
-    assert!(
-        reply.1.get("consume_receipt").is_none(),
-        "the receipt signed before the finalization wait must never become observable",
-    );
-    assert!(
-        arkret_canonical::Timestamp::now() < claim.claim_receipt.expires_at,
-        "the failure must not be caused by the claim deadline"
-    );
-    assert_eq!(
-        arkret_canonical::canonical_json_bytes(&command).unwrap(),
-        frozen
-    );
-    let after = boxed_step(|| obligation_mls_footprint(fixture)).await;
-    assert_eq!(after, before);
-    assert_eq!(after, other_before);
-    let ledger = fixture
-        .state
-        .test_persistence()
-        .mls_key_packages()
-        .get_peer_claim(
-            claim.claim_receipt.source_id.as_str(),
-            claim.claim_request_token.as_str(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(ledger.state, "claimed");
-    assert!(ledger.consume_receipt.is_none());
-    assert!(
-        after["mls_key_packages"]
-            .as_array()
+        devices
+            .applet_managed_device_authority(&candidate.actor_id, &unrelated, later)
+            .await
             .unwrap()
-            .iter()
-            .any(
-                |row| row["keypackage_ref"] == json!(claim.claims[0].keypackage_ref)
-                    && row["consumed_at"].is_null()
-            )
-    );
-    let still_queued = after["mls_welcome_deliveries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["welcome_id"] == json!(welcome.welcome_id))
-        .unwrap();
-    assert_eq!(
-        still_queued, queue,
-        "no ACK or Welcome replacement can escape the refused consume"
-    );
-    assert_eq!(
-        group.epoch(),
-        current.epoch + 1,
-        "the earlier real accepted Add is retained unchanged"
-    );
-    eprintln!(
-        "actual independent native recipient at {boundary:?}: valid signed durable consume reached the real writer then lost its own physical lifetime; claim still live, no consumption/ACK/new Commit"
+            .is_none()
     );
 }

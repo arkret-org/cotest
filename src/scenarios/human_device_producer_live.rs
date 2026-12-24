@@ -18,17 +18,14 @@
 //!
 //! Both Stations use standard DPoP SessionGrants from one Account Authority,
 //! and the cross-Station leg revokes a device through the live
-//! SecurityRotation path, so Station A carries the same two accepted devices B
+//! device revocation path, so Station A carries the same two accepted devices B
 //! and C, admitted through its accepted-device unit, as
-//! `security_rotation_live`.
+//! `device_revoke_live`.
 
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use arkret_models_crypto::{
-    EncryptedEnvelope, EncryptedEnvelopeEncryptionContext, SecurityRotationRevokeCommandDecision,
-    SecurityRotationTransaction, SecurityTransaction,
-};
+use arkret_models_crypto::{EncryptedEnvelope, EncryptedEnvelopeEncryptionContext};
 use arkret_models_kernel::governance::membership_invite::{
     MembershipPayload, MembershipPayloadState,
 };
@@ -52,12 +49,12 @@ use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::coauth_bootstrap::{EphemeralPg, spawn_ephemeral_postgres_for};
 use crate::scenarios::_helpers::live_gate::skip_or_fail;
 use crate::scenarios::bridge_contracts::session_grant::mock_session_grant;
+use crate::scenarios::device_revoke_live::{
+    DEVICE_A, DEVICE_C, DEVICE_C_SEED, DeviceFixture, create, device_fixture, device_station_env,
+    refused,
+};
 use crate::scenarios::identity_test_support::{
     HARNESS_INTERNAL_AUTHORITY_SECRET, actor_did_for_service_did,
-};
-use crate::scenarios::security_rotation_live::{
-    DEVICE_A, DEVICE_C, DEVICE_C_SEED, RotationFixture, create, refused, rotation_fixture,
-    rotation_station_env,
 };
 
 const SAME_STATION_GROUP: &str = "human-producer-same-station";
@@ -120,7 +117,7 @@ pub fn station_env(
         ("DATABASE_URL".to_owned(), database_url.to_owned()),
         ("COLAND_FEDERATION_OUTBOUND".to_owned(), "true".to_owned()),
     ];
-    env.extend(rotation_station_env(coauth));
+    env.extend(device_station_env(coauth));
     env
 }
 
@@ -258,18 +255,15 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
     let governance_station = group.server(1);
 
     // Alice on A: founding device A plus accepted devices B and C.
-    let RotationFixture {
+    let DeviceFixture {
         client_a,
         client_b,
         client_c,
         events_a,
         principal,
         signer,
-        seed_a,
-        old,
-        selected,
         ..
-    } = rotation_fixture(account_station, &coauth, "forward-alice").await?;
+    } = device_fixture(account_station, &coauth, "forward-alice").await?;
     let alice_account = AccountId::new(
         principal.core_id.clone(),
         account_station.service_id().clone(),
@@ -434,18 +428,8 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
                 bail!("Device Watch request ended before the relay held it: {status} {body}");
             }
         }
-        let (rotation, _) = signer
-            .rotation(
-                "fa01",
-                DEVICE_C,
-                seed_a,
-                seed_a,
-                &old,
-                &selected.active_series.authority_commit_id,
-            )
-            .await?;
-        let transaction = create(&client_a, &rotation).await?;
-        wait_for_accepted_revoke(&client_a, &transaction).await?;
+        let rotation = signer.revoke(DEVICE_C).await?;
+        create(&client_a, &rotation).await?;
         control.release_watch_reply();
         let response = pending.await??;
         let status = response.status();
@@ -473,13 +457,22 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
             ),
             "replacement device lost the Account Watch"
         );
+        let ExactCurrentStateReadResponseBody::Present {
+            current_state: ExactCurrentState::StrandWatch(watch),
+            ..
+        } = &replacement
+        else {
+            anyhow::bail!("watch revision is unavailable")
+        };
+        let watch_revision = watch.revision.commit_id.clone();
         let mut cleared = client_b
             .author_event(
                 &realm_id,
                 EventKind::StrandWatchSet.as_str(),
-                serde_json::to_value(StrandWatchSetPayload::clear(request.strand_id)
-                    .with_expected_value(arkret_models_collaboration::strand_watch_operations::StrandWatchValue::Set(
-                        arkret_models_collaboration::events_payloads::strand::StrandWatchExpectedValue {level:StrandWatchLevel::All,level_public:None})))?,
+                serde_json::to_value(
+                    StrandWatchSetPayload::clear(request.strand_id)
+                        .with_expected_commit_id(watch_revision),
+                )?,
             )
             .await?;
         crate::harness::refresh_typed_event_proof_with_signing_seed(
@@ -493,7 +486,7 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
         )?;
         submit_and_expect_commit(&client_b, &alice_account, &client_b.device_id, &cleared).await?;
         println!(
-            "[watch-device-replacement] independent_native_stations=1 real_security_rotation_revoke=1 old_device_late_result_refused=1 accepted_replacement_device_reads_and_clears_same_account=1"
+            "[watch-device-replacement] independent_native_stations=1 real_device_revoke=1 old_device_late_result_refused=1 accepted_replacement_device_reads_and_clears_same_account=1"
         );
     }
 
@@ -518,27 +511,15 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
         &wait_for_committed(&bob, &leave.event_id).await?,
     )?;
     if !watch {
-        // 7. A revokes device C through the live SecurityRotation path.
-        let (rotation, _) = signer
-            .rotation(
-                "fa01",
-                DEVICE_C,
-                seed_a,
-                seed_a,
-                &old,
-                &selected.active_series.authority_commit_id,
-            )
-            .await?;
+        // 7. A revokes device C through the live device revocation path.
+        let rotation = signer.revoke(DEVICE_C).await?;
         Box::pin(call_device_release::run(
             account_station,
             &events_a,
             &client_c,
             &alice_account,
             &media_pause,
-            async {
-                let created = create(&client_a, &rotation).await?;
-                wait_for_accepted_revoke(&client_a, &created).await
-            },
+            async { create(&client_a, &rotation).await.map(|_| ()) },
         ))
         .await?;
     }
@@ -570,7 +551,7 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
                 "",
             )?),
         StatusCode::CONFLICT,
-        ErrorCode::DeviceRevoked.as_str(),
+        ErrorCode::EndpointRevokedOrFenced.as_str(),
     )
     .await
     .context("the account Station did not refuse the revoked device's Event with device_revoked")?;
@@ -1088,8 +1069,7 @@ pub(crate) async fn wait_for_member_snapshot(
             Ok(snapshot) => return Ok(snapshot),
             Err(arkret_http_client::Error::Api {
                 status: 503, error, ..
-            }) if error.error_code()
-                == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable)
+            }) if error.error_code() == Some(arkret_wire::ErrorCode::TemporarilyUnavailable)
                 && tokio::time::Instant::now() < deadline =>
             {
                 // A member read schedules native convergence when its durable
@@ -1112,7 +1092,7 @@ pub async fn wait_for_signed_member_cut(
 ) -> Result<()> {
     let realm = arkret_wire::RealmId::new(realm)?;
     let snapshot = wait_for_member_snapshot(member, &realm).await?;
-    snapshot.require_full_recovery()?;
+    snapshot.validate_coverage()?;
     crate::scenarios::strand_watch_live::verify_governing_snapshot(owner, governor, &snapshot)
         .await?;
     ensure!(
@@ -1188,42 +1168,6 @@ async fn ensure_absent_from_stream(
         "the governance Realm stream contains the refused Event {event_id}"
     );
     Ok(())
-}
-
-pub(crate) async fn wait_for_accepted_revoke(
-    client: &TestActorClient,
-    created: &SecurityRotationTransaction,
-) -> Result<()> {
-    let path = format!(
-        "/_arkret/self/security-transactions/{}",
-        created.transaction_id
-    );
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let mut current = created.clone();
-    loop {
-        if let Some(outcome) = &current.revoke_command_outcome {
-            ensure!(
-                outcome.outcome == SecurityRotationRevokeCommandDecision::Accepted,
-                "the device revoke was not accepted: {current:?}"
-            );
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            bail!("the device revoke was never decided: {current:?}");
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        let next: SecurityTransaction =
-            serde_json::from_value(expect_json(client.get(&path), StatusCode::OK).await?)?;
-        let SecurityTransaction::SecurityRotation(next) = next else {
-            bail!("the rotation resource changed transaction kind");
-        };
-        next.validate_structural()?;
-        ensure!(
-            next.transaction_id == created.transaction_id,
-            "the rotation resource changed its exact transaction"
-        );
-        current = next;
-    }
 }
 
 /// Local authoring, exact frozen submission recovery and durable Account cursor replay.

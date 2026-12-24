@@ -81,7 +81,7 @@ async fn unavailable_policy_source(
         scene,
         operations,
         scene.selectors(),
-        arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+        arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
     );
     let (refused, observed) = tokio::join!(refusal, observed);
     let _ = release_tx.send(());

@@ -153,7 +153,7 @@ impl Realm {
         .context("home member verifies the governing MLS Genesis before receiving its Welcome")?;
         let add_result =
             crate::scenarios::sidecar_authority_live::private_reply::join_agent_and_consume(
-                &member, agent, &mut group, &genesis, None, false,
+                &member, agent, &mut group, &genesis, None, false,false
             )
             .await;
         if let Some(output) = std::env::var_os("COTEST_ROSTER_POSITION_RECEIPT") {

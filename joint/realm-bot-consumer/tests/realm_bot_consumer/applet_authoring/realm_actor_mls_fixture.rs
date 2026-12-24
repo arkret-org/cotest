@@ -467,49 +467,54 @@ pub(super) fn public_material_ref(bytes: &[u8]) -> arkret_wire::BlobRef {
     .unwrap()
 }
 
-pub(super) async fn retained_backups(fixture: &Fixture) -> Vec<KeyBackup> {
-    fixture
-        .state
-        .test_persistence()
-        .key_backups()
-        .snapshot_all()
-        .await
-        .unwrap()
-        .into_iter()
-        .filter_map(|value| serde_json::from_value(value).ok())
-        .collect()
-}
-
 pub(super) async fn content_material(
     fixture: &Fixture,
     group: &arkret_mls::ArkretMlsGroup,
     event: &Event,
     reference: &arkret_identifiers::EventId,
 ) -> EventContentMaterial {
-    coland_test_support::mls_content::retained_material(
-        group,
-        event,
-        reference,
-        &retained_backups(fixture).await,
-    )
-    .expect("native content requires its published durable root before sealing")
+    let context = retained_root_context(fixture, group, reference, group.epoch()).await;
+    coland_test_support::mls_content::material(group, event, context)
+        .expect("derive event material from the local epoch root")
 }
 
 pub(super) async fn retained_root_context(
     fixture: &Fixture,
-    scope: &ScopeRef,
+    group: &arkret_mls::ArkretMlsGroup,
     reference: &arkret_identifiers::EventId,
     epoch: u64,
 ) -> ContentRootContext {
-    retained_backups(fixture)
-        .await
-        .into_iter()
-        .flat_map(|b| b.contents)
-        .filter_map(|item| item.root_context)
-        .find(|ctx| {
-            &ctx.effective_scope == scope && &ctx.group_state_ref == reference && ctx.epoch == epoch
-        })
-        .expect("content requires its original durable root context")
+    use arkret_event_draft::EventPayloadExt as _;
+    let scope = group.scope();
+    let current = coland_storage_postgres::PgMlsGroupCurrentStore {
+        pool: fixture.pool.clone(),
+    }
+    .current(scope)
+    .await
+    .unwrap()
+    .unwrap()
+    .value;
+    let declaration = PgAuthorityCommitStore {
+        pool: fixture.pool.clone(),
+    }
+    .committed_event(&scope.require_realm_id().unwrap().event_id())
+    .await
+    .unwrap()
+    .unwrap();
+    ContentRootContext {
+        effective_scope: scope.clone(),
+        genesis_event_ref: current.genesis_event_ref,
+        epoch,
+        group_state_ref: reference.clone(),
+        cipher_suite: group.group_ciphersuite_canonical_id().unwrap().to_owned(),
+        encryption_backup_strategy: declaration
+            .event
+            .as_realm_create()
+            .unwrap()
+            .object
+            .initial_encryption_backup_strategy,
+        backup_strategy_ref: declaration.event.event_id,
+    }
 }
 
 pub(super) async fn foreign_member(governor: &Fixture, member: &Fixture) {
@@ -713,7 +718,7 @@ pub(super) async fn join_recipients(fixture: &Fixture) -> Recipients {
 pub(super) async fn run(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     device: &DeviceId,
     recipients: Recipients,
 ) {
@@ -808,9 +813,7 @@ pub(super) async fn run(
     })
     .await;
     boxed_step(|| {
-        realm_device_consume_writer_wait_crosses_physical_device_expiry(
-            fixture, package, candidate, device, &authority, &child, &mut group,
-        )
+        realm_device_endorsement_survives_creation_expiry(fixture, candidate, &authority)
     })
     .await;
     tokio::time::sleep(
@@ -859,7 +862,7 @@ pub(super) async fn run(
 async fn genesis(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     device: &DeviceId,
     authority: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
@@ -990,130 +993,6 @@ pub(super) async fn human_message(
     (event, plaintext)
 }
 
-/// Initialize this existing Human's actual current epoch root through accepted
-/// policy and the production backup writer. This is fixture recovery setup; it
-/// does not claim an active-series HTTP lifecycle or use another Actor's packet.
-pub(super) async fn publish_human_root(
-    fixture: &Fixture,
-    scope: &ScopeRef,
-    group: &arkret_mls::ArkretMlsGroup,
-) {
-    use arkret_event_draft::EventPayloadExt as _;
-    use ed25519_dalek::Signer as _;
-
-    let expires =
-        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now())
-            + jiff::SignedDuration::from_hours((1) * 24);
-    let (head, recipient) = Box::pin(
-        coland_test_support::sidecar_agent::controller_recovery_recipient(
-            &fixture.pool,
-            &fixture.pcr,
-        ),
-    )
-    .await;
-    let recovery =
-        arkret_crypto::identity_root::derive_identity_recovery_key_material(&[149; 32], 0).unwrap();
-    assert!(fixture.pcr.history.initial_policy.methods.iter().any(|method| {
-        matches!(method, RecoveryMethod::RecoveryUnlock { keys } if keys.iter().any(|key|
-            key.backup_hpke.key_agreement_ref == recipient.recipient_key_ref
-                && key.backup_hpke.public_key_multibase == recovery.backup_hpke_public_key_multikey))
-    }));
-    let signer = SigningKey::from_bytes(&fixture.pcr.history.founding_device_signing_seed);
-    let store = PgAuthorityCommitStore {
-        pool: fixture.pool.clone(),
-    };
-    let generation = fixture
-        .state
-        .test_persistence()
-        .device_revocations()
-        .pcr_device_generation(&fixture.pcr.history.account)
-        .await
-        .unwrap()
-        .unwrap();
-    let current = coland_storage_postgres::PgMlsGroupCurrentStore {
-        pool: fixture.pool.clone(),
-    }
-    .current(scope)
-    .await
-    .unwrap()
-    .unwrap()
-    .value;
-    let declaration = store
-        .committed_event(&fixture.realm.event_id())
-        .await
-        .unwrap()
-        .unwrap();
-    let strategy = declaration
-        .event
-        .as_realm_create()
-        .unwrap()
-        .object
-        .initial_encryption_backup_strategy;
-    let context = ContentRootContext {
-        effective_scope: scope.clone(),
-        genesis_event_ref: current.genesis_event_ref,
-        epoch: current.epoch,
-        group_state_ref: current.current_mls_commit_event_ref,
-        cipher_suite: group.group_ciphersuite_canonical_id().unwrap().to_owned(),
-        encryption_backup_strategy: strategy,
-        backup_strategy_ref: declaration.event.event_id,
-    };
-    assert_eq!(
-        group.local_actor_id(),
-        &ActorId::account(fixture.pcr.history.account.clone())
-    );
-    let root = group.export_content_root(&context).unwrap();
-    let uuid = uuid::Uuid::now_v7();
-    let packet = arkret_crypto::content_history::ContentRootBackupDraft {
-        backup_id: arkret_wire::BackupId::new(format!("ak:backup:{uuid}")).unwrap(),
-        actor_id: ActorId::account(fixture.pcr.history.account.clone()),
-        created_at: arkret_canonical::normalize_timestamp_canonical(
-            arkret_canonical::Timestamp::now().max(head.committed_at),
-        ),
-        expires_at: Some(expires),
-        author: arkret_crypto::content_history::ContentRootBackupAuthor::Device {
-            binding: arkret_crypto::backup::KeyBackupAuthorizationBinding {
-                device_id: fixture.pcr.history.founding_device_id.clone(),
-                verification_method: fixture.pcr.history.device_verification_method.clone(),
-                signature_algorithm: KeyBackupSignatureAlgorithm::Ed25519,
-                device_authorize_event_id: fixture.pcr.history.events[1].event_id.clone(),
-            },
-            source: KeyBackupSourceCommitRef {
-                stream_commit_id: head.commit_id,
-                device_generation_ref: generation.current_device_generation,
-            },
-        },
-        recipient_key_ref: recipient.recipient_key_ref.to_string(),
-        recovery_policy_ref: recipient.recovery_policy_ref,
-        domain_separation: KeyBackupDomainSeparation {
-            subdomain: "key_backup".into(),
-            aead_aad_extensions: Default::default(),
-        },
-        series_id: arkret_wire::BackupSeriesId::new(format!("ak:backup_series:{uuid}")).unwrap(),
-        series_sequence: 0,
-        supersedes: None,
-    }
-    .seal(
-        vec![ContentRootBackupEntry {
-            item_kind: ContentRootItemKind::ContentEpochRoot,
-            secret_id: "human_current_epoch_root".into(),
-            root_ref: arkret_crypto::content_history::content_root_ref(&root, &context).unwrap(),
-            root_context: context,
-            root_base64url: root,
-        }],
-        &recovery.backup_hpke_public_key,
-        |bytes| Ok(signer.sign(bytes).to_bytes().to_vec()),
-    )
-    .unwrap();
-    fixture
-        .state
-        .test_persistence()
-        .key_backups()
-        .put(packet.backup_id.to_string(), json!(packet))
-        .await
-        .unwrap();
-}
-
 pub(super) async fn invalid_human_messages(
     fixture: &Fixture,
     scope: &ScopeRef,
@@ -1126,7 +1005,7 @@ pub(super) async fn invalid_human_messages(
             arkret_canonical::DigestSuite::Sha256,
             [0x93; 32],
         )),
-        mentioned.as_realm_actor_id().unwrap().principal_id.clone(),
+        mentioned.as_realm_actor_id().unwrap().bot_id.clone(),
     )
     .unwrap();
     assert_ne!(&foreign.realm_id, scope.require_realm_id().unwrap());
@@ -1436,13 +1315,21 @@ pub(super) async fn verify_runtime_message(
             EventKind::MessageCreate.as_str(),
             &sender,
             None,
-            coland_test_support::mls_content::original_material(
-                group,
-                &original.event,
-                &envelope,
-                &retained_backups(fixture).await,
-            )
-            .unwrap(),
+            {
+                let arkret_wire::EncryptedEnvelopeEncryptionContext::EpochContent {
+                    group_state_ref,
+                    epoch,
+                    ..
+                } = &envelope.encryption_context;
+                let context = retained_root_context(fixture, group, group_state_ref, *epoch).await;
+                EventContentMaterial::from_original(
+                    &original.event,
+                    &envelope,
+                    context,
+                    group.original_content_endpoint(&original.event).unwrap(),
+                )
+                .unwrap()
+            },
         )
         .unwrap();
     let encrypted =
@@ -1723,7 +1610,7 @@ async fn claim_remote_with_lifetime(
 async fn commit_add(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     device: &DeviceId,
     authority: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
@@ -2113,7 +2000,7 @@ async fn receive_and_consume(
         .await;
         assert_eq!(status, StatusCode::CONFLICT, "{name}: {problem}");
         assert_eq!(
-            problem["type"], "https://arkret.org/problems/conflict",
+            problem["type"], "https://arkret.org/problems/failed_precondition",
             "{name}"
         );
         assert_eq!(
@@ -2763,9 +2650,8 @@ include!("realm_actor_grant_boundary_fixture.rs");
 pub(super) async fn run_admission(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     device: &DeviceId,
-    manager_archive: &super::realm_native_fixture::FixtureManagerArchive,
 ) {
     let authority = fixture
         .state
@@ -2784,15 +2670,7 @@ pub(super) async fn run_admission(
     let mut group =
         boxed_step(|| genesis(fixture, package, candidate, device, &authority, &child)).await;
     boxed_step(|| {
-        keypackage_admission(
-            fixture,
-            package,
-            candidate,
-            &authority,
-            &child,
-            &mut group,
-            manager_archive,
-        )
+        keypackage_admission(fixture, package, candidate, &authority, &child, &mut group)
     })
     .await;
 }

@@ -109,7 +109,7 @@ fn verify_receipt(receipt: &Value, source: &Value) -> Result<(), String> {
                 binding[field] = value.clone();
             }
         }
-        signature(&key, &bytes(&binding)?, text(proof, "signature")?)?;
+        signature(&key, &[b"ak.event_proof.v1\n".as_slice(), &bytes(&binding)?].concat(), text(proof, "signature")?)?;
     }
     let payload = &slots[1]["event"]["payload"];
     let mut possession = unsigned(

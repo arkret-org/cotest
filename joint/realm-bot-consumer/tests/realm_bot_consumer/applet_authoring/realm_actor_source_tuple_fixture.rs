@@ -130,7 +130,6 @@ pub(super) async fn continuous_registration_sources(pool: PgPool) {
         fixture,
         &second_outcome.registration_event_ref,
         &provision,
-        &native.archive,
     )
     .await;
     let request = authority_admission_create(&candidate, &actor_signer);

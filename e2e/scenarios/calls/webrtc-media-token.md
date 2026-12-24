@@ -1,12 +1,12 @@
 # WebRTC Media Token Exchange (AKP-0010)
 
-Verifies the `ak.realm.media_service` foci -> media token exchange path against
+Verifies the `settings.media_service` foci -> media token exchange path against
 a live coland instance.
 
 ## Setup
 
 1. Register Alice; create a public realm she owns.
-2. Project a `ak.realm.media_service` epoch naming this deployment's
+2. Project a `settings.media_service` epoch naming this deployment's
    `service_id` with two foci (closed `media_service_focus` shape:
    `focus_id` / `focus_kind` / `token_endpoint` / `connect_url` only):
    - `livekit-lhr` (`focus_kind = livekit`)

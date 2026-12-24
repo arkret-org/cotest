@@ -91,7 +91,7 @@ async fn policy_event(
 
 async fn accepted_policy(member: &Member, event: &Event) -> Result<()> {
     let response =
-        crate::scenarios::security_rotation_live::publish_recovery_policy(&member.client, event)
+        crate::scenarios::device_revoke_live::publish_recovery_policy(&member.client, event)
             .await?;
     let status = response.status();
     ensure!(
@@ -121,8 +121,7 @@ async fn verify_new_originals(
     patch.insert("display_name", "Recovered profile")?;
     let update = ActorProfileUpdatePayload {
         actor_profile_id: arkret_wire::ActorProfileId::from_event_id(&material.profile.event_id),
-        expected_commit_id: None,
-        expected_state_digest: Some(ActorProfileUpdatePayload::state_digest(&prior)?),
+        expected_commit_id:Some(Some(accepted_full_view(&member.client,&material.profile.event_id).await?.commit.commit_id)),
         patch,
     };
     let event = private_event(

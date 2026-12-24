@@ -218,8 +218,8 @@ impl MockCoauthIntrospectionServer {
                 Router::with_path("_arkret/gate/account/session-grants/revoke").post(coauth_revoke),
             )
             .push(
-                Router::with_path("_arkret/gate/account/security-rotation-approvals")
-                    .post(mock_security_rotation_approval),
+                Router::with_path("_arkret/gate/account/device-revoke-approvals")
+                    .post(mock_device_revoke_approval),
             )
             .push(
                 Router::with_path("_arkret/gate/account/recovery-policy-approvals")
@@ -904,34 +904,26 @@ fn verify_approval_holder(
 /// The mock ledger authenticates the same DPoP-bound Standard session for
 /// policy publication and rotation. Native scenarios use the real AA gate.
 #[handler]
-async fn mock_security_rotation_approval(req: &mut Request, depot: &mut Depot, res: &mut Response) {
-    use arkret_models_crypto::{SecurityRotationAaApproval, SecurityRotationApprovalRequestBody};
+async fn mock_device_revoke_approval(req: &mut Request, depot: &mut Depot, res: &mut Response) {
+    use arkret_models_crypto::{DeviceRevokeApproval, DeviceRevokeApprovalRequestBody};
     use ed25519_dalek::Signer as _;
     let result = async {
         let (binding, source, now) = verify_approval_holder(req, depot)?;
         let now = arkret_canonical::normalize_timestamp_canonical(now);
-        let target: SecurityRotationApprovalRequestBody = req.parse_json().await?;
-        target.validate(now).map_err(anyhow::Error::msg)?;
-        anyhow::ensure!(target.account_id() == &binding.account_id);
-        anyhow::ensure!(
-            binding.metadata.device_id.as_ref() == Some(target.authorizing_device_id())
-        );
+        let target: DeviceRevokeApprovalRequestBody = req.parse_json().await?;
+        target.account_id.validate()?;
+        anyhow::ensure!(&target.account_id == &binding.account_id);
+        anyhow::ensure!(binding.metadata.device_id.as_ref() == Some(&target.authorizing_device_id));
         // Every registered fixture device is an original generation-one device.
-        anyhow::ensure!(target.device_generation() == 1);
+        anyhow::ensure!(target.device_generation == 1);
         let issuer_id = binding.grant_ref.issuer_id;
-        let mut approval = SecurityRotationAaApproval {
-            request_intent_digest: target
-                .derive_request_intent_digest(&issuer_id)
-                .map_err(anyhow::Error::msg)?,
+        let mut approval = DeviceRevokeApproval {
             issuer_id,
             station_id: binding.account_id.station_id.clone(),
             account_id: binding.account_id,
-            authorizing_device_id: target.authorizing_device_id().clone(),
-            device_generation: target.device_generation(),
-            transaction_id: target.transaction_id().clone(),
-            prepared_plan_digest: target.prepared_plan_digest().clone(),
-            purpose: target.purpose(),
-            execution_window_expires_at: target.execution_window_expires_at(),
+            authorizing_device_id: target.authorizing_device_id,
+            device_generation: target.device_generation,
+            revoke_event_id: target.revoke_event_id,
             issued_at: now,
             expires_at: (now + jiff::SignedDuration::from_secs(100)).min(binding.expires_at),
             verification_method: source.verification_method,
@@ -945,7 +937,7 @@ async fn mock_security_rotation_approval(req: &mut Request, depot: &mut Depot, r
             key.sign(&approval.signing_bytes()?).to_bytes(),
         ))
         .map_err(anyhow::Error::msg)?;
-        target.validate_response(&approval)?;
+        approval.validate_structural()?;
         Ok::<_, anyhow::Error>(approval)
     }
     .await;
@@ -954,7 +946,7 @@ async fn mock_security_rotation_approval(req: &mut Request, depot: &mut Depot, r
         Err(error) => {
             res.status_code(salvo::http::StatusCode::UNAUTHORIZED);
             res.render(Json(arkret_wire::Problem::from_code(
-                arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED,
+                arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED,
                 error.to_string(),
             )));
         }
@@ -1003,7 +995,7 @@ async fn mock_recovery_policy_approval(req: &mut Request, depot: &mut Depot, res
         Err(error) => {
             res.status_code(salvo::http::StatusCode::UNAUTHORIZED);
             res.render(Json(arkret_wire::Problem::from_code(
-                arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED,
+                arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED,
                 error.to_string(),
             )));
         }

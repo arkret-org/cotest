@@ -142,18 +142,28 @@ fn unlock_request(
 }
 
 fn delete_request(
-    template: &KeysBackupsDeleteRequestBody,
+    template: &KeysBackupsEraseRequestBody,
     challenge: &KeysBackupsDeleteChallenge,
     signer: &ed25519_dalek::SigningKey,
-) -> Result<KeysBackupsDeleteRequestBody> {
+) -> Result<KeysBackupsEraseRequestBody> {
     let mut request = template.clone();
-    request.request_id = challenge.request_id.clone();
-    request.challenge_token = challenge.challenge_token.clone();
-    let HighRiskAuthorityProof::RecoveryUnlock(authority) = &mut request.proof else {
+    let KeysBackupsEraseRequestBody::Package {
+        request_id,
+        backup_id,
+        challenge_token,
+        proof,
+        reason,
+    } = &mut request
+    else {
+        anyhow::bail!("expected package")
+    };
+    *backup_id = challenge.backup_id.clone();
+    *request_id = challenge.request_id.clone();
+    *challenge_token = challenge.challenge_token.clone();
+    let HighRiskAuthorityProof::RecoveryUnlock(authority) = proof else {
         anyhow::bail!("native combination requires the separately verified recovery factor");
     };
-    let transcript =
-        challenge.delete_intent_transcript_for_recovery_unlock(request.reason.as_deref());
+    let transcript = challenge.delete_intent_transcript_for_recovery_unlock(reason.as_deref());
     let (digest, binding_bytes) = challenge.delete_proof_binding_bytes(
         &transcript,
         &authority.proof.verification_method,
@@ -161,7 +171,6 @@ fn delete_request(
     )?;
     authority.proof.payload_digest = Some(digest);
     authority.proof.created_at = challenge.issued_at;
-    authority.proof.jws = None;
     authority.proof.signature = Some(arkret_canonical::base64url_encode(
         signer.sign(&binding_bytes).to_bytes(),
     ));
@@ -365,7 +374,7 @@ pub(super) async fn run(
     client: &TestActorClient,
     active: &KeyBackup,
     inactive: &KeyBackup,
-    delete_template: &KeysBackupsDeleteRequestBody,
+    delete_template: &KeysBackupsEraseRequestBody,
     delete_signer: &ed25519_dalek::SigningKey,
 ) -> Result<Value> {
     let host = client
@@ -537,7 +546,7 @@ pub(super) async fn run(
 
     relay.select_backend(server)?;
     let base = format!("/_arkret/self/keys/backups/{}", inactive.backup_id);
-    let delete_path = format!("{base}/erase");
+    let delete_path = "/_arkret/self/keys/backups/erase".to_owned();
     expect_json(
         client
             .put(&base)
@@ -570,7 +579,10 @@ pub(super) async fn run(
         "delete challenge changed its independent Account/authority binding"
     );
     let delete = delete_request(delete_template, &challenge, delete_signer)?;
-    let key = format!("{}:{}:{}", SCOPE[3], inactive.backup_id, delete.request_id);
+    let key = format!(
+        "{}:{}:{}",
+        SCOPE[3], inactive.backup_id, challenge.request_id
+    );
     let before = delete_footprint(
         &database,
         inactive.backup_id.as_str(),

@@ -1,4 +1,4 @@
-//! Terminal `POST /_arkret/self/keys/backups/{id}/erase`.
+//! Terminal `POST /_arkret/self/keys/backups/erase`.
 //!
 //! §7.8.1 made this a high-risk authority: the service issues a durable
 //! single-use challenge, and the client signs the canonical delete-intent
@@ -61,22 +61,22 @@ pub async fn run(server: &ArkretServer, token: &str, actor_id: &str) -> Result<(
         audience: None,
         proof_purpose: Some(PayloadProofPurpose::IssuerAttestation),
         signature: Some(sig),
-        jws: None,
     };
 
     let body = serde_json::json!({
-        "request_id": request_id,
-        "challenge_token": challenge.challenge_token,
-        "proof": {
-            "kind": "current_device",
-            "proof": proof,
-        },
-        "reason": reason,
-    });
+    "kind":"package","backup_id":BACKUP_ID,
+           "request_id": request_id,
+           "challenge_token": challenge.challenge_token,
+           "proof": {
+               "kind": "current_device",
+               "proof": proof,
+           },
+           "reason": reason,
+       });
     expect_api_error(
         server
             .http()
-            .post(server.url(&format!("/_arkret/self/keys/backups/{BACKUP_ID}/erase")))
+            .post(server.url("/_arkret/self/keys/backups/erase"))
             .bearer_auth(token)
             .header("Idempotency-Key", "protocol-payloads-key-backup-delete")
             .json(&body),

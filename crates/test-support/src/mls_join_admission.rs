@@ -61,8 +61,6 @@ pub fn grant(input: Value) -> Result<Value> {
         expires_at: now + jiff::SignedDuration::from_mins(5),
         signature: placeholder,
         post_join_claim_max_count: 1,
-        timeout_authorization:
-            arkret_wire::MlsTimeoutAuthorization::LeaveIfNoAdmittedAddAndNoActiveLeaf,
     };
     value.signature = signature(
         &seed(&input.signing_seed_b64url)?,

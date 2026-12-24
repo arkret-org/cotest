@@ -270,7 +270,8 @@ async fn boundary_worker_publication_and_budget(
                 StatusCode::BAD_REQUEST,
                 "sixth shared native budget attempt: {value}"
             );
-            assert_eq!(value["type"], "https://arkret.org/problems/claim_failed");
+            assert_eq!(value["type"], "https://arkret.org/problems/invalid_request");
+            assert_eq!(value["reason_code"], "claim_failed");
             assert!(
                 store
                     .get_by_ref(reference.as_str())
@@ -323,7 +324,8 @@ async fn boundary_worker_publication_and_budget(
     .await;
     assert_eq!(denied.status_code, Some(StatusCode::BAD_REQUEST));
     let value: Value = denied.take_json().await.unwrap();
-    assert_eq!(value["type"], "https://arkret.org/problems/claim_failed");
+    assert_eq!(value["type"], "https://arkret.org/problems/invalid_request");
+    assert_eq!(value["reason_code"], "claim_failed");
     assert_eq!(
         boxed_step(|| obligation_mls_footprint(fixture)).await,
         before,
@@ -642,9 +644,9 @@ async fn boundary_claim_expiry(
     assert_eq!(
         problem["type"],
         if query_owner {
-            "https://arkret.org/problems/keypackage_unknown"
+            "https://arkret.org/problems/not_found"
         } else {
-            "https://arkret.org/problems/claim_failed"
+            "https://arkret.org/problems/invalid_request"
         }
     );
     assert!(problem.get("claims").is_none());
@@ -778,7 +780,7 @@ async fn boundary_claim_native_recipient(
 async fn boundary_encrypted_message(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     authority: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
     strand_id: &arkret_wire::StrandId,
@@ -876,380 +878,12 @@ async fn boundary_encrypted_message(
     event
 }
 
-// Only this fixture's accepted native Device can publish the exact live
-// group root. The manager selects the series; it never gives this Device an
-// archive private key. Frozen root/packet bytes are encrypted and made durable
-// before PUT, and the positive read starts only after the real ACK.
-async fn boundary_publish_first_root(
-    fixture: &Fixture,
-    native: &super::realm_native_fixture::NativeService,
-    candidate: &RealmActorCreatePayload,
-    authority: &coland_storage::AppletManagedDeviceAuthority,
-    group: &arkret_mls::ArkretMlsGroup,
-) -> tempfile::TempDir {
-    use arkret_bridge_runtime::AuthoringStore as _;
-    use arkret_event_draft::EventPayloadExt as _;
-    use arkret_http_client::own_station_device_results::{
-        OwnStationDeviceBinding, OwnStationDeviceClient, OwnStationDeviceInstance,
-        OwnStationDeviceSnapshot, OwnStationDeviceSource,
-    };
-    use chacha20poly1305::aead::{Aead as _, KeyInit as _, Payload};
-    use ed25519_dalek::Signer as _;
-
-    struct AcceptedBoundaryDevice(OwnStationDeviceSnapshot);
-    impl OwnStationDeviceSource for AcceptedBoundaryDevice {
-        fn snapshot(&self) -> arkret_http_client::Result<OwnStationDeviceSnapshot> {
-            Ok(self.0.clone())
-        }
-    }
-    let scope = &candidate.creation_scope;
-    assert_eq!(&authority.actor_id, &candidate.actor_id);
-    assert_eq!(authority.applet_id, native.package.applet_id);
-    let selected = super::realm_native_fixture::fixture_select_native_series(
-        fixture,
-        native,
-        &candidate.actor_id,
-        scope,
-    )
-    .await;
-    let (_, governance, keys, resolution) = super::realm_native_fixture::fixture_archive_inventory(
-        fixture,
-        native,
-        &candidate.actor_id,
-    )
-    .await;
-    let key = SigningKey::from_bytes(&[79; 32]);
-    assert_eq!(
-        key.verifying_key().to_bytes().as_slice(),
-        authority.public_key.as_slice()
-    );
-    let metadata = AppletManagedDeviceMetadata {
-        actor_id: candidate.actor_id.clone(),
-        device_id: authority.device_id.clone(),
-        authorization_event_id: authority.authorization_ref.event_id.clone(),
-        applet_id: authority.applet_id.clone(),
-        effective_scope: scope.clone(),
-    };
-    let fingerprint = arkret_canonical::ed25519_pubkey_to_did_key_multibase(&authority.public_key);
-    let base: url::Url = fixture.state.config().public_base_url.parse().unwrap();
-    let client = arkret_http_client::Client::builder(base)
-        .allow_insecure_localhost()
-        .tls_certs_only(super::realm_native_fixture::native_roots())
-        .timeout(std::time::Duration::from_secs(30))
-        .retry(arkret_http_client::RetryConfig::disabled())
-        .build()
-        .unwrap()
-        .with_managed_device_http_signer(
-            metadata.clone(),
-            fixture.state.service_core_id(),
-            arkret_http_client::HttpMessageSigner::new(
-                format!("did:key:{fingerprint}#{fingerprint}"),
-                key.clone(),
-            ),
-        )
-        .unwrap();
-    let description = client
-        .describe_for_role(arkret_wire::ServiceKind::Station)
-        .await
-        .unwrap();
-    let binding =
-        OwnStationDeviceBinding::from_description(client.base_url(), &description).unwrap();
-    let source = OwnStationDeviceSnapshot::new(
-        binding,
-        &governance,
-        &metadata,
-        key.verifying_key().to_bytes(),
-        authority.not_before,
-        authority.expires_at,
-        0,
-        OwnStationDeviceInstance::default(),
-    )
-    .unwrap();
-    let client =
-        OwnStationDeviceClient::new(client, Arc::new(AcceptedBoundaryDevice(source))).unwrap();
-    let input = client
-        .realm_actor_backup_prepare_input(
-            arkret_canonical::base64url_encode(rand::random::<[u8; 32]>()),
-            &governance,
-            &resolution,
-            &keys,
-        )
-        .await
-        .unwrap();
-    let input = input.value().unwrap().clone();
-    assert_eq!(input.active_series_id, selected.active_series_id);
-    let head = client
-        .native_key_backup_head(&arkret_models_crypto::RealmActorBackupHeadQuery::new(
-            candidate.actor_id.as_realm_actor_id().unwrap().clone(),
-        ))
-        .await
-        .unwrap();
-    assert!(
-        head.value().unwrap().items.is_empty(),
-        "this is genuine first publication, not repair"
-    );
-    assert_eq!(
-        head.value()
-            .unwrap()
-            .active_series
-            .secret_storage
-            .series_id(),
-        Some(&input.active_series_id)
-    );
-    let current = coland_storage_postgres::PgMlsGroupCurrentStore {
-        pool: fixture.pool.clone(),
-    }
-    .current(scope)
-    .await
-    .unwrap()
-    .unwrap()
-    .value;
-    assert_eq!(current.epoch, group.epoch());
-    assert_eq!(&current.effective_scope, group.scope());
-    let accepted = fixture
-        .state
-        .test_persistence()
-        .authority_commits()
-        .committed_event(&current.current_mls_commit_event_ref)
-        .await
-        .unwrap()
-        .unwrap();
-    let accepted = arkret_wire::CommittedEventFullView {
-        event: accepted.event,
-        commit: accepted.commit,
-    };
-    let accepted_governor = governance
-        .authority_service_at(accepted.commit.governance_generation)
-        .unwrap();
-    let accepted_document = arkret_identity::authenticated_service_document_at(
-        &resolution,
-        accepted_governor,
-        accepted.commit.committed_at,
-    )
-    .unwrap();
-    arkret_identity::validate_verification_method_relationship(
-        &accepted_document,
-        &accepted.commit.signature.verification_method,
-        &accepted_document.id,
-        arkret_identity::DidVerificationRelationship::AssertionMethod,
-    )
-    .unwrap();
-    let mut accepted_keys = keys.clone();
-    accepted_keys.insert_at(
-        &accepted.commit.signature.verification_method,
-        accepted.commit.signature.created_at,
-        arkret_identity::public_key_material_from_document(
-            &accepted_document,
-            &accepted.commit.signature.verification_method,
-        )
-        .unwrap(),
-    );
-    governance
-        .verify_commit(&accepted.commit, &accepted_keys)
-        .unwrap();
-    group
-        .verify_installed_historical_base(&accepted, &accepted.event.event_id)
-        .unwrap();
-    let founding = fixture
-        .state
-        .test_persistence()
-        .authority_commits()
-        .committed_event(&fixture.realm.event_id())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(founding.event.kind, EventKind::RealmCreate);
-    let context = arkret_models_crypto::ContentRootContext {
-        effective_scope: scope.clone(),
-        genesis_event_ref: current.genesis_event_ref,
-        epoch: current.epoch,
-        group_state_ref: current.current_mls_commit_event_ref,
-        cipher_suite: group.group_ciphersuite_canonical_id().unwrap().to_owned(),
-        encryption_backup_strategy: founding
-            .event
-            .as_realm_create()
-            .unwrap()
-            .object
-            .initial_encryption_backup_strategy,
-        backup_strategy_ref: founding.event.event_id,
-    };
-    let secret = group.export_content_root(&context).unwrap();
-    let root_ref = arkret_crypto::content_history::content_root_ref(&secret, &context).unwrap();
-    let root = arkret_models_crypto::ContentRootBackupEntry {
-        item_kind: arkret_models_crypto::ContentRootItemKind::ContentEpochRoot,
-        secret_id: format!("root_{}", root_ref.as_str().trim_start_matches("sha256:")),
-        root_context: context,
-        root_ref,
-        root_base64url: secret,
-    };
-    let packet = arkret_crypto::content_history::RealmActorContentRootBackupDraft {
-        backup_id: arkret_wire::BackupId::new(format!("ak:backup:{}", uuid::Uuid::now_v7()))
-            .unwrap(),
-        realm_actor_id: candidate.actor_id.as_realm_actor_id().unwrap().clone(),
-        created_at: arkret_canonical::normalize_timestamp_canonical(
-            arkret_canonical::Timestamp::now(),
-        ),
-        author: arkret_crypto::backup::KeyBackupAuthorizationBinding {
-            device_id: authority.device_id.clone(),
-            verification_method: DidUrl::new(format!(
-                "{}#{}",
-                authority.native_did, authority.device_id
-            ))
-            .unwrap(),
-            signature_algorithm: arkret_models_crypto::KeyBackupSignatureAlgorithm::Ed25519,
-            device_authorize_event_id: authority.authorization_ref.event_id.clone(),
-        },
-        prepare_input: input,
-        domain_separation: arkret_models_crypto::KeyBackupDomainSeparation {
-            subdomain: "key_backup".into(),
-            aead_aad_extensions: Default::default(),
-        },
-        series_sequence: 0,
-        supersedes: None,
-    }
-    .seal(root.clone(), |bytes| {
-        Ok(key.sign(bytes).to_bytes().to_vec())
-    })
-    .unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let journal_path = directory.path().join("first-root.redb");
-    let slot = arkret_canonical::canonical_sha256(&(
-        &candidate.actor_id,
-        &root.root_context,
-        &packet.backup_id,
-    ))
-    .unwrap();
-    let frozen = arkret_keystore::KeyBytes::new(
-        arkret_canonical::canonical_json_bytes(&(&root, &packet)).unwrap(),
-    );
-    // Explicit fixture-owned daily KEK, recoverable on reopen and independent
-    // of the actual manager-only vault. No manager secret enters this helper.
-    let wrapping_key = [0x53; 32];
-    let nonce = rand::random::<[u8; 24]>();
-    let cipher = chacha20poly1305::XChaCha20Poly1305::new_from_slice(&wrapping_key).unwrap();
-    let encrypted = cipher
-        .encrypt(
-            &chacha20poly1305::XNonce::from(nonce),
-            Payload {
-                msg: frozen.as_slice(),
-                aad: slot.as_bytes(),
-            },
-        )
-        .unwrap();
-    let frozen_record = format!(
-        "{}.{}",
-        arkret_canonical::base64url_encode(nonce),
-        arkret_canonical::base64url_encode(&encrypted)
-    );
-    let store = arkret_bridge_runtime::FileAuthoringStore::new(journal_path.clone()).unwrap();
-    assert!(
-        store
-            .compare_exchange_batch(
-                &[(slot.clone(), None)],
-                &[(slot.clone(), Some(frozen_record.clone()))]
-            )
-            .unwrap()
-    );
-    drop(store);
-    let store = arkret_bridge_runtime::FileAuthoringStore::new(journal_path).unwrap();
-    let reopened_record = store.load(&slot).unwrap().unwrap();
-    assert_eq!(reopened_record, frozen_record);
-    let (stored_nonce, stored_ciphertext) = reopened_record.split_once('.').unwrap();
-    let stored_nonce = arkret_canonical::base64url_decode(stored_nonce).unwrap();
-    let stored_ciphertext = arkret_canonical::base64url_decode(stored_ciphertext).unwrap();
-    let reopened = cipher
-        .decrypt(
-            &chacha20poly1305::XNonce::try_from(stored_nonce.as_slice()).unwrap(),
-            Payload {
-                msg: &stored_ciphertext,
-                aad: slot.as_bytes(),
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        reopened.as_slice(),
-        frozen.as_slice(),
-        "exact root and signed first-PUT packet survive real close/open before the network"
-    );
-    let idempotency = format!(
-        "arkret-key-backup-{}",
-        arkret_canonical::canonical_sha256(&packet)
-            .unwrap()
-            .trim_start_matches("sha256:")
-    );
-    let response = client
-        .put_native_key_backup(&packet, &idempotency)
-        .await
-        .unwrap();
-    let response = response.value().unwrap();
-    assert_eq!(response.backup_id, packet.backup_id);
-    assert_eq!(response.ciphertext_digest, packet.ciphertext_digest);
-    let document = arkret_identity::authenticated_service_document_at(
-        &resolution,
-        governance.current_service_id(),
-        response.admission.accepted_at,
-    )
-    .unwrap();
-    arkret_identity::validate_verification_method_relationship(
-        &document,
-        &response.admission.signature.verification_method,
-        &document.id,
-        arkret_identity::DidVerificationRelationship::AssertionMethod,
-    )
-    .unwrap();
-    let receipt_key = arkret_identity::public_key_material_from_document(
-        &document,
-        &response.admission.signature.verification_method,
-    )
-    .unwrap();
-    arkret_signatures::realm_actor_content_backup::verify_realm_actor_content_backup_admission_signature(&response.admission, &receipt_key).unwrap();
-    arkret_signatures::realm_actor_content_backup::verify_realm_actor_backup_packet(
-        &packet,
-        &response.admission,
-    )
-    .unwrap();
-    let accepted_slot = format!("{slot}/accepted");
-    assert!(
-        store
-            .compare_exchange_batch(
-                &[(slot, Some(frozen_record)), (accepted_slot.clone(), None)],
-                &[(
-                    accepted_slot,
-                    Some(serde_json::to_string(response).unwrap())
-                )],
-            )
-            .unwrap()
-    );
-    let retained = super::realm_actor_mls_fixture::retained_backups(fixture).await;
-    let retained = retained
-        .iter()
-        .find(|backup| backup.backup_id == packet.backup_id)
-        .unwrap();
-    assert_eq!(
-        arkret_canonical::canonical_json_bytes(retained).unwrap(),
-        arkret_canonical::canonical_json_bytes(&packet).unwrap()
-    );
-    assert_eq!(retained.actor_id, candidate.actor_id);
-    assert_eq!(
-        retained.contents[0].root_context.as_ref(),
-        Some(&root.root_context)
-    );
-    assert_eq!(
-        retained.contents[0]
-            .root_ref
-            .as_ref()
-            .map(|reference| reference.as_str()),
-        Some(root.root_ref.as_str())
-    );
-    directory
-}
-
 // #80: original encrypted Message, live separate read parent and live Device,
 // but all original installation authorization grants expire before body read.
 async fn boundary_encrypted_read_expiry(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     authority: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
     strand_id: &arkret_wire::StrandId,
@@ -1422,7 +1056,7 @@ pub(super) async fn realm_actor_mls_boundary(
     fixture: &Fixture,
     native: &super::realm_native_fixture::NativeService,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     device: &DeviceId,
     authority: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
@@ -1452,10 +1086,6 @@ pub(super) async fn realm_actor_mls_boundary(
             boxed_step(|| boundary_claim_expiry(fixture, package, authority, child, true)).await
         }
         BoundaryCase::EncryptedReadExpiry => {
-            let _publication_journal = boxed_step(|| {
-                boundary_publish_first_root(fixture, native, candidate, authority, &group)
-            })
-            .await;
             boxed_step(|| {
                 boundary_encrypted_read_expiry(
                     fixture, package, candidate, authority, child, &source.0, &mut group,
@@ -1489,7 +1119,7 @@ pub(super) async fn run_boundary(
     fixture: &Fixture,
     native: &super::realm_native_fixture::NativeService,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     device: &DeviceId,
     source: (arkret_wire::StrandId, EventId),
     case: BoundaryCase,
@@ -1675,7 +1305,7 @@ async fn boundary_refresh_accepted_human_pcr(human: &mut Fixture) {
 async fn boundary_human_pcr_handoff(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     device: &DeviceId,
     authority: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
@@ -1930,10 +1560,8 @@ async fn boundary_human_pcr_handoff(
             break Err("actual Human revocation completed before body handoff");
         }
         let phase = *writer_phase_rx.borrow();
-        // A real first PUT reaches the same PCR row with FOR SHARE before
-        // the later revoke's UPDATE. Match the exact tuple, phase and body
-        // blocker, never an unrelated wait or just the word FOR UPDATE.
-        let writers = diesel::sql_query("SELECT a.pid,pg_blocking_pids(a.pid) AS blocked_by,t.realm_id,t.ctid::text AS row_ctid,l.mode AS tuple_lock_mode,a.query FROM pg_stat_activity a JOIN pg_locks l ON l.pid=a.pid CROSS JOIN realm_authorities t WHERE a.datname=current_database() AND a.usename=current_user AND a.pid<>pg_backend_pid() AND a.wait_event_type='Lock' AND t.realm_id=$2 AND l.locktype='tuple' AND l.relation='realm_authorities'::regclass AND l.page=split_part(trim(both '()' from t.ctid::text),',',1)::integer AND l.tuple=split_part(trim(both '()' from t.ctid::text),',',2)::integer AND pg_blocking_pids(a.pid) && $1::integer[] AND (($3='backup_put' AND a.query ILIKE '%FROM pcr_genesis_units p JOIN realm_authorities a%' AND a.query ILIKE '%FOR SHARE OF a%') OR ($3 IN ('pointer_commit','proposal_commit') AND a.query ILIKE '%SELECT realm_id FROM realm_authorities%' AND a.query ILIKE '%FOR UPDATE%'))")
+        // Confirm the writer is blocked on the exact PCR row held for the response.
+        let writers = diesel::sql_query("SELECT a.pid,pg_blocking_pids(a.pid) AS blocked_by,t.realm_id,t.ctid::text AS row_ctid,l.mode AS tuple_lock_mode,a.query FROM pg_stat_activity a JOIN pg_locks l ON l.pid=a.pid CROSS JOIN realm_authorities t WHERE a.datname=current_database() AND a.usename=current_user AND a.pid<>pg_backend_pid() AND a.wait_event_type='Lock' AND t.realm_id=$2 AND l.locktype='tuple' AND l.relation='realm_authorities'::regclass AND l.page=split_part(trim(both '()' from t.ctid::text),',',1)::integer AND l.tuple=split_part(trim(both '()' from t.ctid::text),',',2)::integer AND pg_blocking_pids(a.pid) && $1::integer[] AND $3='revoke_commit' AND a.query ILIKE '%SELECT realm_id FROM realm_authorities%' AND a.query ILIKE '%FOR UPDATE%'")
             .bind::<diesel::sql_types::Array<diesel::sql_types::Integer>, _>(&readers)
             .bind::<diesel::sql_types::Text, _>(counterpart_pcr.as_str())
             .bind::<diesel::sql_types::Text, _>(phase)
@@ -1970,7 +1598,7 @@ async fn boundary_human_pcr_handoff(
     if !revoke_finished {
         tokio::time::timeout(std::time::Duration::from_secs(15), &mut revoke)
             .await
-            .expect("Human security rotation remains blocked after body release");
+            .expect("Human revocation remains blocked after body release");
     }
     blocked.unwrap();
     let received = received.unwrap();
@@ -1987,7 +1615,7 @@ async fn boundary_human_pcr_handoff(
             .await
             .unwrap(),
         arkret_wire::AccountDeviceRevocationAdmissionDecision::Revoked,
-        "independent authoritative PCR reader must observe the real accepted command terminal, not merely a proposal or failed native replay"
+        "The PCR reader must observe the accepted revoke after handoff"
     );
     assert_eq!(received.claims.len(), 1);
     assert_eq!(
@@ -2009,7 +1637,11 @@ async fn boundary_human_pcr_handoff(
     .await;
     assert_eq!(refused.status_code, Some(StatusCode::BAD_REQUEST));
     let problem: Value = refused.take_json().await.unwrap();
-    assert_eq!(problem["type"], "https://arkret.org/problems/claim_failed");
+    assert_eq!(
+        problem["type"],
+        "https://arkret.org/problems/invalid_request"
+    );
+    assert_eq!(problem["reason_code"], "claim_failed");
     assert!(problem.get("claims").is_none());
     assert_eq!(
         boxed_step(|| obligation_mls_footprint(fixture)).await,
@@ -2017,21 +1649,12 @@ async fn boundary_human_pcr_handoff(
     );
 }
 
-// Port of the former real Human SecurityRotation fixture. Accepted proposal
-// plus command terminal are committed through the current typed store; later
-// backup-erasure phases are deliberately not claimed as complete.
 async fn boundary_terminal_human_revoke(
     fixture: &Fixture,
     target: &coland_test_support::pcr_genesis::AcceptedDevice,
     writer_phase: &tokio::sync::watch::Sender<&'static str>,
 ) {
-    use arkret_models_crypto::*;
-    use arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload;
-    use arkret_models_kernel::events_payloads::key_backup::{
-        ControllerBackupTrustAnchor, UnsignedKeyBackupActiveSeries,
-    };
-    use coland_storage::*;
-    use ed25519_dalek::Signer as _;
+    use coland_storage::DeviceRevokeWrite;
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let account = fixture.pcr.history.account.clone();
     let device = arkret_wire::DeviceId::new(target.authorization.device_id.clone()).unwrap();
@@ -2045,122 +1668,10 @@ async fn boundary_terminal_human_revoke(
             fixture.pcr.history.founding_device_signing_seed,
         )
     };
-    let source: DeviceAuthorizePayload = serde_json::from_value(
-        serde_json::to_value(&fixture.pcr.history.events[1].payload).unwrap(),
-    )
-    .unwrap();
-    let old_series =
-        arkret_wire::BackupSeriesId::new(format!("ak:backup_series:{}", uuid::Uuid::now_v7()))
-            .unwrap();
-    let new_series =
-        arkret_wire::BackupSeriesId::new(format!("ak:backup_series:{}", uuid::Uuid::now_v7()))
-            .unwrap();
-    let backup = |series: &arkret_wire::BackupSeriesId| {
-        let mut backup: KeyBackup = serde_json::from_value(json!({
-            "backup_id":format!("ak:backup:{}",uuid::Uuid::now_v7()),"actor_id":ActorId::account(account.clone()),
-            "backup_version":"kb_1","created_at":arkret_canonical::format_timestamp_canonical(at),"series_id":series,"series_sequence":0,
-            "encryption":{"recipient_kind":"secret_storage_key","recipient_key_ref":"source-history-fixture-key","aead":{"name":"xchacha20_poly1305","nonce":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}},
-            "contents":[{"item_kind":"recovery_key_share","secret_id":"device-source-history"}],
-            "ciphertext":"AAAA",
-            "signature_proof":{"device_id":authorizer,"verification_method":fixture.pcr.history.device_verification_method,"signature_algorithm":"Ed25519","signature":"AA","device_authorize_event_id":fixture.pcr.history.events[1].event_id}
-        })).unwrap();
-        let signature = SigningKey::from_bytes(&fixture.pcr.history.founding_device_signing_seed)
-            .sign(&backup.signing_payload_bytes().unwrap());
-        backup.signature_proof.signature = arkret_wire::Base64UrlString::new(
-            arkret_canonical::base64url_encode(signature.to_bytes()),
-        )
-        .unwrap();
-        backup.validate().unwrap();
-        backup
-    };
-    let old = backup(&old_series);
-    let new = backup(&new_series);
-    let persistence = fixture.state.test_persistence();
-    let _ = writer_phase.send_replace("backup_put");
-    persistence
-        .key_backups()
-        .put(
-            old.backup_id.to_string(),
-            serde_json::to_value(&old).unwrap(),
-        )
-        .await
-        .unwrap();
-    let pointer = |series: &arkret_wire::BackupSeriesId, epoch, replaces, head| {
-        let unsigned = UnsignedKeyBackupActiveSeries::new(
-            ActorId::account(account.clone()),
-            BackupKind::SecretStorage,
-            series.clone(),
-            epoch,
-            replaces,
-            head,
-            at,
-            fixture.pcr.history.device_verification_method.clone(),
-            ControllerBackupTrustAnchor {
-                authorize_event_id: fixture.pcr.history.events[1].event_id.clone(),
-                generation_ref: source.authorized_device_generation,
-            },
-        )
-        .unwrap();
-        let signature = SigningKey::from_bytes(&fixture.pcr.history.founding_device_signing_seed)
-            .sign(&unsigned.signing_payload_bytes().unwrap());
-        let payload = unsigned
-            .attach_signature(
-                arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
-                    signature.to_bytes(),
-                ))
-                .unwrap(),
-            )
-            .unwrap();
-        sign_as_founder(
-            fixture.admin_event(
-                EventKind::KeyBackupActiveSeries,
-                ScopeRef::Realm {
-                    realm_id: fixture.pcr.unit.transactions[0]
-                        .event
-                        .require_realm_id()
-                        .expect("Realm fixture"),
-                },
-                serde_json::to_value(payload).unwrap(),
-            ),
-        )
-    };
-    let store = PgAuthorityCommitStore {
-        pool: fixture.pool.clone(),
-    };
     let stream = fixture.pcr.unit.transactions[1].commit.stream_ref.clone();
-    let _ = writer_phase.send_replace("pointer_read_head");
-    let head = store.stream_head(&stream).await.unwrap().unwrap();
-    let _ = writer_phase.send_replace("pointer_prepare");
-    let initial_pointer = pointer(&old_series, 1, vec![], head.commit_id);
-    let transaction = coland_services::authority_commit::AuthorityCommitApplication::new(
-        coland_services::persistence::PersistenceHandle::from_shared(
-            fixture.state.test_persistence(),
-        ),
-        0,
-    )
-    .prepare_self_event_transaction(
-        &initial_pointer,
-        &fixture.state.service_core_id(),
-        fixture
-            .state
-            .service_verification_method("station-signing")
-            .unwrap(),
-        fixture.state.station_signing_key().as_ref(),
-        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
-    )
-    .await
-    .unwrap();
-    let _ = writer_phase.send_replace("pointer_commit");
-    persistence
-        .key_backups()
-        .commit_active_series_pointer(KeyBackupActiveSeriesCommitWrite {
-            queued_at: transaction.commit.committed_at,
-            commit: transaction,
-        })
-        .await
-        .unwrap();
     let _ = writer_phase.send_replace("revoke_prepare");
-    let revoke = sign_as_founder(fixture.admin_event(EventKind::DeviceRevoke,ScopeRef::Realm {realm_id:stream.require_realm_id().expect("Realm fixture").clone()},json!({"device_id":device,"revoked_by":authorizer,"revoked_at":arkret_canonical::format_timestamp_canonical(at),"reason":"security_rotation"})));
+    let revoke = sign_as_founder(fixture.admin_event(EventKind::DeviceRevoke,ScopeRef::Realm {realm_id:stream.require_realm_id().expect("Realm fixture").clone()},json!({"device_id":device,"revoked_by":authorizer,"revoked_at":arkret_canonical::format_timestamp_canonical(at),"reason":"device_lost"})));
+    let approval = coland_test_support::approve_device_revoke(&account, &authorizer, &revoke);
     let transaction = coland_services::authority_commit::AuthorityCommitApplication::new(
         coland_services::persistence::PersistenceHandle::from_shared(
             fixture.state.test_persistence(),
@@ -2179,127 +1690,18 @@ async fn boundary_terminal_human_revoke(
     )
     .await
     .unwrap();
-    let covering = transaction.commit.clone();
-    let active = pointer(
-        &new_series,
-        2,
-        vec![old_series.clone()],
-        covering.commit_id.clone(),
-    );
-    let plan = SecurityRotationTransactionCreateRequestBody::from_prepared_rotations(
-        arkret_wire::TransactionId::new(format!("ak:transaction:{}", uuid::Uuid::now_v7()))
-            .unwrap(),
-        account.clone(),
-        authorizer,
-        at + jiff::SignedDuration::from_hours(1),
-        PreparedEventUnit::new(
-            arkret_canonical::DigestSuite::Sha256,
-            arkret_wire::EventAdmissionSubmission::new(revoke.clone()),
-        )
-        .unwrap(),
-        Hash::new(arkret_canonical::sha256_digest(
-            b"new-fixture-storage-secret",
-        ))
-        .unwrap(),
-        vec![BackupRotationPlan {
-            binding: BackupRotationBinding {
-                backup_kind: BackupRotationKind::SecretStorage,
-                previous_series_id: old_series,
-                new_series_id: new_series,
-                new_backups: vec![BackupObjectRef {
-                    backup_id: new.backup_id.clone(),
-                    ciphertext_digest: new.ciphertext_digest.clone(),
-                }],
-                active_series_event_id: active.event_id.clone(),
-                old_backups: vec![BackupObjectRef {
-                    backup_id: old.backup_id,
-                    ciphertext_digest: old.ciphertext_digest,
-                }],
-            },
-            new_backup_envelopes: vec![new],
-            active_series_unit: PreparedEventUnit::new(
-                arkret_canonical::DigestSuite::Sha256,
-                arkret_wire::EventAdmissionSubmission::new(active),
-            )
-            .unwrap(),
-        }],
-    )
-    .unwrap();
-    let (initial, canonical_request) = SecurityTransactionCreateRequestBody::SecurityRotation(
-        coland_test_support::approve_test_rotation(plan),
-    )
-    .into_rotation_resource(at)
-    .unwrap();
-    let id = initial.transaction_id().clone();
-    let _ = writer_phase.send_replace("rotation_create");
-    persistence
+    let _ = writer_phase.send_replace("revoke_commit");
+    let commit = fixture
+        .state
+        .test_persistence()
         .security_transactions()
-        .create(SecurityTransactionRecord {
-            resource: initial.clone(),
-            canonical_request: canonical_request.clone(),
-        })
-        .await
-        .unwrap();
-    let arkret_models_crypto::SecurityTransaction::SecurityRotation(mut initial) = initial else {
-        unreachable!("this fixture created a Rotation resource");
-    };
-    initial.revoke_proposal = Some(SecurityRotationRevokeProposal {
-        proposal_event_id: revoke.event_id.clone(),
-        covering_commit_id: covering.commit_id.clone(),
-    });
-    let _ = writer_phase.send_replace("proposal_commit");
-    persistence
-        .security_transactions()
-        .commit_revoke_proposal(RevokeProposalCommitWrite {
-            transaction: SecurityTransactionRecord {
-                resource: arkret_models_crypto::SecurityTransaction::SecurityRotation(initial),
-                canonical_request,
-            },
-            queued_at: covering.committed_at,
+        .commit_device_revoke(DeviceRevokeWrite {
+            approval,
             commit: transaction,
+            queued_at: at,
         })
         .await
         .unwrap();
-    let _ = writer_phase.send_replace("read_terminal");
-    let mut terminal = persistence
-        .security_transactions()
-        .get(id.as_str())
-        .await
-        .unwrap()
-        .unwrap();
-    let decided_at =
-        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-    terminal
-        .rotation_mut()
-        .unwrap()
-        .accepted_steps
-        .push(AcceptedSecurityTransactionStep {
-            acceptor: SecurityTransactionAcceptor::Principal {
-                principal_id: fixture.state.service_core_id(),
-            },
-            accepted_at: decided_at,
-        });
-    terminal.rotation_mut().unwrap().revoke_command_outcome =
-        Some(SecurityRotationRevokeCommandOutcome {
-            proposal_event_id: revoke.event_id,
-            covering_commit_id: covering.commit_id,
-            outcome: SecurityRotationRevokeCommandDecision::Accepted,
-            decided_at,
-        });
-    let _ = writer_phase.send_replace("terminal_commit");
-    persistence
-        .security_transactions()
-        .commit_revoke_command_terminal(RevokeCommandTerminalWrite {
-            step_outcome: Some(SecurityTransactionStepOutcomeRecord {
-                transaction_id: id.to_string(),
-                step: SecurityTransactionStep::Revoke,
-                canonical_request: terminal.canonical_request.clone(),
-                response: serde_json::to_value(&terminal.resource).unwrap(),
-                participant_outcome: None,
-            }),
-            transaction: terminal,
-        })
-        .await
-        .unwrap();
+    assert_eq!(commit.event_ref, revoke.event_id);
     let _ = writer_phase.send_replace("completed");
 }

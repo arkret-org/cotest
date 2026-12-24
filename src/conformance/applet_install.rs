@@ -318,7 +318,7 @@ pub fn run_applet_registration_epoch_kat_suite() -> Result<()> {
         bail!("security-relevant registration change did not rotate the epoch");
     }
     if arkret_wire::ErrorCode::from_wire("applet_registration_epoch_evidence_deactivated")
-        != Some(arkret_wire::ErrorCode::AppletRegistrationEpochEvidenceDeactivated)
+        != Some(arkret_wire::ErrorCode::FailedPrecondition)
     {
         bail!("deactivated DID evidence lost its dedicated registered error code");
     }

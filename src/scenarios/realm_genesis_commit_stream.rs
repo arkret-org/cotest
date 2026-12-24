@@ -87,11 +87,7 @@ pub async fn realm_genesis_with_client(client: &TestActorClient) -> Result<()> {
             == [
                 "ak.realm.create",
                 "ak.realm.profile",
-                "ak.realm.policy_bundle",
-                "ak.realm.join_rule",
-                "ak.realm.history_access",
-                "ak.realm.discovery",
-                "ak.realm.plaintext_visible_services",
+                "ak.realm.settings.update",
                 "ak.member.state",
             ],
         "founding unit differs from the registered Event set"
@@ -163,7 +159,7 @@ pub async fn realm_genesis_with_client(client: &TestActorClient) -> Result<()> {
         kinds
             == [
                 Some("ak.strand.create"),
-                Some("ak.realm.default_strand.set"),
+                Some("ak.realm.settings.update"),
                 Some("ak.message.create")
             ],
         "ordinary writes did not continue the Realm stream"

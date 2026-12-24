@@ -46,7 +46,7 @@ fn control(
         "version_id":version,"log_head_digest":head,"verification_method":method,"created_at":created});
     let signature = arkret_signatures::sign_native_ed25519(
         key,
-        &arkret_canonical::canonical_json_bytes(&transcript)?,
+        &arkret_wire::native_signing_bytes(ProofContextId::ORGANIZATION_REGISTRATION_CONTROL_PROOF_V1, &transcript)?,
     );
     Ok(OrganizationControlProof {
         proof_kind: OrganizationControlProofKind::ResolvedVerificationMethod,
@@ -59,7 +59,6 @@ fn control(
             audience: None,
             proof_purpose: None,
             signature: Some(signature),
-            jws: None,
         }],
     })
 }
@@ -173,7 +172,7 @@ pub(super) async fn run() -> Result<()> {
         // A changed external head first closes the active binding. The rejected
         // attempt must leave its challenge usable for a same-generation refresh.
         let stale=expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&refresh_request),reqwest::StatusCode::CONFLICT).await?;
-        ensure!(stale["type"]=="https://arkret.org/problems/organization_registration_stale","changed head did not fence the previous binding");
+        ensure!(stale["type"]=="https://arkret.org/problems/failed_precondition","changed head did not fence the previous binding");
         let refreshed:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&refresh_request),reqwest::StatusCode::OK).await?)?;
         refreshed.validate()?;ensure!(!refreshed.created && refreshed.registration_generation()==1 && refreshed.version_id()==rotation.version_id && refreshed.registration_receipt.log_head_digest==refresh_head,"refresh changed generation or ignored the actual rotation");
         let refresh_replay:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&refresh_request),reqwest::StatusCode::OK).await?)?;
@@ -237,7 +236,7 @@ pub(super) async fn run() -> Result<()> {
                 .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("missing native signature"))?;
             arkret_signatures::verify_ed25519_raw_transcript_signature(
-                &arkret_canonical::canonical_json_bytes(&transcript)?,
+                &arkret_wire::native_signing_bytes(ProofContextId::ORGANIZATION_REGISTRATION_CONTROL_PROOF_V1, &transcript)?,
                 signature,
                 &key,
             )?;

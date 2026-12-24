@@ -279,7 +279,7 @@ async fn exercise() -> Result<Value> {
     .await?;
     let refusal: Value = serde_json::from_slice(&replay.body)?;
     ensure!(
-        serde_json::from_value::<arkret_wire::Problem>(refusal.clone())?.code() == "account_erased",
+        serde_json::from_value::<arkret_wire::Problem>(refusal.clone())?.diagnostic_code() == "account_erased",
         "signed terminal status did not fence exact HTTP replay"
     );
     let after_refusal = originals::issuer(&source, &request).await?;

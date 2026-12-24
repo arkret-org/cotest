@@ -11,7 +11,7 @@ use arkret_signatures::generated::http_signature_contract::HttpSignatureScenario
 use arkret_signatures::http_signature::{
     ContentDigest, ContentDigestAlgorithm, SignedRequestParts, sign_http_message_for_scenario,
 };
-use arkret_signatures::{PublicKeyMaterial, verify_ed25519_detached_jws_payload_proof};
+use arkret_signatures::{PublicKeyMaterial, verify_ed25519_payload_proof};
 use arkret_wire::{Did, DidCoreId};
 use ed25519_dalek::SigningKey;
 use floria::AppState;
@@ -399,7 +399,7 @@ fn receipt(
     secret: &str,
 ) -> Result<()> {
     out.receipt.validate_for_handoff(req, source, gateway)?;
-    verify_ed25519_detached_jws_payload_proof(
+    verify_ed25519_payload_proof(
         &out.receipt.proof,
         &out.receipt.proof_binding_bytes()?,
         &PublicKeyMaterial::Ed25519Raw {

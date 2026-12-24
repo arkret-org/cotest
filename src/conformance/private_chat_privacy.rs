@@ -257,14 +257,6 @@ fn validate_direct_conversation_founder_derivation() -> Result<()> {
         }
     }
 
-    // Glare: no responder exists, so the requests[0] request author founds.
-    let glare = DirectConversationFoundingAuthority::Glare {
-        first_request_author_actor_id: alice.clone(),
-    };
-    if direct_conversation_founder([alice.clone(), bob.clone()], &glare)? != alice {
-        bail!("glare authority founder must be the requests[0] request author");
-    }
-
     // controller-to-own-Agent is fixed to the controller regardless of DID ordering, so an Agent
     // runtime key never needs Direct Conversation founding scope.
     let agent = DirectConversationFoundingAuthority::ControllerOwnedAgent {
@@ -302,12 +294,10 @@ fn validate_direct_conversation_founder_derivation() -> Result<()> {
         "private_chat_privacy.direct_conversation_founder_derivation",
         &json!({
             "normal": {"request_author_actor_id": "alice", "participants": ["alice", "bob"]},
-            "glare": {"first_request_author_actor_id": "alice"},
             "controller_owned_agent": {"controller": "alice"}
         }),
         &json!({
             "normal_founder": "responder",
-            "glare_founder": "requests[0]_author",
             "controller_owned_agent_founder": "controller",
             "non_founder_may_found": false,
             "timeout_grants_create_authority": false,
@@ -316,7 +306,6 @@ fn validate_direct_conversation_founder_derivation() -> Result<()> {
         }),
         &json!({
             "normal_founder": "bob",
-            "glare_founder": "alice",
             "controller_owned_agent_founder": "alice"
         }),
     );

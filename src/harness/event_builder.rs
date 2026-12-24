@@ -400,12 +400,6 @@ fn realm_bootstrap_followup_event(
 /// reducer contract writes. Callers that need to name that authority on a later
 /// Event use [`REALM_AUTHORITY_ROOT_CELL`], not a grant id.
 ///
-/// `plaintext_visible_services` is a forbidden Realm policy field
-/// (`realm.schema.json` `not.anyOf`): its only carrier is the
-/// `ak.component.realm.plaintext_visible_services.v1` facet cell. Callers still
-/// hand it to us on the create object because that is where it reads naturally,
-/// so genesis lifts it off and emits the `ak.realm.plaintext_visible_services`
-/// Event that actually writes the cell.
 pub fn realm_bootstrap_event_batch_with_signing_seed(
     actor: &str,
     draft: RealmBootstrapDraft,
@@ -463,12 +457,8 @@ fn realm_bootstrap_event_batch_with_signing_identity(
     let RealmBootstrapDraft {
         create,
         profile,
-        policy_bundle,
-        join_rule,
-        history_access,
-        discovery,
+        settings,
         alias,
-        plaintext_visible_services,
     } = draft;
     // Genesis carries no Realm id at all — the scope is `realm_genesis` and the
     // id falls out of the signed Event. The placeholder below is never read.
@@ -508,30 +498,10 @@ fn realm_bootstrap_event_batch_with_signing_identity(
         profile.to_value()?,
     )?;
     push_followup(
-        arkret_wire::event_kind_str::REALM_POLICY_BUNDLE,
-        policy_bundle.to_value()?,
-    )?;
-    push_followup(
-        arkret_wire::event_kind_str::REALM_JOIN_RULE,
-        join_rule.to_value()?,
-    )?;
-    push_followup(
-        arkret_wire::event_kind_str::REALM_HISTORY_ACCESS,
-        history_access.to_value()?,
-    )?;
-    push_followup(
-        arkret_wire::event_kind_str::REALM_DISCOVERY,
-        discovery.to_value()?,
-    )?;
+        arkret_wire::event_kind_str::REALM_SETTINGS_UPDATE,serde_json::to_value(settings)?)?;
     if let Some(alias) = alias {
         push_followup(arkret_wire::event_kind_str::REALM_ALIAS, alias.to_value()?)?;
     }
-    if let Some(services) = plaintext_visible_services {
-        push_followup(
-            arkret_wire::event_kind_str::REALM_PLAINTEXT_VISIBLE_SERVICES,
-            services.to_value()?,
-        )?;
-    };
     let creator_core_id = project_did_to_core_id(&Did::new(actor.to_owned())?)?;
     let creator_station_id = station_id
         .cloned()
@@ -817,8 +787,6 @@ pub(crate) fn message_revise_text_payload(
                 created_by: original.actor_id.clone(),
                 created_at: original.created_at,
             },
-            participant_authority_digest: None,
-            audience_revision: None,
             message_id: message_id_from_event_id(original.event_id.as_str())?,
             track_name: None,
             content: Some(ContentBlock::text(body)),
@@ -1095,10 +1063,7 @@ mod realm_bootstrap_tests {
             [
                 arkret_wire::event_kind_str::REALM_CREATE,
                 arkret_wire::event_kind_str::REALM_PROFILE,
-                arkret_wire::event_kind_str::REALM_POLICY_BUNDLE,
-                arkret_wire::event_kind_str::REALM_JOIN_RULE,
-                arkret_wire::event_kind_str::REALM_HISTORY_ACCESS,
-                arkret_wire::event_kind_str::REALM_DISCOVERY,
+                arkret_wire::event_kind_str::REALM_SETTINGS_UPDATE,
                 arkret_wire::event_kind_str::REALM_ALIAS,
                 arkret_wire::event_kind_str::MEMBER_STATE,
             ]

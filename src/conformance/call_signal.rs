@@ -12,7 +12,7 @@
 //! Registered vector ids:
 //! - `ak.vector.call_signal.signal_kind_enum.v1`
 //! - `ak.vector.call_signal.seq_monotonic.v1`
-//! - `ak.vector.call_signal.proof_detached_jws.v1`
+//! - `ak.vector.call_signal.proof_ed25519.v1`
 //! - `ak.vector.call_signal.outer_metadata_minimal.v1`
 
 use std::collections::BTreeMap;
@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 
 pub const VECTOR_ID_SIGNAL_KIND_ENUM: &str = "ak.vector.call_signal.signal_kind_enum.v1";
 pub const VECTOR_ID_SEQ_MONOTONIC: &str = "ak.vector.call_signal.seq_monotonic.v1";
-pub const VECTOR_ID_PROOF_DETACHED_JWS: &str = "ak.vector.call_signal.proof_detached_jws.v1";
+pub const VECTOR_ID_PROOF_ED25519: &str = "ak.vector.call_signal.proof_ed25519.v1";
 pub const VECTOR_ID_OUTER_METADATA_MINIMAL: &str =
     "ak.vector.call_signal.outer_metadata_minimal.v1";
 pub const VECTOR_ID_PLAINTEXT_CLOSED_SCHEMA: &str =
@@ -43,7 +43,7 @@ pub const VECTOR_ID_PLAINTEXT_CLOSED_SCHEMA: &str =
 pub const ALL_CALL_SIGNAL_VECTOR_IDS: &[&str] = &[
     VECTOR_ID_SIGNAL_KIND_ENUM,
     VECTOR_ID_SEQ_MONOTONIC,
-    VECTOR_ID_PROOF_DETACHED_JWS,
+    VECTOR_ID_PROOF_ED25519,
     VECTOR_ID_OUTER_METADATA_MINIMAL,
     VECTOR_ID_PLAINTEXT_CLOSED_SCHEMA,
 ];
@@ -190,7 +190,7 @@ pub fn run_seq_monotonic_vector() -> Result<()> {
     Ok(())
 }
 
-// ─── VECT-CS-3 — proof_detached_jws (REAL ed25519 round-trip) ──────────────
+// ─── VECT-CS-3 — proof_ed25519 (REAL ed25519 round-trip) ──────────────
 
 /// Build a call-signal [`SignalEnvelope`] exactly as a sender does, sign it
 /// with a real ed25519 key under the `ak.signal_proof.v1` transcript, and
@@ -200,7 +200,7 @@ pub fn run_seq_monotonic_vector() -> Result<()> {
 /// removed — and therefore to the ciphertext and complete header. AEAD binds
 /// that same header through production `aad_bytes`; neither binding needs a
 /// redundant digest on the wire.
-pub fn run_proof_detached_jws_vector() -> Result<()> {
+pub fn run_proof_ed25519_vector() -> Result<()> {
     let signing_key = SigningKey::from_bytes(&[0x33u8; 32]);
     let public = PublicKeyMaterial::Ed25519Raw {
         bytes: signing_key.verifying_key().to_bytes().to_vec(),
@@ -502,7 +502,6 @@ fn signed_call_signal_envelope(
             domain: None,
             audience: None,
             signature: None,
-            jws: None,
         },
     };
     crate::harness::attach_signal_proof(&mut envelope, signing_key);
@@ -519,7 +518,7 @@ pub fn run_call_signal_vector_suite() -> Result<()> {
     }
     run_signal_kind_enum_vector()?;
     run_seq_monotonic_vector()?;
-    run_proof_detached_jws_vector()?;
+    run_proof_ed25519_vector()?;
     run_outer_metadata_minimal_vector()?;
     run_plaintext_closed_schema_vector()?;
     Ok(())

@@ -1,30 +1,19 @@
-//! A complete SecurityRotation of one Account over live HTTP against a fresh
-//! Coland binary and PostgreSQL: the Station's durable worker drives
-//! `revoke â†’ upload_new_material â†’ switch_authoritative_pointer â†’
-//! erase_old_material`, and the authorizing device then completes the
-//! rotation with an authenticated AA approval.
-//!
+//! AA-approved device revocation and independently authorized backup erasure.
 //! Device A founds the PCR through the ordinary signed genesis. Devices B and
 //! C are approved by A: each A-signed `accepted_device` authorization, with
 //! the target device's own possession signature, is admitted by the owning
 //! Station's accepted-device unit over the Account Authority private
 //! admission channel. The Account Authority's pairing ledger in front of that
 //! channel is not part of this scenario. C stores its backup through the self
-//! PUT. A selects the first series
-//! through the self Event surface, and creates every rotation through
-//! `ak.self.security_transaction.command.create.v1`.
+//! PUT. A selects the first series.
 
 use anyhow::{Context, Result, ensure};
 use arkret_canonical::Timestamp;
 use arkret_models_crypto::{
-    BackupActiveSeriesPointer, BackupKind, BackupObjectRef, BackupRotationBinding,
-    BackupRotationKind, BackupRotationPlan, KeyBackup, KeyBackupAead, KeyBackupAeadName,
+    BackupActiveSeriesPointer, BackupKind, KeyBackup, KeyBackupAead, KeyBackupAeadName,
     KeyBackupDomainSeparation, KeyBackupEncryption, KeyBackupRecipientMethod,
-    KeyBackupSignatureAlgorithm, KeyBackupSignatureProof, KeysBackupsPage, PreparedEventUnit,
-    SecretStorageContentIndex, SecretStorageItemKind, SecurityRotationRevokeCommandDecision,
-    SecurityRotationTransaction, SecurityRotationTransactionCreateRequestBody,
-    SecurityTransactionContinueRequestBody, SecurityTransactionCreateRequestBody,
-    SecurityTransactionTerminalOutcome,
+    KeyBackupSignatureAlgorithm, KeyBackupSignatureProof, KeysBackupsPage,
+    SecretStorageContentIndex, SecretStorageItemKind,
 };
 use arkret_models_kernel::events_payloads::device_identity::{
     DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
@@ -36,7 +25,7 @@ use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, BackupId,
     BackupSeriesId, Base64UrlString, DeviceId, DidCoreId, DidUrl, Event, EventId, Hash,
-    NonEmptyString, StreamCommit, StreamCommitId, TransactionId,
+    NonEmptyString, StreamCommit, StreamCommitId,
 };
 use ed25519_dalek::{Signer, SigningKey};
 use reqwest::StatusCode;
@@ -56,7 +45,7 @@ use crate::scenarios::identity_test_support::{
     spawn_with_harness_account_authority_at,
 };
 
-const SERVER_NAME: &str = "security-rotation-two-devices";
+const SERVER_NAME: &str = "device-revoke-fixture";
 pub(crate) const DEVICE_A: &str = "ak:device:01904100-0000-7000-8000-0000000000a1";
 const DEVICE_B: &str = "ak:device:01904100-0000-7000-8000-0000000000b2";
 pub(crate) const DEVICE_C: &str = "ak:device:01904100-0000-7000-8000-0000000000c3";
@@ -70,7 +59,7 @@ const INACTIVE_SERIES: &str = "ak:backup_series:01904100-0000-7000-8000-00000000
 const INACTIVE_BACKUP: &str = "ak:backup:01904100-0000-7000-8000-0000000000e5";
 
 /// A's signing identity: the device key signs Events, envelopes and records.
-pub(crate) struct RotationAuthor {
+pub(crate) struct DeviceAuthor {
     http: arkret_http_client::Client,
     fixture_approval_http: Option<arkret_http_client::Client>,
     actor: String,
@@ -81,7 +70,7 @@ pub(crate) struct RotationAuthor {
     method: DidUrl,
 }
 
-impl RotationAuthor {
+impl DeviceAuthor {
     pub(crate) fn from_client(client: &TestActorClient) -> Result<Self> {
         let principal = client
             .principal
@@ -101,55 +90,6 @@ impl RotationAuthor {
             principal,
             seed,
         })
-    }
-    pub(crate) async fn prepare_for_client(
-        client: &TestActorClient,
-        owned_authority: &str,
-    ) -> Result<(Self, KeyBackup, StreamCommitId)> {
-        let mut signer = Self::from_client(client)?;
-        let aa: url::Url = owned_authority.parse()?;
-        ensure!(
-            aa.host_str() == signer.http.base_url().host_str()
-                && aa.scheme() == signer.http.base_url().scheme()
-        );
-        signer.fixture_approval_http = Some(
-            signer
-                .http
-                .clone()
-                .with_additional_loopback_discovery_port(aa.port().context("owned issuer port")?)?
-                .with_base_url(aa)?,
-        );
-        let seed = signer.seed;
-        let old = signer.backup(
-            OLD_BACKUP,
-            &BackupSeriesId::new(SERIES_ONE)?,
-            b"old-ciphertext",
-            seed,
-        )?;
-        let stored = expect_json(
-            client
-                .put(&format!("/_arkret/self/keys/backups/{OLD_BACKUP}"))
-                .header("Idempotency-Key", "rotation-old-backup")
-                .json(&old.upload_for_path(&old.backup_id)?),
-            StatusCode::OK,
-        )
-        .await?;
-        ensure!(stored["status"] == "accepted", "old backup PUT: {stored}");
-        let installed = listing(client).await?;
-        let pointer = signer.pointer(
-            &BackupSeriesId::new(SERIES_ONE)?,
-            1,
-            Vec::new(),
-            &installed.active_series.authority_commit_id,
-        )?;
-        let commit = super::human_device_producer_live::submit_and_expect_commit(
-            client,
-            &signer.account,
-            signer.principal.device_id.as_str(),
-            &pointer,
-        )
-        .await?;
-        Ok((signer, old, commit.commit_id))
     }
     async fn approval_client(&self) -> Result<arkret_http_client::Client> {
         let description = self
@@ -171,27 +111,6 @@ impl RotationAuthor {
         Ok(self.http.with_base_url(origin)?)
     }
 
-    pub(crate) async fn continuation(
-        &self,
-        current: &SecurityRotationTransaction,
-    ) -> Result<SecurityTransactionContinueRequestBody> {
-        let target = current.approval_request(
-            1,
-            arkret_canonical::normalize_timestamp_canonical(
-                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
-            ),
-        )?;
-        let aa_rotation_approval = self
-            .approval_client()
-            .await?
-            .issue_security_rotation_approval(&target)
-            .await?;
-        let request = SecurityTransactionContinueRequestBody {
-            aa_rotation_approval,
-        };
-        Ok(request)
-    }
-
     /// One `secret_storage` envelope of `series`, signed with `seed` under
     /// the author's device method and current authorization.
     fn backup(
@@ -202,8 +121,6 @@ impl RotationAuthor {
         seed: [u8; 32],
     ) -> Result<KeyBackup> {
         let mut envelope = KeyBackup {
-            authorization_binding: None,
-
             backup_id: BackupId::new(backup_id.to_owned())?,
             actor_id: ActorId::account(self.account.clone()),
             device_id: Some(self.principal.device_id.clone()),
@@ -306,12 +223,14 @@ impl RotationAuthor {
         series: &BackupSeriesId,
         version: u64,
         previous: Vec<BackupSeriesId>,
+        expected: Option<&StreamCommitId>,
         source: &StreamCommitId,
     ) -> Result<Event> {
         let unsigned = UnsignedKeyBackupActiveSeries::new(
             ActorId::account(self.account.clone()),
             BackupKind::SecretStorage,
             series.clone(),
+            expected.cloned(),
             version,
             previous,
             source.clone(),
@@ -399,43 +318,10 @@ impl RotationAuthor {
         )
     }
 
-    /// A's rotation revoking `target`: one replacement envelope of a fresh
-    /// series signed with `backup_seed`, and pointer version 2 over
-    /// `SERIES_ONE` anchored at `source`. `revoke_seed` signs the revoke.
-    pub(crate) async fn rotation(
+    pub(crate) async fn revoke(
         &self,
-        suffix: &str,
         target: &str,
-        revoke_seed: [u8; 32],
-        backup_seed: [u8; 32],
-        old: &KeyBackup,
-        source: &StreamCommitId,
-    ) -> Result<(SecurityTransactionCreateRequestBody, BackupRotationBinding)> {
-        self.rotation_until(
-            suffix,
-            target,
-            revoke_seed,
-            backup_seed,
-            std::slice::from_ref(old),
-            source,
-            jiff::SignedDuration::from_hours(1),
-        )
-        .await
-    }
-
-    /// [`Self::rotation`] over every envelope in `old`, whose transaction
-    /// expires `lifetime` after now.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn rotation_until(
-        &self,
-        suffix: &str,
-        target: &str,
-        revoke_seed: [u8; 32],
-        backup_seed: [u8; 32],
-        old: &[KeyBackup],
-        source: &StreamCommitId,
-        lifetime: jiff::SignedDuration,
-    ) -> Result<(SecurityTransactionCreateRequestBody, BackupRotationBinding)> {
+    ) -> Result<arkret_wire::EventAdmissionSubmission> {
         let now =
             arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let revoke = crate::harness::event_envelope_with_signing_identity(
@@ -446,78 +332,33 @@ impl RotationAuthor {
                 "device_id": target,
                 "revoked_by": self.principal.device_id,
                 "revoked_at": arkret_canonical::format_timestamp_canonical(now),
-                "reason": "security_rotation",
+                "reason": "device_lost",
             }),
-            revoke_seed,
+            self.seed,
             &self.method,
             Some(&self.station),
         );
-        let series = BackupSeriesId::new(format!(
-            "ak:backup_series:01904100-0000-7000-8000-{suffix}00000001"
-        ))?;
-        let replacement = self.backup(
-            &format!("ak:backup:01904100-0000-7000-8000-{suffix}00000002"),
-            &series,
-            format!("rotated-{suffix}").as_bytes(),
-            backup_seed,
-        )?;
-        let pointer = self.pointer(&series, 2, vec![BackupSeriesId::new(SERIES_ONE)?], source)?;
-        let binding = BackupRotationBinding {
-            backup_kind: BackupRotationKind::SecretStorage,
-            previous_series_id: BackupSeriesId::new(SERIES_ONE)?,
-            new_series_id: series,
-            new_backups: vec![BackupObjectRef {
-                backup_id: replacement.backup_id.clone(),
-                ciphertext_digest: replacement.ciphertext_digest.clone(),
-            }],
-            active_series_event_id: pointer.event_id.clone(),
-            old_backups: old
-                .iter()
-                .map(|old| BackupObjectRef {
-                    backup_id: old.backup_id.clone(),
-                    ciphertext_digest: old.ciphertext_digest.clone(),
-                })
-                .collect(),
+
+        let target = arkret_wire::DeviceRevokeApprovalRequestBody {
+            account_id: self.account.clone(),
+            authorizing_device_id: self.principal.device_id.clone(),
+            device_generation: 1,
+            revoke_event_id: revoke.event_id.clone(),
         };
-        let unit = |event: Event| {
-            PreparedEventUnit::new(
-                arkret_canonical::DigestSuite::Sha256,
-                arkret_wire::EventAdmissionSubmission::new(event),
-            )
-        };
-        let draft = SecurityRotationTransactionCreateRequestBody::from_prepared_rotations(
-            TransactionId::new(format!(
-                "ak:transaction:01904100-0000-7000-8000-{suffix}00000000"
-            ))?,
-            self.account.clone(),
-            self.principal.device_id.clone(),
-            now + lifetime,
-            unit(revoke)?,
-            hash("rotated-secret")?,
-            vec![BackupRotationPlan {
-                binding: binding.clone(),
-                new_backup_envelopes: vec![replacement],
-                active_series_unit: unit(pointer)?,
-            }],
-        )?;
-        let target = draft.approval_request(1)?;
         let approval = self
             .approval_client()
             .await?
-            .issue_security_rotation_approval(&target)
+            .issue_device_revoke_approval(&target)
             .await?;
-        let request = SecurityTransactionCreateRequestBody::SecurityRotation(
-            draft.with_aa_rotation_approval(approval)?,
-        );
-        request.validate()?;
-        Ok((request, binding))
+        let mut submission = arkret_wire::EventAdmissionSubmission::new(revoke);
+        submission.device_revoke_approval = Some(Box::new(approval));
+        Ok(submission)
     }
 }
-
-/// The live two-device fixture every rotation scenario starts from: A founds
+/// The live two-device fixture every device scenario starts from: A founds
 /// the PCR, B and C are devices A approved, each with its own session, and
 /// C stores the first envelope and A selects `SERIES_ONE` (pointer version 1).
-struct LiveRotation {
+struct LiveDevices {
     server: ArkretServer,
     _coauth: MockCoauthIntrospectionServer,
     database: crate::scenarios::_helpers::coauth_bootstrap::EphemeralPg,
@@ -525,16 +366,15 @@ struct LiveRotation {
     client_b: TestActorClient,
     client_c: TestActorClient,
     events_a: TestActorClient,
-    signer: RotationAuthor,
+    signer: DeviceAuthor,
     seed_a: [u8; 32],
     old: KeyBackup,
     commit: StreamCommit,
-    selected: KeysBackupsPage,
 }
 
-async fn live_rotation(server_name: &str, extra_env: &[(&str, &str)]) -> Result<LiveRotation> {
+async fn live_devices(server_name: &str, extra_env: &[(&str, &str)]) -> Result<LiveDevices> {
     Ok(
-        live_rotation_with_initial_policy(server_name, extra_env, None)
+        live_devices_with_initial_policy(server_name, extra_env, None)
             .await?
             .0,
     )
@@ -550,19 +390,19 @@ enum InitialPolicy<'a> {
     },
 }
 
-async fn live_rotation_with_initial_policy(
+async fn live_devices_with_initial_policy(
     server_name: &str,
     extra_env: &[(&str, &str)],
     recovery: Option<InitialPolicy<'_>>,
-) -> Result<(LiveRotation, Option<arkret_models_crypto::RecoveryPolicy>)> {
+) -> Result<(LiveDevices, Option<arkret_models_crypto::RecoveryPolicy>)> {
     let database = spawn_ephemeral_postgres_for("COTEST_COLAND_DATABASE_URL")?.context(
-        "the rotation scenario needs PostgreSQL; set COTEST_COLAND_DATABASE_URL or make Docker available",
+        "the device scenario needs PostgreSQL; set COTEST_COLAND_DATABASE_URL or make Docker available",
     )?;
     let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
         HARNESS_INTERNAL_AUTHORITY_SECRET,
     )
     .await?;
-    let env = rotation_station_env(&coauth);
+    let env = device_station_env(&coauth);
     let env = env
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -575,7 +415,7 @@ async fn live_rotation_with_initial_policy(
             ActorBootstrapRegistration, bootstrap_registered_actor_with_policy,
             founding_device_signing_key,
         };
-        let actor = actor_did_for_service_did(server.service_did(), "rotation-alice")?;
+        let actor = actor_did_for_service_did(server.service_did(), "device-alice")?;
         let did = arkret_wire::Did::new(actor.clone())?;
         let account = AccountId::new(
             arkret_wire::project_did_to_core_id(&did)?,
@@ -687,7 +527,7 @@ async fn live_rotation_with_initial_policy(
     } else {
         None
     };
-    let RotationFixture {
+    let DeviceFixture {
         client_a,
         client_b,
         client_c,
@@ -697,10 +537,9 @@ async fn live_rotation_with_initial_policy(
         seed_a,
         old,
         commit,
-        selected,
-    } = rotation_fixture(&server, &coauth, "rotation-alice").await?;
+    } = device_fixture(&server, &coauth, "device-alice").await?;
     Ok((
-        LiveRotation {
+        LiveDevices {
             server,
             _coauth: coauth,
             database,
@@ -712,7 +551,6 @@ async fn live_rotation_with_initial_policy(
             seed_a,
             old,
             commit,
-            selected,
         },
         initial_policy,
     ))
@@ -721,22 +559,21 @@ async fn live_rotation_with_initial_policy(
 /// The two accepted devices B and C next to A's founding device, on
 /// an already running Station whose Account Authority is `coauth`, with A's
 /// old envelope stored and `SERIES_ONE` selected.
-pub(crate) struct RotationFixture {
+pub(crate) struct DeviceFixture {
     pub(crate) client_a: TestActorClient,
     pub(crate) client_b: TestActorClient,
     pub(crate) client_c: TestActorClient,
     pub(crate) events_a: TestActorClient,
     pub(crate) principal: ProvisionedTestPrincipal,
-    pub(crate) signer: RotationAuthor,
+    pub(crate) signer: DeviceAuthor,
     pub(crate) seed_a: [u8; 32],
     pub(crate) old: KeyBackup,
     pub(crate) commit: StreamCommit,
-    pub(crate) selected: KeysBackupsPage,
 }
 
-/// The environment a Station needs so that `rotation_fixture` can run on it:
+/// The environment a Station needs so that `device_fixture` can run on it:
 /// `coauth` is its Account Authority and session-grant introspection.
-pub fn rotation_station_env(coauth: &MockCoauthIntrospectionServer) -> Vec<(String, String)> {
+pub fn device_station_env(coauth: &MockCoauthIntrospectionServer) -> Vec<(String, String)> {
     vec![
         ("COLAND_ACCOUNT_AUTHORITY_URL".to_owned(), coauth.origin()),
         (
@@ -746,11 +583,11 @@ pub fn rotation_station_env(coauth: &MockCoauthIntrospectionServer) -> Vec<(Stri
     ]
 }
 
-pub(crate) async fn rotation_fixture(
+pub(crate) async fn device_fixture(
     server: &ArkretServer,
     coauth: &MockCoauthIntrospectionServer,
     actor_label: &str,
-) -> Result<RotationFixture> {
+) -> Result<DeviceFixture> {
     let actor = actor_did_for_service_did(server.service_did(), actor_label)?;
     let client_a = server.demo_client(&actor, DEVICE_A).await?;
     let principal = client_a
@@ -839,7 +676,7 @@ pub(crate) async fn rotation_fixture(
             == principal.device_signing_key.verifying_key(),
         "the Event signer is the founding device key"
     );
-    let signer = RotationAuthor {
+    let signer = DeviceAuthor {
         http: events_a.sdk(),
         fixture_approval_http: Some(fixture_approval_http),
         actor: actor.clone(),
@@ -851,7 +688,7 @@ pub(crate) async fn rotation_fixture(
     };
 
     // A authorized C. C signs its backup using the key in that accepted authorization.
-    let writer = RotationAuthor::from_client(&client_c)?;
+    let writer = DeviceAuthor::from_client(&client_c)?;
     let old = writer.backup(
         OLD_BACKUP,
         &BackupSeriesId::new(SERIES_ONE)?,
@@ -861,7 +698,7 @@ pub(crate) async fn rotation_fixture(
     let stored = expect_json(
         client_c
             .put(&format!("/_arkret/self/keys/backups/{OLD_BACKUP}"))
-            .header("Idempotency-Key", "rotation-old-backup")
+            .header("Idempotency-Key", "initial-backup")
             .json(&old.upload_for_path(&old.backup_id)?),
         StatusCode::OK,
     )
@@ -872,6 +709,7 @@ pub(crate) async fn rotation_fixture(
         &BackupSeriesId::new(SERIES_ONE)?,
         1,
         Vec::new(),
+        None,
         &installed.active_series.authority_commit_id,
     )?;
     let AuthoritySubmitResponseBody::Accepted { status, commit } = serde_json::from_value(
@@ -896,7 +734,7 @@ pub(crate) async fn rotation_fixture(
     );
     ensure!(listing(&client_b).await?.active_series == selected.active_series);
 
-    Ok(RotationFixture {
+    Ok(DeviceFixture {
         client_a,
         client_b,
         client_c,
@@ -906,780 +744,140 @@ pub(crate) async fn rotation_fixture(
         seed_a,
         old,
         commit,
-        selected,
     })
 }
 
-pub async fn security_rotation_runs_worker_steps_to_local_commit() -> Result<()> {
-    let LiveRotation {
-        server,
-        _coauth,
-        database,
-        client_a,
-        client_b,
-        client_c,
-        events_a,
-        signer,
-        seed_a,
-        old,
-        commit,
-        selected,
-    } = live_rotation(SERVER_NAME, &[]).await?;
-
-    // B unlocks the original stored by C. An envelope outside the active series is stale.
-    let method_b =
-        DidUrl::new(format!("{}#{DEVICE_B}", signer.actor)).map_err(anyhow::Error::msg)?;
-    let released_b = unlock(
-        &client_b,
-        OLD_BACKUP,
-        "ak:request:01964137-0000-7000-8000-000000000001",
-        &method_b,
-        DEVICE_B_SEED,
-    )
-    .await?;
-    ensure!(
-        released_b.status() == StatusCode::OK,
-        "the accepted device B could not unlock: {} {}",
-        released_b.status(),
-        released_b.text().await.unwrap_or_default()
-    );
-    let inactive = signer.backup(
-        INACTIVE_BACKUP,
-        &BackupSeriesId::new(INACTIVE_SERIES)?,
-        b"inactive-series",
-        seed_a,
-    )?;
-    let stored = expect_json(
-        client_a
-            .put(&format!("/_arkret/self/keys/backups/{INACTIVE_BACKUP}"))
-            .header("Idempotency-Key", "rotation-inactive-backup")
-            .json(&inactive.upload_for_path(&inactive.backup_id)?),
-        StatusCode::OK,
-    )
-    .await?;
-    ensure!(stored["status"] == "accepted", "inactive PUT: {stored}");
-    let stale = unlock(
-        &client_a,
-        INACTIVE_BACKUP,
-        "ak:request:01964137-0000-7000-8000-000000000002",
-        &signer.method,
-        seed_a,
-    )
-    .await?;
-    let stale_status = stale.status();
-    let stale_body: serde_json::Value = stale.json().await?;
-    ensure!(
-        stale_status == StatusCode::CONFLICT
-            && stale_body["type"] == "https://arkret.org/problems/failed_precondition"
-            && stale_body["reason_code"] == "backup_revision_stale",
-        "an envelope outside the active series was released: {stale_status} {stale_body}"
-    );
-
-    // 1. A revoke not signed by A's current key aborts with no proposal, Commit or effect on its
-    //    target.
-    let (forged, _) = signer
-        .rotation(
-            "f001",
-            DEVICE_B,
-            FORGED_SEED,
-            seed_a,
-            &old,
-            &commit.commit_id,
-        )
-        .await?;
-    let aborted = create(&client_a, &forged).await?;
-    ensure!(
-        aborted.revoke_proposal.is_none()
-            && aborted.revoke_command_outcome.is_none()
-            && aborted.accepted_steps.is_empty()
-            && aborted_with(&aborted, "proof_invalid"),
-        "a forged revoke was not aborted before any effect: {aborted:?}"
-    );
-    ensure!(listing(&client_a).await?.active_series == selected.active_series);
-    ensure!(listing(&client_b).await?.active_series == selected.active_series);
-
-    // 2. Replacement material not signed by A: the worker accepts the revoke of C, the upload unit
-    //    refuses the envelope, and the rotation stops with its revoke kept and no backup, pointer
-    //    or step written.
-    let (bad_material, bad_binding) = signer
-        .rotation(
-            "f002",
-            DEVICE_C,
-            seed_a,
-            FORGED_SEED,
-            &old,
-            &commit.commit_id,
-        )
-        .await?;
-    let stopped = create(&client_a, &bad_material).await?;
-    ensure!(
-        stopped.accepted_steps.len() == 1
-            && stopped.revoke_command_outcome.as_ref().is_some_and(
-                |outcome| outcome.outcome == SecurityRotationRevokeCommandDecision::Accepted
-            )
-            && stopped.terminal_outcome.is_none(),
-        "a forged replacement was not refused after the accepted revoke: {stopped:?}"
-    );
-    let after_refusal = listing(&client_a).await?;
-    ensure!(
-        pointer_is(&after_refusal, SERIES_ONE, 1)
-            && stopped
-                .revoke_command_outcome
-                .as_ref()
-                .is_some_and(|outcome| after_refusal.active_series.authority_commit_id
-                    == outcome.covering_commit_id),
-        "a refused upload moved the pointer: {:?}",
-        after_refusal.active_series
-    );
-    ensure!(
-        !lists(
-            &after_refusal,
-            bad_binding.new_backups[0].backup_id.as_str()
-        ),
-        "a refused upload stored its replacement envelope"
-    );
-    ensure!(
-        refused(&client_c).await?,
-        "the accepted revoke of C did not stop its session"
-    );
-    let released = unlock(
-        &client_a,
-        OLD_BACKUP,
-        "ak:request:01964137-0000-7000-8000-000000000003",
-        &signer.method,
-        seed_a,
-    )
-    .await?;
-    ensure!(
-        released.status() == StatusCode::OK,
-        "A could not unlock the accepted envelope after its writer was revoked: {} {}",
-        released.status(),
-        released.text().await.unwrap_or_default()
-    );
-    ensure!(
-        released.json::<KeyBackup>().await? == old,
-        "unlock released another envelope"
-    );
-    let writer = RotationAuthor::from_client(&client_c)?;
-    let fresh = writer.backup(
-        &format!("ak:backup:{}", uuid::Uuid::now_v7()),
-        &BackupSeriesId::new(format!("ak:backup_series:{}", uuid::Uuid::now_v7()))?,
-        b"revoked-writer",
-        writer.seed,
-    )?;
-    let refused_put = crate::harness::send_recorded(
-        client_c
-            .put(&format!("/_arkret/self/keys/backups/{}", fresh.backup_id))
-            .header("Idempotency-Key", "rotation-revoked-writer")
-            .json(&fresh.upload_for_path(&fresh.backup_id)?),
-    )
-    .await?;
-    let problem: arkret_wire::Problem = serde_json::from_value(refused_put.json()?)?;
-    ensure!(
-        refused_put.status == StatusCode::UNAUTHORIZED
-            && problem.error_code() == Some(arkret_wire::ErrorCode::AuthExpired),
-        "revoked writer PUT did not reach current device authentication: {}",
-        refused_put.context()
-    );
-    ensure!(!lists(&listing(&client_a).await?, fresh.backup_id.as_str()));
-    // The stopped rotation's reserved pointer cannot switch outside it.
-    let SecurityTransactionCreateRequestBody::SecurityRotation(bad_rotation) = &bad_material else {
-        unreachable!("rotation request")
-    };
-    let reserved = events_a
-        .post("/_arkret/self/events")
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(arkret_canonical::canonical_json_bytes(
-            &bad_rotation.prepared_plan.backup_rotations[0]
-                .active_series_unit
-                .request,
-        )?)
-        .send()
-        .await?;
-    let reserved_status = reserved.status();
-    let reserved_body = reserved.text().await.unwrap_or_default();
-    ensure!(
-        !reserved_status.is_success() && reserved_body.contains("reserved by a SecurityRotation"),
-        "a reserved pointer switched outside its rotation: {reserved_status} {reserved_body}"
-    );
-    ensure!(listing(&client_a).await?.active_series == after_refusal.active_series);
-
-    // 3. The genuine rotation revokes B; the worker uploads the replacement, switches the pointer
-    //    and erases the old series in the same create.
-    let (request, binding) = signer
-        .rotation(
-            "f003",
-            DEVICE_B,
-            seed_a,
-            seed_a,
-            &old,
-            &after_refusal.active_series.authority_commit_id,
-        )
-        .await?;
-    let erased = create(&client_a, &request).await?;
-    let outcome = erased
-        .revoke_command_outcome
-        .clone()
-        .context("the worker did not decide the revoke proposal")?;
-    ensure!(
-        outcome.outcome == SecurityRotationRevokeCommandDecision::Accepted
-            && erased.accepted_steps.len() == 4
-            && matches!(
-                &erased.terminal_outcome,
-                Some(SecurityTransactionTerminalOutcome::Completed { .. })
-            ),
-        "the worker did not complete all four durable steps: {erased:?}"
-    );
-    let SecurityTransactionCreateRequestBody::SecurityRotation(rotation) = &request else {
-        unreachable!("rotation request")
-    };
-    let after_erase = listing(&client_a).await?;
-    ensure!(
-        after_erase.active_series.authority_commit_id
-            != after_refusal.active_series.authority_commit_id
-            && pointer_is(&after_erase, binding.new_series_id.as_str(), 2),
-        "the switch Commit is not the listed pointer basis: {:?}",
-        after_erase.active_series
-    );
-    ensure!(
-        !lists(&after_erase, OLD_BACKUP)
-            && lists(&after_erase, binding.new_backups[0].backup_id.as_str()),
-        "the worker erased the wrong envelopes"
-    );
-    // The replacement envelope of the switched series is released to A.
-    let rotated = unlock(
-        &client_a,
-        binding.new_backups[0].backup_id.as_str(),
-        "ak:request:01964137-0000-7000-8000-000000000004",
-        &signer.method,
-        seed_a,
-    )
-    .await?;
-    ensure!(
-        rotated.status() == StatusCode::OK,
-        "A could not unlock the switched series: {} {}",
-        rotated.status(),
-        rotated.text().await.unwrap_or_default()
-    );
-    ensure!(
-        refused(&client_b).await?,
-        "the revoked device still authenticates"
-    );
-
-    // 4. The worker owns erase; no public self HTTP binding remains.
-    let foreign = canonical_post(
-        &client_a,
-        "/_arkret/self/keys/backup-series/erase",
-        &serde_json::json!({}),
-    )?
-    .send()
-    .await?;
-    let foreign_status = foreign.status();
-    let foreign_body = foreign.text().await.unwrap_or_default();
-    ensure!(
-        foreign_status == StatusCode::NOT_FOUND && foreign_body.contains("unrecognized_endpoint"),
-        "the retired erase route was still reachable: {foreign_status} {foreign_body}"
-    );
-    let unchanged = listing(&client_a).await?;
-    ensure!(
-        unchanged.active_series == after_erase.active_series
-            && !lists(&unchanged, OLD_BACKUP)
-            && lists(&unchanged, binding.new_backups[0].backup_id.as_str()),
-        "a retired erase request changed the backup listing"
-    );
-
-    // Only an expired irreversible prefix can be renewed. A completed
-    // transaction rejects a reused creation grant, even with a genuine signature.
-    let continue_path = format!(
-        "/_arkret/self/security-transactions/{}/continue",
-        erased.transaction_id
-    );
-    let invalid = SecurityTransactionContinueRequestBody {
-        aa_rotation_approval: rotation
-            .aa_rotation_approval
-            .clone()
-            .context("missing AA approval")?,
-    };
-    let rejected = canonical_post(&client_a, &continue_path, &invalid)?
-        .send()
-        .await?;
-    ensure!(
-        rejected.status().is_client_error(),
-        "a creation grant renewed a terminal resource"
-    );
-    let completed = erased.clone();
-    completed.validate_structural()?;
-    let fetched: SecurityRotationTransaction = serde_json::from_value(
+pub(crate) async fn create(
+    client: &TestActorClient,
+    request: &arkret_wire::EventAdmissionSubmission,
+) -> Result<StreamCommit> {
+    let response: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
-            client_a.get(&format!(
-                "/_arkret/self/security-transactions/{}",
-                erased.transaction_id
-            )),
+            canonical_post(client, "/_arkret/self/events", request)?,
             StatusCode::OK,
         )
         .await?,
     )?;
-    ensure!(
-        fetched == completed,
-        "the durable resource is not the completed rotation"
-    );
-    // An exact create replay reads the durable resource and writes nothing.
-    ensure!(
-        create(&client_a, &request).await? == fetched,
-        "an exact create replay changed the resource"
-    );
-    let unchanged = listing(&client_a).await?;
-    ensure!(
-        unchanged.active_series == after_erase.active_series
-            && !lists(&unchanged, OLD_BACKUP)
-            && lists(&unchanged, binding.new_backups[0].backup_id.as_str()),
-        "a refused or replayed request changed the backup listing"
-    );
-    drop(server);
-    drop(database);
-    Ok(())
+    let AuthoritySubmitResponseBody::Accepted { commit, .. } = response else {
+        anyhow::bail!("revoke refused")
+    };
+    ensure!(commit.event_ref == request.event.event_id);
+    Ok(commit)
 }
 
-/// A revoke proposal whose decision never lands before expiry ends
-/// `rejected`: the target device is refused while the
-/// proposal is pending and authenticates again once the rotation expired with
-/// its rejected result. The development failpoint defers every revoke
-/// decision on this dedicated server, standing in for a worker that crashed
-/// between the proposal and its terminal write.
-pub async fn security_rotation_rejected_revoke_restores_the_target_device() -> Result<()> {
-    let LiveRotation {
-        server,
-        _coauth,
-        database,
-        client_a,
-        client_b,
-        signer,
-        old,
-        selected,
-        ..
-    } = live_rotation(
-        "security-rotation-rejected-revoke",
-        &[(
-            "COLAND_FAILPOINTS",
-            "security_rotation_revoke_terminal=fail_after_durable_steps:0",
-        )],
-    )
-    .await?;
-    ensure!(
-        !refused(&client_b).await?,
-        "B does not authenticate before the rotation"
-    );
-
-    let (request, _) = signer
-        .rotation_until(
-            "f004",
-            DEVICE_B,
-            signer.seed,
-            signer.seed,
-            std::slice::from_ref(&old),
-            &selected.active_series.authority_commit_id,
-            jiff::SignedDuration::from_secs(3),
-        )
-        .await?;
-    let pending = create(&client_a, &request).await?;
-    ensure!(
-        pending.revoke_proposal.is_some()
-            && pending.revoke_command_outcome.is_none()
-            && pending.accepted_steps.is_empty()
-            && pending.terminal_outcome.is_none(),
-        "the revoke proposal is not pending: {pending:?}"
-    );
-    ensure!(
-        refused(&client_b).await?,
-        "a device with a pending revoke proposal still authenticates"
-    );
-
-    // The worker sweeps every few seconds; after expiry it must write the
-    // rejected result with the expired terminal, exactly once.
-    let path = format!(
-        "/_arkret/self/security-transactions/{}",
-        pending.transaction_id
-    );
-    let mut expired = None;
-    for _ in 0..40 {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        let current: SecurityRotationTransaction =
-            serde_json::from_value(expect_json(client_a.get(&path), StatusCode::OK).await?)?;
-        if current.terminal_outcome.is_some() {
-            expired = Some(current);
-            break;
-        }
+pub async fn revoke_requires_matching_approval() -> Result<()> {
+    let f = live_devices("mismatched-approval", &[]).await?;
+    let mut request = f.signer.revoke(DEVICE_C).await?;
+    let other = f.signer.revoke(DEVICE_B).await?;
+    for proof in [None, other.device_revoke_approval] {
+        request.device_revoke_approval = proof;
+        ensure!(
+            canonical_post(&f.client_a, "/_arkret/self/events", &request)?
+                .send()
+                .await?
+                .status()
+                .is_client_error()
+        );
+        ensure!(!refused(&f.client_c).await?);
     }
-    let expired = expired.context("the expired rotation was never terminated by the worker")?;
-    ensure!(
-        matches!(
-            expired.terminal_outcome,
-            Some(SecurityTransactionTerminalOutcome::Expired { .. })
-        ) && expired.accepted_steps.is_empty()
-            && expired
-                .revoke_command_outcome
-                .as_ref()
-                .is_some_and(|outcome| outcome.outcome
-                    == SecurityRotationRevokeCommandDecision::Rejected
-                    && Some(&outcome.proposal_event_id)
-                        == pending
-                            .revoke_proposal
-                            .as_ref()
-                            .map(|proposal| &proposal.proposal_event_id)),
-        "the expired rotation did not record its rejected revoke: {expired:?}"
-    );
-
-    // The rejected proposal has no effect: B authenticates and lists again,
-    // and A's pointer and envelopes are untouched. Only the PCR head moved,
-    // to the Commit that covers the immutable proposal Event.
-    ensure!(
-        !refused(&client_b).await?,
-        "the target of a rejected revoke is still refused"
-    );
-    let after = listing(&client_b).await?;
-    ensure!(
-        pointer_is(&after, SERIES_ONE, 1)
-            && lists(&after, OLD_BACKUP)
-            && Some(&after.active_series.authority_commit_id)
-                == pending
-                    .revoke_proposal
-                    .as_ref()
-                    .map(|proposal| &proposal.covering_commit_id),
-        "a rejected rotation moved the pointer or envelopes: {:?}",
-        after.active_series
-    );
-    drop(server);
-    drop(database);
     Ok(())
 }
 
-/// A storage failure in the middle of `erase_old_material` leaves the
-/// rotation resumable (security-transactions.md §3): the first worker attempt
-/// erases one of the two planned old envelopes and records the other as
-/// `failed_retryable`, the step stays unaccepted, and a later sweep resumes
-/// the same durable request, erases the rest and accepts the step. The
-/// development failpoint arms only the first erase attempt of a transaction.
-pub async fn security_rotation_erase_resumes_after_a_partial_failure() -> Result<()> {
-    let LiveRotation {
-        server,
-        _coauth,
-        database,
-        client_a,
-        client_b,
-        signer,
-        seed_a,
-        old,
-        selected,
-        ..
-    } = live_rotation(
-        "security-rotation-erase-resume",
-        &[(
-            "COLAND_FAILPOINTS",
-            "backup_series_erase_durable_step=fail_after_durable_steps:1",
-        )],
-    )
-    .await?;
+pub async fn revoke_immediately_fences_and_replays() -> Result<()> {
+    let f = live_devices("revoke-fence", &[]).await?;
+    let request = f.signer.revoke(DEVICE_C).await?;
+    let commit = create(&f.client_a, &request).await?;
+    ensure!(refused(&f.client_c).await?);
+    ensure!(create(&f.client_a, &request).await? == commit);
+    let current = listing(&f.client_b).await?;
+    ensure!(pointer_is(&current, SERIES_ONE, 1) && lists(&current, OLD_BACKUP));
+    Ok(())
+}
 
-    // A second envelope of SERIES_ONE, so the erase has two durable steps.
-    let second = signer.successor(OLD_SUCCESSOR, &old, b"old-successor", seed_a)?;
-    let stored = expect_json(
-        client_a
-            .put(&format!("/_arkret/self/keys/backups/{OLD_SUCCESSOR}"))
-            .header("Idempotency-Key", "rotation-old-successor")
-            .json(&second.upload_for_path(&second.backup_id)?),
+pub async fn erase_requires_successful_series_switch() -> Result<()> {
+    use arkret_models_crypto::KeysBackupsEraseRequestBody;
+    let f = live_devices("series-erase", &[]).await?;
+    let request = f.signer.revoke(DEVICE_C).await?;
+    let revoked = create(&f.client_a, &request).await?;
+    ensure!(refused(&f.client_c).await?);
+    let state = listing(&f.client_a).await?.active_series;
+    ensure!(state.authority_commit_id == revoked.commit_id);
+    let BackupActiveSeriesPointer::Active {
+        current_commit_id, ..
+    } = state.secret_storage
+    else {
+        anyhow::bail!("missing active backup pointer after revoke")
+    };
+    ensure!(current_commit_id == f.commit.commit_id && current_commit_id != revoked.commit_id);
+    let old = BackupSeriesId::new(SERIES_ONE)?;
+    let erase = KeysBackupsEraseRequestBody::SupersededSeries {
+        request_id: arkret_wire::RequestId::new(arkret_identifiers::new_prefixed_uuid7(
+            "ak:request:",
+        ))?,
+        superseded_series_id: old.clone(),
+        reason: None,
+    };
+    let client = &f.client_a;
+    let path = "/_arkret/self/keys/backups/erase";
+    ensure!(
+        canonical_post(client, path, &erase)?
+            .send()
+            .await?
+            .status()
+            .is_client_error()
+    );
+    let series = BackupSeriesId::new(INACTIVE_SERIES)?;
+    let replacement = f
+        .signer
+        .backup(INACTIVE_BACKUP, &series, b"replacement", f.seed_a)?;
+    expect_json(
+        client
+            .put(&format!("/_arkret/self/keys/backups/{INACTIVE_BACKUP}"))
+            .header("Idempotency-Key", "replacement-backup")
+            .json(&replacement.upload_for_path(&replacement.backup_id)?),
         StatusCode::OK,
     )
     .await?;
-    ensure!(stored["status"] == "accepted", "successor PUT: {stored}");
-    let olds = [old, second];
-    let (request, binding) = signer
-        .rotation_until(
-            "f005",
-            DEVICE_B,
-            seed_a,
-            seed_a,
-            &olds,
-            &selected.active_series.authority_commit_id,
-            jiff::SignedDuration::from_hours(1),
-        )
-        .await?;
-    let partial = create(&client_a, &request).await?;
-    ensure!(
-        partial.accepted_steps.len() == 3 && partial.terminal_outcome.is_none(),
-        "a partial erase must leave the step unaccepted and the rotation live: {partial:?}"
-    );
-    let after_partial = listing(&client_a).await?;
-    let still_listed = olds
-        .iter()
-        .filter(|old| lists(&after_partial, old.backup_id.as_str()))
-        .count();
-    ensure!(
-        still_listed == 1
-            && pointer_is(&after_partial, binding.new_series_id.as_str(), 2)
-            && lists(&after_partial, binding.new_backups[0].backup_id.as_str()),
-        "the first erase attempt did not stop after exactly one durable step: {:?}",
-        after_partial.backups
-    );
-
-    // The worker resumes the same durable request on a later sweep.
-    let path = format!(
-        "/_arkret/self/security-transactions/{}",
-        partial.transaction_id
-    );
-    let mut resumed = None;
-    for _ in 0..40 {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        let current: SecurityRotationTransaction =
-            serde_json::from_value(expect_json(client_a.get(&path), StatusCode::OK).await?)?;
-        if current.accepted_steps.len() == 4 || current.terminal_outcome.is_some() {
-            resumed = Some(current);
-            break;
-        }
-    }
-    let resumed = resumed.context("the worker never resumed the partial erase")?;
-    ensure!(
-        resumed.accepted_steps.len() == 4
-            && resumed.accepted_steps[..3] == partial.accepted_steps[..]
-            && matches!(
-                &resumed.terminal_outcome,
-                Some(SecurityTransactionTerminalOutcome::Completed { .. })
-            ),
-        "the resumed erase did not accept exactly the erase step: {resumed:?}"
-    );
-    let after_resume = listing(&client_a).await?;
-    ensure!(
-        olds.iter()
-            .all(|old| !lists(&after_resume, old.backup_id.as_str()))
-            && lists(&after_resume, binding.new_backups[0].backup_id.as_str())
-            && after_resume.active_series.secret_storage
-                == after_partial.active_series.secret_storage,
-        "the resumed erase left planned envelopes or moved the pointer: {:?}",
-        after_resume.backups
-    );
-    ensure!(
-        refused(&client_b).await?,
-        "the revoked device still authenticates"
-    );
-    drop(server);
-    drop(database);
-    Ok(())
-}
-
-/// What happens between the first, partial erase attempt and the worker's
-/// resume (security-transactions.md §3).
-enum BetweenAttempts {
-    /// A accepts an unrelated PCR Commit: the frozen basis is still current.
-    UnrelatedPcrCommit,
-    /// A moves the `secret_storage` pointer: the resume must stop.
-    SecretStoragePointerChanged,
-}
-
-/// Leave a SecurityRotation with exactly one of its two old envelopes erased
-/// and the erase step unaccepted, apply `between`, then wait for the worker's
-/// next sweep. The worker interval is long enough that the between-attempt
-/// write lands before any resume.
-async fn erase_resume_across(between: BetweenAttempts, name: &str) -> Result<()> {
-    let (
-        LiveRotation {
-            server,
-            _coauth,
-            database,
-            client_a,
-            events_a,
-            signer,
-            seed_a,
-            old,
-            selected,
-            ..
-        },
-        initial,
-    ) = live_rotation_with_initial_policy(
-        name,
-        &[
-            (
-                "COLAND_FAILPOINTS",
-                "backup_series_erase_durable_step=fail_after_durable_steps:1",
-            ),
-            ("COLAND_SECURITY_ROTATION_WORKER_INTERVAL_SECONDS", "30"),
-        ],
-        Some(InitialPolicy::Quorum),
-    )
-    .await?;
-    let second = signer.successor(OLD_SUCCESSOR, &old, b"old-successor", seed_a)?;
-    let stored = expect_json(
-        client_a
-            .put(&format!("/_arkret/self/keys/backups/{OLD_SUCCESSOR}"))
-            .header("Idempotency-Key", "rotation-old-successor")
-            .json(&second.upload_for_path(&second.backup_id)?),
+    let pointer = f.signer.pointer(
+        &series,
+        2,
+        vec![old],
+        Some(&current_commit_id),
+        &revoked.commit_id,
+    )?;
+    let accepted = expect_json(
+        canonical_post(
+            &f.events_a,
+            "/_arkret/self/events",
+            &crate::publication::initial_submission(pointer, "")?,
+        )?,
         StatusCode::OK,
     )
     .await?;
-    ensure!(stored["status"] == "accepted", "successor PUT: {stored}");
-    let olds = [old, second];
-    let (request, binding) = signer
-        .rotation_until(
-            "f006",
-            DEVICE_B,
-            seed_a,
-            seed_a,
-            &olds,
-            &selected.active_series.authority_commit_id,
-            jiff::SignedDuration::from_hours(1),
-        )
-        .await?;
-    let partial = create(&client_a, &request).await?;
+    ensure!(accepted["status"] == "committed");
+    client.sdk().erase_key_backup(&erase).await?;
+    client.sdk().erase_key_backup(&erase).await?;
+    let request_id = arkret_identifiers::new_prefixed_uuid7("ak:request:");
+    let response = unlock(
+        client,
+        INACTIVE_BACKUP,
+        &request_id,
+        &f.signer.method,
+        f.seed_a,
+    )
+    .await?;
     ensure!(
-        partial.accepted_steps.len() == 3 && partial.terminal_outcome.is_none(),
-        "a partial erase must leave the step unaccepted and the rotation live: {partial:?}"
+        response.status() == StatusCode::OK,
+        "cleanup must leave the replacement readable"
     );
-    let after_partial = listing(&client_a).await?;
-    let survivor = olds
-        .iter()
-        .find(|old| lists(&after_partial, old.backup_id.as_str()))
-        .context("the first erase attempt erased every planned envelope")?
-        .backup_id
-        .clone();
+    let current = listing(client).await?;
     ensure!(
-        olds.iter()
-            .filter(|old| lists(&after_partial, old.backup_id.as_str()))
-            .count()
-            == 1
-            && pointer_is(&after_partial, binding.new_series_id.as_str(), 2),
-        "the first erase attempt did not stop after exactly one durable step"
+        pointer_is(&current, INACTIVE_SERIES, 2)
+            && !lists(&current, OLD_BACKUP)
+            && lists(&current, INACTIVE_BACKUP)
     );
-
-    let path = format!(
-        "/_arkret/self/security-transactions/{}",
-        partial.transaction_id
-    );
-    match between {
-        BetweenAttempts::UnrelatedPcrCommit => {
-            // A recovery policy publication is an ordinary PCR Commit that
-            // touches neither the pointer nor the device generation.
-            let policy = signer.publish_initial(&initial.context("missing bootstrap policy")?);
-            let published = publish_recovery_policy(&events_a, &policy).await?;
-            ensure!(
-                published.status() == StatusCode::OK,
-                "the unrelated PCR Commit was not accepted: {} {}",
-                published.status(),
-                published.text().await.unwrap_or_default()
-            );
-            let moved = listing(&client_a).await?;
-            ensure!(
-                moved.active_series.authority_commit_id
-                    != after_partial.active_series.authority_commit_id
-                    && moved.active_series.secret_storage
-                        == after_partial.active_series.secret_storage,
-                "the PCR head did not move past the frozen cut with the pointer unchanged"
-            );
-        }
-        BetweenAttempts::SecretStoragePointerChanged => {
-            let pointer = signer.pointer(
-                &BackupSeriesId::new(INACTIVE_SERIES)?,
-                3,
-                vec![binding.new_series_id.clone()],
-                &after_partial.active_series.authority_commit_id,
-            )?;
-            let AuthoritySubmitResponseBody::Accepted { status, .. } = serde_json::from_value(
-                expect_json(
-                    events_a
-                        .post("/_arkret/self/events")
-                        .json(&crate::publication::initial_submission(pointer, "")?),
-                    StatusCode::OK,
-                )
-                .await?,
-            )?
-            else {
-                anyhow::bail!("the pointer change was not accepted");
-            };
-            ensure!(status == AuthorityCommitStatus::Committed);
-            ensure!(
-                pointer_is(&listing(&client_a).await?, INACTIVE_SERIES, 3),
-                "the pointer did not move before the resume"
-            );
-        }
-    }
-    let unchanged: SecurityRotationTransaction =
-        serde_json::from_value(expect_json(client_a.get(&path), StatusCode::OK).await?)?;
-    ensure!(
-        unchanged.accepted_steps.len() == 3 && unchanged.terminal_outcome.is_none(),
-        "the worker resumed before the between-attempt write: {unchanged:?}"
-    );
-
-    let mut settled = None;
-    for _ in 0..90 {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        let current: SecurityRotationTransaction =
-            serde_json::from_value(expect_json(client_a.get(&path), StatusCode::OK).await?)?;
-        let done = current.accepted_steps.len() == 4 || current.terminal_outcome.is_some();
-        // A stale pointer must leave the irreversible prefix intact across a full worker interval.
-        if matches!(between, BetweenAttempts::SecretStoragePointerChanged) {
-            ensure!(
-                current.accepted_steps == partial.accepted_steps
-                    && current.revoke_command_outcome == partial.revoke_command_outcome
-                    && current.terminal_outcome.is_none()
-            );
-        }
-        settled = Some(current);
-        if done {
-            break;
-        }
-    }
-    let settled = settled.context("missing post-sweep transaction")?;
-    let after = listing(&client_a).await?;
-    match between {
-        BetweenAttempts::UnrelatedPcrCommit => {
-            ensure!(
-                settled.accepted_steps.len() == 4
-                    && matches!(
-                        &settled.terminal_outcome,
-                        Some(SecurityTransactionTerminalOutcome::Completed { .. })
-                    ),
-                "an unrelated PCR Commit stopped the resume: {settled:?}"
-            );
-            ensure!(
-                olds.iter()
-                    .all(|old| !lists(&after, old.backup_id.as_str())),
-                "the resumed erase left a planned envelope"
-            );
-        }
-        BetweenAttempts::SecretStoragePointerChanged => {
-            ensure!(
-                settled.accepted_steps.len() == 3 && settled.terminal_outcome.is_none(),
-                "a changed pointer did not stop the resume: {settled:?}"
-            );
-            ensure!(
-                lists(&after, survivor.as_str()),
-                "the stopped resume still erased the remaining envelope"
-            );
-        }
-    }
-    drop(server);
-    drop(database);
     Ok(())
 }
-
-/// an unrelated PCR Commit between attempts does not
-/// stale the frozen old-backup manifest; the worker resumes and erases the
-/// rest with the first request bytes.
-pub async fn security_rotation_erase_resumes_after_an_unrelated_pcr_commit() -> Result<()> {
-    erase_resume_across(
-        BetweenAttempts::UnrelatedPcrCommit,
-        "security-rotation-erase-unrelated-commit",
-    )
-    .await
-}
-
-/// a `secret_storage` pointer change between attempts
-/// stops the resume before any further erasure.
-pub async fn security_rotation_erase_resume_stops_after_a_pointer_change() -> Result<()> {
-    erase_resume_across(
-        BetweenAttempts::SecretStoragePointerChanged,
-        "security-rotation-erase-pointer-change",
-    )
-    .await
-}
-
 /// Ordinary current-device unlock of `backup_id` (key-management.md
 /// §7.7.1, §7.8.2): take the Station's single-use challenge for this
 /// device, sign the closed unlock proof with `seed` under `method`, and
@@ -1820,163 +1018,6 @@ fn canonical_post(
         .post(path)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(arkret_canonical::canonical_json_bytes(body)?))
-}
-
-/// Exercise the production SDK gate and HTTP ingress over real durable rotation units.
-/// The Account Authority introspection is a fixture; Station admission and PostgreSQL are real.
-pub async fn security_rotation_refuses_ineligible_approval_sidecars_before_writes() -> Result<()> {
-    let fixture = live_rotation("rotation-ineligible-approval", &[]).await?;
-    let (request, _) = fixture
-        .signer
-        .rotation(
-            "a105",
-            DEVICE_B,
-            fixture.seed_a,
-            fixture.seed_a,
-            &fixture.old,
-            &fixture.commit.commit_id,
-        )
-        .await?;
-    let producer = arkret::ProducerVerificationContext {
-        actor: ActorId::account(fixture.signer.account.clone()),
-        verification_method: fixture.signer.method.clone(),
-        public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-            bytes: SigningKey::from_bytes(&fixture.seed_a)
-                .verifying_key()
-                .to_bytes()
-                .to_vec(),
-        },
-        digest_suite: arkret_canonical::DigestSuite::Sha256,
-    };
-    let verified = arkret::VerifiedSubmission::verify(request.clone(), |_| Ok(producer.clone()))?;
-    ensure!(
-        verified.wire() == &request,
-        "SDK changed the original deferred request"
-    );
-    for active_series in [false, true] {
-        let mut with_evidence = request.clone();
-        let SecurityTransactionCreateRequestBody::SecurityRotation(rotation) = &mut with_evidence
-        else {
-            unreachable!()
-        };
-        let unit = if active_series {
-            &mut rotation.prepared_plan.backup_rotations[0].active_series_unit
-        } else {
-            &mut rotation.prepared_plan.revoke_unit
-        };
-        let event = &unit.request.event;
-        let approver = arkret::signatures::Ed25519DetachedJwsSigner::from_seed(
-            fixture.seed_a,
-            fixture.signer.method.as_str(),
-        );
-        let mut approval = arkret::ApprovalSignature {
-            input: arkret::ApprovalSignatureInput {
-                approval_context: arkret::ApprovalContext::RealmGovernance {},
-                approval_target: arkret::ApprovalTarget::Event {
-                    event_id: event.event_id.clone(),
-                },
-                request_canonical_digest: Hash::new(arkret_canonical::canonical_sha256(event)?)?,
-                operation: "ak.self.events.command.submit.v1".to_owned(),
-                action: arkret::CapabilityActionId::MessageCreate,
-                realm_id: event.require_realm_id()?.clone(),
-                initiating_actor_id: event.actor_id.clone(),
-                approver_did: arkret_wire::Did::new(fixture.signer.actor.clone())?,
-                approved_at: arkret_canonical::normalize_timestamp_canonical(
-                    arkret_canonical::Timestamp::now(),
-                ),
-                nonce: format!("ineligible-native-approval-{active_series}-f371fe654ea14285"),
-            },
-            proof: arkret::ApprovalSignatureProof {
-                verification_method: fixture.signer.method.clone(),
-                signature: String::new(),
-            },
-        };
-        approval.proof.signature = approver.sign_raw_base64url(
-            &arkret::signatures::approval_signature::approval_signature_signing_bytes(&approval)?,
-        );
-        arkret::signatures::approval_signature::verify_event_approval_signature(
-            &approval,
-            event,
-            "ak.self.events.command.submit.v1",
-            arkret::CapabilityActionId::MessageCreate,
-            approval.input.approved_at,
-            &producer.public_key,
-        )?;
-        unit.request.approval_signatures = Some(vec![approval]);
-        *unit =
-            PreparedEventUnit::new(arkret_canonical::DigestSuite::Sha256, unit.request.clone())?;
-        ensure!(
-            arkret::VerifiedSubmission::verify(with_evidence.clone(), |_| Ok(producer.clone()))
-                .is_err(),
-            "SDK accepted approval evidence in an ineligible native unit"
-        );
-        let response = canonical_post(
-            &fixture.client_a,
-            "/_arkret/self/security-transactions",
-            &with_evidence,
-        )?
-        .send()
-        .await?;
-        let status = response.status();
-        let body: serde_json::Value = response.json().await?;
-        ensure!(
-            status.is_client_error(),
-            "ineligible sidecar reached native execution: {status} {body}"
-        );
-        let database_url = fixture.database.connect_url.clone();
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut database = postgres::Client::connect(&database_url, postgres::NoTls)?;
-            let count: i64 = database
-                .query_one("SELECT count(*) FROM security_transactions", &[])?
-                .get(0);
-            ensure!(
-                count == 0,
-                "ineligible approval wrote a durable transaction"
-            );
-            Ok(())
-        })
-        .await??;
-        ensure!(listing(&fixture.client_a).await?.active_series == fixture.selected.active_series);
-        ensure!(listing(&fixture.client_b).await?.active_series == fixture.selected.active_series);
-    }
-    let accepted = fixture
-        .client_a
-        .sdk()
-        .create_security_transaction(&verified)
-        .await?;
-    let arkret_models_crypto::SecurityTransaction::SecurityRotation(accepted) = accepted else {
-        anyhow::bail!("Rotation create returned a Recovery result");
-    };
-    ensure!(
-        !accepted.accepted_steps.is_empty(),
-        "valid verified producer did not execute a worker step"
-    );
-    Ok(())
-}
-
-pub(crate) async fn create(
-    client: &TestActorClient,
-    request: &SecurityTransactionCreateRequestBody,
-) -> Result<SecurityRotationTransaction> {
-    let response: arkret_models_crypto::SecurityRotationCreateResponseBody =
-        serde_json::from_value(
-            expect_json(
-                client
-                    .post("/_arkret/self/security-transactions")
-                    .json(request),
-                StatusCode::OK,
-            )
-            .await?,
-        )?;
-    Ok(response.into_transaction_for(request)?)
-}
-
-fn aborted_with(transaction: &SecurityRotationTransaction, reason: &str) -> bool {
-    matches!(
-        &transaction.terminal_outcome,
-        Some(SecurityTransactionTerminalOutcome::Aborted { reason_code, .. })
-            if reason_code.as_deref() == Some(reason)
-    )
 }
 
 fn pointer_is(list: &KeysBackupsPage, series: &str, revision: u64) -> bool {
@@ -2195,7 +1236,7 @@ async fn quorum_delete(
 ) -> Result<reqwest::Response> {
     use arkret_models_crypto::{
         HighRiskAuthorityProof, HighRiskDeviceQuorumSignature, KeysBackupsDeleteChallenge,
-        KeysBackupsDeleteRequestBody, KeysBackupsIssueDeleteChallengeRequestBody,
+        KeysBackupsEraseRequestBody, KeysBackupsIssueDeleteChallengeRequestBody,
     };
     use arkret_wire::{AuditReasonText, PayloadProof, PayloadProofPurpose};
 
@@ -2238,12 +1279,12 @@ async fn quorum_delete(
                     audience: None,
                     proof_purpose: Some(PayloadProofPurpose::IssuerAttestation),
                     signature: Some(sig),
-                    jws: None,
                 },
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let body = KeysBackupsDeleteRequestBody {
+    let body = KeysBackupsEraseRequestBody::Package {
+        backup_id: BackupId::new(backup_id)?,
         request_id,
         challenge_token: challenge.challenge_token,
         proof: HighRiskAuthorityProof::DeviceQuorum(
@@ -2256,7 +1297,7 @@ async fn quorum_delete(
         reason: Some(reason),
     };
     Ok(client
-        .post(&format!("/_arkret/self/keys/backups/{backup_id}/erase"))
+        .post("/_arkret/self/keys/backups/erase")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(arkret_canonical::canonical_json_bytes(&body)?)
         .send()
@@ -2269,7 +1310,7 @@ async fn quorum_delete(
 /// removes it.
 pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()> {
     let (
-        LiveRotation {
+        LiveDevices {
             server: _server,
             _coauth,
             database: _database,
@@ -2282,7 +1323,7 @@ pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()>
             ..
         },
         initial,
-    ) = live_rotation_with_initial_policy(
+    ) = live_devices_with_initial_policy(
         "key-backup-device-quorum-delete",
         &[],
         Some(InitialPolicy::Quorum),
@@ -2427,7 +1468,7 @@ fn recovery_grant_coordinates(
 
 async fn create_verified_recovery_unlock_session(
     client: &TestActorClient,
-    signer: &RotationAuthor,
+    signer: &DeviceAuthor,
     recovery_method: &DidUrl,
     recovery_seed: [u8; 32],
     requesting_device_seed: [u8; 32],
@@ -2447,7 +1488,7 @@ async fn create_verified_recovery_unlock_session(
 
 pub(crate) async fn create_verified_recovery_unlock_session_bound(
     client: &TestActorClient,
-    signer: &RotationAuthor,
+    signer: &DeviceAuthor,
     recovery_method: &DidUrl,
     recovery_seed: [u8; 32],
     requesting_device_seed: [u8; 32],
@@ -2628,9 +1669,9 @@ async fn prepare_recovery_unlock_delete(
     request_id: &str,
     recovery_method: &DidUrl,
     recovery_seed: [u8; 32],
-) -> Result<arkret_models_crypto::KeysBackupsDeleteRequestBody> {
+) -> Result<arkret_models_crypto::KeysBackupsEraseRequestBody> {
     use arkret_models_crypto::{
-        HighRiskAuthorityProof, KeysBackupsDeleteChallenge, KeysBackupsDeleteRequestBody,
+        HighRiskAuthorityProof, KeysBackupsDeleteChallenge, KeysBackupsEraseRequestBody,
         KeysBackupsIssueDeleteChallengeRequestBody,
     };
     use arkret_wire::{AuditReasonText, PayloadProof, PayloadProofPurpose};
@@ -2681,9 +1722,9 @@ async fn prepare_recovery_unlock_delete(
         audience: None,
         proof_purpose: Some(PayloadProofPurpose::IssuerAttestation),
         signature: Some(sig),
-        jws: None,
     };
-    Ok(KeysBackupsDeleteRequestBody {
+    Ok(KeysBackupsEraseRequestBody::Package {
+        backup_id: BackupId::new(backup_id)?,
         request_id,
         challenge_token: challenge.challenge_token,
         proof: HighRiskAuthorityProof::RecoveryUnlock(
@@ -2699,13 +1740,21 @@ async fn prepare_recovery_unlock_delete(
 async fn send_prepared_recovery_unlock_delete(
     client: &TestActorClient,
     backup_id: &str,
-    body: &arkret_models_crypto::KeysBackupsDeleteRequestBody,
+    body: &arkret_models_crypto::KeysBackupsEraseRequestBody,
 ) -> Result<(reqwest::Response, String)> {
     use arkret_models_crypto::KeysBackupsIssueDeleteChallengeRequestBody;
 
-    let challenge_token = body.challenge_token.to_string();
+    let arkret_models_crypto::KeysBackupsEraseRequestBody::Package {
+        challenge_token,
+        request_id,
+        ..
+    } = body
+    else {
+        anyhow::bail!("need package")
+    };
+    let challenge_token = challenge_token.to_string();
     let response = client
-        .post(&format!("/_arkret/self/keys/backups/{backup_id}/erase"))
+        .post("/_arkret/self/keys/backups/erase")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(arkret_canonical::canonical_json_bytes(&body)?)
         .send()
@@ -2716,7 +1765,7 @@ async fn send_prepared_recovery_unlock_delete(
                 "/_arkret/self/keys/backups/{backup_id}/delete-challenges"
             ))
             .json(&KeysBackupsIssueDeleteChallengeRequestBody {
-                request_id: body.request_id.clone(),
+                request_id: request_id.clone(),
             })
             .send()
             .await?;
@@ -2725,7 +1774,7 @@ async fn send_prepared_recovery_unlock_delete(
             "consumed challenge identity reopened"
         );
         let delete_retry = client
-            .post(&format!("/_arkret/self/keys/backups/{backup_id}/erase"))
+            .post("/_arkret/self/keys/backups/erase")
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(arkret_canonical::canonical_json_bytes(&body)?)
             .send()
@@ -2835,7 +1884,7 @@ async fn assert_recovery_unlock_was_not_consumed(
 pub async fn key_backup_unlock_rejects_published_test_signing_material_live() -> Result<()> {
     let formal_test_seed = std::array::from_fn(|index| index as u8);
     let (
-        LiveRotation {
+        LiveDevices {
             server,
             _coauth: coauth,
             database,
@@ -2845,7 +1894,7 @@ pub async fn key_backup_unlock_rejects_published_test_signing_material_live() ->
             ..
         },
         initial,
-    ) = live_rotation_with_initial_policy(
+    ) = live_devices_with_initial_policy(
         "key-backup-test-signing-material",
         &[],
         Some(InitialPolicy::Unlock {
@@ -2931,7 +1980,7 @@ pub async fn key_backup_recovery_unlock_delete_binds_online_proof_without_sessio
 -> Result<()> {
     const RECOVERY_SEED: [u8; 32] = [0xd7; 32];
     let (
-        LiveRotation {
+        LiveDevices {
             server,
             _coauth: coauth,
             database,
@@ -2943,7 +1992,7 @@ pub async fn key_backup_recovery_unlock_delete_binds_online_proof_without_sessio
             ..
         },
         initial,
-    ) = live_rotation_with_initial_policy(
+    ) = live_devices_with_initial_policy(
         "key-backup-recovery-unlock-delete",
         &[],
         Some(InitialPolicy::Unlock {
@@ -3055,7 +2104,13 @@ pub async fn key_backup_recovery_unlock_delete_binds_online_proof_without_sessio
         RECOVERY_SEED,
     )
     .await?;
-    let expired_challenge_token = expired_body.challenge_token.to_string();
+    let arkret_models_crypto::KeysBackupsEraseRequestBody::Package {
+        challenge_token, ..
+    } = &expired_body
+    else {
+        anyhow::bail!("need package")
+    };
+    let expired_challenge_token = challenge_token.to_string();
     let db_url = database.connect_url.clone();
     let expired_at = (arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1))
         .format_rfc3339(true);

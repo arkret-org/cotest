@@ -61,7 +61,7 @@ async fn active_revoke_device_submit(
 pub(super) async fn run_active_revoke(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     creation_commit: &arkret_wire::StreamCommit,
 ) {
     use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
@@ -429,8 +429,9 @@ pub(super) async fn run_active_revoke(
     );
     assert_eq!(
         problem["type"],
-        "https://arkret.org/problems/applet_revoked"
+        "https://arkret.org/problems/capability_denied"
     );
+    assert_eq!(problem["reason_code"], "applet_revoked");
     assert_eq!(
         boxed_step(|| active_revoke_footprint(fixture)).await,
         before,

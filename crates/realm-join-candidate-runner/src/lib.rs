@@ -783,7 +783,7 @@ fn signed_chain() -> Result<SignedChain> {
         commit_id: change_commit.commit_id.clone(),
     };
     let heads_digest = arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&[&head])?)?;
-    let private_state = arkret_models_kernel::authority_commit::ManagementPrivateHandoffManifest {
+    let private_state = arkret_models_kernel::authority_commit::PrivateHandoffManifest {
         realm_id: realm_id(),
         governance_generation: 0,
         final_stream_heads_digest: heads_digest.clone(),

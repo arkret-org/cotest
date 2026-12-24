@@ -18,7 +18,6 @@
     "replication_bound_1_through_100",
     "direct_conversation_four_event_order",
     "direct_conversation_commits_and_authority_evidence",
-    "membership_compensation_self_and_peer",
     "typed_dependency_missing_problem"
   ],
   "non_claims": [

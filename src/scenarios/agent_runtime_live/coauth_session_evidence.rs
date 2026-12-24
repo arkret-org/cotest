@@ -741,7 +741,6 @@ pub(super) async fn set_accountability_with_source(
             audience: None,
             proof_purpose: None,
             signature: None,
-            jws: None,
         },
     );
     grant.grant_status = status;
@@ -921,7 +920,7 @@ pub(super) async fn expect_unavailable_content_issue(
     key: &ed25519_dalek::SigningKey,
 ) -> Result<()> {
     let before = issuer_state(database_url).await?;
-    let code = arkret_wire::ErrorCode::SERVICE_UNAVAILABLE;
+    let code = arkret_wire::ReasonCode::SERVICE_UNAVAILABLE;
     let problem = send_refused_issue(station, url, body, key, None, code, None).await?;
     ensure!(problem.status == 503);
     let mut after = issuer_state(database_url).await?;
@@ -1114,15 +1113,15 @@ mod operation_error_tests {
     fn issue_error_binding_rejects_endpoint_errors_and_wrong_status() -> Result<()> {
         use arkret_wire::ErrorCode;
         validate_issue_problem(&problem(ErrorCode::CapabilityDenied, None)?)?;
-        validate_issue_problem(&problem(ErrorCode::ServiceUnavailable, None)?)?;
+        validate_issue_problem(&problem(ErrorCode::TemporarilyUnavailable, None)?)?;
         validate_issue_problem(&problem(
             ErrorCode::ClaimRequired,
             Some("human_approval_required"),
         )?)?;
-        ensure!(validate_issue_problem(&problem(ErrorCode::PolicyViolation, None)?).is_err());
+        ensure!(validate_issue_problem(&problem(ErrorCode::CapabilityDenied, None)?).is_err());
         ensure!(
             validate_issue_problem(&problem(
-                ErrorCode::PolicyViolation,
+                ErrorCode::CapabilityDenied,
                 Some("human_approval_required")
             )?)
             .is_err()

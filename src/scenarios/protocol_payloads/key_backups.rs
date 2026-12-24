@@ -142,7 +142,6 @@ fn signed_backup_envelope(
         principal.device_id.as_str()
     );
     let mut envelope = KeyBackup {
-        authorization_binding: None,
 
         backup_id: backup_id(BACKUP_ID)?,
         actor_id: arkret_wire::ActorId::account(arkret_wire::AccountId::new(

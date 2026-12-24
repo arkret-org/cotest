@@ -554,7 +554,7 @@ pub(super) async fn grant_authority_boundaries(
             &fresh,
             status,
             problem,
-            arkret_wire::ErrorCode::AppletRevoked,
+            arkret_wire::ErrorCode::CapabilityDenied,
             StatusCode::FORBIDDEN,
             "conflict: applet_revoked: Applet authorization grant is no longer active",
         )

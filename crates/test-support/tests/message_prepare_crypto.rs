@@ -222,8 +222,6 @@ fn authored_message_decrypts_at_the_other_mls_member_without_reencrypting() {
         serde_json::from_slice(&sender.export_state_record().unwrap().serialized_state).unwrap();
 
     let intent = MessageAuthoringIntent {
-        participant_authority_digest: None,
-        audience_revision: None,
         sidecar_exchange_ref: None,
         sidecar_exchange_binding: None,
         strand_id: StrandId::new("ak:strand:ASZ1iAvlGxgLC_-P6WHoR9vfijpaxbI5hoSwBx8zWTcT").unwrap(),

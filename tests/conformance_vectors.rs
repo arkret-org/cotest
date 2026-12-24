@@ -442,19 +442,6 @@ fn registered_canonical_json_digest_constructions_match_known_answers() -> Resul
 }
 
 #[test]
-fn expected_state_digest_known_answers_recompute_every_fold() -> Result<()> {
-    assert_eq!(
-        cotest::conformance::VECTOR_ID_EXPECTED_STATE_DIGEST,
-        "ak.vector.current_state.expected_state_digest.v1"
-    );
-    assert_eq!(
-        cotest::conformance::run_expected_state_digest_known_answers()?,
-        5
-    );
-    Ok(())
-}
-
-#[test]
 fn actor_private_events_submit_named_suite_executes_every_variant() -> Result<()> {
     assert_eq!(
         cotest::conformance::VECTOR_ID_ACTOR_PRIVATE_EVENTS_SUBMIT,
@@ -1122,7 +1109,7 @@ fn test_7_cx_member_identity_update_replacement_shape() -> Result<()> {
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: Default::default(),
         identity_payload: carrier_a,
-        expected_state_digest: None,
+        expected_commit_id: None,
     };
     let payload_b = MemberIdentityUpdatePayload {
         member_id: alice,
@@ -1133,7 +1120,7 @@ fn test_7_cx_member_identity_update_replacement_shape() -> Result<()> {
         }]
         .into(),
         identity_payload: carrier_b,
-        expected_state_digest: None,
+        expected_commit_id: None,
     };
 
     let effective = effective_identity_events([(&event_a, &payload_a), (&event_b, &payload_b)])

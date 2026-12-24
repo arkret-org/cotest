@@ -935,7 +935,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           sidecarId,
         );
         expect(pausedSidecar.access_readiness).toBe("ready");
-        expect((pausedSidecar.participant_authority.desired_agents ?? []).map(row => row.agent_account_id)).not.toContainEqual(accountActorId(firstPairing.agentId).account_id);
+        expect((pausedSidecar.current_permissions ?? []).map(row => row.agent_account_id)).not.toContainEqual(accountActorId(firstPairing.agentId).account_id);
         expect(pausedSidecar.effective_endpoints.map(row => row.agent_account_id)).not.toContainEqual(accountActorId(firstPairing.agentId).account_id);
         const postPauseSubmissions: SubmittedEvent[] = [];
         const capturePostPauseSubmissions = (outgoing: {
@@ -1803,11 +1803,8 @@ async function readSidecarCurrent(
   const view = JSON.parse(text) as SidecarView;
   expect(view.sidecar.id).toBe(sidecarId);
   expect(view.sidecar.source_realm_id).toBe(jointRealm.realmId);
-  expect(view.participant_authority).toMatchObject({
-    realm_id: sidecarId,
-    source_realm_id: jointRealm.realmId,
-    controller_account_id: jointRealm.aliceSession.accountId,
-  });
+  expect(view.mls_context.genesis_event_id).toMatch(/^ak:event:/);
+  expect(view.mls_context.epoch).toMatch(/^(0|[1-9][0-9]*)$/);
   expect(view.sidecar.controller_account_id).toEqual(jointRealm.aliceSession.accountId);
   return view;
 }

@@ -2,7 +2,7 @@
 import { expect, test } from "../../helpers/arkret-test";
 import { createRealmViaApi, sendPlaintextMessageViaApi } from "../../helpers/api";
 import { joinRealmMemberByInviteApi, resolveDefaultStrandId, signedEventEnvelope,
-  scanRealmStreamApi, submitSignedEventApi } from "../../helpers/coland-api";
+  scanRealmStreamApi, currentRealmSettings, submitSignedEventApi } from "../../helpers/coland-api";
 import { waitForDurableCurrentCut } from "../../helpers/durable-current-cut";
 import { observeNativeSearch, type NativeSearchObservation } from "../../helpers/native-search";
 import { nativeSearchEvidence } from "../../helpers/native-search-evidence";
@@ -163,8 +163,10 @@ test("0540 real local search rechecks late-join history and preserves revision s
     await paired("cold-terminal-redaction", revisedBody, 0);
     await paired("cold-independent-control", terminalControl, 1);
     const history = async (from: string, to: string) => {
+      const basis=await currentRealmSettings(request,ownerToken,realmId);
+      expect(basis.settings.history_access).toBe(from);
       const event = signedEventEnvelope({ actorId: owner.user.id, realmId,
-        kind: "ak.realm.history_access", payload: { from, to } });
+        kind: "ak.realm.settings.update", payload: {...basis,settings:{...basis.settings,history_access:to}} });
       await submitSignedEventApi(request, ownerToken, event, { context: "search history transition" });
       return event;
     };

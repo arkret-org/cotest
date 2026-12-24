@@ -4,8 +4,7 @@
 use anyhow::Result;
 use arkret::{ArkretMlsGroup, Event, EventId};
 use arkret_models_crypto::{
-    ContentEncryptionAlgorithm, ContentProtection, ContentPurpose, ContentRootContext,
-    EventContentMaterial,
+    ContentEncryptionAlgorithm, ContentPurpose, ContentRootContext, EventContentMaterial,
 };
 
 pub fn material(
@@ -45,13 +44,6 @@ pub fn material(
     Ok(EventContentMaterial {
         key_commitment: arkret::crypto::content_history::content_key_commitment(&context, &key)?,
         outer_event: EventContentMaterial::outer_event_for(original)?,
-        protection: ContentProtection {
-            root_refs: vec![root_ref],
-            blob_refs: vec![],
-            backup_refs: vec![arkret::BackupId::new(arkret::new_prefixed_uuid7(
-                "ak:backup:",
-            ))?],
-        },
         content_context: context,
     })
 }

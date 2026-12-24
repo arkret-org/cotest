@@ -10,10 +10,8 @@ use super::{
     sha256_prefixed, value_array,
 };
 
-pub const CANONICAL_JSON_DIGEST_DOMAINS: [&str; 3] = [
+pub const CANONICAL_JSON_DIGEST_DOMAINS: [&str; 1] = [
     "ak.accountability_scope_set.v1",
-    "ak.contact.glare_unconsumed_slot.v1",
-    "ak.contact.no_outgoing_slot.v1",
 ];
 
 struct Kat {
@@ -132,17 +130,6 @@ fn load_kats() -> Result<BTreeMap<String, Kat>> {
     }
 
     let contact = load_fixture_value("contact-round-kat.json")?;
-    let absence = contact
-        .pointer("/outgoing_slot_absence/case")
-        .ok_or_else(|| anyhow!("contact-round KAT lost outgoing_slot_absence.case"))?;
-    kats.insert(
-        "ak.contact.no_outgoing_slot.v1".to_owned(),
-        Kat {
-            transcript: required_field(absence, "transcript")?.clone(),
-            canonical: required_str(absence, "canonical_transcript")?.to_owned(),
-            expected_digest: required_str(absence, "expected_digest")?.to_owned(),
-        },
-    );
     // Contact rounds now bind the exact signed receipts, including the
     // producer signature. A digest of the unsigned core cannot identify them.
     let producer = required_field(&contact, "producer_signer_kat")?;

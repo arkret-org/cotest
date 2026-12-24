@@ -291,10 +291,8 @@ pub async fn canonical_account_stream_api_migration() -> Result<()> {
             for stream in streams.iter().filter(|s| s["limited"] == true) {
                 declared_limited = true;
                 ensure!(
-                    !bucket["state_at_window_start"].is_null()
-                        || stream["preview_only"] == true
-                        || !stream["window_start_basis"].is_null(),
-                    "truncated stream omitted its state boundary"
+                    stream["head_commit_ref"].is_string(),
+                    "truncated stream omitted its target head"
                 );
             }
         }

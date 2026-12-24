@@ -78,6 +78,7 @@ async fn submit(
                 .header("Content-Type", "application/json")
                 .body(arkret_canonical::canonical_json_bytes(
                     &arkret_wire::EventAdmissionSubmission {
+                        device_revoke_approval: None,
                         recovery_policy_approval: None,
                         mls_group_state_material: material,
                         ..arkret_wire::EventAdmissionSubmission::new(event.clone())

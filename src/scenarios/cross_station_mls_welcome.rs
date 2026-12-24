@@ -1581,7 +1581,7 @@ async fn roster_authority_http_round_trip(
         &invalid_cursor,
     )
     .await?;
-    let malformed = arkret_wire::ErrorCode::CursorInvalid;
+    let malformed = arkret_wire::ErrorCode::InvalidRequest;
     ensure!(
         status.as_u16() == malformed.http_status()
             && body["type"] == malformed.type_uri()

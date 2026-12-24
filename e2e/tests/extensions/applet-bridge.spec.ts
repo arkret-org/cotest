@@ -165,7 +165,7 @@ test.describe("applet bridge", () => {
         const url = `${colandBaseUrl()}/_arkret/self/realm-actors/material/resolve`;
         const body = { material_kind: "current" as const, actor_id: actorRegistration.bot_actor_id,
           request_nonce: randomBytes(32).toString("base64url"),
-          selectors: [{ kind: "realm_actor_manager", actor_id: actorRegistration.bot_actor_id }] };
+          selectors: [{ kind: "realm_actor_state", actor_id: actorRegistration.bot_actor_id }] };
         const response = await request.post(url, { headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" }, data: canonicalJson(body) });
         expect(response.status(), await response.text()).toBe(expectedStatus);
         const outcome = await response.json();
@@ -194,7 +194,7 @@ test.describe("applet bridge", () => {
       const auditGrantCommit = auditGrantOutcome.commit as Record<string, unknown>;
       expect(typeof auditGrantCommit.commit_id).toBe("string");
       await probePrivateMaterial(200);
-      const botPrincipal = actorRegistration.bot_actor_id.realm_actor_id.principal_id;
+      const botPrincipal = actorRegistration.bot_actor_id.realm_actor_id.bot_id;
       await expect.poll(async () => {
         const text = await actorRecord.innerText();
         if (text.includes(botPrincipal) && text.includes(actorRegistration.registration_event_id)) return true;
@@ -541,7 +541,7 @@ test.describe("applet bridge", () => {
         authorizationRef: typedId("grant"),
         payload: {
           realm_id: realmId,
-          member_actor_id: botActorId(signed,realmId),
+          member_actor_id: { kind:"realm", realm_actor_id:{realm_id:realmId,bot_id:"ak:bot:AQMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD"}},
           membership: "join",
         },
       });
@@ -666,7 +666,7 @@ test.describe("applet bridge", () => {
         `revoke-${stamp}`,
       );
       expect(revoke.status).toBe("complete");
-      expect(revoke.revoked_refs).not.toContain(registration.bot_actor_id.realm_actor_id.principal_id);
+      expect(revoke.revoked_refs).not.toContain(registration.bot_actor_id.realm_actor_id.bot_id);
       // The authenticated delivery names a previously accepted install. Its revoke fence blocks new Events.
       const directAfterRevoke = await rawDeliverAppletEvents(
         request,
@@ -781,7 +781,7 @@ test.describe("applet bridge", () => {
       `revoke-bot-${stamp}`,
     );
     expect(revoke.status).toBe("complete");
-    expect(revoke.revoked_refs).not.toContain(registration.bot_actor_id.realm_actor_id.principal_id);
+    expect(revoke.revoked_refs).not.toContain(registration.bot_actor_id.realm_actor_id.bot_id);
 
     const history = await queryRealmEventsApi(request, aliceToken, realmId);
     expect(JSON.stringify(history)).toContain("ak.applet.registration");

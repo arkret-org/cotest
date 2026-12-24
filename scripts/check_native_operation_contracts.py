@@ -462,17 +462,12 @@ def account_policy_recovery(evidence):
     require(len(creates) >= 2 and all(row["request_body"] == creates[0]["request_body"] and
             row["response_body"] == creates[0]["response_body"] for row in creates),
             "Recovery response loss did not replay one complete frozen create")
-    require(not any(row["operation_id"] == "ak.self.security_transaction.command.continue.v1" for row in exchanges),
-            "Recovery incorrectly used Rotation continue")
     transaction = evidence["transaction"]
     receipt = transaction["recovery_receipt"]
     completion = transaction["completion_attestation"]
     require(decoded_json(originals["transaction_request_bytes"]) == originals["transaction_request"] == creates[0]["request_body"] ==
             {"kind": "recovery", "recovery_receipt": receipt}, "Recovery lost its sole complete signed R")
-    require(originals["transaction"]["kind"] == "recovery" and originals["transaction"]["recovery_completion"] == transaction == creates[0]["response_body"] and
-            all(originals["transaction"].get(field) is None for field in
-                ("prepared_plan", "prepared_plan_digest", "request_digest", "accepted_steps", "terminal_outcome", "revoke_proposal", "revoke_command_outcome")) and
-            originals["steps"] == [], "Recovery retained a prepared/continue branch or changed its immutable closure")
+    require(originals["transaction"]["kind"] == "recovery" and originals["transaction"]["recovery_completion"] == transaction == creates[0]["response_body"],"Recovery changed its immutable closure")
     request = evidence["completion_request"]
     require(set(request) == {"terminal_receipt", "initial_session", "accepted_device_possession_proof", "canonical_request_digest"} and
             request["terminal_receipt"] == receipt and
@@ -587,7 +582,7 @@ def backup_challenge_combinations(evidence, exchanges):
                 all(row["body_sha256"] == body_digest and row["body_bytes"] > 0 and
                     row["method"] == method and
                     urlsplit(row["url"]).netloc == urlsplit(combination["origin"]).netloc and
-                    urlsplit(row["url"]).path == "/_arkret/self/keys/backups/" + challenge["backup_id"] + suffix
+                    urlsplit(row["url"]).path == "/_arkret/self/keys/backups" + ("/" + challenge["backup_id"] if lane=="unlock" else "") + suffix
                     for row in requests),
                 "backup retry changed exact body/authority or reused an outer DPoP")
         for row in requests:
@@ -854,8 +849,8 @@ def peer_membership_reads(evidence, genesis, observations):
     require(bundle["current_assertion"]["nonce"]==nonce, "peer bootstrap replaced its request-bound authority nonce")
     preview=evidence["preview"]
     require(preview["request_id"]==evidence["preview_request"]["request_id"] and preview["preview"]["realm_id"]==request["realm_id"] and
-            evidence["preview_policy"]["event"]["kind"]=="ak.realm.preview_policy" and
-            "realm_member" in evidence["preview_policy"]["event"]["payload"]["value"]["audiences"], "peer preview lacks its actual accepted disclosure policy")
+            evidence["preview_policy"]["event"]["kind"]=="ak.realm.settings.update" and
+            "realm_member" in evidence["preview_policy"]["event"]["payload"]["settings"]["preview_policy"]["audiences"], "peer preview lacks its actual accepted disclosure policy")
     keys=evidence["keys"]
     selected=evidence["keys_request"]
     require(keys["request_id"]==selected["request_id"] and len(keys["device_keys"])==1 and len(keys["device_generations"])==1,
@@ -1133,8 +1128,8 @@ def blob_presign(evidence):
     require(payload["access_scope"]=={"method":["GET","HEAD"],"byte_range":None} and payload["purpose"]==evidence["request"]["purpose"]=="download" and
             datetime.fromisoformat(payload["expires_at"])==datetime.fromisoformat(evidence["issued"]["expires_at"]) and evidence["denied_status"]==404,
             "native presign widened access or survived accepted policy tightening")
-    require(evidence["allowed"]["event"]["payload"]["value"]["direct_download_allowed"] is True and
-            evidence["tightened"]["event"]["payload"]["value"]["direct_download_allowed"] is False and
+    require(evidence["allowed"]["event"]["payload"]["settings"]["asset_privacy_policy"]["direct_download_allowed"] is True and
+            evidence["tightened"]["event"]["payload"]["settings"]["asset_privacy_policy"]["direct_download_allowed"] is False and
             int(evidence["allowed"]["commit"]["stream_position"])<int(evidence["tightened"]["commit"]["stream_position"]),
             "presign policy changes lack their actual accepted native commits")
 
@@ -1834,73 +1829,21 @@ def peer_keypackage_claims(evidence):
     mls_roster_claim(evidence["mls_add"], evidence)
 
 
-def account_security_rotation(evidence):
-    request = evidence["request"]
-    rotation = evidence["completed"]
-    originals = evidence["authority_originals"]
-    require(request["kind"] == rotation["kind"] == originals["transaction"]["kind"] == "security_rotation" and
-            originals["transaction"].get("recovery_completion") is None,
-            "Rotation incorrectly reused the single-submit Recovery branch")
-    require(decoded_json(originals["canonical_request_bytes"]) == originals["canonical_request"] == request and
-            originals["transaction"]["prepared_plan"] == rotation["prepared_plan"] == request["prepared_plan"] and
-            originals["transaction"]["request_digest"] == rotation["request_digest"] == "sha256:" + canonical_digest(request) and
-            originals["transaction"]["prepared_plan_digest"] == rotation["prepared_plan_digest"] == "sha256:" + canonical_digest(request["prepared_plan"]) and
-            originals["transaction"]["accepted_steps"] == rotation["accepted_steps"] and
-            originals["transaction"]["terminal_outcome"] == rotation["terminal_outcome"],
-            "Rotation original request, plan digests or final accepted resource changed")
-    paused, renewed = evidence["paused"], evidence["renewed"]
-    require(evidence["final_get"] == evidence["create_replay"] == rotation and
-            evidence["continue_replay"] == renewed and "aa_rotation_approval" in evidence["continuation_request"] and
-            paused["transaction_id"] == renewed["transaction_id"] == rotation["transaction_id"] and
-            paused["continuation_basis"] and "continuation_basis" not in renewed and
-            paused["accepted_steps"] == renewed["accepted_steps"] == rotation["accepted_steps"][:1] and
-            len(rotation["accepted_steps"]) == 4 and rotation["terminal_outcome"]["outcome"] == "completed",
-            "Rotation did not preserve the paused prefix and exact renewed result through all four steps")
-    steps = originals["steps"]
-    order = ["revoke", "upload_new_material", "switch_authoritative_pointer", "erase_old_material"]
-    require(len(steps) == 4 and {step["step"] for step in steps} == set(order) and
-            all(step["response"]["accepted_steps"] == rotation["accepted_steps"][:order.index(step["step"])+1] for step in steps) and
-            next(step for step in steps if step["step"]=="erase_old_material")["response"] == rotation,
-            "Rotation lacks its exact ordered durable outcomes")
-    for step in steps:
-        require(decoded_json(step["canonical_request_bytes"]) == step["canonical_request"] and
-                step["response"]["transaction_id"] == rotation["transaction_id"],
-                "Rotation step original is not bound to its own immutable transaction")
-    plan = request["prepared_plan"]
-    binding = evidence["binding"]
-    require(len(plan["backup_rotations"]) == 1 and plan["backup_rotations"][0]["binding"] == binding and
-            evidence["revoke"]["event"] == plan["revoke_unit"]["request"]["event"] and
-            evidence["pointer"]["event"] == plan["backup_rotations"][0]["active_series_unit"]["request"]["event"] and
-            evidence["revoke"]["event"]["payload"]["device_id"] == evidence["target_device_id"] and
-            evidence["target_denial"] in {"device_revoked", "device_revocation_pending", "device_generation_fenced"} and
-            rotation["revoke_command_outcome"]["outcome"] == "accepted",
-            "Rotation changed its real native revoke target or pointer")
-    require(evidence["after"]["active_series"]["authority_commit_id"] == evidence["pointer"]["commit"]["commit_id"] and
-            evidence["after"]["active_series"]["secret_storage"] ==
-            {"state": "active", "active_series_id": binding["new_series_id"],
-             "series_pointer_revision": "2",
-             "series_tail_mutation_revision": str(len(plan["backup_rotations"][0]["new_backup_envelopes"]))},
-            "Rotation did not install the exact authoritative pointer")
-    require(originals["erased_exists"] is False and
-            originals["replacement"] == plan["backup_rotations"][0]["new_backup_envelopes"][0],
-            "Rotation did not physically erase old and retain exact new envelope")
-    erase = originals["erase_progress"]
-    require(len(erase) == 1 and decoded_json(erase[0]["canonical_request_bytes"]) == erase[0]["canonical_request"],
-            "Rotation erase worker lost original request bytes")
-    outcome = erase[0]["row"]["outcome"]
-    require(outcome["status"] == "complete" and outcome["transaction_id"] == rotation["transaction_id"] and
-            outcome["request_digest"] == "sha256:" + canonical_digest(erase[0]["canonical_request"]) and
-            len(outcome["series_records"]) == 1 and outcome["series_records"][0]["status"] == "erased" and
-            outcome["series_records"][0]["remaining_backups"] == [] and
-            outcome["series_records"][0]["erased_backups"] == binding["old_backups"],
-            "Rotation erase has no durable completed object accounting")
+def account_device_revoke(evidence):
+    submission = evidence["request"]
+    event = submission["event"]
+    proof = submission["device_revoke_approval"]
+    accepted = evidence["revoke"]
+    require(accepted["event"] == event and accepted["commit"]["event_ref"] == event["event_id"] ==
+            proof["revoke_event_id"] and event["kind"] == "ak.device.revoke" and
+            proof["authorizing_device_id"] == event["payload"]["revoked_by"] and
+            event["payload"]["device_id"] == evidence["target_device_id"] and
+            evidence["target_denial"] in {"device_revoked", "device_generation_fenced"},
+            "device revoke is not linked to its approval, committed original and target refusal")
     exchanges = evidence["observations"]["exchanges"]
-    continued = [row for row in exchanges if row["operation_id"] == "ak.self.security_transaction.command.continue.v1"]
-    require(len(continued) == 2 and all(row["request_body"] == evidence["continuation_request"] and
-            row["response_body"] == renewed for row in continued),
-            "Rotation did not actually replay one exact successful native continue")
-    require(bool(evidence["observations"]["accepted_identity_material"]),
-            "Rotation has no actually admitted identity prerequisite")
+    require(any(row["operation_id"] == "ak.gate.account.device_revoke_approval.command.issue.v1"
+                and row["response_status"] == 200 and row["response_body"] == proof
+                for row in exchanges), "actual AA approval is missing")
 
 
 def applet_installations(evidence):
@@ -2376,7 +2319,7 @@ def peer_consent(evidence):
     check(evidence, require=require, digest=canonical_digest, decode=decoded_json)
 
 
-PROOFS = {"peer_consent": peer_consent, "mimi_proxy_download": mimi_proxy_download, "account_erasure_status": account_erasure_status, "applet_managed_configuration": applet_managed_configuration, "push_gateway": push_gateway, "applet_installations": applet_installations, "call_invitation": call_invitation, "account_security_rotation": account_security_rotation, "peer_contacts": peer_contacts, "peer_keypackage_claims": peer_keypackage_claims,"account_identity_creation": account_identity_creation, "account_device_sessions": account_device_sessions,
+PROOFS = {"peer_consent": peer_consent, "mimi_proxy_download": mimi_proxy_download, "account_erasure_status": account_erasure_status, "applet_managed_configuration": applet_managed_configuration, "push_gateway": push_gateway, "applet_installations": applet_installations, "call_invitation": call_invitation, "account_device_revoke": account_device_revoke, "peer_contacts": peer_contacts, "peer_keypackage_claims": peer_keypackage_claims,"account_identity_creation": account_identity_creation, "account_device_sessions": account_device_sessions,
           "account_device_pairing": account_device_pairing, "account_policy_recovery": account_policy_recovery,
           "account_private_storage": account_private_storage, "mls_interop": mls_interop,
           "account_consent": account_consent,"identity_reservations":identity_reservations,
@@ -2506,7 +2449,7 @@ def verify_managed_applet_host_product(product, producer, inputs, execution_sour
     required = {"cotest/Cargo.toml", "cotest/Cargo.lock", "cotest/src/bin/native_applet_host_worker.rs",
                 "cotest/src/scenarios/_helpers/managed_applet_host.rs", "cotest/crates/test-support/src/operation_observation.rs",
                 "bridges/Cargo.toml", "bridges/crates/runtime/Cargo.toml", "bridges/crates/runtime/src/web.rs",
-                "bridges/crates/runtime/src/manager_archive.rs", "bridges/crates/runtime/src/file_authoring_store.rs",
+                "bridges/crates/runtime/src/managed_actor_authoring/identity.rs", "bridges/crates/runtime/src/file_authoring_store.rs",
                 "arkret-rust-sdk/Cargo.toml", "arkret-rust-sdk/crates/wire/Cargo.toml",
                 "arkret-rust-sdk/crates/signatures/Cargo.toml"}
     # This worker links Cotest and Bridge. The production-server exception

@@ -33,7 +33,11 @@ pub(super) fn verify_creation(service: &ManagedService, event: &Event) -> Result
     let candidate: RealmActorCreatePayload =
         serde_json::from_value(serde_json::to_value(&event.payload)?)?;
     candidate.validate()?;
-    arkret_identity::verify_realm_actor_initial_resolution(&candidate, event.created_at)?;
+    arkret_identity::verify_realm_actor_creation_identity(
+        &candidate,
+        event.created_at,
+        event.created_at,
+    )?;
     ensure!(
         event.kind == EventKind::RealmActorCreate
             && event.actor_id == ActorId::service(service.package.service_id.clone())
@@ -44,10 +48,7 @@ pub(super) fn verify_creation(service: &ManagedService, event: &Event) -> Result
                 }
             && candidate.service_id == service.package.service_id
             && candidate.applet_id == service.package.applet_id
-            && candidate
-                .actor_id
-                .as_realm_actor_id()
-                .is_some_and(|actor| event.realm_id().as_ref() == Some(&actor.realm_id)),
+            && candidate.creation_scope.realm_id() == event.realm_id().as_ref(),
         "source candidate changed its actual full Realm ActorId, Service, Applet or control stream"
     );
     event
@@ -167,10 +168,6 @@ pub(super) async fn wait_delivered(
     applet: &AppletId,
     events: &[&Event],
 ) -> Result<Value> {
-    let candidates = events
-        .iter()
-        .map(|event| serde_json::from_value::<RealmActorCreatePayload>(json!(event.payload)))
-        .collect::<serde_json::Result<Vec<_>>>()?;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(90);
     loop {
         let state = snapshot(station, realm, applet).await?;
@@ -183,36 +180,7 @@ pub(super) async fn wait_delivered(
                     && !row["delivered_at"].is_null()
             })
         });
-        // The manager independently publishes one initial backup series per new actor.
-        // Wait for its inbound transaction receipt before fixing the cold-replay baseline.
-        let committed = state["committed"]
-            .as_array()
-            .context("governor commits absent")?;
-        let transactions = state["transactions"]
-            .as_array()
-            .context("Applet transactions absent")?;
-        let series_delivered = candidates.iter().all(|candidate| {
-            committed.iter().any(|original| {
-                let event = &original["event"];
-                let commit = &original["commit"];
-                event["kind"] == "ak.key_backup.active_series"
-                    && event["payload"]["actor_id"] == json!(candidate.actor_id)
-                    && event["payload"]["effective_scope"] == json!(candidate.creation_scope)
-                    && event["payload"]["series_pointer_revision"] == "1"
-                    && transactions.iter().any(|receipt| {
-                        receipt["outcome"]["status"] == "accepted"
-                            && receipt["outcome"]["committed_event_refs"]
-                                .as_array()
-                                .is_some_and(|refs| {
-                                    refs.iter().any(|r| {
-                                        r["commit_id"] == commit["commit_id"]
-                                            && r["event_id"] == event["event_id"]
-                                    })
-                                })
-                    })
-            })
-        });
-        if all_delivered && series_delivered {
+        if all_delivered {
             ensure!(
                 rows.len() == events.len()
                     && state["actors"]
@@ -239,7 +207,7 @@ pub(super) async fn wait_delivered(
         }
         ensure!(
             tokio::time::Instant::now() < deadline,
-            "native manager did not finish both creation deliveries and initial backup series"
+            "the Applet did not receive all accepted Bot creations"
         );
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }

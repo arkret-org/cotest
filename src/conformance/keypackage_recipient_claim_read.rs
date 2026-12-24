@@ -417,7 +417,7 @@ impl World {
             claim_id: claim_id.to_owned(),
             keypackage_ref: arkret_canonical::sha256_digest(&bytes),
             actor_id: keypackage.actor_id.clone(),
-            principal_id: principal,
+            principal_id: Some(principal),
             device_id: device.clone(),
             agent_id: agent.clone(),
             agent_verification_method: agent.as_ref().map(|_| self.agent_method.clone()),

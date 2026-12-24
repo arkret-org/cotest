@@ -373,13 +373,20 @@ pub fn mls_add_member(input: Value) -> Result<Value> {
         .clone()
         .context("the claimed KeyPackage belongs to a human device")?;
     ensure!(
-        input.claim.actor_id.signing_principal_id() == Some(&input.claim.principal_id),
+        input.claim.actor_id.signing_principal_id() == input.claim.principal_id.as_ref(),
         "the claim record principal differs from its ActorId"
     );
     let record = MlsKeyPackageRecord {
         keypackage_id: format!("ak:mls:kp:{}", fresh_uuid_v7()),
         actor_id: input.claim.actor_id.clone(),
-        endpoint: MlsEndpointIdentity::human_device(input.claim.principal_id.clone(), device_id),
+        endpoint: MlsEndpointIdentity::human_device(
+            input
+                .claim
+                .principal_id
+                .clone()
+                .context("Human claim principal")?,
+            device_id,
+        ),
         keypackage: input.claim.keypackage.clone(),
         keypackage_ref: arkret_wire::Hash::new(input.claim.keypackage_ref.clone())?,
         cipher_suites: vec![group.group_ciphersuite_canonical_id()?.to_owned()],

@@ -21,7 +21,7 @@ use arkret_models_collaboration::mimi_operations::{
 };
 use arkret_wire::{
     AccountId, Audience, AuditReasonText, DidUrl, Event, EventAdmissionSubmission, NonEmptyString,
-    PayloadProof, ProducerEventProof, proof_kind,
+    PayloadProof, ProducerEventProof,
 };
 use base64::Engine as _;
 use ed25519_dalek::{Signer as _, SigningKey};
@@ -32,67 +32,13 @@ use sha2::{Digest, Sha256};
 /// Fixture inputs only; all protocol carriers and cryptography belong to SDK.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RealmActorInceptionFixture {
-    base_url: String,
-    local_id: String,
-    root_seed_b64url: String,
-    next_root_public_key_multibase: String,
-    control_seed_b64url: String,
-    content_backup_private_key_b64url: arkret_models_crypto::SecretBytes,
-    version_created_at: arkret_canonical::Timestamp,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NativeArchivePublicKeyFixture {
-    content_backup_private_key_b64url: arkret_models_crypto::SecretBytes,
-}
-
-pub fn native_archive_recipient_public_key(input: Value) -> Result<Value> {
-    let input: NativeArchivePublicKeyFixture = serde_json::from_value(input)?;
-    Ok(json!({"public_key_base64url": canonical::base64url_encode(
-        arkret::crypto::hpke::x25519_public_key(input.content_backup_private_key_b64url.expose())?
-    )}))
-}
-
-pub fn realm_actor_inception(input: Value) -> Result<Value> {
-    let input: RealmActorInceptionFixture = serde_json::from_value(input)?;
-    let root = signing_key_from_seed(&input.root_seed_b64url)?;
-    let control = signing_key_from_seed(&input.control_seed_b64url)?;
-    ensure!(
-        input.content_backup_private_key_b64url.expose() != &root.to_bytes()
-            && input.content_backup_private_key_b64url.expose() != &control.to_bytes(),
-        "archive fixture custody must be independent of root and controller keys"
-    );
-    let content_backup_public_key =
-        arkret::crypto::hpke::x25519_public_key(input.content_backup_private_key_b64url.expose())?;
-    let endpoint = input.base_url.parse()?;
-    let inception = arkret_signatures::webvh::prepare_realm_actor_inception(
-        &arkret_signatures::webvh::RealmActorInceptionInput {
-            principal_endpoint: &endpoint,
-            local_id: &input.local_id,
-            version_created_at: input.version_created_at,
-            root_seed: &root.to_bytes(),
-            next_root_public_key_multibase: &input.next_root_public_key_multibase,
-            controller_public_key: &control.verifying_key().to_bytes(),
-            content_backup_public_key: &content_backup_public_key,
-        },
-    )?;
-    Ok(
-        json!({"did":inception.did,"scid":inception.did.split(':').nth(2),
-        "versionId":inception.version_id,"entry":inception.log_entry,
-        "didDocument":inception.log_entry["state"]}),
-    )
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct AppletRealmActorAuthorFixture {
     authoring_request: Value,
     applet_package: arkret::AppletPackage,
-    inception: Value,
-    control_seed_b64url: String,
-    content_backup_private_key_b64url: arkret_models_crypto::SecretBytes,
+    device_id: arkret_wire::DeviceId,
+    endpoint_seed_b64url: String,
+    hpke_private_key_b64url: arkret_models_crypto::SecretBytes,
+    display_name: String,
     request_id: arkret_wire::RequestId,
     service_signing_seed_b64url: String,
     service_verification_method: DidUrl,
@@ -292,76 +238,49 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
         request.issued_at <= now && now < request.expires_at,
         "authoring window closed"
     );
-    let document: arkret_models_identity::W3cDidDocument =
-        serde_json::from_value(input.inception["didDocument"].clone())?;
-    let entry = input.inception["entry"].clone();
-    let head = canonical::canonical_sha256(&entry)?;
-    let version = input.inception["versionId"]
-        .as_str()
-        .context("inception version absent")?;
-    let method =
-        DidUrl::new(format!("{}#managed-controller", document.id)).map_err(anyhow::Error::msg)?;
-    let control = signing_key_from_seed(&input.control_seed_b64url)?;
     let scope: arkret_wire::ScopeRef = serde_json::from_value(basis["effective_scope"].clone())?;
-    let actor = arkret_wire::ActorId::realm(arkret_wire::RealmActorId::new(
-        scope.require_realm_id()?.clone(),
-        project_did_to_core_id(&document.id)?,
-    )?);
-    let recipient = arkret_identity::realm_actor_content_backup_recipient_from_document(
-        &document,
-        &DidUrl::new(format!("{}#content-backup", document.id)).map_err(anyhow::Error::msg)?,
-    )?;
-    arkret_identity::validate_realm_actor_content_backup_recipient_for_actor(
-        &actor, &recipient, &document,
-    )?;
+    let endpoint = signing_key_from_seed(&input.endpoint_seed_b64url)?;
+    let service = signing_key_from_seed(&input.service_signing_seed_b64url)?;
+    let secret = input.hpke_private_key_b64url.expose();
     ensure!(
-        input.content_backup_private_key_b64url.expose() != &control.to_bytes(),
-        "archive fixture custody must be independent of the controller"
+        secret != &endpoint.to_bytes()
+            && secret != &service.to_bytes()
+            && endpoint.to_bytes() != service.to_bytes(),
+        "endpoint, HPKE and Service keys must be independent"
     );
-    ensure!(
-        recipient.public_key_base64url
-            == canonical::base64url_encode(arkret::crypto::hpke::x25519_public_key(
-                input.content_backup_private_key_b64url.expose()
-            )?),
-        "manager fixture archive custody differs from the original DID keyAgreement"
+    let public = arkret::crypto::hpke::x25519_public_key(secret)?;
+    let hpke_key =
+        canonical::encode_multibase_base58btc([vec![0xec, 0x01], public.to_vec()].concat());
+    let did = format!(
+        "did:key:{}",
+        canonical::ed25519_pubkey_to_did_key_multibase(endpoint.verifying_key().as_bytes())
     );
-    let recovery = arkret::RealmActorCreationTranscriptRecovery {
-        kind: arkret::RealmActorCreationTranscriptRecoveryKind::ManagerNative,
-        enabled: true,
-        content_backup_recipient: recipient,
-    };
     let mut candidate = json!({
-        "schema":arkret::RealmActorCreatePayload::SCHEMA,"actor_id":actor,
+        "schema":arkret::RealmActorCreatePayload::SCHEMA,
         "applet_id":preview.applet_package.applet_id,"service_id":preview.applet_package.service_id,
         "actor_role":"bot",
         "request_id":input.request_id,"creation_scope":scope,
         "registration_ref":basis["registration_event_id"],"creation_authorization_grant_id":basis["authorization_ref"],
-        "initial_resolution":{"did":document.id,"method_history_head":head,"version_id":version},
-        "method_history_evidence":{"evidence_kind":"webvh_log",
-            "boundary":{"from_method_history_head":head,"from_version_id":version,"to_method_history_head":head,"to_version_id":version},
-            "evidence":{"kind":"ak.did.binding_evidence.v1","method":"webvh",
-                "document_digest":arkret_models_identity::normalized_did_document_digest(&document)?,
-                "method_proofs":[{"kind":"webvh_log","history_head":head,"witnesses":[],
-                    "witness_proofs_digest":canonical::canonical_sha256(&Vec::<Value>::new())?}]},
-            "log_entries":[entry],"witness_records":[]},
-        "control_method_kid":method,"expires_at":now + jiff::SignedDuration::from_hours(2),
-        "recovery":recovery,
+        "expires_at":now + jiff::SignedDuration::from_hours(2),
+        "expected_commit_id":null,"profile":{"display_name":input.display_name},
+        "active_endpoint_keys":[{"device_id": input.device_id,"hpke_key":hpke_key,"device_public_key_did":did}]
     });
     if basis["request_id"] != candidate["request_id"] {
         return Ok(json!({"status":400,"error":"authoring_request_coordinate_mismatch"}));
     }
-    let transcript: arkret::RealmActorCreationTranscript =
-        serde_json::from_value(candidate.clone())?;
-    candidate["control_signature"] =
-        serde_json::to_value(arkret_signatures::detached_object::sign_detached_object(
-            &transcript,
-            arkret_wire::DetachedSignatureContext::RealmActorCreation,
-            method,
-            now,
-            &control,
-        )?)?;
+    let bytes = arkret_identity::realm_actor_endpoint_possession_input(
+        &arkret_wire::ScopeRef::RealmControl {
+            realm_id: scope.require_realm_id()?.clone(),
+        },
+        arkret_wire::EventKind::RealmActorCreate,
+        &input.device_id,
+        &candidate,
+    )?;
+    candidate["active_endpoint_keys"][0]["possession_signature"] = json!(
+        canonical::base64url_encode(endpoint.sign(&bytes).to_bytes())
+    );
     let signer = arkret_signatures::Ed25519PayloadSigner::new(
-        signing_key_from_seed(&input.service_signing_seed_b64url)?,
+        service,
         Did::new(
             preview
                 .service_verification_method
@@ -385,57 +304,23 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
 mod realm_actor_fixture_tests {
     use super::*;
 
-    #[test]
-    fn native_archive_public_key_fixture_uses_strict_secret_bytes_without_echo() {
-        let result = native_archive_recipient_public_key(json!({
-            "content_backup_private_key_b64url": canonical::base64url_encode([61; 32])
-        }))
-        .unwrap();
-        assert_eq!(
-            result["public_key_base64url"],
-            canonical::base64url_encode(
-                arkret::crypto::hpke::x25519_public_key(&[61; 32]).unwrap()
-            )
-        );
-        for length in [0, 31, 33] {
-            assert!(native_archive_recipient_public_key(json!({
-                "content_backup_private_key_b64url": canonical::base64url_encode(vec![61; length])
-            })).is_err());
-        }
-        let canary = "private-archive-helper-input-must-not-be-echoed";
-        let error = native_archive_recipient_public_key(json!({
-            "content_backup_private_key_b64url": canary
-        }))
-        .unwrap_err();
-        assert!(!format!("{error:#}").contains(canary));
-        assert!(
-            native_archive_recipient_public_key(json!({
-                "private_key_b64url": canonical::base64url_encode([61; 32])
-            }))
-            .is_err()
-        );
-    }
-
-    fn inception_input(seed: u8, control: u8, archive: u8) -> Value {
-        json!({
-            "base_url":"https://applet.example/","local_id":format!("actor-{seed}"),
-            "root_seed_b64url":canonical::base64url_encode([seed;32]),
-            "next_root_public_key_multibase":canonical::ed25519_pubkey_to_did_key_multibase(
-                SigningKey::from_bytes(&[seed+1;32]).verifying_key().as_bytes()),
-            "control_seed_b64url":canonical::base64url_encode([control;32]),
-            "content_backup_private_key_b64url":canonical::base64url_encode([archive;32]),
-            "version_created_at":canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
-        })
-    }
-
-    fn inception(seed: u8, control: u8, archive: u8) -> Value {
-        realm_actor_inception(inception_input(seed, control, archive)).unwrap()
-    }
-
     fn author_input(ghost: bool) -> Value {
-        let service_inception = inception(21, 23, 51);
+        use rand_chacha::rand_core::SeedableRng as _;
+        let service_inception =
+            arkret_signatures::webvh::prepare_applet_service_inception_with_did_key_seed(
+                &mut rand_chacha::ChaCha20Rng::from_seed([21; 32]),
+                &arkret_signatures::webvh::ServiceInceptionInput {
+                    principal_endpoint: &"https://applet.example/".parse().unwrap(),
+                    local_id: "service",
+                    also_known_as: &[],
+                    version_created_at: "2026-01-01T00:00:00Z".parse().unwrap(),
+                    did_key_fragment: Some("managed-controller"),
+                },
+                &[23; 32],
+            )
+            .unwrap();
         let document: arkret_models_identity::W3cDidDocument =
-            serde_json::from_value(service_inception["didDocument"].clone()).unwrap();
+            serde_json::from_value(service_inception.log_entry["state"].clone()).unwrap();
         let service = project_did_to_core_id(&document.id).unwrap();
         let service_method = DidUrl::new(format!("{}#managed-controller", document.id)).unwrap();
         let mut package = arkret::AppletPackage::new(
@@ -457,7 +342,7 @@ mod realm_actor_fixture_tests {
             &document,
             arkret::AppletDidMethodVersionEvidence::versioned(
                 "did:webvh",
-                Some(service_inception["versionId"].as_str().unwrap().into()),
+                Some(service_inception.version_id.clone().into()),
                 None,
             )
             .unwrap(),
@@ -525,9 +410,9 @@ mod realm_actor_fixture_tests {
             request["basis"]["external_ref"] =
                 json!({"protocol":"bridge","instance_id":"fixture","external_id":"external-user"});
         }
-        json!({"authoring_request":request,"applet_package":package,"inception":inception(31,33,61),
-            "control_seed_b64url":canonical::base64url_encode([33;32]),"request_id":request_id,
-            "content_backup_private_key_b64url":canonical::base64url_encode([61;32]),
+        json!({"authoring_request":request,"applet_package":package,"device_id":"ak:device:01904100-0000-7000-8000-bbbbbbbbbbbb","display_name":"Fixture",
+            "endpoint_seed_b64url":canonical::base64url_encode([33;32]),"request_id":request_id,
+            "hpke_private_key_b64url":canonical::base64url_encode([61;32]),
             "service_signing_seed_b64url":canonical::base64url_encode([23;32]),"service_verification_method":service_method,
             "station_id":station_id,"station_verification_method":station_method,
             "station_public_jwk":{"kty":"OKP","crv":"Ed25519","x":canonical::base64url_encode(key.verifying_key().as_bytes())}})
@@ -552,141 +437,24 @@ mod realm_actor_fixture_tests {
                 event.scope_ref,
                 arkret_wire::ScopeRef::RealmControl { .. }
             ));
-            assert_eq!(
-                outcome["create_event"]["payload"]["actor_id"]["kind"],
-                "realm"
-            );
+            assert!(outcome["create_event"]["payload"].get("actor_id").is_none());
             assert!(outcome.get("managed_actor_bundle").is_none());
             let payload: arkret::RealmActorCreatePayload =
                 serde_json::from_value(serde_json::to_value(&event.payload).unwrap()).unwrap();
-            let deadline = payload.expires_at;
-            assert!(
-                arkret_identity::verify_realm_actor_initial_resolution(
-                    &payload,
-                    event.created_at + jiff::SignedDuration::from_mins(30)
-                )
-                .is_ok()
-            );
-            assert!(
-                arkret_identity::verify_realm_actor_initial_resolution(
-                    &payload,
-                    deadline - jiff::SignedDuration::from_millis(1)
-                )
-                .is_ok()
-            );
-            for at in [deadline, deadline + jiff::SignedDuration::from_millis(1)] {
-                assert!(
-                    arkret_identity::verify_realm_actor_initial_resolution(&payload, at).is_err()
-                );
-            }
-            // Verify the real method-native inception/SCID, controller proof,
-            // and archive relationship together, rather than trusting a flag.
-            let document =
-                arkret_identity::verify_realm_actor_initial_resolution(&payload, event.created_at)
-                    .unwrap();
-            arkret_identity::validate_realm_actor_content_backup_recipient_for_actor(
-                &payload.actor_id,
-                &payload.recovery.content_backup_recipient,
-                &document,
-            )
-            .unwrap();
-            assert_eq!(
-                payload
-                    .recovery
-                    .content_backup_recipient
-                    .public_key_base64url,
-                canonical::base64url_encode(
-                    arkret::crypto::hpke::x25519_public_key(&[61; 32]).unwrap()
-                )
-            );
-            let mut changed = payload.clone();
-            changed
-                .recovery
-                .content_backup_recipient
-                .public_key_base64url = canonical::base64url_encode(
-                arkret::crypto::hpke::x25519_public_key(&[62; 32]).unwrap(),
-            );
-            assert!(
-                arkret_identity::verify_realm_actor_initial_resolution(&changed, event.created_at)
-                    .is_err()
-            );
-            assert!(
-                !outcome
-                    .to_string()
-                    .contains("content_backup_private_key_b64url")
-            );
+            let verify = arkret_identity::verify_realm_actor_creation_identity;
+            verify(&payload, event.created_at, event.created_at).unwrap();
+            assert!(verify(&payload, event.created_at, payload.expires_at).is_err());
+            let mut changed = payload;
+            changed.profile.display_name.push('!');
+            assert!(verify(&changed, event.created_at, event.created_at).is_err());
         }
     }
 
     #[test]
-    fn independent_archive_fixture_has_a_real_private_half_without_public_key_substitution() {
-        let input = inception_input(31, 33, 61);
-        let original = realm_actor_inception(input.clone()).unwrap();
-        let document: arkret_models_identity::W3cDidDocument =
-            serde_json::from_value(original["didDocument"].clone()).unwrap();
-        let recipient = arkret_identity::realm_actor_content_backup_recipient_from_document(
-            &document,
-            &DidUrl::new(format!("{}#content-backup", document.id)).unwrap(),
-        )
-        .unwrap();
-        let public = canonical::base64url_decode(&recipient.public_key_base64url).unwrap();
-        let sealed = arkret::crypto::hpke::seal_x25519_chacha20poly1305(
-            &public,
-            b"real fixture archive custody",
-            b"cotest-manager-fixture",
-            b"archive",
-        )
-        .unwrap();
-        assert_eq!(
-            arkret::crypto::hpke::open_x25519_chacha20poly1305(
-                &[61; 32],
-                &sealed,
-                b"cotest-manager-fixture",
-                b"archive",
-            )
-            .unwrap(),
-            b"real fixture archive custody"
-        );
-        assert!(
-            arkret::crypto::hpke::open_x25519_chacha20poly1305(
-                &[62; 32],
-                &sealed,
-                b"cotest-manager-fixture",
-                b"archive",
-            )
-            .is_err()
-        );
-        assert_eq!(original.as_object().unwrap().len(), 5);
-        assert!(
-            !original
-                .to_string()
-                .contains("content_backup_private_key_b64url")
-        );
-        for private in [31_u8, 33] {
-            let mut reused = input.clone();
-            reused["content_backup_private_key_b64url"] =
-                json!(canonical::base64url_encode([private; 32]));
-            assert!(realm_actor_inception(reused).is_err());
-        }
-        let mut missing = input;
-        missing
-            .as_object_mut()
-            .unwrap()
-            .remove("content_backup_private_key_b64url");
-        assert!(realm_actor_inception(missing).is_err());
-        let canary = "manager-private-canary-that-must-never-be-echoed";
-        let mut invalid = inception_input(31, 33, 61);
-        invalid["content_backup_private_key_b64url"] = json!(canary);
-        let error = realm_actor_inception(invalid).unwrap_err();
-        assert!(!format!("{error:#}").contains(canary));
-    }
-
-    #[test]
-    fn creation_fixture_refuses_a_different_manager_archive_private_key() {
-        {
+    fn endpoint_key_reuse_is_refused() {
+        for field in ["endpoint_seed_b64url", "service_signing_seed_b64url"] {
             let mut input = author_input(false);
-            input["content_backup_private_key_b64url"] =
-                json!(canonical::base64url_encode([62; 32]));
+            input["hpke_private_key_b64url"] = input[field].clone();
             assert!(applet_realm_actor_author(input).is_err());
         }
     }
@@ -1333,24 +1101,21 @@ pub fn content_backup_coverage(input: Value) -> Result<Value> {
             epoch,
             group_state_ref,
             root_ref,
-            protection,
             ..
         } = &slot.envelope.encryption_context;
-        let matched = protection.root_refs.contains(root_ref)
-            && input.backups.iter().any(|backup| {
-                backup.actor_id == input.event.actor_id
-                    && protection.backup_refs.contains(&backup.backup_id)
-                    && backup.contents.iter().any(|item| {
-                        item.item_kind == SecretStorageItemKind::ContentEpochRoot
-                            && item.root_ref.as_ref().map(|reference| reference.as_str())
-                                == Some(root_ref.as_str())
-                            && item.root_context.as_ref().is_some_and(|context| {
-                                context.effective_scope == input.event.scope_ref
-                                    && context.epoch == *epoch
-                                    && context.group_state_ref == *group_state_ref
-                            })
-                    })
-            });
+        let matched = input.backups.iter().any(|backup| {
+            backup.actor_id == input.event.actor_id
+                && backup.contents.iter().any(|item| {
+                    item.item_kind == SecretStorageItemKind::ContentEpochRoot
+                        && item.root_ref.as_ref().map(|reference| reference.as_str())
+                            == Some(root_ref.as_str())
+                        && item.root_context.as_ref().is_some_and(|context| {
+                            context.effective_scope == input.event.scope_ref
+                                && context.epoch == *epoch
+                                && context.group_state_ref == *group_state_ref
+                        })
+                })
+        });
         covered += usize::from(matched);
     }
     Ok(json!({"registered_slots": slots.len(), "covered_slots": covered}))
@@ -2487,7 +2252,6 @@ fn sign_event_proof(input: &EventProofInput, digest_mode: EventDigestMode) -> Re
         audience: None,
         proof_purpose: None,
         signature: None,
-        jws: None,
     };
     let binding_bytes = proof
         .canonical_binding_bytes(&event_digest, &actor)
@@ -2555,7 +2319,6 @@ pub fn mimi_consent_proof(input: Value) -> Result<Value> {
             audience: Some(Audience::Single(input.audience)),
             proof_purpose: None,
             signature: None,
-            jws: None,
         },
         reason,
         expires_at,
@@ -2609,7 +2372,6 @@ pub fn mimi_request_consent_proof(input: Value) -> Result<Value> {
     // never enters its own preimage.
     request.proofs = Vec::new();
     let proof = arkret_wire::UnsignedPayloadProof {
-        kind: proof_kind::DETACHED_JWS.to_owned(),
         verification_method: input.verification_method.clone(),
         payload_digest: request
             .payload_digest()
@@ -2746,20 +2508,7 @@ mod tests {
             "../../../../arkret/spec/v1/artifacts/fixtures/content-history-fixture.json"
         ))
         .unwrap();
-        let source: Value = serde_json::from_str(include_str!(
-            "../../../../arkret/spec/v1/artifacts/fixtures/content-backup-source-fixture.json"
-        ))
-        .unwrap();
-        // Test only the registered-slot/backup projection. Signature acceptance
-        // is asserted against the actual ingress response by the live caller.
-        let mut event = source["cases"][0]["event"].clone();
-        event["actor_id"] = history["kat"]["outer_event"]["actor_id"].clone();
-        event["scope_ref"] = history["kat"]["outer_event"]["scope_ref"].clone();
-        event["payload"]
-            .as_object_mut()
-            .unwrap()
-            .remove("encrypted_metadata");
-        event["payload"]["encrypted_content"] = history["kat"]["envelope"].clone();
+        let event = history["kat"]["source_event"].clone();
         let backup = history["root_backup"]["envelope"].clone();
         let inspect = |backups: Vec<Value>| {
             content_backup_coverage(json!({"event": event, "backups": backups})).unwrap()
@@ -2795,19 +2544,19 @@ mod tests {
         let actor = DidCoreId::new("ak:did_core:web:reader.example")?;
         let station = DidCoreId::new("ak:did_core:web:station.example")?;
         let first = arkret_test_kit::raw_event_at(
-            "ak.realm.freeze",
+"ak.realm.lifecycle.set",
             scope.clone(),
             actor.clone(),
             station.clone(),
-            json!({}),
+json!({"expected_commit_id":null,"archived":false,"frozen":true}),
             at,
         )?;
         let second = arkret_test_kit::raw_event_at(
-            "ak.realm.freeze",
+"ak.realm.lifecycle.set",
             scope,
             actor,
             station,
-            json!({}),
+json!({"expected_commit_id":arkret_wire::StreamCommitId::from_digest([64;32]),"archived":false,"frozen":false}),
             at + jiff::SignedDuration::from_secs(1),
         )?;
         let key = SigningKey::from_bytes(&[62; 32]);
@@ -3147,7 +2896,7 @@ mod tests {
         );
         let mut malformed = proof;
         malformed.signature = None;
-        malformed.jws = Some("pending".to_owned());
+        malformed.signature = Some("pending".to_owned());
         assert!(malformed.validate_production().is_err());
     }
 

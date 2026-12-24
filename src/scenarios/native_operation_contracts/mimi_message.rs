@@ -300,7 +300,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         &receipt_proof.verification_method,
         receipt_proof.created_at,
     )?;
-    arkret_signatures::verify_ed25519_detached_jws_payload_proof(
+    arkret_signatures::verify_ed25519_payload_proof(
         receipt_proof,
         &receipt.signature_bytes()?,
         &key,
@@ -397,7 +397,7 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
     .await?;
     let event = remote.client.author_event(realm.as_str(),arkret::EventKind::MessageCreate.as_str(),
         json!({"strand_id":strand,"track_name":"discussion","content":arkret::ContentBlock::text("remote native original")})).await?;
-    let (event, slots, backup_producer) = if let Some((group, state)) = encryption {
+    let (event, slots) = if let Some((group, state)) = encryption {
         let (event, sealed) = crate::harness::content::seal_device_message(
             &remote.client,
             group,
@@ -410,10 +410,9 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         (
             event,
             Some(json!({"mls_group_id":scope.canonical_mls_group_id()?})),
-            Some(group.local_content_endpoint()?),
         )
     } else {
-        (event, None, None)
+        (event, None)
     };
     let db = governor
         .owned_database_url()
@@ -445,56 +444,7 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         .verification_method
         .clone();
     let signing_key = home.federation_signing_key()?;
-    let wrong_digest = if let Some(producer) = backup_producer {
-        use arkret_event_draft::EventContentEnvelopesExt as _;
-        use arkret_models_crypto::{ContentBackupSourceDraft, KeyOperationSignature};
-        use arkret_models_kernel::content_history::ContentBackupSource;
-        use arkret_wire::{Base64UrlString, NonEmptyString};
-        use ed25519_dalek::Signer as _;
-
-        // The fixture acts as the submitting provider. The originating Device
-        // already used its real Station to accept the referenced root backups.
-        let attested_at =
-            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-        let proof = event
-            .producer_proof
-            .as_ref()
-            .context("missing original producer proof")?;
-        let draft = ContentBackupSourceDraft {
-            event_ref: event.event_id.clone(),
-            producer_verification_method: proof.verification_method.clone(),
-            producer_signature: proof
-                .signature
-                .clone()
-                .context("missing original producer signature")?,
-            producer,
-            effective_scope: event.scope_ref.clone(),
-            destination_service_id: governor.service_id().clone(),
-            protections_digest: event.event_content_protections_digest()?,
-            verification_method: method.clone(),
-            attested_at,
-            expires_at: attested_at + jiff::SignedDuration::from_mins(5),
-        };
-        let signature = KeyOperationSignature {
-            kid: NonEmptyString::new(method.as_str()).map_err(anyhow::Error::msg)?,
-            signature_algorithm: Some(NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?),
-            signature: Base64UrlString::new(arkret_canonical::base64url_encode(
-                signing_key.sign(&draft.signing_payload_bytes()?).to_bytes(),
-            ))
-            .map_err(anyhow::Error::msg)?,
-        };
-        let source = ContentBackupSource {
-            attestation: draft.into_attestation(signature)?,
-            service_resolution_index: template.service_resolution_index,
-        };
-        arkret::verify_content_backup_source_signature(&source, &resolutions)?;
-        let omission =
-            arkret_models_collaboration::mimi_operations::mimi_forward_body_digest(&body)?;
-        body["content_backup_source"] = serde_json::to_value(source)?;
-        omission
-    } else {
-        arkret_wire::Hash::new(arkret_canonical::sha256_digest(b"another request"))?
-    };
+    let wrong_digest = arkret_wire::Hash::new(arkret_canonical::sha256_digest(b"another request"))?;
     let sign = |digest| -> Result<Value> {
         let mut evidence = template.clone();
         let recovered = evidence
@@ -596,7 +546,7 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
             && receipt.original_envelope_digest.as_str()
                 == arkret_canonical::canonical_sha256(&request)?
     );
-    arkret_signatures::verify_ed25519_detached_jws_payload_proof(
+    arkret_signatures::verify_ed25519_payload_proof(
         &receipt.proof,
         &receipt.signature_bytes()?,
         &arkret_signatures::PublicKeyMaterial::Ed25519Raw {

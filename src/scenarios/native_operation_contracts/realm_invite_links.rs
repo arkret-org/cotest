@@ -261,11 +261,9 @@ pub(crate) async fn publish_link_preview_policy(alice: &Member, realm: &RealmId)
     };
     let event = alice
         .client
-        .author_event(
+        .author_realm_setting(
             realm.as_str(),
-            EventKind::RealmPreviewPolicy.as_str(),
-            serde_json::to_value(policy)?,
-        )
+            "preview_policy",(serde_json::to_value(policy)?)["value"].clone())
         .await?;
     human::submit_and_expect_commit(&alice.client, &alice.account, alice.device.as_str(), &event)
         .await?;

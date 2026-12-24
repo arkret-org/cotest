@@ -888,16 +888,16 @@ pub async fn old_and_new_contact_signatures_survive_cold_peer_restart() -> Resul
     Ok(())
 }
 
-pub async fn concurrent_requests_complete_glare_round() -> Result<()> {
-    let Some(alice_database) = database("contact-glare-live")? else {
+pub async fn concurrent_requests_complete_priority_round() -> Result<()> {
+    let Some(alice_database) = database("contact-priority-live")? else {
         return Ok(());
     };
-    let Some(bob_database) = database("contact-glare-live")? else {
+    let Some(bob_database) = database("contact-priority-live")? else {
         return Ok(());
     };
     ensure!(
         alice_database.connect_url != bob_database.connect_url,
-        "glare Stations need distinct databases"
+        "priority Stations need distinct databases"
     );
     let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
         HARNESS_INTERNAL_AUTHORITY_SECRET,
@@ -909,7 +909,7 @@ pub async fn concurrent_requests_complete_glare_round() -> Result<()> {
         env
     };
     let Some(group) = TestServerGroup::try_multi_external_with_node_envs(
-        "contact-glare-live",
+        "contact-priority-live",
         &[
             station(&alice_database.connect_url),
             station(&bob_database.connect_url),
@@ -917,17 +917,17 @@ pub async fn concurrent_requests_complete_glare_round() -> Result<()> {
     )
     .await?
     else {
-        return skip_or_fail("contact-glare-live", "prebuilt Coland unavailable");
+        return skip_or_fail("contact-priority-live", "prebuilt Coland unavailable");
     };
     let (alice, alice_account) =
-        standard_client(group.server(0), &coauth, "glare-alice", ALICE_DEVICE).await?;
+        standard_client(group.server(0), &coauth, "priority-alice", ALICE_DEVICE).await?;
     let (bob, bob_account) =
-        standard_client(group.server(1), &coauth, "glare-bob", BOB_DEVICE).await?;
+        standard_client(group.server(1), &coauth, "priority-bob", BOB_DEVICE).await?;
     let alice_locator = issued_locator(&alice).await?;
     let bob_locator = issued_locator(&bob).await?;
     ensure!(
         alice_locator.account_id == alice_account && bob_locator.account_id == bob_account,
-        "glare locators changed participant Accounts"
+        "priority locators changed participant Accounts"
     );
     let (alice_result, bob_result) = tokio::join!(
         alice.request_contact_with_peer(
@@ -951,8 +951,22 @@ pub async fn concurrent_requests_complete_glare_round() -> Result<()> {
     let bob_receipt = bob_result?;
     ensure!(
         alice_receipt.0.event_id != bob_receipt.0.event_id,
-        "glare requests have the same Event ref"
+        "priority requests have the same Event ref"
     );
+    let alice_actor = ActorId::account(alice_account.clone());
+    let bob_actor = ActorId::account(bob_account.clone());
+    if arkret_models_collaboration::contact_operations::contact_outgoing_has_priority(
+        &alice_actor,
+        &bob_actor,
+    )? {
+        wait_contact(&bob, &alice_actor, ContactState::PendingIncoming).await?;
+        wait_contact(&alice, &bob_actor, ContactState::PendingOutgoing).await?;
+        bob.accept_contact(&alice).await?;
+    } else {
+        wait_contact(&alice, &bob_actor, ContactState::PendingIncoming).await?;
+        wait_contact(&bob, &alice_actor, ContactState::PendingOutgoing).await?;
+        alice.accept_contact(&bob).await?;
+    }
     let alice_row = wait_contact(
         &alice,
         &ActorId::account(bob_account.clone()),
@@ -968,14 +982,14 @@ pub async fn concurrent_requests_complete_glare_round() -> Result<()> {
     let alice_round = alice_row
         .next_prepare_input
         .as_ref()
-        .context("glare initiator has no confirmed round input")?;
+        .context("priority initiator has no confirmed round input")?;
     let bob_round = bob_row
         .next_prepare_input
         .as_ref()
-        .context("glare receiver has no confirmed round input")?;
+        .context("priority receiver has no confirmed round input")?;
     ensure!(
         alice_round.contact_round_id == bob_round.contact_round_id,
-        "glare Stations installed different Contact rounds"
+        "priority Stations installed different Contact rounds"
     );
     // Accepted list rows do not imply the founder already has both fresh
     // source attestations. Resolve can request the missing current material
@@ -1008,18 +1022,18 @@ pub async fn concurrent_requests_complete_glare_round() -> Result<()> {
             {
                 ensure!(
                     observed_founder.is_none_or(|founder| founder == index),
-                    "glare founder authority changed during current-material convergence"
+                    "priority founder authority changed during current-material convergence"
                 );
                 observed_founder = Some(index);
                 let DirectConversationFoundingAuthorityEvidence::Human {
                     contact_round_evidence,
                 } = &next_founding_input.founding_authority_evidence
                 else {
-                    bail!("glare founder received non-Contact DC authority");
+                    bail!("priority founder received non-Contact DC authority");
                 };
                 ensure!(
                     contact_round_evidence.contact_round_id == alice_round.contact_round_id,
-                    "glare founding material changed the accepted Contact round"
+                    "priority founding material changed the accepted Contact round"
                 );
             }
         }
@@ -1041,12 +1055,12 @@ pub async fn concurrent_requests_complete_glare_round() -> Result<()> {
                         | DirectConversationResolveResponseBody::AwaitingFounder { .. }
                         | DirectConversationResolveResponseBody::TemporarilyUnavailable { .. }
                 ),
-                "glare reached an unexpected DC outcome: {outcome:?}"
+                "priority reached an unexpected DC outcome: {outcome:?}"
             );
         }
         ensure!(
             Instant::now() < deadline,
-            "glare current material did not converge: Alice {alice_resolve:?}; Bob {bob_resolve:?}"
+            "priority current material did not converge: Alice {alice_resolve:?}; Bob {bob_resolve:?}"
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
@@ -1064,7 +1078,7 @@ pub async fn concurrent_requests_complete_glare_round() -> Result<()> {
             },
         ) => next_founding_input,
         _ => bail!(
-            "glare did not identify one DC founder: Alice {alice_resolve:?}; Bob {bob_resolve:?}"
+            "priority did not identify one DC founder: Alice {alice_resolve:?}; Bob {bob_resolve:?}"
         ),
     };
     let DirectConversationFoundingAuthorityEvidence::Human {
@@ -1072,11 +1086,11 @@ pub async fn concurrent_requests_complete_glare_round() -> Result<()> {
         ..
     } = &founder_material.founding_authority_evidence
     else {
-        bail!("glare founder received non-Contact DC authority");
+        bail!("priority founder received non-Contact DC authority");
     };
     ensure!(
         contact_round_evidence.contact_round_id == alice_round.contact_round_id,
-        "glare DC founding input names another Contact round"
+        "priority DC founding input names another Contact round"
     );
     tombstone_contact(&alice, &alice_row).await?;
     wait_contact(

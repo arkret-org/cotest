@@ -77,12 +77,8 @@ pub(super) async fn exercise(
         matches!(&current, ExactCurrentStateReadResponseBody::Present { current_state: ExactCurrentState::StrandWatch(current_state), .. } if current_state.revision.commit_id == watch.commit.commit_id),
         "own current read changed its accepted source"
     );
-    let clear = StrandWatchSetPayload::clear(strand).with_expected_value(StrandWatchValue::Set(
-        StrandWatchExpectedValue {
-            level: StrandWatchLevel::All,
-            level_public: None,
-        },
-    ));
+    let clear = StrandWatchSetPayload::clear(strand)
+        .with_expected_commit_id(watch.commit.commit_id.clone());
     let event = watcher
         .client
         .author_event(

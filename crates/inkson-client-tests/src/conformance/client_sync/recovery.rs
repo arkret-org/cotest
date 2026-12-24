@@ -8,10 +8,9 @@ use cotest::scenarios::human_device_producer_live::{
 
 use super::*;
 
-const ISSUANCE_TABLES: [&str; 5] = [
+const ISSUANCE_TABLES: [&str; 4] = [
     "realm_state_snapshots",
     "realm_state_snapshot_issuances",
-    "realm_state_snapshot_window_reservations",
     "sync_cursor_handles",
     "device_message_ack_tokens",
 ];
@@ -25,7 +24,6 @@ const EFFECTS: &str = "SELECT jsonb_build_object(\
  'cursors',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY id),'[]') FROM sync_cursor_handles t),\
  'snapshots',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY snapshot_id),'[]') FROM realm_state_snapshots t),\
  'issuances',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY snapshot_id,account_id),'[]') FROM realm_state_snapshot_issuances t),\
- 'windows',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY window_cursor,account_id,stream_key),'[]') FROM realm_state_snapshot_window_reservations t),\
  'queue',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY id),'[]') FROM device_messages t),\
  'acks',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY acknowledgement_token),'[]') FROM device_message_ack_tokens t)\
  )::text";
@@ -229,7 +227,7 @@ impl AccountSubscribeTransport for RecoveryRail<'_> {
                     ensure!(
                         *status == 409
                             && problem.status == 409
-                            && problem.problem_type == "https://arkret.org/problems/revision_stale",
+                            && problem.problem_type == "https://arkret.org/problems/temporarily_unavailable",
                         "incorrect recovery Problem"
                     );
                     problem

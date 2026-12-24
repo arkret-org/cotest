@@ -320,7 +320,6 @@ pub(super) async fn service_epoch_revoke_and_original_recovery(pool: PgPool) {
         fixture,
         &a_install.registration_event_ref,
         &provision,
-        &native.archive,
     )
     .await;
     let create = authority_admission_create(&actor, &actor_signer);
@@ -554,8 +553,9 @@ pub(super) async fn service_epoch_revoke_and_original_recovery(pool: PgPool) {
     );
     assert_eq!(
         problem["type"],
-        "https://arkret.org/problems/http_signature_invalid"
+        "https://arkret.org/problems/signature_invalid"
     );
+    assert_eq!(problem["reason_code"], "http_signature_invalid");
     assert_eq!(boxed_step(|| source_tuple_footprint(fixture)).await, before);
     let business_before = boxed_step(|| native_business_footprint(fixture)).await;
     let (status, value) = boxed_step(|| {

@@ -25,7 +25,6 @@ impl Scene {
             branch: AuthorityForwardBranch::AuthorityForward,
             event_submission: EventAdmissionSubmission::new(event.clone()),
             mls_group_state_material: material,
-            content_backup_sources: None,
             producer_device_evidence: None,
             producer_agent_evidence: None,
             successor_device_evidence: None,

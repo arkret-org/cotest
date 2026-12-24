@@ -463,17 +463,17 @@ export async function approvePrivateAgentReply(
       const outgoing = candidate.request();
       if (outgoing.method() !== "POST" || new URL(candidate.url()).pathname !== "/_arkret/self/sidecars/ensure") return false;
       const body = outgoing.postData();
-      if (!body || JSON.parse(body).realm_id !== target.sidecar || !JSON.parse(body).audience_confirm_event) return false;
+      if (!body || JSON.parse(body).realm_id !== target.sidecar || !JSON.parse(body).permission_set_events?.length) return false;
       const problem = candidate.status() === 503 ? await candidate.json() : undefined;
       return attempt(body, candidate.status(), wireErrCode(problem), problem);
     }, { timeout: 120_000 }),
     consent.click(),
   ]);
-  const { audience_confirm_event: audience, permission_set_events: [permission] } = response.request().postDataJSON();
+  const { permission_set_events: [permission] } = response.request().postDataJSON();
   const outcome = await response.json();
   expect(response.ok(), "Sidecar approval HTTP " + response.status() + " " + (wireErrCode(outcome) ?? "")).toBe(true);
-  expect(outcome.committed_event_refs.map((ref: {event_id:string}) => ref.event_id)).toEqual([audience.event_id, permission.event_id]);
-  verifyInitialReplyGrant(target, audience, permission, existing);
+  expect(outcome.committed_event_refs.map((ref: {event_id:string}) => ref.event_id)).toEqual([permission.event_id]);
+  verifyInitialReplyGrant(target, outcome.sidecar_view, permission, existing);
 }
 
 /** Send the retained draft, explicitly confirming this Agent's private enrollment. */
@@ -564,8 +564,7 @@ export async function waitForSidecarEnsureAcceptance(
     create_event: SignedSlot & { actor_id: ActorId, payload: { object: { source_realm_id: string } } },
     main_strand_event: SignedSlot,
     context_attach_event?: SignedSlot,
-    mls_genesis_submission?: { event: SignedSlot },
-    audience_confirm_event?: SignedSlot,
+    mls_genesis_submission: { event: SignedSlot },
     permission_set_events?: SignedSlot[],
   };
   const { create_event: create, main_strand_event: main } = submitted;
@@ -593,8 +592,7 @@ export async function waitForSidecarEnsureAcceptance(
   const stream = { kind: "realm", realm_id: sidecarId };
   expect(main.scope_ref).toEqual(stream);
   expect(accepted.sidecar_view.sidecar.id).toBe(sidecarId);
-  const slots = [create, main, submitted.context_attach_event, submitted.mls_genesis_submission?.event,
-    submitted.audience_confirm_event, ...(submitted.permission_set_events ?? [])].filter((event): event is SignedSlot => !!event);
+  const slots = [create, main, submitted.mls_genesis_submission.event, submitted.context_attach_event, ...(submitted.permission_set_events ?? [])].filter((event): event is SignedSlot => !!event);
   expect(accepted.committed_event_refs).toHaveLength(slots.length);
   for (const [position, event] of slots.entries()) {
     expect(accepted.committed_event_refs[position]).toMatchObject({

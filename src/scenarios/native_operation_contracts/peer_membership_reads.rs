@@ -61,11 +61,9 @@ pub(super) async fn exercise(
     };
     let event = alice
         .client
-        .author_event(
+        .author_realm_setting(
             realm.as_str(),
-            EventKind::RealmPreviewPolicy.as_str(),
-            serde_json::to_value(policy)?,
-        )
+            "preview_policy",(serde_json::to_value(policy)?)["value"].clone())
         .await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(
         &alice.client,
@@ -105,7 +103,6 @@ pub(super) async fn exercise(
         member_account_id: bob.account.clone(),
         membership_commit_id: membership.commit.commit_id.clone(),
         content_intent: None,
-        history_stream_ref: None,
     };
     let bootstrap = peer(
         station,

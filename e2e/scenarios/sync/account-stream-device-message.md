@@ -19,7 +19,7 @@ operation→Rust test 与原选择数量见 `config/api-test-selection.json.nati
 | 有界 long poll | 无变化约 30 秒 frontier，下一轮有变化提前唤醒 | 其它 Realm 活动不提前结束过滤后的流 |
 | 断线 + 丢失响应重试 | baseline→三条离线消息→旧 cursor 两次完整集合→新 cursor 单条 sentinel | 不漏、不重复、不重放 baseline 消息 |
 | Realm filter | 无 filter 可读两个 Realm；有 filter 只返回指定一个 | 使用规范 `realms`，不使用实现私有字段名 |
-| timeline_limit | 无限制时可见五条；每 frame 最多两条 | 截断必须 limited 且有 window-start state 或 preview_only；允许分多帧完整返回 |
+| timeline_limit | 无限制时可见五条；每 frame 最多两条 | 截断必须 limited，缺口按流独立补读；允许分多帧完整返回 |
 | Event kind filter | allow list 可见新消息，deny list 不见 | timeline 过滤不应抹去 Realm 当前态 baseline |
 | 旁观账号 | owner 可见私有 Realm 消息 | outsider initial 不含该 Realm 和 Event ID |
 | 跨账号 cursor | 原账号有合法 baseline，负例后继续成功 | 400 cursor_integrity_invalid，无 realms payload |

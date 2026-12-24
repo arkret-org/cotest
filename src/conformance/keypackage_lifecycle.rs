@@ -555,15 +555,15 @@ impl MiniKeypackage {
                 Ok(MiniConsumeDecision::Consumed(self.keypackage_ref.clone()))
             }
             (false, MiniKeypackageState::Consumed) => Ok(MiniConsumeDecision::Rejected(
-                arkret_wire::ErrorCode::KEYPACKAGE_ALREADY_CONSUMED.to_owned(),
+                arkret_wire::ReasonCode::KEYPACKAGE_ALREADY_CONSUMED.to_owned(),
             )),
             (_, MiniKeypackageState::Revoked | MiniKeypackageState::Consumed) => {
                 Ok(MiniConsumeDecision::Rejected(
-                    arkret_wire::ErrorCode::KEYPACKAGE_UNKNOWN.to_owned(),
+                    arkret_wire::ReasonCode::KEYPACKAGE_UNKNOWN.to_owned(),
                 ))
             }
             (false, MiniKeypackageState::Published) => Ok(MiniConsumeDecision::Rejected(
-                arkret_wire::ErrorCode::KEYPACKAGE_UNKNOWN.to_owned(),
+                arkret_wire::ReasonCode::KEYPACKAGE_UNKNOWN.to_owned(),
             )),
         }
     }
@@ -912,7 +912,7 @@ fn last_resort_claim_and_reuse_case(vector: &Value, tally: &mut Tally) -> Result
     )?;
     tally.check(
         !(expected_str(vector, "forbidden_reason")?
-            != arkret_wire::ErrorCode::KEYPACKAGE_ALREADY_CONSUMED),
+            != arkret_wire::ReasonCode::KEYPACKAGE_ALREADY_CONSUMED),
         || "last-resort forbidden reason constant drifted".to_owned(),
     )?;
     Ok(())

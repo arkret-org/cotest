@@ -29,8 +29,6 @@ nodes AS (
     FROM realm_state_snapshots s JOIN realm_state_snapshot_issuances i USING (snapshot_id)
     CROSS JOIN stream CROSS JOIN LATERAL jsonb_array_elements(s.snapshot_json->'visible_stream_heads') head
     WHERE s.realm_id=:'realm' AND head->'stream_ref'=stream.ref
-        AND s.snapshot_json->>'purpose'='full_recovery'
-        AND NOT (s.snapshot_json ? 'history_basis')
         AND i.account_id::jsonb IN (:'controller'::jsonb, :'agent'::jsonb)
 ), signed AS (
     SELECT id, generation, owner, head->>'commit_id' AS head_id,

@@ -63,9 +63,9 @@
           ]
         },
         {
-          "operation_id": "ak.self.security_transaction.command.continue.v1",
+          "operation_id": "ak.gate.account.device_revoke_approval.command.issue.v1",
           "surfaces": [
-            "security_transactions"
+            "account_auth"
           ]
         },
         {
@@ -120,8 +120,7 @@
           "path": "../coland/crates/http/src/routing/identity/recovery/security_transaction_endpoints.rs",
           "markers": [
             "submit_recovery_unit",
-            "security_transaction_continue",
-            "try_advance_rotation_step"
+            "verify_device_revoke_approval"
           ]
         },
         {
@@ -141,10 +140,10 @@
         },
         {
           "kind": "ordinary",
-          "path": "src/scenarios/native_operation_contracts/security_rotation.rs",
+          "path": "src/scenarios/native_operation_contracts/device_revoke.rs",
           "markers": [
             "pub(super) async fn run()",
-            "account-security-rotation.json"
+            "account-device-revoke.json"
           ]
         }
       ]

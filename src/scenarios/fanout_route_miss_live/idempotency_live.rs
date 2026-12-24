@@ -231,7 +231,7 @@ pub(super) async fn snapshot(fixture: &CurrentOriginFixture) -> Result<Value> {
 
 pub async fn run_federation_ordered_items_replay_live() -> Result<()> {
     use arkret_models_kernel::governance::plaintext_visibility::{
-        PlaintextServiceVisibility, PlaintextVisibleService, PlaintextVisibleServicesPayload,
+        PlaintextServiceVisibility, PlaintextVisibleService,
     };
     let fixture = manual_current_origin_fixture("federation-ordered-replay").await?;
     let strand = fixture.alice.default_strand_id(&fixture.realm)?;
@@ -243,26 +243,24 @@ pub async fn run_federation_ordered_items_replay_live() -> Result<()> {
         "message before same-request policy cut",
     )
     .await?;
-    let policy = PlaintextVisibleServicesPayload::new(
-        [0, 1]
-            .into_iter()
-            .map(|index| {
-                PlaintextVisibleService::new(
-                    fixture.group.server(index).service_id().clone(),
-                    "station",
-                    vec![arkret_wire::PlaintextDataClassKind::MessageContent],
-                    vec!["updated but still authorized message policy".to_owned()],
-                    PlaintextServiceVisibility::PrivatePlaintext,
-                )
-            })
-            .collect(),
-    );
+    let policy: Vec<PlaintextVisibleService> = [0, 1]
+        .into_iter()
+        .map(|index| {
+            PlaintextVisibleService::new(
+                fixture.group.server(index).service_id().clone(),
+                "station",
+                vec![arkret_wire::PlaintextDataClassKind::MessageContent],
+                vec!["updated but still authorized message policy".to_owned()],
+                PlaintextServiceVisibility::PrivatePlaintext,
+            )
+        })
+        .collect();
     let policy_event = fixture
         .alice
-        .author_event(
+        .author_realm_setting(
             &fixture.realm,
-            EventKind::RealmPlaintextVisibleServices.as_str(),
-            policy.to_value()?,
+            "plaintext_visible_services",
+            serde_json::to_value(&policy)?,
         )
         .await?;
     let policy_commit = submit_and_expect_commit(
@@ -536,11 +534,11 @@ pub(super) async fn first_stored_request(
 
 pub async fn run_federation_changed_basis_replay_live() -> Result<()> {
     use arkret_models_kernel::governance::plaintext_visibility::{
-        PlaintextServiceVisibility, PlaintextVisibleService, PlaintextVisibleServicesPayload,
+        PlaintextServiceVisibility, PlaintextVisibleService,
     };
     let fixture = manual_current_origin_fixture("federation-changed-basis-replay").await?;
     let (request, event, commit) = first_stored_request(&fixture, "changed-basis-replay").await?;
-    let policy = PlaintextVisibleServicesPayload::new(vec![PlaintextVisibleService::new(
+    let policy = Vec::<PlaintextVisibleService>::from(vec![PlaintextVisibleService::new(
         fixture.group.server(0).service_id().clone(),
         "station",
         vec![arkret_wire::PlaintextDataClassKind::MessageContent],
@@ -549,10 +547,10 @@ pub async fn run_federation_changed_basis_replay_live() -> Result<()> {
     )]);
     let policy_event = fixture
         .alice
-        .author_event(
+        .author_realm_setting(
             &fixture.realm,
-            EventKind::RealmPlaintextVisibleServices.as_str(),
-            policy.to_value()?,
+            "plaintext_visible_services",
+            serde_json::to_value(&policy)?,
         )
         .await?;
     let policy_commit = submit_and_expect_commit(

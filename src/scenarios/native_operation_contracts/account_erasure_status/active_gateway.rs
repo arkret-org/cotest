@@ -337,7 +337,7 @@ impl NativeErasurePushFixture {
                 let problem: arkret_wire::Problem =
                     serde_json::from_value(failure["response"].clone())?;
                 ensure!(
-                    problem.code() == "service_unavailable",
+                    problem.diagnostic_code() == "service_unavailable",
                     "actual Gateway DB failure lost its typed error"
                 );
                 let state = cut(

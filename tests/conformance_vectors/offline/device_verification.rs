@@ -164,7 +164,7 @@ pub fn run_device_verification_checkpoint_contract() -> Result<DeviceVerificatio
         assertions: 1,
     });
 
-    for case_id in ["revoked_checkpoint", "revocation_pending_checkpoint"] {
+    for case_id in ["revoked_checkpoint"] {
         let mut revoked = live_facts(DeviceSummaryVerificationSource::PairingCode);
         revoked.revocation_gate_active = false;
         ensure!(

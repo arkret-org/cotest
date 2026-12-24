@@ -645,7 +645,7 @@ async fn domain_case() -> Result<()> {
                 "unaccepted self-consistent old epoch/root/Q0 source",
                 old_pending,
                 reqwest::StatusCode::CONFLICT,
-                arkret_wire::ErrorCode::EpochMismatch,
+                arkret_wire::ErrorCode::CasConflict,
             ),
         ],
     )

@@ -61,7 +61,7 @@
 
 ### R2：同步窗口与当前态，P0
 
-两账号加入同一 Realm，baseline 后停收，产生超过 timeline_limit 的消息及一次合法 Realm/Strand Control Move。以 limit=2 重连，逐 frame 检查上限；若截断，必须 limited，并提供 state_at_window_start 或 preview_only。按合法 scope 的 read.scan cursor 补齐后，完整 Event ID 集合与写入集合相等，重放无重复。另加 event_kinds/not_event_kinds 过滤掉最后消息的分支，当前安全态仍必须足够验证后续写入。`state` 和 `state_after` 不是“过滤后 timeline 的顺带结果”。
+两账号加入同一 Realm，baseline 后停收，产生超过 timeline_limit 的消息及一次合法 Realm/Strand Control Move。以 limit=2 重连，逐 frame 检查上限；若截断，必须标记 limited，独立验证每条流的连续性和签名。按合法 scope 的 read.scan cursor 补齐后，完整 Event ID 集合与写入集合相等，重放无重复。另加 event_kinds/not_event_kinds 过滤掉最后消息的分支，当前安全态仍必须足够验证后续写入。`state` 和 `state_after` 不是“过滤后 timeline 的顺带结果”。
 
 ### R3：边写边分页，P1
 
@@ -175,7 +175,7 @@ Live 使用 `run-joint-e2e.ps1 -RunProfile joint-api -StartCoauth -StartMocks -G
 - SDK SyncFilter 序列化与 digest 使用 `realms/event_kinds/not_event_kinds`；HTTP client 按 `filter.event_kinds/filter.not_event_kinds` 发送。增加 wire 字段读取与摘要一致性回归。
 - Coland 读取点分隔 deepObject query，与 SDK HTTP client 一致。未知字段、重复 scalar、无效类型和 Realm ID 返回 `param_invalid`；不再将失败的 filter 反序列化当作无 filter。Cotest helper 同步改用规范参数编码。
 - snapshot 在权限检查后应用 kind allow/deny，deny 优先；独立的当前控制基线保持。游标记录过滤前位置，防止同一批被排除事件反复重放。
-- 每 Realm timeline 仅保留 limit 内最新事件；截断标记 `limited=true, preview_only=true`。当前代码没有重建首事件的 seal basis / 因果闭包，因此移除截断帧中原本取自当前 metadata 的 `state_at_window_start`，不作错误的历史状态声明。
+- 每 Realm timeline 仅保留 limit 内最新事件；截断标记 `limited=true`。缺少连续提交时按流补读，当前快照仅声明当前状态。
 - 新增两条 joint-api：filter 集合排序/重复项变化不改变 cursor scope；非法 filter 拒绝后正常 initial 仍可使用。原 kind 测试补充 allow 不命中与 deny 优先分支。账号流文件现有 10 条。
 - 两条旧 Event 幂等测试的占位 Strand ID 改成真实 Realm default Strand，避免在到达幂等验证之前因错误目标被拒绝。
 

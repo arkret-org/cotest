@@ -96,7 +96,6 @@ pub(super) async fn run(
         winning_commit,
         remaining_old_leaf_count,
         root_refs,
-        backup_refs,
     } = cleanup
     else {
         anyhow::bail!("home did not settle the rekey")
@@ -110,7 +109,6 @@ pub(super) async fn run(
             && winning_commit.stream_position == removed.commit.stream_position
             && remaining_old_leaf_count == 0
             && root_refs == [root.root_ref]
-            && backup_refs == [backup.backup_id]
     );
 
     let plaintext =

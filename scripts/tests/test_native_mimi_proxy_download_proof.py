@@ -41,17 +41,17 @@ def component():
                            "governance_generation": "0", "stream_position": str(position)}}
     originals = {
         "genesis": original("genesis", "ak.realm.create", 0, {}),
-        "allowed": original("allowed", "ak.realm.asset_privacy_policy", 1, {"value": {"download_mode": "direct", "direct_download_allowed": True}}),
+        "allowed": original("allowed", "ak.realm.settings.update", 1, {"expected_commit_id":"commit-genesis-settings", "settings":{"asset_privacy_policy":{"download_mode": "direct", "direct_download_allowed": True}}}),
         "message": original("message", "ak.message.create", 2, {"strand_id": strand, "track_name": "discussion", "content": {"body": "asset"}, "blob_refs": refs[:3]}),
         "binding": original("binding", "ak.mimi.room_binding", 3, binding),
-        "tightened": original("tightened", "ak.realm.asset_privacy_policy", 4, {"value": {"download_mode": "provider_proxy", "direct_download_allowed": False}}),
-        "restored": original("restored", "ak.realm.asset_privacy_policy", 5, {"value": {"download_mode": "direct", "direct_download_allowed": True}}),
+        "tightened": original("tightened", "ak.realm.settings.update", 4, {"expected_commit_id":"commit-allowed", "settings":{"asset_privacy_policy":{"download_mode": "provider_proxy", "direct_download_allowed": False}}}),
+        "restored": original("restored", "ak.realm.settings.update", 5, {"expected_commit_id":"commit-tightened", "settings":{"asset_privacy_policy":{"download_mode": "direct", "direct_download_allowed": True}}}),
         "revoked": original("revoked", "ak.mimi.room_binding", 6, dict(binding, status="revoked")),
     }
     def current(label):
         item = originals[label]
         return {"current_commit_id": item["commit"]["commit_id"], "current_event_id": label,
-                "value": item["event"]["payload"].get("value", item["event"]["payload"])}
+                "value": item["event"]["payload"].get("settings", item["event"]["payload"])}
     blobs = [{"id": ref, "size_bytes": len(body), "realm_id": realm if i == 1 else None,
               "visibility": "realm_bound" if i == 1 else "public", "payload": {"encryption": None},
               "redacted": False, "legal_hold": False} for i, (ref, body) in enumerate(zip(refs, bodies))]

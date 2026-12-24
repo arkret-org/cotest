@@ -24,7 +24,7 @@
     },
     {
       "name": "realm_policy_default",
-      "kind": "ak.realm.policy_bundle",
+      "kind": "ak.policy.set",
       "components_array": [
         "ak:realm:AaRfbi5sqNgNzzcqaDDsD5tsVkRS_qMFGKFnTcnsjmVG",
         "default"
@@ -58,7 +58,7 @@
     },
     {
       "name": "wrong_component_order_must_differ_realm_policy",
-      "kind": "ak.realm.policy_bundle",
+      "kind": "ak.policy.set",
       "components_array": [
         "default",
         "ak:realm:AaRfbi5sqNgNzzcqaDDsD5tsVkRS_qMFGKFnTcnsjmVG"

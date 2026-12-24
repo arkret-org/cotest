@@ -36,7 +36,7 @@ extended it — the authority-commit protocol deleted.
 7. Resubmit the byte-identical complete unit with the same idempotency key.
    Assert `duplicate` with the original ordered commits and no stream changes.
 8. Resolve the absent default discussion Strand through the normal helper.
-   Assert `ak.strand.create`, `ak.realm.default_strand.set` and
+   Assert `ak.strand.create`, `ak.realm.settings.update` and
    `ak.message.create` continue the same Realm stream with no gap.
 
 ## Acceptance

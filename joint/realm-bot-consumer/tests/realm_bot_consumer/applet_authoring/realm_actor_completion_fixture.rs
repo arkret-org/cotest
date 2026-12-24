@@ -185,16 +185,15 @@ async fn actual_completion_receiver<F>(
     );
     let audit = completion_journal_rows(path, "managed-authoring/delivery-audit/");
     assert_eq!(audit.len(), 2);
-    let records =
-        audit
-            .iter()
-            .map(|(_, raw)| {
-                serde_json::from_str::<
+    let records = audit
+        .iter()
+        .map(|(_, raw)| {
+            serde_json::from_str::<
                     arkret_models_applet::applet::AppletDeliveryAuthenticationRecord,
                 >(raw)
                 .unwrap()
-            })
-            .collect::<Vec<_>>();
+        })
+        .collect::<Vec<_>>();
     assert_eq!(
         records[0].stable_digest().unwrap(),
         records[1].stable_digest().unwrap()
@@ -260,8 +259,9 @@ async fn actual_completion_receiver<F>(
     );
     assert_eq!(
         problem["type"],
-        "https://arkret.org/problems/http_signature_invalid"
+        "https://arkret.org/problems/signature_invalid"
     );
+    assert_eq!(problem["reason_code"], "http_signature_invalid");
     assert_eq!(problem["status"], 401);
     assert!(
         mime.starts_with("application/problem+json"),

@@ -255,10 +255,9 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
         .context("commit the directed Invite to Bob's Station Y Account")?;
     let invite_id = InviteId::from_event_id(&submitted_event_id(&created)?);
     alice
-        .submit_event(
+        .submit_realm_setting(
             &realm,
-            EventKind::RealmPreviewPolicy.as_str(),
-            serde_json::to_value(PreviewPolicyPayload {
+            "preview_policy",(serde_json::to_value(PreviewPolicyPayload {
                 value: PreviewPolicyPayloadValue {
                     preview_kind: "directory_card".to_owned(),
                     audiences: vec!["invited".to_owned(), "realm_member".to_owned()],
@@ -271,8 +270,7 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
                     token: None,
                 },
                 reason: None,
-            })?,
-        )
+            })?)["value"].clone())
         .await?;
     let preview_request = SelfRealmJoinPreviewRequestBody {
         request_id: arkret_wire::RequestId::new(

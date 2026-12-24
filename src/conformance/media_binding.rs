@@ -102,7 +102,7 @@ fn validate_media_binding_fixture_metadata() -> Result<()> {
     Ok(())
 }
 
-/// Known media-backend type tags from `ak.realm.media_service.foci[].type`.
+/// Known media-backend type tags from `settings.media_service.foci[].type`.
 /// Mirrors the Signatures owner's
 /// `arkret_signatures::media::MediaBackendKind` enum; kept local so the vector suite runs under
 /// cotest's minimal direct-owner dependency slice.
@@ -284,7 +284,7 @@ pub fn run_token_issuer_unauthorised_vector() -> Result<()> {
         );
     }
 
-    // A rogue DID not anchored to `ak.realm.media_service.service_id`
+    // A rogue DID not anchored to `settings.media_service.service_id`
     // MUST fail closed at the binding-validation stage. We model the
     // anchor lookup as a simple membership predicate; downstream servers
     // resolve this via the realm-state epoch.
@@ -438,7 +438,7 @@ fn run_participant_binding_ed25519_vector() -> Result<()> {
     for (field, replacement) in tampers {
         let mut tampered = fields.clone();
         tampered[field] = replacement;
-        let mut bytes = b"ak.media.participant_binding.v1\0".to_vec();
+        let mut bytes = b"ak.media.participant_binding.v1\n".to_vec();
         bytes.extend_from_slice(&arkret_canonical::canonical_json_bytes(&tampered)?);
         if verifying.verify(&bytes, &signature).is_ok() {
             bail!("tampered participant binding field {field} verified");
@@ -448,7 +448,7 @@ fn run_participant_binding_ed25519_vector() -> Result<()> {
     for field in ["media", "issuer_kid"] {
         retired.as_object_mut().unwrap().remove(field);
     }
-    let mut old_input = b"ak.media.participant_binding.v1\0".to_vec();
+    let mut old_input = b"ak.media.participant_binding.v1\n".to_vec();
     old_input.extend_from_slice(&arkret_canonical::canonical_json_bytes(&retired)?);
     if verifying.verify(&old_input, &signature).is_ok() {
         bail!("retired seven-field binding verified");

@@ -61,11 +61,7 @@ fn encrypted() -> MlsEncryptedPayload<ContentBlock> {
             "encryption_profile":EncryptedPayloadScheme::EpochContentAead,
             "encryption_context":{
                 "epoch":"1","group_state_event_id":id(143),"content_key_salt":"A".repeat(43),
-                "root_ref":root,"key_commitment":format!("sha256:{}", "2".repeat(64)),
-                "protection":{
-                    "root_refs":[root],"blob_refs":[],
-                    "backup_ids":["ak:backup:01904100-0000-7000-8000-000000000001"]
-                }
+                "root_ref":root,"key_commitment":format!("sha256:{}", "2".repeat(64))
             },
             "ciphertext":"c2RrMDIzLW9wYXF1ZS1jb250ZW50"
         }))

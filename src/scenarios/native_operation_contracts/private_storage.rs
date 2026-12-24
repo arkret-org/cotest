@@ -143,8 +143,8 @@ pub(super) async fn run() -> Result<()> {
         let deletion_base=format!("/_arkret/self/keys/backups/{}",deletion_envelope.backup_id);
         let listing=client.sdk().list_key_backups(&KeyBackupsListQuery {
  series_id:None,backup_kind:None,cursor:None,limit:None }).await?;
-        let author=crate::scenarios::security_rotation_live::RotationAuthor::from_client(client)?;
-        let pointer=author.pointer(&envelope.series_id,1,Vec::new(),&listing.active_series.authority_commit_id)?;
+        let author=crate::scenarios::device_revoke_live::DeviceAuthor::from_client(client)?;
+        let pointer=author.pointer(&envelope.series_id,1,Vec::new(),None,&listing.active_series.authority_commit_id)?;
         crate::scenarios::human_device_producer_live::submit_and_expect_commit(client,&deployment.account,principal.device_id.as_str(),&pointer).await?;
         let accepted_pointer=crate::scenarios::mls_lifecycle_live::accepted_full_view(client,&pointer.event_id).await?;
         let challenge_request = KeysBackupsIssueUnlockChallengeRequestBody {
@@ -186,8 +186,8 @@ pub(super) async fn run() -> Result<()> {
         let recovery_authority=crate::scenarios::human_pcr_station_binding::recovery::prepare_recovery_authority_with_trusted_service(client,Some(trusted_service)).await?;
         let policy=crate::scenarios::mls_lifecycle_live::accepted_full_view(client,&recovery_authority.policy_event.event_id).await?;
         let (candidate,_gate,initial,_handoff,grant_ref)=fixture.recovery_candidate().await?;
-        let candidate_author=crate::scenarios::security_rotation_live::RotationAuthor::from_client(&candidate)?;
-        let recovery_session=crate::scenarios::security_rotation_live::create_verified_recovery_unlock_session_bound(&candidate,&candidate_author,&recovery_authority.method,recovery_authority.seed,
+        let candidate_author=crate::scenarios::device_revoke_live::DeviceAuthor::from_client(&candidate)?;
+        let recovery_session=crate::scenarios::device_revoke_live::create_verified_recovery_unlock_session_bound(&candidate,&candidate_author,&recovery_authority.method,recovery_authority.seed,
             candidate.principal.as_ref().context("candidate custody absent")?.device_signing_key.to_bytes(),(grant_ref,Base64UrlString::new(initial.session_public_key.thumbprint_sha256()?).map_err(anyhow::Error::msg)?),crate::scenarios::_helpers::coauth_bootstrap::JOINT_TRUST_DOMAIN.parse()?).await?;
         let delete_challenge:KeysBackupsDeleteChallenge=serde_json::from_value(expect_json(client.post(&format!("{deletion_base}/delete-challenges")).json(&KeysBackupsIssueDeleteChallengeRequestBody { request_id: arkret_wire::RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64) }),reqwest::StatusCode::OK).await?)?;
         let delete_transcript = delete_challenge.delete_intent_transcript_for_recovery_unlock(None);
@@ -197,7 +197,7 @@ pub(super) async fn run() -> Result<()> {
             delete_challenge.issued_at,
         )?;
         let recovery_signer = ed25519_dalek::SigningKey::from_bytes(&recovery_authority.seed);
-        let delete_request = KeysBackupsDeleteRequestBody {
+        let delete_request = KeysBackupsEraseRequestBody::Package { backup_id:deletion_envelope.backup_id.clone(),
             request_id: delete_challenge.request_id.clone(),
             challenge_token: delete_challenge.challenge_token.clone(),
             proof: HighRiskAuthorityProof::RecoveryUnlock(HighRiskRecoveryUnlockProofBody {
@@ -212,12 +212,11 @@ pub(super) async fn run() -> Result<()> {
                     signature: Some(arkret_canonical::base64url_encode(
                         recovery_signer.sign(&delete_binding).to_bytes(),
                     )),
-                    jws: None,
                 },
             }),
             reason: None,
         };
-        let replay_key=format!("{}:{}:{}",SCOPE[3],deletion_envelope.backup_id,delete_request.request_id);
+        let replay_key=format!("{}:{}:{}",SCOPE[3],deletion_envelope.backup_id,delete_challenge.request_id);
         let rollback_before=delete_footprint(&database,deletion_envelope.backup_id.as_str(),delete_challenge.challenge_token.as_str(),&replay_key).await?;
         let fault_database=database.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
@@ -225,7 +224,7 @@ pub(super) async fn run() -> Result<()> {
             db.batch_execute("CREATE FUNCTION cotest_reject_delete_receipt() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN IF NEW.operation_id='ak.self.keys.backup.command.erase' THEN RAISE EXCEPTION 'native delete receipt failure injection'; END IF; RETURN NEW; END $function$; CREATE TRIGGER cotest_reject_delete_receipt BEFORE INSERT ON idempotency_keys FOR EACH ROW EXECUTE FUNCTION cotest_reject_delete_receipt();")?;
             Ok(())
         }).await??;
-        let refused=client.post(&format!("{deletion_base}/erase")).canonical_json(&delete_request)?.send().await?;
+        let refused=client.post("/_arkret/self/keys/backups/erase").canonical_json(&delete_request)?.send().await?;
         let refused_status=refused.status();
         let refused_body:Value=refused.json().await?;
         let rollback_after=delete_footprint(&database,deletion_envelope.backup_id.as_str(),delete_challenge.challenge_token.as_str(),&replay_key).await?;
@@ -236,10 +235,10 @@ pub(super) async fn run() -> Result<()> {
         }).await??;
         retain_diagnostic("delete-rollback",&json!({"status":refused_status.as_u16(),"response":refused_body,"before":rollback_before,"after":rollback_after}))?;
         ensure!(refused_status==reqwest::StatusCode::INTERNAL_SERVER_ERROR && rollback_before==rollback_after,"receipt write failure did not roll back deletion and challenge consumption");
-        let deleted=delete_empty(client.post(&format!("{deletion_base}/erase")).json(&delete_request)).await?;
-        let delete_replay=delete_empty(client.post(&format!("{deletion_base}/erase")).json(&delete_request)).await?;
+        let deleted=delete_empty(client.post("/_arkret/self/keys/backups/erase").json(&delete_request)).await?;
+        let delete_replay=delete_empty(client.post("/_arkret/self/keys/backups/erase").json(&delete_request)).await?;
         ensure!(deleted==204 && deleted==delete_replay,"delete exact replay lost the atomically accepted outcome");
-        client.sdk().delete_key_backup(&deletion_envelope.backup_id,&delete_request).await?;
+        client.sdk().erase_key_backup(&delete_request).await?;
         let accepted_delete=delete_footprint(&database,deletion_envelope.backup_id.as_str(),delete_challenge.challenge_token.as_str(),&replay_key).await?;
         ensure!(accepted_delete["receipts"].as_array().is_some_and(|rows|rows.len()==1 && rows[0]["response_body"].is_null() && rows[0]["response_status"]==deleted),"delete response differs from its durable receipt");
         let trusted_base=format!("/_arkret/self/keys/backups/{}",trusted_envelope.backup_id);
@@ -263,7 +262,6 @@ pub(super) async fn run() -> Result<()> {
             signature: Some(arkret_canonical::base64url_encode(
                 principal.device_signing_key.sign(&initiating_binding).to_bytes(),
             )),
-            jws: None,
         };
         let (trusted_digest, trusted_binding) = trusted_challenge.delete_proof_binding_bytes(
             &trusted_transcript,
@@ -284,9 +282,8 @@ pub(super) async fn run() -> Result<()> {
                     .sign(&trusted_binding)
                     .to_bytes(),
             )),
-            jws: None,
         };
-        let trusted_request = KeysBackupsDeleteRequestBody {
+        let trusted_request = KeysBackupsEraseRequestBody::Package { backup_id:trusted_envelope.backup_id.clone(),
             request_id: trusted_challenge.request_id.clone(),
             challenge_token: trusted_challenge.challenge_token.clone(),
             proof: HighRiskAuthorityProof::TrustedRecoveryService(
@@ -300,11 +297,11 @@ pub(super) async fn run() -> Result<()> {
             reason: None,
         };
         let mut wrong_service = trusted_request.clone();
-        if let HighRiskAuthorityProof::TrustedRecoveryService(body) = &mut wrong_service.proof {
+        if let KeysBackupsEraseRequestBody::Package{proof: HighRiskAuthorityProof::TrustedRecoveryService(body),..}=&mut wrong_service {
             body.recovery_service_id = deployment.account.principal_id.clone();
         }
         let wrong = client
-            .post(&format!("{trusted_base}/erase"))
+            .post("/_arkret/self/keys/backups/erase")
             .canonical_json(&wrong_service)?
             .send()
             .await?;
@@ -313,20 +310,20 @@ pub(super) async fn run() -> Result<()> {
             "an undelegated service obtained delete authority"
         );
         let trusted_deleted =
-            delete_empty(client.post(&format!("{trusted_base}/erase")).json(&trusted_request))
+            delete_empty(client.post("/_arkret/self/keys/backups/erase").json(&trusted_request))
                 .await?;
         ensure!(
             trusted_deleted == 204
                 && delete_empty(
                     client
-                        .post(&format!("{trusted_base}/erase"))
+                        .post("/_arkret/self/keys/backups/erase")
                         .json(&trusted_request)
                 )
                 .await?
                     == trusted_deleted,
             "trusted-service delete did not preserve its accepted original"
         );
-        let trusted_key=format!("{}:{}:{}",SCOPE[3],trusted_envelope.backup_id,trusted_request.request_id);
+        let trusted_key=format!("{}:{}:{}",SCOPE[3],trusted_envelope.backup_id,trusted_challenge.request_id);
         let trusted_original=delete_footprint(&database,trusted_envelope.backup_id.as_str(),trusted_challenge.challenge_token.as_str(),&trusted_key).await?;
         ensure!(accepted_delete["backups"].as_array().is_some_and(Vec::is_empty), "native delete did not remove the accepted envelope");
         let id=deletion_envelope.backup_id.to_string();

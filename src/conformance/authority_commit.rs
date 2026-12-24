@@ -655,7 +655,6 @@ fn signed_event(mut event: Event) -> Result<Event> {
         signature: Some(arkret_wire::test_support::structural_only_event_signature(
             &digest,
         )),
-        jws: None,
     });
     event
         .validate_for_submit_structural()
@@ -773,8 +772,6 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
     let snapshot_signature =
         authority_signature(DetachedSignatureContext::RealmSnapshot, OLD_AUTHORITY_DID)?;
     let mut snapshot = RealmStateSnapshot {
-        purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
-        history_basis: None,
         snapshot_id: RealmSnapshotId::from_digest(Sha256::digest(b"cotest-snapshot").into()),
         realm_id: realm_id.clone(),
         governance_generation: 0,
@@ -795,7 +792,7 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
         )?)?,
     ));
 
-    let private_state = arkret_models_kernel::authority_commit::ManagementPrivateHandoffManifest {
+    let private_state = arkret_models_kernel::authority_commit::PrivateHandoffManifest {
         realm_id: realm_id.clone(),
         governance_generation: 0,
         final_stream_heads_digest: Hash::new(arkret_canonical::canonical_sha256(

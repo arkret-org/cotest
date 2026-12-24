@@ -195,7 +195,7 @@ async function structureCut(proof: DirectStructureProof, realm: string,
     expect(scan.truncated, "boundary requires the complete readable accepted prefix").toBe(false);
     const last = scan.commits.at(-1) as Record<string, unknown> | undefined;
     expect(last?.commit_id === heads[0].commit_id, "scan and complete current must cover one exact head").toBe(true);
-    const protectedKinds = ["member_state", "realm_history_access",
+    const protectedKinds = ["member_state", "realm_settings",
       "direct_conversation_binding", "mls_group"];
     const rows = orderByCanonicalKey(
       entries.filter((row: any) => protectedKinds.includes(row.selector.kind)),
@@ -1436,7 +1436,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   await assertWrongPlaintextStrand(alice, bob, requireEventRealmId(chat), chatId, proof!);
   const classified = await structureWrite(alice, "place", "ak.strand.update", undefined, topicId);
   expect(classified.payload?.strand_id).toBe(chatId);
-  expect(classified.payload?.expected_state_digest).toMatch(/^sha256:[a-f0-9]{64}$/);
+  expect(classified.payload?.expected_commit_id).toMatch(/^ak:stream_commit:[A-Za-z0-9_-]+$/);
   const patch = classified.payload?.patch as Record<string, { $op: string; value?: { space_id: string } }>;
   expect(patch.topic.value?.space_id).toBe(topicId);
   const chooseAlice = alice.locator(".direct-structure").getByRole("combobox", { name: "Chat", exact: true });
@@ -1509,11 +1509,11 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
     await expect(option).toContainText(secondTopicName);
     await expect(option).not.toContainText("(archived)");
   }
-  const rawEntries = (await readDirectCurrentSnapshot(proof!, requireEventRealmId(migrated))).entries as Array<{ selector: { kind: string; strand_id?: string }; value: unknown }>;
+  const rawEntries = (await readDirectCurrentSnapshot(proof!, requireEventRealmId(migrated))).entries as Array<{ selector: { kind: string; strand_id?: string }; revision:{commit_id:string}; value: unknown }>;
   const exactChat = rawEntries.filter(row => row.selector.kind === "strand" && row.selector.strand_id === chatId);
   expect(exactChat).toHaveLength(1);
   await rejectDirectStructureEvent(proof!, migrated, "classify-archived-topic", "ak.strand.update", {
-    strand_id: chatId, expected_state_digest: `sha256:${sha256CanonicalJson(exactChat[0].value)}`,
+    strand_id: chatId, expected_commit_id: exactChat[0].revision.commit_id,
     patch: { topic: { $op: "set", value: { space_id: secondTopicId, rank: "a0" } } },
   }, "direct_conversation_participant_authority_denied");
   const repaired = await structureWrite(alice, "unplace", "ak.strand.update");
@@ -1688,7 +1688,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   const founderTemplate = isDeepStrictEqual(genesis.actor_id, classified.actor_id) ? classified : bobWatch;
   expect(founderTemplate.actor_id).toEqual(genesis.actor_id);
   const founderSender = founderTemplate === classified ? undefined : proof!.peer;
-  await rejectDirectStructureEvent(proof!, founderTemplate, "technical-root-operational", "ak.realm.freeze", {},
+  await rejectDirectStructureEvent(proof!, founderTemplate, "technical-root-operational", "ak.realm.lifecycle.set", {expected_commit_id:null,archived:false,frozen:true},
     "direct_conversation_root_mask_violation", founderSender);
   await rejectDirectStructureEvent(proof!, founderTemplate, "main-redaction", "ak.redaction", { target_ref: mainId },
     "direct_conversation_root_mask_violation", founderSender);
@@ -1717,7 +1717,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
     strand_id: chatId, patch: { tracks: { $op: "set", value: (chat.payload!.object as Record<string, unknown>).tracks } },
   }, "schema_violation");
   await rejectSigned("chat-topic-subpath", classified, "ak.strand.update", {
-    strand_id: chatId, expected_state_digest: classified.payload!.expected_state_digest,
+    strand_id: chatId, expected_commit_id: classified.payload!.expected_commit_id,
     patch: { "topic.rank": { $op: "set", value: "a0" } },
   }, "schema_violation");
   await rejectSigned("topic-parent", topic, "ak.space.create", {

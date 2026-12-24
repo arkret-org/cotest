@@ -77,8 +77,8 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
             && bundle.current_assertion.current_generation == 0
             && bundle.authority_transitions.is_empty()
             && bundle.current_assertion.realm_stream_head.stream_ref == realm_stream
-            && bundle.current_assertion.realm_stream_head.stream_position == 8,
-        "bundle must bind genesis to the current nine-Commit head"
+            && bundle.current_assertion.realm_stream_head.stream_position == 5,
+        "bundle must bind genesis to the current six-Commit head"
     );
     let freshness = arkret_identity::RealmAuthorityFreshness::new(
         arkret_canonical::Timestamp::now(),
@@ -162,7 +162,7 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
         }
     }
     ensure!(
-        positions == (0..=8).collect::<Vec<u64>>(),
+        positions == (0..=5).collect::<Vec<u64>>(),
         "verified scan must cover the whole founding chain: {positions:?}"
     );
     ensure!(

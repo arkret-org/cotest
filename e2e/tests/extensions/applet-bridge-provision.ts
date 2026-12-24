@@ -19,7 +19,7 @@ export async function provisionAppletBot(request: APIRequestContext,token:string
     if (!botOperation) throw new Error("Independent Bot provision requires its own identity material");
     const material = await request.post(`${authorBaseUrl}/inspect/bot-authoring-material`, {
       data: {applet_id:signed.applet_package.applet_id,effective_scope:previewBody.effective_scope,request_id:previewBody.request_id,
-        material:{inception:{did:botOperation.did,scid:botOperation.scid,versionId:botOperation.versionId,entry:botOperation.entry,didDocument:botOperation.didDocument},control_seed_b64url:botOperation.control_seed_b64url,request_id:previewBody.request_id}},
+        material:{device_id:botOperation.device_id,display_name:botOperation.display_name,endpoint_seed_b64url:botOperation.endpoint_seed_b64url,hpke_private_key_b64url:botOperation.hpke_private_key_b64url,request_id:previewBody.request_id}},
     });
     expect(material.status(), await material.text()).toBe(200);
     const {display_name,...fields}=previewBody;
@@ -213,8 +213,9 @@ export async function provisionAppletBot(request: APIRequestContext,token:string
     expect(Object.keys(authorOutcome)).toEqual(["create_event"]);
     expect(createEvent.kind).toBe("ak.realm.actor.create");
     expect(createEvent.scope_ref).toEqual({kind:"realm_control",realm_id:realmId});
-    expect((createEvent.payload as Record<string,unknown>).actor_id).toEqual(managedActorId(botOperation,realmId));
+    expect(createEvent.payload).not.toHaveProperty("actor_id");
     const commit = await submitManagedActorCreation(request,signed,createEvent,`${idempotencyKey}-bot-create`);
+    botOperation.creation_event_id = String(createEvent.event_id);
     const creationRef={event_id:createEvent.event_id,commit_id:commit.commit_id,stream_ref:commit.stream_ref,stream_position:commit.stream_position};
     if (exerciseAuthoringKats) {
       const replay = await submitManagedActorCreation(request,signed,createEvent,`${idempotencyKey}-bot-create`);

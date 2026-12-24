@@ -360,14 +360,6 @@ pub async fn prepare(
             )?,
             content_context,
             outer_event: outer.clone(),
-            protection: ContentProtection {
-                root_refs: vec![root_ref.clone()],
-                blob_refs: vec![],
-                backup_refs: backup
-                    .iter()
-                    .map(|packet| packet.backup_id.clone())
-                    .collect(),
-            },
         };
         let frozen = FrozenContent {
             intent_digest: operation.clone(),
@@ -396,19 +388,10 @@ pub async fn prepare(
             && frozen.material.content_context.root_ref == root_ref,
         "frozen native content intent changed"
     );
-    ensure!(
-        frozen.material.protection.root_refs == [root_ref.clone()]
-            && frozen.material.protection.blob_refs.is_empty(),
-        "unexpected content protection references"
-    );
     match (&frozen.backup, agent) {
-        (None, true) => ensure!(
-            frozen.material.protection.backup_refs.is_empty(),
-            "ordinary Agent cannot publish backup references"
-        ),
+        (None, true) => (),
         (Some(backup), false) => ensure!(
             backup.actor_id == event.actor_id
-                && frozen.material.protection.backup_refs == [backup.backup_id.clone()]
                 && backup.contents.len() == 1
                 && backup.contents[0].item_kind == SecretStorageItemKind::ContentEpochRoot
                 && backup.contents[0].root_context.as_ref() == Some(&context)
@@ -451,7 +434,6 @@ pub async fn prepare(
                     ),
                 "unexpected native root PUT identity"
             );
-            frozen.material.protection.backup_refs = vec![result.backup_id];
         }
     }
     source.check_session()?;

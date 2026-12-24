@@ -237,13 +237,14 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         ),
         "fresh selector is not explicitly never_written"
     );
-    let premature_null = StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::All, None)
-        .with_expected_value(StrandWatchValue::Cleared(()));
+    let premature_revision =
+        StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::All, None)
+            .with_expected_commit_id(arkret_wire::StreamCommitId::from_digest([1; 32]));
     refused(
         &alice,
-        &event(&alice, &realm, &premature_null).await?,
+        &event(&alice, &realm, &premature_revision).await?,
         StatusCode::CONFLICT,
-        "failed_precondition",
+        "cas_conflict",
     )
     .await?;
     ensure!(
@@ -351,24 +352,22 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         initial.clone(),
         initial
             .clone()
-            .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
-                level: StrandWatchLevel::All,
-                level_public: None,
-            })),
+            .with_expected_commit_id(arkret_wire::StreamCommitId::from_digest([2; 32])),
         initial
             .clone()
-            .with_expected_value(StrandWatchValue::Cleared(())),
+            .with_expected_commit_id(arkret_wire::StreamCommitId::from_digest([3; 32])),
     ] {
         refused(
             &alice,
             &event(&alice, &realm, &payload).await?,
             StatusCode::CONFLICT,
-            "failed_precondition",
+            "cas_conflict",
         )
         .await?;
         current(read(&alice, &request, 0).await?, &first, first_value)?;
     }
-    let clear = StrandWatchSetPayload::clear(strand.clone()).with_expected_value(first_value);
+    let clear = StrandWatchSetPayload::clear(strand.clone())
+        .with_expected_commit_id(first.commit_id.clone());
     let clear_event = event(&alice, &realm, &clear).await?;
     let cleared =
         submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &clear_event).await?;
@@ -397,12 +396,12 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         &alice,
         &event(&alice, &realm, &initial).await?,
         StatusCode::CONFLICT,
-        "failed_precondition",
+        "cas_conflict",
     )
     .await?;
     let restored_payload =
         StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::Muted, None)
-            .with_expected_value(StrandWatchValue::Cleared(()));
+            .with_expected_commit_id(cleared.commit_id.clone());
     let restored_event = event(&alice, &realm, &restored_payload).await?;
     let restored =
         submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &restored_event).await?;
@@ -446,12 +445,10 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
 
     let public_payload =
         StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::All, Some(true))
-            .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
-                level: StrandWatchLevel::Muted,
-                level_public: None,
-            }));
+            .with_expected_commit_id(restored.commit_id.clone());
     let public_event = event(&alice, &realm, &public_payload).await?;
-    submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &public_event).await?;
+    let public_commit =
+        submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &public_event).await?;
     let scan = bob
         .sdk()
         .scan_commit_stream_to_head(
@@ -477,12 +474,10 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     )), "explicit public opt-in was absent from the member snapshot");
     let next_public =
         StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::Participating, Some(true))
-            .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
-                level: StrandWatchLevel::All,
-                level_public: Some(true),
-            }));
+            .with_expected_commit_id(public_commit.commit_id.clone());
     let next_public_event = event(&alice, &realm, &next_public).await?;
-    submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &next_public_event).await?;
+    let next_public_commit =
+        submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &next_public_event).await?;
     let scan = bob
         .sdk()
         .scan_commit_stream_to_head(
@@ -542,11 +537,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         "not_found",
     )
     .await?;
-    let revoked_payload =
-        bob_payload.with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
-            level: StrandWatchLevel::Participating,
-            level_public: None,
-        }));
+    let revoked_payload = bob_payload.with_expected_commit_id(bob_commit.commit_id.clone());
     let revoked_event = event(&bob, &realm, &revoked_payload).await?;
     refused(
         &bob,
@@ -556,10 +547,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     )
     .await?;
     let final_payload = StrandWatchSetPayload::clear(request.strand_id.clone())
-        .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
-            level: StrandWatchLevel::Participating,
-            level_public: Some(true),
-        }));
+        .with_expected_commit_id(next_public_commit.commit_id.clone());
     let final_event = event(&alice, &realm, &final_payload).await?;
     let final_commit =
         submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &final_event).await?;
@@ -597,7 +585,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
                 &alice,
                 &realm,
                 &StrandWatchSetPayload::set(request.strand_id.clone(), level, None)
-                    .with_expected_value(StrandWatchValue::Cleared(())),
+                    .with_expected_commit_id(final_commit.commit_id.clone()),
             )
             .await?,
         );
@@ -627,7 +615,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
             StatusCode::CONFLICT => {
                 let problem: serde_json::Value = reply.json().await?;
                 ensure!(
-                    problem["type"] == "https://arkret.org/problems/failed_precondition",
+                    problem["type"] == "https://arkret.org/problems/cas_conflict",
                     "unexpected CAS race conflict: {problem}"
                 );
                 loser = Some(index);
@@ -653,7 +641,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
                 );
                 let problem: serde_json::Value = retry.json().await?;
                 ensure!(
-                    problem["type"] == "https://arkret.org/problems/failed_precondition",
+                    problem["type"] == "https://arkret.org/problems/cas_conflict",
                     "exact CAS loser retry did not re-evaluate the current value: {problem}"
                 );
                 loser = Some(index);

@@ -30,7 +30,7 @@ use arkret_models_collaboration::mimi_operations::{
     MimiRequestConsentRequestBody, MimiUpdateConsentRequestBody,
 };
 use arkret_signatures::{
-    PublicKeyMaterial, sign_native_ed25519, verify_ed25519_detached_jws_payload_proof,
+    PublicKeyMaterial, sign_native_ed25519, verify_ed25519_payload_proof,
 };
 use arkret_wire::{Audience, DidUrl, DomainSeparationId, Hash, PayloadProof, ProofContextId};
 use ed25519_dalek::SigningKey;
@@ -210,7 +210,7 @@ fn assert_cross_family_theft_is_rejected(
 ) -> Result<()> {
     for source in families {
         let proof = signed_proof(signing_key, |proof| (source.binding_bytes)(proof))?;
-        verify_ed25519_detached_jws_payload_proof(
+        verify_ed25519_payload_proof(
             &proof,
             &(source.binding_bytes)(&proof)?,
             public_key,
@@ -248,7 +248,7 @@ fn assert_cross_family_theft_is_rejected(
                     target.name
                 );
             }
-            if verify_ed25519_detached_jws_payload_proof(&stolen, &target_binding, public_key)
+            if verify_ed25519_payload_proof(&stolen, &target_binding, public_key)
                 .is_ok()
             {
                 bail!(
@@ -304,14 +304,13 @@ fn assert_context_alone_decides(
     }
 
     let mut signed = proof;
-    signed.jws = None;
     signed.signature = Some(sign_native_ed25519(signing_key, &forged_bytes));
     // Same key, same body digest, same verification_method / created_at /
     // domain / audience: only `context` differs, and only the forged transcript
     // verifies.
-    verify_ed25519_detached_jws_payload_proof(&signed, &forged_bytes, public_key)
+    verify_ed25519_payload_proof(&signed, &forged_bytes, public_key)
         .map_err(|error| anyhow!("forged-context transcript did not verify at all: {error}"))?;
-    if verify_ed25519_detached_jws_payload_proof(&signed, &target_binding, public_key).is_ok() {
+    if verify_ed25519_payload_proof(&signed, &target_binding, public_key).is_ok() {
         bail!(
             "`{}` accepted a signature made under `{}` over an otherwise byte-identical transcript",
             target.expected_context,
@@ -348,7 +347,6 @@ fn unsigned_proof() -> Result<PayloadProof> {
         audience: Some(Audience::Single(MIMI_AUDIENCE.to_owned())),
         proof_purpose: None,
         signature: Some("A".repeat(86)),
-        jws: None,
     })
 }
 
@@ -358,7 +356,6 @@ fn signed_proof(
 ) -> Result<PayloadProof> {
     let mut proof = unsigned_proof()?;
     let binding = binding_bytes(&proof)?;
-    proof.jws = None;
     proof.signature = Some(sign_native_ed25519(signing_key, &binding));
     Ok(proof)
 }

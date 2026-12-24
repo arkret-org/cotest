@@ -47,7 +47,6 @@ fn unsigned(
     domain: &str,
 ) -> UnsignedPayloadProof {
     UnsignedPayloadProof {
-        kind: "detached_jws".into(),
         verification_method: member.method.clone(),
         payload_digest: digest,
         created_at: arkret_canonical::normalize_timestamp_canonical(
@@ -73,7 +72,6 @@ fn sign(
         audience: proof.audience,
         proof_purpose: None,
         payload_digest: None,
-        jws: None,
         signature: Some(arkret_canonical::base64url_encode(
             member.key.sign(bytes).to_bytes(),
         )),

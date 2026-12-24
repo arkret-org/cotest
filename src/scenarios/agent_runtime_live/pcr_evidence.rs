@@ -227,7 +227,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         .await?,
     )?;
     ensure!(
-        matches!(accepted, AuthoritySubmitResponseBody::Accepted { status: AuthorityCommitStatus::Committed, commit } if commit.realm_id() == Some(&agent.agent_pcr) && commit.event_ref == event.event_id),
+        matches!(&accepted, AuthoritySubmitResponseBody::Accepted { status: AuthorityCommitStatus::Committed, commit } if commit.realm_id() == Some(&agent.agent_pcr) && commit.event_ref == event.event_id),
         "delegated profile did not commit in the Agent PCR"
     );
     let frozen =
@@ -311,18 +311,13 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     .await?;
     let mut patch = arkret_wire::Patch::new();
     patch.insert("display_name", "Updated delegated Agent profile")?;
-    let current: arkret_models_kernel::events_payloads::actor_profile::ActorProfileCreatePayload =
-        serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-    let profile = current.materialize(&event)?;
     let update = arkret_models_kernel::events_payloads::actor_profile::ActorProfileUpdatePayload {
-        expected_commit_id: None,
+        expected_commit_id: Some(Some(match &accepted {
+            AuthoritySubmitResponseBody::Accepted { commit, .. } => commit.commit_id.clone(),
+            _ => anyhow::bail!("profile not committed"),
+        })),
         actor_profile_id: arkret_wire::ActorProfileId::from_event_id(&event.event_id),
         patch,
-        expected_state_digest: Some(
-            arkret_models_kernel::events_payloads::actor_profile::ActorProfileUpdatePayload::state_digest(
-                &profile,
-            )?,
-        ),
     };
     let updated = sign(
         arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ActorProfileUpdate>::new(
@@ -441,7 +436,6 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
                 audience: None,
                 proof_purpose: None,
                 signature: None,
-                jws: None,
             },
         );
         grant.proof.payload_digest = Some(grant.payload_digest()?);
@@ -607,7 +601,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         ensure!(genesis_commit.event_ref == genesis.event_id && genesis_commit.governance_generation == 0, "genesis lacks its generation-zero covering Commit");
         ensure!(genesis.payload["object"]["governance_station_id"] == station_id.as_str(), "genesis names another generation-zero governance Station");
         ensure!(genesis.payload["object"]["purpose"] == "agent_control" && genesis.payload["object"]["initial_history_access"] == "since_join" && genesis.payload["object"].get("founding_device_descriptor").is_none(), "Agent genesis does not use the shared control Realm policy");
-        let history = db.query_one("SELECT value,current_commit_id FROM realm_bootstrap_current_states WHERE realm_id=$1 AND state_family='realm_history_access'", &[&agent_realm.as_str()])?;
+        let history = db.query_one("SELECT value->'history_access',current_commit_id FROM realm_bootstrap_current_states WHERE realm_id=$1 AND state_family='realm_settings'", &[&agent_realm.as_str()])?;
         ensure!(history.get::<_,serde_json::Value>(0) == "since_join" && history.get::<_,String>(1) == genesis_commit.commit_id.as_str(), "shared control history current is not derived from the exact Agent genesis");
         ensure!(events.iter().all(|event| event.kind != arkret_wire::EventKind::MlsGenesis), "unexpected MLS genesis before encryption assertion");
         let groups: i64 = db.query_one("SELECT count(*) FROM mls_group_current_states WHERE realm_id=$1", &[&agent_realm.as_str()])?.get(0);

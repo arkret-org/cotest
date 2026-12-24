@@ -51,8 +51,6 @@ fn main() -> Result<()> {
         "principal-control-realm-id" => wire::principal_control_realm(input)?,
         "webvh-placeholder-did" => wire::webvh_placeholder_did_command(input)?,
         "webvh-genesis" => wire::webvh_genesis(input)?,
-        "realm-actor-inception" => wire::realm_actor_inception(input)?,
-        "native-archive-recipient-public-key" => wire::native_archive_recipient_public_key(input)?,
         "applet-realm-actor-replay" => wire::applet_realm_actor_replay(input)?,
         "applet-configuration-delivery" => wire::applet_configuration_delivery(input)?,
         "applet-configuration-candidate" => wire::applet_configuration_candidate(input)?,

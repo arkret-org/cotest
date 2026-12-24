@@ -239,12 +239,15 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
         matches!(&current, ExactCurrentStateReadResponseBody::Present { current_state: ExactCurrentState::StrandWatch(current_state), .. } if current_state.value == StrandWatchValue::Set(StrandWatchExpectedValue { level: StrandWatchLevel::All, level_public: None })),
         "Agent own Watch did not retain its current value"
     );
-    let clear = StrandWatchSetPayload::clear(strand).with_expected_value(StrandWatchValue::Set(
-        StrandWatchExpectedValue {
-            level: StrandWatchLevel::All,
-            level_public: None,
-        },
-    ));
+    let ExactCurrentStateReadResponseBody::Present {
+        current_state: ExactCurrentState::StrandWatch(observed_watch),
+        ..
+    } = &current
+    else {
+        anyhow::bail!("watch revision is unavailable")
+    };
+    let watch_revision = observed_watch.revision.commit_id.clone();
+    let clear = StrandWatchSetPayload::clear(strand).with_expected_commit_id(watch_revision);
     let event = watch(clear)?;
     let accepted = agent.runtime.submit_authored_event(&event).await?;
     ensure!(

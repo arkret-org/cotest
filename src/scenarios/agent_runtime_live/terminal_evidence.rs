@@ -360,14 +360,14 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
         .send()
         .await?;
     ensure!(
-        response.status().as_u16() == arkret_wire::ErrorCode::ClaimFailed.http_status(),
+        response.status().as_u16() == arkret_wire::ErrorCode::InvalidRequest.http_status(),
         "terminal claim did not use the opaque claim_failed status: {}",
         response.status()
     );
     let problem: arkret_wire::Problem = response.json().await?;
     ensure!(
-        problem.code() == arkret_wire::ErrorCode::CLAIM_FAILED
-            && problem.status == arkret_wire::ErrorCode::ClaimFailed.http_status()
+        problem.diagnostic_code() == arkret_wire::ReasonCode::CLAIM_FAILED
+            && problem.status == arkret_wire::ErrorCode::InvalidRequest.http_status()
             && problem.extensions.is_empty(),
         "terminal claim disclosed its private target failure: {problem:?}"
     );

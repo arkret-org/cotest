@@ -58,15 +58,10 @@ import { handleInspect } from "./_shared/inspect.mjs";
 import { canonicalJson, readJson } from "./_shared/http.mjs";
 import { replaceStateFileSync } from "./_shared/atomic-state.mjs";
 import { isolateRequestFailure } from "./_shared/request-handler.mjs";
-import { ManagerArchive } from "./_shared/manager-archive.mjs";
 
 const port = parseInt(process.env.MOCK_APPLET_REGISTRY_PORT ?? "0", 10);
 const durableStateFile = process.env.MOCK_APPLET_REGISTRY_STATE_FILE;
 const durableStateKeyFile = process.env.MOCK_APPLET_REGISTRY_STATE_KEY_FILE;
-const managerArchive = process.env.MOCK_APPLET_REGISTRY_ARCHIVE_FILE
-  ? new ManagerArchive(process.env.MOCK_APPLET_REGISTRY_ARCHIVE_FILE,
-      process.env.MOCK_APPLET_REGISTRY_ARCHIVE_KEY_FILE, durableStateKeyFile)
-  : undefined;
 const durableStateSchema = "cotest.mock_applet_registry_state_encrypted.v1";
 const durableStateKey = durableStateFile
   ? readDurableStateKey(durableStateKeyFile)
@@ -940,24 +935,11 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
     return;
   }
 
-  if (url.pathname === "/inspect/realm-actor-inception" && req.method === "POST") {
-    if (!managerArchive) {
-      res.statusCode = 503;
-      res.end(JSON.stringify({ error: "native_manager_archive_unavailable" }));
-      return;
-    }
-    const body = await readJson(req);
-    const inception = managerArchive.prepareInception(body,
-      input => runCotestWire("realm-actor-inception", input));
-    res.end(canonicalJson(inception));
-    return;
-  }
-
   if (url.pathname === "/inspect/bot-authoring-material" && req.method === "POST") {
     const body = await readJson(req);
     const packageInfo = packagesByApplet.get(body?.applet_id);
     if (!packageInfo || !body.request_id || !body.effective_scope || !body.material ||
-        Object.hasOwn(body.material, "content_backup_private_key_b64url")) {
+        Object.keys(body.material).some(key => !["device_id","endpoint_seed_b64url","hpke_private_key_b64url","display_name","request_id"].includes(key))) {
       res.statusCode = 400;
       res.end(JSON.stringify({ error: "invalid_bot_authoring_material" }));
       return;
@@ -979,8 +961,7 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
   if (url.pathname === "/inspect/ghost-authoring-material" && req.method === "POST") {
     const body = await readJson(req);
     const packageInfo = packagesByApplet.get(body?.applet_id);
-    if (!packageInfo || !body.external_ref || !body.effective_scope || !body.material ||
-        Object.hasOwn(body.material, "content_backup_private_key_b64url")) {
+    if (!packageInfo || !body.external_ref || !body.effective_scope || !body.material) {
       res.statusCode = 400;
       res.end(JSON.stringify({ error: "invalid_ghost_authoring_material" }));
       return;
@@ -1084,7 +1065,7 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
     const material = authoringRequest?.purpose === "provision_bot"
       ? packageInfo.botAuthoringMaterials?.[canonicalJson([authoringRequest?.basis?.effective_scope, authoringRequest?.basis?.request_id])]
       : packageInfo.ghostAuthoringMaterials?.[canonicalJson([authoringRequest?.basis?.effective_scope,authoringRequest?.basis?.external_ref ?? null])];
-    if (!material?.inception || !material.control_seed_b64url || !material.request_id) {
+    if (!material?.device_id || !material.endpoint_seed_b64url || !material.hpke_private_key_b64url || !material.request_id) {
       res.statusCode = 409;
       res.end(JSON.stringify({ error: "applet_managed_actor_authoring_material_missing" }));
       return;
@@ -1095,19 +1076,9 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
       res.end(JSON.stringify({ error: "applet_service_key_unavailable" }));
       return;
     }
-    if (!managerArchive) {
-      res.statusCode = 503;
-      res.end(JSON.stringify({ error: "native_manager_archive_unavailable" }));
-      return;
-    }
-    const outcome = managerArchive.authorOriginal(material.inception, privateInput => runCotestWire("applet-realm-actor-author", {
-      ...previewInput,
-      ...material,
-      ...privateInput,
-      service_signing_seed_b64url: servicePrivateJwk.d,
-    }), privateKey => runCotestWire("native-archive-recipient-public-key", {
-      content_backup_private_key_b64url: privateKey,
-    }).public_key_base64url);
+    const outcome = runCotestWire("applet-realm-actor-author", {
+      ...previewInput, ...material, service_signing_seed_b64url: servicePrivateJwk.d,
+    });
     if (outcome.error) {
       res.statusCode = outcome.status ?? 400;
       res.end(canonicalJson({ error: outcome.error }));

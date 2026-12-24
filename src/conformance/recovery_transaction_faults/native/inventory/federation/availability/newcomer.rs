@@ -460,34 +460,9 @@ async fn run_case(
             std::time::Duration::try_from(grant.expires_at - arkret_canonical::Timestamp::now())
                 .unwrap_or_default();
         tokio::time::sleep(until_expiry + std::time::Duration::from_millis(100)).await;
-        let terminal = governor
-            .station
-            .query_join_terminal(
-                &third.station,
-                &arkret_wire::MlsJoinFinalityRequestBody {
-                    join_commit_id: admitted.join.commit_id.clone(),
-                    claim_attestation: original_claim.claim_attestation.clone(),
-                },
-            )
-            .await?
-            .context("G must issue an AdmittedAdd terminal receipt after the winning Add")?;
-        let history = governor
-            .controller
-            .sdk()
-            .open_service_resolution(governor.station.service_id())
-            .await?;
-        arkret::verify_mls_join_claim_terminal_receipt(&terminal, &history)?;
-        ensure!(
-            terminal.governor_service_id == *governor.station.service_id()
-                && terminal.realm_id == realm
-                && terminal.join_commit_id == admitted.join.commit_id
-                && terminal.claim_id == original_claim.claim_attestation.claim_id
-                && terminal.keypackage_ref.as_str() == original_claim.keypackage_ref.as_str()
-                && terminal.terminal_outcome
-                    == arkret_wire::MlsJoinClaimTerminalOutcome::AdmittedAdd
-                && terminal.winning_terminal_commit_id == winner.commit.commit_id,
-            "G must preserve the winning Add in its terminal receipt after the original grant expires: {terminal:?}"
-        );
+        // Expiry cannot undo a winning Add or authorize a second transition.
+        unique_winner(db, &winner).await?;
+        ensure!(current(&owner, &realm).await? == next);
         let prior_group = ArkretMlsGroup::restore_from_state_record(&snapshot)?;
         for event in [&before_join, &before_add] {
             require_unreadable(&peer, &prior_group, &owner, &mut joined, event)

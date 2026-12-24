@@ -177,7 +177,7 @@ fn issue_session_grant(
     };
     let proof = &request.accepted_device_possession_proof;
     if proof.audience_id.as_str() != target_audience {
-        return Err(arkret_wire::ErrorCode::AUDIENCE_MISMATCH);
+        return Err(arkret_wire::ReasonCode::AUDIENCE_MISMATCH);
     }
     if request.validate().is_err() {
         return Err(arkret_wire::ReasonCode::PROOF_INVALID);

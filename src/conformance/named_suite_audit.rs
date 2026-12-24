@@ -19,7 +19,7 @@ use super::{
     AEAD_NONCE_REPLAY_ENTRYPOINT, AGENT_MLS_KEYPACKAGE_AUTHORIZATION_ENTRYPOINT,
     BLOB_STREAM_AEAD_ENTRYPOINT, CALL_CURRENT_ENTRYPOINT, CALL_MEDIA_LIFECYCLE_ENTRYPOINT,
     CALL_STATE_CORE_ENTRYPOINT, CAPABILITY_LINEAGE_LIFETIME_ENTRYPOINT,
-    CAPABILITY_RELINQUISH_AUTHORING_ENTRYPOINT, CONTENT_BACKUP_SOURCE_ENTRYPOINT,
+    CAPABILITY_RELINQUISH_AUTHORING_ENTRYPOINT,
     CONTENT_HISTORY_ENTRYPOINT, CRYPTO_HPKE_ENTRYPOINT, CURSOR_NEGATIVE_ENTRYPOINT,
     CorpusExecutionResult, DETACHED_OBJECT_SIGNATURE_ENTRYPOINT,
     FINAL_CONFORMANCE_CLOSURE_ENTRYPOINT, KEY_BACKUP_HARDENING_ENTRYPOINT,
@@ -38,7 +38,7 @@ use super::{
     run_auth_session_proof_suite, run_authority_commit_suite, run_blob_stream_aead_suite,
     run_call_current_suite, run_call_media_lifecycle_suite, run_call_state_core_suite,
     run_capability_lineage_lifetime_suite, run_capability_relinquish_authoring_suite,
-    run_content_backup_source_suite, run_content_history_fixture_suite, run_crypto_hpke_suite,
+    run_content_history_fixture_suite, run_crypto_hpke_suite,
     run_cursor_negative_suite, run_detached_object_signature_suite, run_encoding_fixture_suite,
     run_event_envelope_fixture_suite, run_fanout_route_miss_suite,
     run_file_transfer_stream_aead_fixture_suite, run_final_conformance_closure_suite,
@@ -327,7 +327,6 @@ const RUNNERS: &[(&str, Runner)] = &[
     ("ak.suite.peer.event_submit.semantic_union.v1", Runner::Contract(&[("peer-event-submit-semantic-union-fixture.json", &["/cases"])])),
     ("ak.suite.protocol.edge_cases.v1", Runner::Contract(&[("protocol-edge-cases-fixture.json", &["/cases"])])),
     ("ak.suite.reaction.authority_order.v1", Runner::Contract(&[("reaction-authority-order-fixture.json", &["/cases"])])),
-    ("ak.suite.realm_actor.content_backup.v1", Runner::Contract(&[("realm-actor-content-backup-fixture.json", &["/decision_cases", "/schema_validation_cases"])])),
     ("ak.suite.realm_actor.contract.v1", Runner::Contract(&[("realm-actor-signature-kat-fixture.json", &["/cases"])])),
     ("ak.suite.signer_key.historical_commit_coordinate.v1", Runner::Contract(&[("signer-key-historical-coordinate-fixture.json", &["/execution_cases"])])),
     ("ak.suite.space.rank_rebalance.v1", Runner::Contract(&[("space-rank-rebalance-fixture.json", &["/cases"])])),
@@ -471,10 +470,6 @@ const RUNNERS: &[(&str, Runner)] = &[
     (
         BLOB_STREAM_AEAD_ENTRYPOINT,
         Runner::Cases(run_blob_stream_aead_suite),
-    ),
-    (
-        CONTENT_BACKUP_SOURCE_ENTRYPOINT,
-        Runner::Cases(run_content_backup_source_suite),
     ),
     (
         CALL_CURRENT_ENTRYPOINT,

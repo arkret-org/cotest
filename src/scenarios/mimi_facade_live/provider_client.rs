@@ -130,7 +130,6 @@ pub(super) async fn run(
         proofs: vec![proof(server, &requester.method)?],
     };
     request.proofs[0].payload_digest = Some(request.payload_digest()?);
-    request.proofs[0].jws = None;
     request.proofs[0].signature = Some(sign(
         &request.unsigned_proof_binding_bytes(&request.proofs[0].unsigned())?,
         &requester.key,
@@ -200,7 +199,6 @@ pub(super) async fn run(
     };
     update.signature.payload_digest = Some(update.payload_digest()?);
     let bytes = update.unsigned_signature_binding_bytes(&update.signature.unsigned())?;
-    update.signature.jws = None;
     update.signature.signature = Some(sign(&bytes, &requester.key)?);
     let before = counts(database, pcr.as_str()).await?;
     let failure = sdk.mimi_update_consent(&update).await.unwrap_err();
@@ -208,7 +206,7 @@ pub(super) async fn run(
         anyhow::bail!("expected actor proof refusal, got {failure:?}")
     };
     ensure!(
-        error.code() == "param_invalid"
+        error.code() == arkret_wire::ErrorCode::INVALID_REQUEST
             && error.extensions.get("reason_code") == Some(&json!("proof_invalid")),
         "wrong key refusal: {error:?}"
     );
@@ -216,7 +214,6 @@ pub(super) async fn run(
         counts(database, pcr.as_str()).await? == before,
         "wrong actor proof changed durable state"
     );
-    update.signature.jws = None;
     update.signature.signature = Some(sign(&bytes, &holder.key)?);
     // Persist before transport; a later local recovery reuses this exact Event.
     let frozen_dir = tempfile::tempdir()?;
@@ -286,7 +283,6 @@ pub(super) async fn run(
     let mut other_correlation = recovered.clone();
     other_correlation.consent_id = second.consent_id.clone();
     other_correlation.signature.payload_digest = Some(other_correlation.payload_digest()?);
-    other_correlation.signature.jws = None;
     other_correlation.signature.signature = Some(sign(
         &other_correlation
             .unsigned_signature_binding_bytes(&other_correlation.signature.unsigned())?,
@@ -401,7 +397,6 @@ pub(super) async fn run(
     later.consent_event = EventAdmissionSubmission::new(later_event.clone());
     later.signature = proof(server, &holder.method)?;
     later.signature.payload_digest = Some(later.payload_digest()?);
-    later.signature.jws = None;
     later.signature.signature = Some(sign(
         &later.unsigned_signature_binding_bytes(&later.signature.unsigned())?,
         &holder.key,
@@ -427,7 +422,6 @@ pub(super) async fn run(
     relabeled.consent_id = second.consent_id.clone();
     relabeled.signature = proof(server, &holder.method)?;
     relabeled.signature.payload_digest = Some(relabeled.payload_digest()?);
-    relabeled.signature.jws = None;
     relabeled.signature.signature = Some(sign(
         &relabeled.unsigned_signature_binding_bytes(&relabeled.signature.unsigned())?,
         &holder.key,
@@ -444,7 +438,6 @@ pub(super) async fn run(
     let mut removal_request = request.clone();
     removal_request.proofs = vec![proof(server, &requester.method)?];
     removal_request.proofs[0].payload_digest = Some(removal_request.payload_digest()?);
-    removal_request.proofs[0].jws = None;
     removal_request.proofs[0].signature = Some(sign(
         &removal_request.unsigned_proof_binding_bytes(&removal_request.proofs[0].unsigned())?,
         &requester.key,
@@ -467,7 +460,6 @@ pub(super) async fn run(
     deny.consent_event = EventAdmissionSubmission::new(remove.clone());
     deny.signature = proof(server, &holder.method)?;
     deny.signature.payload_digest = Some(deny.payload_digest()?);
-    deny.signature.jws = None;
     deny.signature.signature = Some(sign(
         &deny.unsigned_signature_binding_bytes(&deny.signature.unsigned())?,
         &holder.key,
@@ -766,7 +758,6 @@ async fn revoke_expired_voice(
     let mut request = original_request.clone();
     request.proofs = vec![proof(server, &requester.method)?];
     request.proofs[0].payload_digest = Some(request.payload_digest()?);
-    request.proofs[0].jws = None;
     request.proofs[0].signature = Some(sign(
         &request.unsigned_proof_binding_bytes(&request.proofs[0].unsigned())?,
         &requester.key,
@@ -802,7 +793,6 @@ async fn revoke_expired_voice(
         expires_at: None,
     };
     revoke.signature.payload_digest = Some(revoke.payload_digest()?);
-    revoke.signature.jws = None;
     revoke.signature.signature = Some(sign(
         &revoke.unsigned_signature_binding_bytes(&revoke.signature.unsigned())?,
         &holder.key,

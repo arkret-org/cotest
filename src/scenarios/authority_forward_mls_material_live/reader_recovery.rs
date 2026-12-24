@@ -42,8 +42,6 @@ fn snapshot_state(snapshot: &arkret_wire::RealmStateSnapshot) -> Result<Value> {
     Ok(json!({
         "realm_id": snapshot.realm_id,
         "governance_generation": snapshot.governance_generation,
-        "purpose": snapshot.purpose,
-        "history_basis": snapshot.history_basis,
         "heads": ordered_rows(&snapshot.visible_stream_heads.iter().map(serde_json::to_value).collect::<std::result::Result<Vec<_>, _>>()?)?,
         "entries": ordered_rows(&snapshot.current_state_entries.iter().map(serde_json::to_value).collect::<std::result::Result<Vec<_>, _>>()?)?,
         "floors": snapshot.retention_and_history_floor,
@@ -60,7 +58,7 @@ async fn verified_snapshot(
         &publication.realm,
     )
     .await?;
-    snapshot.require_full_recovery()?;
+    snapshot.validate_coverage()?;
     crate::scenarios::strand_watch_live::verify_governing_snapshot(
         &scene.governor.controller,
         scene.governor.station.service_id(),
@@ -131,7 +129,7 @@ pub(super) async fn verify(
         let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
         let mut tx = db.transaction()?;
         let cuts = tx.execute("DELETE FROM replica_authorization_cuts WHERE realm_id=$1", &[&realm])?;
-        let rows = tx.execute("DELETE FROM replica_authorization_rows WHERE realm_id=$1 AND selector->>'kind' IN ('realm_authority_root','realm_policy_bundle')", &[&realm])?;
+        let rows = tx.execute("DELETE FROM replica_authorization_rows WHERE realm_id=$1 AND selector->>'kind' IN ('realm_authority_root','realm_settings')", &[&realm])?;
         tx.commit()?;
         ensure!(cuts == 1 && rows > 0, "reader retirement fault did not remove its intended cache");
         Ok((cuts, rows))

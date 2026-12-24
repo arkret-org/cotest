@@ -322,10 +322,6 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       );
       const createPath = /^\/_arkret\/self\/security-transactions$/;
       expectExactlyOnePathMatch(responses, "POST", createPath);
-      // The continue operation is reserved for SecurityRotation.
-      const continuePath =
-        /^\/_arkret\/self\/security-transactions\/[^/]+\/continue$/;
-      expect(responses.some(hit => hit.method === "POST" && continuePath.test(hit.pathname))).toBe(false);
       if (cut !== "none") {
         expect(completionRequests).toHaveLength(2);
         expect(completionRequests[1] === completionRequests[0]).toBe(true);

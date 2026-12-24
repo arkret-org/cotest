@@ -49,7 +49,6 @@ mod capability;
 mod capability_lineage_lifetime;
 mod capability_relinquish_authoring;
 mod coauth_lifecycle;
-mod content_backup_source;
 mod content_history_vectors;
 mod corpus_execution;
 pub use corpus_execution::{CorpusExecutionResult, CorpusFileExecution};
@@ -60,7 +59,6 @@ mod cursor_vectors;
 mod detached_object_signature;
 mod device_message_send_admission;
 mod device_pairing_code_claim;
-mod device_revocation_pending;
 mod did_binding_digests;
 mod did_webvh_v1;
 mod digest_construction;
@@ -69,7 +67,6 @@ mod direct_conversation_flow;
 mod downstream_impact;
 mod encoding;
 mod envelope;
-mod expected_state_digest;
 mod fanout_route_miss;
 mod federation_idempotency_production;
 pub use federation_idempotency_production::run_federation_idempotency_production_suite;
@@ -239,7 +236,7 @@ pub use blob_stream_aead::{
 };
 pub use call_signal::{
     ALL_CALL_SIGNAL_VECTOR_IDS, run_call_signal_vector_suite, run_plaintext_closed_schema_vector,
-    run_proof_detached_jws_vector, run_seq_monotonic_vector, run_signal_kind_enum_vector,
+    run_proof_ed25519_vector, run_seq_monotonic_vector, run_signal_kind_enum_vector,
 };
 pub use call_state_core_executable::{CALL_STATE_CORE_ENTRYPOINT, run_call_state_core_suite};
 pub use call_state_media_lifecycle::{
@@ -258,9 +255,6 @@ pub use capability_relinquish_authoring::{
     CAPABILITY_RELINQUISH_AUTHORING_ENTRYPOINT, run_capability_relinquish_authoring_suite,
 };
 pub use coauth_lifecycle::run_coauth_account_lifecycle_fixture_suite;
-pub use content_backup_source::{
-    CONTENT_BACKUP_SOURCE_ENTRYPOINT, run_content_backup_source_suite,
-};
 pub use content_history_vectors::{CONTENT_HISTORY_ENTRYPOINT, run_content_history_fixture_suite};
 pub use cotest_test_support::session_grant_issuer_ledger::{
     run_session_grant_issuance_kat_suite, run_session_grant_issuer_ledger_reference_model_suite,
@@ -279,7 +273,6 @@ pub use device_message_send_admission::{
     VECTOR_ID_DEVICE_MESSAGE_SEND_ADMISSION, run_device_message_send_admission_vector,
 };
 pub use device_pairing_code_claim::run_device_pairing_code_claim_suite;
-pub use device_revocation_pending::run_device_revocation_pending_suite;
 pub use did_binding_digests::{
     ALL_DID_BINDING_DIGEST_VECTOR_IDS, VECTOR_ID_DID_BINDING_DOCUMENT_DIGEST_KAT,
     VECTOR_ID_DID_BINDING_EVIDENCE_RECEIPT_KAT, VECTOR_ID_DID_BINDING_POLICY_SNAPSHOT_KAT,
@@ -299,9 +292,6 @@ pub use downstream_impact::{
 };
 pub use encoding::run_encoding_fixture_suite;
 pub use envelope::run_event_envelope_fixture_suite;
-pub use expected_state_digest::{
-    VECTOR_ID_EXPECTED_STATE_DIGEST, run_expected_state_digest_known_answers,
-};
 pub use fanout_route_miss::run_fanout_route_miss_suite;
 pub use file_transfer_stream_aead::{
     ALL_FILE_TRANSFER_STREAM_AEAD_VECTOR_IDS, run_file_transfer_overall_digest_rejected_vector,
@@ -368,7 +358,7 @@ pub use media_binding::{
 };
 pub use member_identity_vectors::{
     ALL_MEMBER_IDENTITY_VECTOR_IDS, run_member_identity_cross_subject_replacement_ignored_vector,
-    run_member_identity_expected_state_digest_mismatch_vector,
+    run_member_identity_expected_commit_id_mismatch_vector,
     run_member_identity_handle_field_forbidden_vector, run_member_identity_proof_invalid_vector,
     run_member_identity_replacement_digest_mismatch_vector,
     run_member_identity_unknown_segment_rejected_vector, run_member_identity_update_initial_vector,

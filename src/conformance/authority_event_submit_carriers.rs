@@ -64,7 +64,7 @@ pub fn run_authority_event_submit_carrier_conformance()
                 .ok_or_else(|| anyhow!("required_static_cases contains a non-string"))
         })
         .collect::<Result<Vec<_>>>()?;
-    ensure!(cases.len() == 8, "static case ledger must remain closed");
+    ensure!(cases.len() == 7, "static case ledger must remain closed");
 
     let canonical = load_artifact_json(&format!("fixtures/{CANONICAL_FIXTURE}"))?;
     assert_canonical_semantic_ledger(&canonical)?;
@@ -73,7 +73,6 @@ pub fn run_authority_event_submit_carrier_conformance()
     let mut assertions = assert_endpoint_unions_and_approval(&approved)?;
     assertions += assert_replication_carrier(&approved)?;
     assertions += assert_direct_conversation_carriers(&approved)?;
-    assertions += assert_membership_compensation_carriers(&approved)?;
     assertions += assert_dependency_problem()?;
 
     Ok(AuthorityEventSubmitCarrierCoverage {
@@ -114,7 +113,6 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
                 "committed_replication",
                 "direct_conversation_founding",
                 "founding_authoring_material_non_echo",
-                "membership_compensation",
                 "authority_forward_producer_device_evidence",
                 "non_governance_receiver_trusts_governance_commit",
             ],
@@ -215,8 +213,6 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
         "self_four_ordered_events_atomic_commit",
         "peer_four_source_commits_atomic_materialization",
         "dependency_missing_closed_details",
-        "self_terminal_failure_compensation",
-        "peer_source_committed_compensation",
         "cross_station_forward_with_fresh_evidence_accepted",
         "human_producer_without_evidence",
         "foreign_human_producer_replica_stored",
@@ -279,13 +275,28 @@ pub(super) fn committed_replication_request_baseline() -> Result<Value> {
     )]))
 }
 
-/// A schema-valid `registered_atomic_unit` membership compensation request.
+/// A complete Direct founding replica for cross-branch mutation tests.
 pub(super) fn registered_atomic_unit_request_baseline() -> Result<Value> {
-    let fixture = load_artifact_json("fixtures/mls-roster-authority-fixture.json")?;
-    let unit = fixture
-        .pointer("/compensation_replica/replica")
-        .context("MLS roster fixture missing compensation replica")?;
-    Ok(json!({"submission_kind": "registered_atomic_unit", "unit": unit}))
+    let approved = &approved_event_submission()?;
+    let committed_events = direct_conversation_events(approved)
+        .into_iter()
+        .enumerate()
+        .map(|(index, submission)| {
+            json!({
+                "event_submission": submission,
+                "source_commit": stream_commit(index as u64, &submission)
+            })
+        })
+        .collect::<Vec<_>>();
+    let peer_request = json!({
+        "submission_kind": "registered_atomic_unit",
+        "unit": {
+            "unit_kind": "direct_conversation_founding",
+            "committed_events": committed_events,
+            "founding_authority_evidence": founding_evidence()
+        }
+    });
+    Ok(peer_request)
 }
 
 fn assert_replication_carrier(approved: &Value) -> Result<usize> {
@@ -383,46 +394,10 @@ fn assert_direct_conversation_carriers(approved: &Value) -> Result<usize> {
     Ok(11)
 }
 
-fn assert_membership_compensation_carriers(approved: &Value) -> Result<usize> {
-    let evidence = compensation_evidence();
-    let self_request = json!({
-        "unit_kind": "membership_compensation",
-        "event_submission": approved,
-        "membership_compensation_evidence": evidence
-    });
-    schema_invalid(SELF_REQUEST, &self_request)?;
-    ensure!(
-        serde_json::from_value::<SelfAuthoritySubmitRequestBody>(self_request.clone()).is_err()
-    );
-    let peer_request = registered_atomic_unit_request_baseline()?;
-    schema_valid(PEER_REQUEST, &peer_request)?;
-    assert_roundtrip::<PeerAuthoritySubmitRequestBody>(&peer_request)?;
-
-    for path in [
-        "join_commit_id",
-        "checked_at",
-        "group_state_event_id",
-        "admitted_add_count",
-        "active_leaf_count",
-        "governance_generation",
-    ] {
-        let mut missing = self_request.clone();
-        missing["membership_compensation_evidence"]["mls_join_timeout_compensation"]
-            .as_object_mut()
-            .unwrap()
-            .remove(path);
-        schema_invalid(SELF_REQUEST, &missing)?;
-        schema_invalid(
-            "schemas/authority-commit-operations.schema.json#/$defs/membership_compensation_evidence",
-            &missing["membership_compensation_evidence"],
-        )?;
-    }
-    Ok(6)
-}
 
 fn assert_dependency_problem() -> Result<usize> {
     let problem = json!({
-        "type": "https://arkret.org/problems/dependency_missing",
+        "type": "https://arkret.org/problems/stream_resync_required",
         "title": "Dependency missing",
         "status": 409,
         "detail": "exact founding dependency is not locally available",
@@ -562,18 +537,6 @@ fn founding_evidence() -> Value {
     })
 }
 
-fn compensation_evidence() -> Value {
-    json!({
-        "mls_join_timeout_compensation": {
-            "join_commit_id": COMMIT_ID,
-            "governance_generation": "0",
-            "group_state_event_id": EVENT_ID,
-            "checked_at": "2026-09-20T00:10:00.000Z",
-            "admitted_add_count": 0,
-            "active_leaf_count": 0
-        }
-    })
-}
 
 fn actor_id() -> Value {
     json!({

@@ -72,9 +72,6 @@ fn build_header(kat: &Value) -> Result<EventContentPreEncryptionHeader> {
         EventContentMaterial {
             content_context: context,
             outer_event: kat["outer_event"].clone(),
-            protection: serde_json::from_value(
-                kat["envelope"]["encryption_context"]["protection"].clone(),
-            )?,
             key_commitment: serde_json::from_value(
                 kat["envelope"]["encryption_context"]["key_commitment"].clone(),
             )?,
@@ -164,12 +161,6 @@ fn verify_kat_exporter_body_and_metadata(f: &Value) -> Result<()> {
     ensure!(sealed == f["kat"]["envelope"]["ciphertext"]);
     ensure!(open_content(&root, &h, &sealed)? == plain);
     ensure!(!format!("{root:?}").contains(f["kat"]["root_hex"].as_str().unwrap()));
-
-    // Missing backup refs must fail closed for seal and historical open.
-    let mut missing_backup = h.clone();
-    missing_backup.material.protection.backup_refs.clear();
-    ensure!(seal_content(&root, &missing_backup, b"content without backup").is_err());
-    ensure!(open_content(&root, &missing_backup, &sealed).is_err());
 
     // Tampered outer event, endpoint key, auth event ref, root, or ciphertext must fail closed.
     let mut tampered = h.clone();
@@ -363,7 +354,6 @@ impl SigningKeyBytes {
 fn verify_hpke_surfaces(personal: &Value) -> Result<()> {
     use arkret_crypto::hpke::open_x25519_chacha20poly1305 as open;
     use arkret_wire::{HPKE_SURFACES, HpkeSuiteId, HpkeSurfaceId as Surface};
-    let native = load_fixture_value("realm-actor-content-backup-fixture.json")?;
     let files = load_fixture_value("hpke-suite-fixture.json")?;
     let field = |v: &Value| {
         v.as_str()
@@ -410,33 +400,13 @@ fn verify_hpke_surfaces(personal: &Value) -> Result<()> {
                     header,
                 )
             }
-            Surface::KeyBackupRealmActorRecovery | Surface::KeyBackupRecoveryPublicKey => {
-                let (private, kat, packet) = if *id == Surface::KeyBackupRealmActorRecovery {
-                    (
-                        &native["test_material"]["archive_private_hex"],
-                        &native["kat"],
-                        &native["native_packet"],
-                    )
-                } else {
-                    (
-                        &personal["hpke_grant"]["recipient_private_hex"],
-                        &personal["root_backup"],
-                        &personal["root_backup"]["envelope"],
-                    )
-                };
+            Surface::KeyBackupRecoveryPublicKey => {
+                let private = &personal["hpke_grant"]["recipient_private_hex"];
+                let kat = &personal["root_backup"];
+                let packet = &kat["envelope"];
                 (
                     bytes(private)?,
                     pack(&packet["encryption"]["aead"]["enc"], &packet["ciphertext"])?,
-                    bytes(&kat["info_hex"])?,
-                    bytes(&kat["aad_hex"])?,
-                )
-            }
-            Surface::RealmActorContentBackupSealedHandover => {
-                let kat = &native["private_handover"];
-                let packet = &kat["sealed"];
-                (
-                    bytes(&native["test_material"]["next_archive_private_hex"])?,
-                    pack(&packet["enc"], &packet["ciphertext_base64url"])?,
                     bytes(&kat["info_hex"])?,
                     bytes(&kat["aad_hex"])?,
                 )

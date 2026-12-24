@@ -18,11 +18,10 @@ pub use frozen_baseline::run_frozen_current_baseline;
 mod readback;
 pub use readback::{CheckpointReadbackScope, checkpoint_readback_test};
 mod recovery;
-mod window_dependencies;
 
 const CASES: [&str; 3] = [
     "sidecar_history_current_projection_same_cut_before_checkpoint",
-    "sidecar_missing_tail_does_not_install_newer_current_or_checkpoint",
+    "sidecar_missing_tail_preserves_stream_checkpoint_and_advances_account_cursor",
     "sidecar_projection_transaction_failure_preserves_prior_cut",
 ];
 const RECOVERY_CASES: [&str; 4] = [
@@ -178,25 +177,26 @@ impl AccountSubscribeTransport for ObservedRail {
         if let Some(missing) = &self.missing {
             let mut removed = 0;
             for frame in &mut batch.frames {
-                for entry in frame
-                    .realms_page
+                // Keep the authentic recovery target. Only the disclosed copy is inconsistent.
+                for row in frame
+                    .sidecar_windows
                     .iter_mut()
-                    .flat_map(|realms| realms.entries.values_mut())
+                    .flatten()
+                    .flat_map(|e| &mut e.committed_events)
+                    .chain(
+                        frame
+                            .realms_page
+                            .iter_mut()
+                            .flat_map(|r| r.entries.values_mut())
+                            .flat_map(|entry| entry.committed_events.iter_mut().flatten()),
+                    )
                 {
-                    if let Some(rows) = &mut entry.committed_events {
-                        for row in rows.iter().filter(|row| &row.commit().event_ref == missing) {
-                            for window in entry
-                                .streams
-                                .iter_mut()
-                                .flatten()
-                                .filter(|window| window.stream_ref == row.commit().stream_ref)
-                            {
-                                // Keep the authenticated current and originals intact,
-                                // but claim the next position for which no tail exists.
-                                window.next_position += 1;
-                                removed += 1;
-                            }
-                        }
+                    if &row.commit().event_ref == missing
+                        && let arkret_wire::CommittedEventView::Full(full) = row
+                    {
+                        full.commit.commit_id =
+                            arkret_wire::StreamCommitId::from_digest([0x5d; 32]);
+                        removed += 1;
                     }
                 }
             }
@@ -240,7 +240,6 @@ struct StreamGapRail {
     ack_before: String,
     requests: Mutex<Vec<AccountSubscribeParameters>>,
     retry_before: Mutex<Option<Value>>,
-    retry_dependencies: Mutex<Vec<arkret_wire::CommittedEventRef>>,
 }
 
 impl AccountSubscribeTransport for StreamGapRail {
@@ -255,7 +254,14 @@ impl AccountSubscribeTransport for StreamGapRail {
         };
         let check = || -> Result<()> {
             ensure!(
-                request.after.as_deref() == Some(self.cursor.as_str())
+                request
+                    .after
+                    .as_deref()
+                    .is_some_and(|cursor| if visit == 1 {
+                        cursor == self.cursor.as_str()
+                    } else {
+                        cursor != self.cursor.as_str()
+                    })
                     && request.catchup != Some(true),
                 "stream gap discarded the durable cursor or redid baseline"
             );
@@ -272,13 +278,15 @@ impl AccountSubscribeTransport for StreamGapRail {
                     .clone()
                     .context("observed healthy original")?;
                 ensure!(
-                    store.sync_cursor().as_deref() == Some(self.cursor.as_str())
-                        && after["current_generation"] == self.before["current_generation"]
+                    store.sync_cursor().as_deref() == request.after.as_deref()
+                        && after["degraded_streams"][&affected_key]["reason"]
+                            == "stream_resync_required"
+                        && after["degraded_streams"][&healthy_key].is_null()
                         && after["verified_commit_stream_cursors"][&affected_key]
                             == self.before["verified_commit_stream_cursors"][&affected_key]
                         && after["verified_commit_stream_anchors"][&affected_key]
                             == self.before["verified_commit_stream_anchors"][&affected_key],
-                    "incomplete stream advanced current, Account cursor or its own durable anchor"
+                    "isolated stream advanced its own durable anchor or blocked a healthy cursor"
                 );
                 ensure!(after["verified_commit_stream_cursors"][&healthy_key]["stream_position"] == healthy.stream_position
                     && after["verified_commit_stream_anchors"][&healthy_key] == serde_json::to_value(&healthy)?
@@ -345,18 +353,6 @@ impl AccountSubscribeTransport for StreamGapRail {
             fault.clear();
         }
         let mut batch = self.http.account_subscribe_batch(request).await?;
-        if visit == 2 {
-            *self.retry_dependencies.lock().unwrap() = batch
-                .frames
-                .iter()
-                .flat_map(|frame| &frame.realms_page)
-                .flat_map(|realms| realms.entries.values())
-                .flat_map(|entry| entry.streams.iter().flatten())
-                .filter(|window| window.stream_ref == self.affected_stream)
-                .filter_map(|window| window.window_start_basis.as_ref())
-                .flat_map(|basis| basis.accepted_dependency_refs.iter().flatten().cloned())
-                .collect();
-        }
         if visit == 1 {
             let healthy = batch
                 .frames
@@ -374,13 +370,14 @@ impl AccountSubscribeTransport for StreamGapRail {
             for frame in &mut batch.frames {
                 if let Some(realms) = &mut frame.realms_page {
                     for entry in realms.entries.values_mut() {
-                        for window in entry.streams.iter_mut().flatten() {
-                            if self.row_fault.is_none() && window.stream_ref == self.affected_stream
+                        for row in entry.committed_events.iter_mut().flatten() {
+                            if self.row_fault.is_none()
+                                && row.commit().stream_ref == self.affected_stream
+                                && faults == 0
+                                && let arkret_wire::CommittedEventView::Full(full) = row
                             {
-                                window.next_position =
-                                    window.next_position.checked_add(1).ok_or_else(|| {
-                                        garth::Error::Protocol("gap window overflow".into())
-                                    })?;
+                                full.commit.commit_id =
+                                    arkret_wire::StreamCommitId::from_digest([0x5d; 32]);
                                 faults += 1;
                             }
                         }
@@ -1193,8 +1190,12 @@ impl SidecarSyncObserver for Probe {
         Some(2)
     }
 
-    async fn before_genesis(&self, controller: &Member, scope: &ScopeRef) -> Result<()> {
-        let project = sidecar_source_realm(controller, scope).await?;
+    async fn before_genesis(
+        &self,
+        controller: &Member,
+        project: &arkret_wire::RealmId,
+        scope: &ScopeRef,
+    ) -> Result<()> {
         let host = NativeAccountHost::new_for_realm(
             controller.client.sdk(),
             controller.account.clone(),
@@ -1206,32 +1207,15 @@ impl SidecarSyncObserver for Probe {
         host.catch_up_selected_realm_until_complete(&project)
             .await
             .context("Sidecar pre-Genesis production baseline")?;
-        let (snapshot, history) =
-            inkson::conformance::retained_sidecar_cut(&host.state_store(), scope)?;
+        let stream = arkret_wire::StreamRef::from_scope(scope, None)?;
+        let key = serde_json::to_string(&stream)?;
+        let prior = state(&host)?;
         ensure!(
-            history.len() == 2
-                && history[0].event.scope_ref == ScopeRef::RealmGenesis
-                && history[0].commit.stream_position == 0
-                && history[1].commit.stream_position == 1,
-            "the prior cut must contain exactly the accepted Sidecar context unit"
-        );
-        ensure!(
-            host.state_store().sync_cursor().is_some(),
-            "baseline has no durable Account checkpoint"
-        );
-        ensure!(
-            history[1].event.scope_ref == *scope
-                && matches!(
-                    history[1].commit.stream_ref,
-                    arkret_wire::StreamRef::Realm { .. }
-                )
-                && snapshot
-                    .visible_stream_heads
-                    .iter()
-                    .any(|head| head.stream_ref == history[1].commit.stream_ref
-                        && head.stream_position == 1
-                        && head.commit_id == history[1].commit.commit_id),
-            "private context did not install its independent authenticated Sidecar head"
+            host.state_store().sync_cursor().is_some()
+                && prior["verified_commit_stream_cursors"][&key].is_null()
+                && prior["verified_commit_stream_anchors"][&key].is_null()
+                && inkson::conformance::retained_sidecar_cut(&host.state_store(), scope).is_err(),
+            "an uncommitted Sidecar must have no private prefix in the Account baseline"
         );
         self.results.borrow_mut().push(super::CaseExecutionResult {
             case_id: STREAM_AND_DELIVERY_CASES[0].into(),
@@ -1261,46 +1245,6 @@ impl SidecarSyncObserver for Probe {
             .clone()
             .context("missing baseline state")?;
         let old_cursor = host.state_store().sync_cursor().context("old cursor")?;
-        let dependency_reads = self
-            .scan_relay
-            .borrow()
-            .as_ref()
-            .context("dependency read relay")?
-            .control();
-        Box::pin(
-            window_dependencies::assert_dependency_reads_keep_checkpoint(
-                &host,
-                controller.client.sdk(),
-                &arkret_wire::StreamRef::from_scope(&genesis.scope_ref, None)?,
-                true,
-                dependency_reads,
-            ),
-        )
-        .await?;
-        let missing = ObservedRail {
-            http: controller.client.sdk(),
-            missing: Some(genesis.event_id.clone()),
-            observed: Default::default(),
-        };
-        let refused = host.catch_up_with_conformance_transport(&missing).await;
-        ensure!(
-            matches!(&refused, Err(garth::Error::StreamTailIncomplete { .. })),
-            "an incomplete Sidecar frame advanced the driver"
-        );
-        ensure!(
-            missing.observed.lock().unwrap().len() == 4,
-            "persistent missing tail did not perform exactly four bounded driver attempts"
-        );
-        ensure!(
-            state(&host)? == before
-                && host.state_store().sync_cursor().as_deref() == Some(old_cursor.as_str()),
-            "missing tail changed the prior installed cut or checkpoint"
-        );
-        self.results.borrow_mut().push(super::CaseExecutionResult {
-            case_id: CASES[1].into(),
-            assertions: 4,
-        });
-
         let committed_before =
             serde_json::to_value(host.state_store().conformance_committed_account_state()?)?;
         let token_before = host.state_store().conformance_account_checkpoint_token()?;
@@ -1318,22 +1262,18 @@ impl SidecarSyncObserver for Probe {
         );
         {
             let observed = rail.observed.lock().unwrap();
-            window_dependencies::assert_issued_dependencies(
-                &observed,
-                &arkret_wire::StreamRef::from_scope(&genesis.scope_ref, None)?,
-                true,
-            )?;
+            let genesis_stream = arkret_wire::StreamRef::from_scope(&genesis.scope_ref, None)?;
             ensure!(
                 observed.len() == 1
-                    && observed[0]
-                        .frames
+                    && observed
                         .iter()
-                        .flat_map(|frame| frame.realms_page.iter())
-                        .flat_map(|realms| realms.entries.values())
-                        .flat_map(|entry| entry.committed_events.iter().flatten())
-                        .any(|row| row
-                            .reducer_input()
-                            .is_some_and(|event| event.event_id == genesis.event_id)),
+                        .flat_map(|b| &b.frames)
+                        .flat_map(|f| f.sidecar_windows.iter().flatten())
+                        .any(|entry| entry.window.stream_ref == genesis_stream
+                            && entry
+                                .committed_events
+                                .iter()
+                                .any(|row| row.commit().event_ref == genesis.event_id)),
                 "persistence negative never delivered its authentic new private history"
             );
         }
@@ -1351,6 +1291,36 @@ impl SidecarSyncObserver for Probe {
             case_id: CASES[2].into(),
             assertions: 4,
         });
+        let missing = ObservedRail {
+            http: controller.client.sdk(),
+            missing: Some(genesis.event_id.clone()),
+            observed: Default::default(),
+        };
+        host.catch_up_with_conformance_transport(&missing).await?;
+        let key = serde_json::to_string(&arkret_wire::StreamRef::from_scope(
+            &genesis.scope_ref,
+            None,
+        )?)?;
+        let partial = state(&host)?;
+        let held_cursor = host
+            .state_store()
+            .sync_cursor()
+            .context("isolated checkpoint")?;
+        ensure!(
+            missing.observed.lock().unwrap().len() == 1 && held_cursor != old_cursor,
+            "a private tail gap replayed the Account batch or blocked its checkpoint"
+        );
+        ensure!(
+            partial["degraded_streams"][&key]["reason"] == "stream_resync_required"
+                && partial["verified_commit_stream_cursors"][&key]
+                    == before["verified_commit_stream_cursors"][&key]
+                && partial["verified_sidecar_history"] == before["verified_sidecar_history"],
+            "an unverified private tail changed the last authorized cut"
+        );
+        self.results.borrow_mut().push(super::CaseExecutionResult {
+            case_id: CASES[1].into(),
+            assertions: 4,
+        });
 
         drop(host);
         let project = sidecar_source_realm(controller, &genesis.scope_ref).await?;
@@ -1363,8 +1333,9 @@ impl SidecarSyncObserver for Probe {
         )
         .await?;
         ensure!(
-            host.state_store().sync_cursor().as_deref() == Some(old_cursor.as_str()),
-            "host reopen lost the old checkpoint"
+            host.state_store().sync_cursor().as_deref() == Some(held_cursor.as_str())
+                && state(&host)?["degraded_streams"][&key] == partial["degraded_streams"][&key],
+            "host reopen lost the isolated target or Account checkpoint"
         );
         host.catch_up_selected_realm_until_complete(&project)
             .await?;
@@ -1372,6 +1343,10 @@ impl SidecarSyncObserver for Probe {
             inkson::conformance::retained_sidecar_cut(&host.state_store(), &genesis.scope_ref)?;
         ensure!(
             history.len() == 3
+                && history[0].event.scope_ref == ScopeRef::RealmGenesis
+                && history[0].commit.stream_position == 0
+                && history[1].event.scope_ref == genesis.scope_ref
+                && history[1].commit.stream_position == 1
                 && history[2].event == *genesis
                 && history[2].commit.stream_position == 2,
             "the repaired driver did not install the exact continuous private prefix"
@@ -1563,9 +1538,8 @@ impl Probe {
                 .filter_map(|frame| frame.realms_page.as_ref())
                 .filter_map(|realms| realms.entries.get(realm.as_str()))
                 .flat_map(|entry| entry.streams.iter().flatten())
-                .any(|window| window.stream_ref == commit.stream_ref
-                    && window.preview_only != Some(true)),
-            "Realm prefix was delivered only as an unverified preview"
+                .any(|window| window.stream_ref == commit.stream_ref),
+            "Realm stream target was omitted"
         );
         let stream_key = serde_json::to_string(&commit.stream_ref)?;
         let before_state = state(&host)?;
@@ -2115,11 +2089,15 @@ impl Probe {
             ack_before,
             requests: Default::default(),
             retry_before: Default::default(),
-            retry_dependencies: Default::default(),
         };
         host.catch_up_with_conformance_transport(&rail).await?;
         ensure!(
-            rail.requests.lock().unwrap().len() == 2 && fault.observations().len() >= 2,
+            rail.requests.lock().unwrap().len() == 1,
+            "replayed the entire Account window"
+        );
+        host.catch_up_with_conformance_transport(&rail).await?;
+        ensure!(
+            rail.requests.lock().unwrap().len() == 2 && !fault.observations().is_empty(),
             "ordinary driver did not encounter and recover the actual HTTP row gap"
         );
         ensure!(
@@ -2132,12 +2110,13 @@ impl Probe {
         );
         if private_scope.is_some() {
             let scans = fault.scan_requests();
-            let dependencies = rail.retry_dependencies.lock().unwrap().clone();
-            window_dependencies::assert_only_tail_and_dependency_scans(
-                &scans,
-                &stream,
-                &dependencies,
-            )?;
+            ensure!(
+                scans.iter().any(|scan| scan.stream_ref == stream)
+                    && scans
+                        .iter()
+                        .all(|scan| scan.stream_ref == stream || scan.limit == 1),
+                "recovery must scan the damaged stream and restrict other reads to individual dependencies"
+            );
             let retry_before = rail
                 .retry_before
                 .lock()
@@ -2172,7 +2151,7 @@ impl Probe {
                 "sync.client_account_stream.second_realm_recovery_scans",
                 &serde_json::json!({"case_id":case_id,"affected_stream":stream}),
                 &serde_json::json!({"recovered_streams":[stream.clone()]}),
-                &serde_json::json!({"retry_scan_requests":scans,"accepted_dependency_refs":dependencies,"installed_recovered_streams":[stream.clone()],"complete_suite_claim":false}),
+                &serde_json::json!({"retry_scan_requests":scans,"installed_recovered_streams":[stream.clone()],"complete_suite_claim":false}),
             );
         }
         let recovered_state = state(&host)?;
@@ -2351,22 +2330,6 @@ impl Probe {
                 && commit.previous_commit_ref.as_ref() == Some(&first.commit_id),
             "accepted second Realm successor borrowed a sibling stream predecessor or position"
         );
-        let dependency_reads = self
-            .scan_relay
-            .borrow()
-            .as_ref()
-            .context("dependency read relay")?
-            .control();
-        Box::pin(
-            window_dependencies::assert_dependency_reads_keep_checkpoint(
-                &host,
-                controller.client.sdk(),
-                &stream,
-                false,
-                dependency_reads,
-            ),
-        )
-        .await?;
         let rail = ObservedRail {
             http: controller.client.sdk(),
             missing: None,
@@ -2374,7 +2337,16 @@ impl Probe {
         };
         host.catch_up_with_conformance_transport(&rail).await?;
         let batches = rail.observed.lock().unwrap().clone();
-        window_dependencies::assert_issued_dependencies(&batches, &stream, false)?;
+        ensure!(
+            batches
+                .iter()
+                .flat_map(|b| &b.frames)
+                .flat_map(|f| &f.realms_page)
+                .flat_map(|r| r.entries.values())
+                .flat_map(|e| e.streams.iter().flatten())
+                .any(|w| w.stream_ref == stream),
+            "private stream target was omitted"
+        );
         ensure!(
             batches
                 .iter()
@@ -2571,13 +2543,13 @@ impl Probe {
             ack_before,
             requests: Default::default(),
             retry_before: Default::default(),
-            retry_dependencies: Default::default(),
         };
-        // Alter only the untrusted window's declared end. Original signed
-        // Events, Commits, Snapshot and PostgreSQL rows remain unchanged.
-        // The retry must be requested by the ordinary production driver.
-        let recovered = host.catch_up_with_conformance_transport(&rail).await;
-        recovered?;
+        host.catch_up_with_conformance_transport(&rail).await?;
+        ensure!(
+            rail.requests.lock().unwrap().len() == 1,
+            "replayed the entire Account window"
+        );
+        host.catch_up_with_conformance_transport(&rail).await?;
         ensure!(
             rail.requests.lock().unwrap().len() == 2,
             "actual driver never stopped and retried the affected stream"
@@ -2705,16 +2677,11 @@ impl Probe {
             missing: Some(strand.event_id.clone()),
             observed: Default::default(),
         };
-        let refused = host.catch_up_with_conformance_transport(&missing).await;
-        ensure!(
-            matches!(&refused, Err(garth::Error::StreamTailIncomplete { stream_ref })
-                if stream_ref == stream),
-            "a missing second Realm window crossed the Account checkpoint"
-        );
+        host.catch_up_with_conformance_transport(&missing).await?;
         let batches = missing.observed.lock().unwrap().clone();
         ensure!(
-            batches.len() == 4,
-            "second Realm gap retries were not bounded"
+            batches.len() == 1,
+            "the Account batch was retried for a single stream"
         );
         let parent_commit = batches
             .iter()
@@ -2740,14 +2707,15 @@ impl Probe {
         ensure!(
             partial["verified_commit_stream_anchors"][&parent_key]
                 == serde_json::to_value(&parent_commit)?,
-            "missing second Realm window blocked its healthy Realm sibling: {refused:?}"
+            "missing second Realm window blocked its healthy Realm sibling"
         );
         ensure!(
             partial["verified_commit_stream_cursors"][&key]
                 == before["verified_commit_stream_cursors"][&key]
                 && partial["verified_commit_stream_anchors"][&key]
                     == before["verified_commit_stream_anchors"][&key]
-                && host.state_store().sync_cursor().as_deref() == Some(cursor.as_str())
+                && host.state_store().sync_cursor().as_deref() != Some(cursor.as_str())
+                && partial["degraded_streams"][&key]["reason"] == "stream_resync_required"
                 && inkson::conformance::retained_realm_current(
                     &host.state_store(),
                     &controller.account,
@@ -2755,7 +2723,7 @@ impl Probe {
                 )
                 .await?
                     == cut,
-            "incomplete second Realm changed its head, current cut or Account cursor"
+            "incomplete Realm was not isolated while the Account advanced"
         );
         let mut forged_windows = 0;
         for window in forged
@@ -2773,15 +2741,29 @@ impl Probe {
             forged_windows == 1,
             "fork regression changed more than the missing stream"
         );
-        let fork = HeldBatch(Mutex::new(Some(forged)));
-        ensure!(
-            matches!(
-                host.catch_up_with_conformance_transport(&fork).await,
-                Err(garth::Error::Protocol(message))
-                    if message == "Account window differs from own Station continuous stream"
-            ) && state(&host)? == partial,
-            "a forked head entered gap recovery or changed the durable state"
-        );
+        for frame in &forged.frames {
+            if frame
+                .realms_page
+                .iter()
+                .flat_map(|r| r.entries.values())
+                .flat_map(|e| e.streams.iter().flatten())
+                .any(|w| &w.stream_ref == stream)
+            {
+                let proof = inkson::realm_events_engine::verify_account_frame_commits(
+                    &controller.client.sdk(),
+                    frame,
+                )
+                .await?;
+                ensure!(
+                    proof.isolated_streams().contains(stream),
+                    "unverified head was not isolated"
+                );
+                ensure!(
+                    !proof.isolated_streams().contains(&parent_stream),
+                    "independent stream was quarantined"
+                );
+            }
+        }
         let evidence = self
             .directory
             .path()
@@ -2789,7 +2771,7 @@ impl Probe {
         std::fs::write(
             &evidence,
             serde_json::to_vec(&serde_json::json!({
-                "account":controller.account, "realm":other_realm, "cut":cut, "cursor":cursor,
+                "account":controller.account, "realm":other_realm, "cut":cut, "cursor":partial["sync_cursor"],
                 "stream_key":key, "head":before["verified_commit_stream_cursors"][&key],
                 "anchor":before["verified_commit_stream_anchors"][&key],
                 "stream_heads":partial["verified_commit_stream_cursors"],

@@ -124,7 +124,6 @@ pub fn attach_signal_proof(
         signing_key.clone(),
         envelope.proof.verification_method.as_str(),
     );
-    envelope.proof.jws = None;
     envelope.proof.signature = Some(signer.sign_raw_base64url(&binding_bytes));
 }
 

@@ -464,15 +464,15 @@ async fn run_with_deployments(
         })
         .await;
     }
-    let compensation = match case {
-        "three_station_original_author_offline" => Some(admission::CompensationCase::AuthorOffline),
-        "three_station_compensation_handoff" => Some(admission::CompensationCase::Handoff),
-        "three_station_compensation_after_history_floor" => {
-            Some(admission::CompensationCase::LateReader)
+    let pending_leaf = match case {
+        "three_station_original_author_offline" => Some(admission::PendingLeafCase::AuthorOffline),
+        "three_station_pending_leaf_handoff" => Some(admission::PendingLeafCase::Handoff),
+        "three_station_pending_leaf_after_history_floor" => {
+            Some(admission::PendingLeafCase::LateReader)
         }
         _ => None,
     };
-    if let Some(case) = compensation {
+    if let Some(case) = pending_leaf {
         return crate::harness::heap_future(|| {
             admission::author_offline(&governor, &mut home, &third, case)
         })

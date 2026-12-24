@@ -54,7 +54,6 @@ impl FuzzRealmStateSnapshotInput {
             }],
             "page_digests": self.page_digests.0,
             "total_entry_count": self.head_position.to_string(),
-            "snapshot_kind":"full_recovery",
             "retention_and_history_floor": {
                 "history_access": self.history_access,
                 "stream_floors": [{

@@ -326,7 +326,6 @@ impl AgentRuntimeHandle {
             audience: vec![controller_account.station_id.to_string()],
             issued_at: now,
             expires_at: Some(frozen.expires_at),
-            supersedes: Default::default(),
             revocation_check_ref: None,
             runtime_attestation: None,
             expected_control_commit_id: state.control_commit_id.clone(),

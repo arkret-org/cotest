@@ -41,7 +41,7 @@ pub(crate) async fn join_agent(
     group: &mut arkret::ArkretMlsGroup,
     genesis: &arkret_wire::Event,
 ) -> Result<(arkret_wire::CommittedEventFullView, arkret::ArkretMlsGroup)> {
-    join_agent_with_observer(controller, agent, group, genesis, None).await
+    join_agent_and_consume(controller,agent,group,genesis,None,true,false).await
 }
 
 pub(crate) async fn join_agent_with_observer(
@@ -51,7 +51,7 @@ pub(crate) async fn join_agent_with_observer(
     genesis: &arkret_wire::Event,
     observer: Option<&dyn JoinObserver>,
 ) -> Result<(arkret_wire::CommittedEventFullView, arkret::ArkretMlsGroup)> {
-    join_agent_and_consume(controller, agent, group, genesis, observer, true).await
+    join_agent_and_consume(controller,agent,group,genesis,observer,true,true).await
 }
 
 /// The cross-Station scenario supplies its own governing history and queue probes.
@@ -62,6 +62,7 @@ pub(crate) async fn join_agent_and_consume(
     genesis: &arkret_wire::Event,
     observer: Option<&dyn JoinObserver>,
     check_local_snapshot: bool,
+    private:bool,
 ) -> Result<(arkret_wire::CommittedEventFullView, arkret::ArkretMlsGroup)> {
     admit_and_consume(
         controller,
@@ -69,6 +70,7 @@ pub(crate) async fn join_agent_and_consume(
         group,
         genesis,
         JoinOptions {
+            private,
             observer,
             check_local_snapshot: Some(check_local_snapshot),
             ..Default::default()
@@ -91,6 +93,7 @@ pub(crate) async fn join_history_generation(
         group,
         predecessor,
         JoinOptions {
+            private:true,
             current,
             lifecycle: true,
             ..Default::default()
@@ -112,55 +115,32 @@ pub(crate) struct ConsumedAdmission {
 struct JoinOptions<'a> {
     observer: Option<&'a dyn JoinObserver>,
     check_local_snapshot: Option<bool>,
+    private:bool,
     current: Option<&'a arkret_wire::MlsGroupValue>,
     lifecycle: bool,
 }
 
 /// Encrypted Sidecars admit the endpoint with the actual Add and durable
 /// Welcome receipt. Only plaintext endpoints sign endpoint.confirm.
-async fn confirm_current_audience(
+async fn set_private_permission(
     controller: &Member,
     sidecar_id: &arkret_wire::RealmId,
     agent: &arkret_wire::AccountId,
 ) -> Result<()> {
-    use arkret_models_collaboration::events_payloads::sidecar::{
-        SidecarAudienceConfirmPayload, SidecarPermissionSetPayload,
-    };
+    use arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload;
 
     use crate::scenarios::human_device_producer_live::submit_and_expect_commit;
     let client = &controller.client;
     let view = client.sdk().sidecar_get(sidecar_id).await?;
-    let current = &view.participant_authority;
-    let admission = current
-        .desired_agents
-        .as_deref()
-        .into_iter()
-        .flatten()
+    let admission=view.current_permissions.iter().flatten()
         .find(|a| &a.agent_account_id == agent)
         .context("current project Agent")?;
-    let audience = SidecarAudienceConfirmPayload {
-        epoch: None,
-        expected_audience_revision: view.audience_state.audience_revision,
-        participant_authority: current.clone(),
-        encryption_mode: view.sidecar.encryption_mode,
-        genesis_event_ref: Some(
-            view.mls_context
-                .as_ref()
-                .context("Sidecar Genesis")?
-                .genesis_event_ref
-                .clone(),
-        ),
-    };
-    audience.validate()?;
     let permission = SidecarPermissionSetPayload {
         agent_account_id: agent.clone(),
-        controller_join_event_id: current
-            .controller_join_event_ref
-            .clone()
-            .context("current controller join ref")?,
-        agent_join_event_id: admission.agent_join_event_ref.clone(),
+        controller_join_event_id:admission.controller_join_event_id.clone(),
+        agent_join_event_id:admission.agent_join_event_id.clone(),
         admission_generation: admission.admission_generation,
-        expected_commit_id: None,
+        expected_commit_id:admission.permission_commit_id.clone(),
         reply_allowed: true,
         call_initiate_allowed: false,
         allowed_call_media: arkret_models_collaboration::call_invitation::CallInvitationMedia {
@@ -173,10 +153,6 @@ async fn confirm_current_audience(
     };
     permission.validate()?;
     for (kind, body) in [
-        (
-            arkret_wire::EventKind::SidecarAudienceConfirm,
-            json!(audience),
-        ),
         (
             arkret_wire::EventKind::SidecarPermissionSet,
             json!(permission),
@@ -216,13 +192,10 @@ async fn admit_and_consume(
         check_local_snapshot,
         current,
         lifecycle,
+        private,
     } = options;
     let scope = &predecessor.scope_ref;
-    let is_sidecar = predecessor
-        .payload
-        .get("governance_binding")
-        .and_then(|binding| binding.get("participant_authority_digest"))
-        .is_some_and(|value| !value.is_null());
+    let is_sidecar=private;
     let sidecar_id = match scope {
         ScopeRef::Realm { realm_id } if is_sidecar => Some(realm_id),
         ScopeRef::Realm { .. } => None,
@@ -230,7 +203,7 @@ async fn admit_and_consume(
     };
     let realm = match sidecar_id {
         Some(id) => {
-            confirm_current_audience(controller, id, &agent.agent_account).await?;
+            set_private_permission(controller, id, &agent.agent_account).await?;
             controller
                 .client
                 .sdk()
@@ -345,14 +318,12 @@ async fn admit_and_consume(
     let target_epoch = base.epoch.checked_add(1).context("MLS epoch exhausted")?;
     let binding = if let Some(sidecar_id) = sidecar_id {
         let view = controller.client.sdk().sidecar_get(sidecar_id).await?;
-        arkret::MlsGovernanceBindingPayload::sidecar(
+        arkret::MlsGovernanceBindingPayload::realm(
             sidecar_id.clone(),
             Some(predecessor.event_id.clone()),
             base.epoch,
             target_epoch,
-            revision,
-            view.participant_authority.digest()?,
-        )?
+            revision)?
     } else {
         arkret::MlsGovernanceBindingPayload::new(
             scope.clone(),

@@ -15,7 +15,7 @@ use arkret_models_identity::AccountDeviceSignerEvidence;
 use arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload;
 use arkret_signatures::realm_owner_transfer::sign_realm_owner_transfer_acceptance;
 use arkret_wire::{
-    AccountId, Base64UrlString, CurrentSelector, CurrentState, DidUrl, Hash,
+    AccountId, Base64UrlString, CurrentSelector, CurrentState, DidUrl,
     RealmAuthorityRootValue, RequestId, ScopeRef,
 };
 use coland_storage::authority_ports::*;
@@ -46,7 +46,7 @@ async fn root(
     governor_station: &ArkretServer,
     realm: &RealmId,
     minimum: Option<&StreamCommit>,
-) -> Result<RealmAuthorityRootValue> {
+) -> Result<(RealmAuthorityRootValue, arkret_wire::StreamCommitId)> {
     let governor = governor_station.service_id();
     let http = client.sdk();
     let source = http
@@ -70,7 +70,7 @@ async fn root(
             Err(error) => return Err(error.into()),
         };
         let snapshot = response.value()?;
-        snapshot.require_full_recovery()?;
+        snapshot.validate_coverage()?;
         let signer = arkret_identity::verification_method_did(
             snapshot.signature.verification_method.as_str(),
         )?;
@@ -124,16 +124,19 @@ async fn root(
             .iter()
             .filter_map(|entry| {
                 let CurrentState::Value {
-                    selector, value, ..
+                    selector,
+                    value,
+                    revision,
+                    ..
                 } = entry;
-                matches!(selector, CurrentSelector::RealmAuthorityRoot).then_some(value)
+                matches!(selector, CurrentSelector::RealmAuthorityRoot).then_some((value, revision))
             })
             .collect();
         ensure!(
             values.len() == 1,
             "whole Snapshot has no unique authority root"
         );
-        let value = values[0];
+        let (value, revision) = values[0];
         ensure!(
             value["authority_generation"].is_string(),
             "root uses a noncanonical generation"
@@ -146,7 +149,7 @@ async fn root(
             "root was reconstructed or normalized instead of using the actual complete row"
         );
         source.check_session()?;
-        return Ok(root);
+        return Ok((root, revision.commit_id.clone()));
     }
 }
 
@@ -154,7 +157,7 @@ fn consent(
     author: &TestActorClient,
     successor: &TestActorClient,
     realm: &RealmId,
-    digest: Hash,
+    revision: arkret_wire::StreamCommitId,
 ) -> Result<RealmOwnerTransferAcceptance> {
     let principal = successor
         .principal
@@ -170,7 +173,7 @@ fn consent(
         },
         actor_id: ActorId::account(account(author)?),
         payload_without_successor_acceptance: RealmOwnerTransferUnsignedPayload {
-            expected_state_digest: digest,
+            expected_commit_id: Some(revision),
             patch: RealmOwnerTransferPatch {
                 controller_actor_id: ActorId::account(account(successor)?),
             },
@@ -348,8 +351,8 @@ async fn rejected_queries(
     );
     cases.push(("invalid B signature", bad));
     let mut bad = original.clone();
-    bad["owner_transfer_acceptance"]["intent"]["payload_without_successor_acceptance"]["expected_state_digest"] =
-        json!(format!("sha256:{}", "f".repeat(64)));
+    bad["owner_transfer_acceptance"]["intent"]["payload_without_successor_acceptance"]["expected_commit_id"] =
+        json!(arkret_wire::StreamCommitId::from_digest([99; 32]));
     cases.push(("tampered B transcript", bad));
     let mut bad = original.clone();
     bad["relationship_basis"] = json!(PeerKeysRelationshipBasis::Contact {});
@@ -444,17 +447,12 @@ pub(super) async fn run(
         "native Accounts have another own Station"
     );
     let realm_id: RealmId = realm.parse()?;
-    let previous = root(author, governor_station, &realm_id, None).await?;
+    let (previous, revision) = root(author, governor_station, &realm_id, None).await?;
     ensure!(
         previous.controller_actor_id == ActorId::account(account(author)?),
         "A is not actual root"
     );
-    let component = consent(
-        author,
-        successor,
-        &realm_id,
-        Hash::new(arkret_canonical::canonical_sha256(&previous)?)?,
-    )?;
+    let component = consent(author, successor, &realm_id, revision.clone())?;
     witness(a, c, successor, &component).await?;
     let before = realm_business_footprint(governor_database, realm).await?;
     rejected_queries(a, c, &component).await?;
@@ -463,13 +461,13 @@ pub(super) async fn run(
         "C peer rejection changed Gov business state"
     );
 
-    // A/B legitimately sign the wrong current digest. C can authenticate this
-    // consent, while only the real Gov can reject its stale root precondition.
+    // Consent binds the stale revision. Only the governor can compare the current root.
+
     let wrong = consent(
         author,
         successor,
         &realm_id,
-        Hash::new(format!("sha256:{}", "0".repeat(64)))?,
+        arkret_wire::StreamCommitId::from_digest([0; 32]),
     )?;
     witness(a, c, successor, &wrong).await?;
     let refused = event(author, &wrong).await?;
@@ -482,8 +480,8 @@ pub(super) async fn run(
     let status = response.status();
     let problem: arkret_wire::Problem = response.json().await?;
     ensure!(
-        status.as_u16() == arkret_wire::ErrorCode::FailedPrecondition.http_status()
-            && problem.error_code() == Some(arkret_wire::ErrorCode::FailedPrecondition),
+        status.as_u16() == arkret_wire::ErrorCode::CasConflict.http_status()
+            && problem.error_code() == Some(arkret_wire::ErrorCode::CasConflict),
         "wrong root did not reach the registered Gov precondition: {status} {problem:?}"
     );
     ensure!(
@@ -498,7 +496,7 @@ pub(super) async fn run(
         author,
         successor,
         &realm_id,
-        Hash::new(arkret_canonical::canonical_sha256(&previous)?)?,
+        revision,
     )?;
     let accepted = event(author, &component).await?;
     let commit =
@@ -507,7 +505,7 @@ pub(super) async fn run(
         commit.governance_generation == u64::from(governor_index == 2),
         "wrong accepting tenure"
     );
-    let after = root(author, governor_station, &realm_id, Some(&commit)).await?;
+    let (after, _) = root(author, governor_station, &realm_id, Some(&commit)).await?;
     ensure!(
         after.controller_actor_id == ActorId::account(account(successor)?)
             && after.controller_epoch

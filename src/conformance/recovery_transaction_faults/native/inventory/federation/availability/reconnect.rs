@@ -157,7 +157,6 @@ pub(super) async fn run(
         },
         remaining_old_leaf_count: 0,
         root_refs: vec![root.root_ref.clone()],
-        backup_refs: vec![packet.backup_id.clone()],
     };
     let mut saved = stored_result(
         home_db,

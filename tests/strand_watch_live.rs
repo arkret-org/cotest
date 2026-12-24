@@ -109,8 +109,8 @@ async fn cross_station_contact_round_founds_direct_conversation() -> Result<()> 
 
 #[tokio::test]
 #[serial]
-async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
-    cotest::harness::heap_future(cotest::scenarios::direct_conversation_founding_live::cross_station_glare_founds_direct_conversation).await
+async fn cross_station_priority_founds_direct_conversation() -> Result<()> {
+    cotest::harness::heap_future(cotest::scenarios::direct_conversation_founding_live::cross_station_priority_founds_direct_conversation).await
 }
 
 #[tokio::test]

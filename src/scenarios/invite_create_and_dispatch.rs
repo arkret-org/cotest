@@ -23,6 +23,7 @@ use crate::harness::{ArkretServer, TestActorClient, expect_json};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::coauth_bootstrap::{EphemeralPg, spawn_ephemeral_postgres_for};
 use crate::scenarios::bridge_contracts::session_grant::mock_session_grant;
+use crate::scenarios::device_revoke_live::device_station_env;
 use crate::scenarios::identity_test_support::{
     HARNESS_INTERNAL_AUTHORITY_SECRET, actor_did_for_service_did,
     spawn_with_harness_account_authority_at,
@@ -30,7 +31,6 @@ use crate::scenarios::identity_test_support::{
 use crate::scenarios::invite_service_fanout_live::{
     account_data_row, prepare_explicit_invite, set_explicit_address_behavior,
 };
-use crate::scenarios::security_rotation_live::rotation_station_env;
 
 /// One Station whose Account Authority and session-grant introspection is a
 /// mock Coauth, so an Account can hold the standard session grant that
@@ -50,7 +50,7 @@ impl InviteStation {
             HARNESS_INTERNAL_AUTHORITY_SECRET,
         )
         .await?;
-        let env = rotation_station_env(&coauth);
+        let env = device_station_env(&coauth);
         let env = env
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -110,7 +110,7 @@ fn delivery_entries_for(content: &Value, invite_id: &str) -> Result<usize> {
 }
 
 /// A pair of real Stations with private, fixture-owned databases and the
-/// account authority needed for the existing normal SecurityRotation flow.
+/// account authority needed for the existing normal device revocation flow.
 pub struct RotationInviteStations {
     pub group: crate::harness::TestServerGroup,
     pub coauth: MockCoauthIntrospectionServer,
@@ -142,7 +142,7 @@ impl RotationInviteStations {
         )
         .await?;
         let env = |db: &EphemeralPg| {
-            let mut env = rotation_station_env(&coauth);
+            let mut env = device_station_env(&coauth);
             env.push(("DATABASE_URL".to_owned(), db.connect_url.clone()));
             env
         };
@@ -226,24 +226,20 @@ impl RotationInviteStations {
 /// Verify a new Station delivery of an accepted original whose signing device
 /// has since been retired. The second dispatch only verifies idempotency.
 pub async fn invite_original_dispatch_after_device_rotation() -> Result<()> {
-    use crate::scenarios::human_device_producer_live::wait_for_accepted_revoke;
-    use crate::scenarios::security_rotation_live::{
-        DEVICE_C, RotationFixture, create, rotation_fixture,
-    };
+    use crate::scenarios::device_revoke_live::{DEVICE_C, DeviceFixture, create, device_fixture};
 
     let stations = RotationInviteStations::spawn().await?;
     let source_station = stations.group.server(0);
     let holder_station = stations.group.server(1);
-    let RotationFixture {
+    let DeviceFixture {
         client_a,
         client_b,
         client_c,
         signer,
         seed_a,
         old,
-        selected,
         ..
-    } = rotation_fixture(source_station, &stations.coauth, "invite-rotating-human").await?;
+    } = device_fixture(source_station, &stations.coauth, "invite-rotating-human").await?;
     let holder = holder_station
         .register_client(
             &actor_did_for_service_did(holder_station.service_did(), "invite-rotated-holder")?,
@@ -291,21 +287,8 @@ pub async fn invite_original_dispatch_after_device_rotation() -> Result<()> {
     let request = &prepared.request;
     let id = prepared.invite_id.as_str();
 
-    let (rotation, _) = signer
-        .rotation(
-            "fa01",
-            DEVICE_C,
-            seed_a,
-            seed_a,
-            &old,
-            &selected.active_series.authority_commit_id,
-        )
-        .await
-        .context("prepare rotation with authenticated Account Authority approval")?;
-    let transaction = create(&client_a, &rotation)
-        .await
-        .context("submit approved rotation")?;
-    wait_for_accepted_revoke(&client_a, &transaction).await?;
+let revoke = signer.revoke(DEVICE_C).await?;
+create(&client_a, &revoke).await?;
 
     let send = |client: &TestActorClient| {
         client
@@ -326,7 +309,7 @@ pub async fn invite_original_dispatch_after_device_rotation() -> Result<()> {
     ensure!(
         retired_problem.status == retired_status.as_u16()
             && matches!(
-                (retired_status, retired_problem.code()),
+                (retired_status, retired_problem.diagnostic_code()),
                 (StatusCode::CONFLICT, "device_revoked")
                     | (StatusCode::UNAUTHORIZED, "auth_expired")
             ),

@@ -2541,7 +2541,7 @@ async fn native_endpoint(
                 status: 503, error, ..
             }) if !audit_retained_history
                 && error.error_code()
-                    == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable)
+                    == Some(arkret_wire::ErrorCode::TemporarilyUnavailable)
                 && tokio::time::Instant::now() < deadline =>
             {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;

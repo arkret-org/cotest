@@ -911,7 +911,6 @@ fn head_receipt_proof(
         audience: None,
         proof_purpose: None,
         signature: Some("A".repeat(86)),
-        jws: None,
     })
 }
 

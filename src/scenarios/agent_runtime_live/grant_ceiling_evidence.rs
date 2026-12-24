@@ -166,7 +166,7 @@ pub async fn run_agent_key_grant_ceiling_boundary() -> Result<()> {
                         .as_mut()
                         .context("grant proof absent")?;
                     proof.signature = None;
-                    proof.jws = Some("dev-proof".to_owned());
+                    proof.signature = Some("dev-proof".to_owned());
                 } else {
                     substituted.producer_proof = None;
                     let signing_method = if label == "service_method" {

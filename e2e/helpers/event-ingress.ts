@@ -73,7 +73,7 @@ export function decodeEventIngressBody(
     throw new Error(`${options.context ?? "Event ingress"} body is not an object`);
   }
   if (Array.isArray(body.events)) {
-    if (!["ordinary_realm_bootstrap", "direct_conversation_founding", "membership_compensation"].includes(String(body.unit_kind))) {
+    if (!["ordinary_realm_bootstrap", "direct_conversation_founding"].includes(String(body.unit_kind))) {
       throw new Error(`${options.context ?? "Event ingress"} has no registered atomic unit_kind`);
     }
     if ("idempotency_key" in body) throw new Error("Event unit contains a transport-only idempotency key");

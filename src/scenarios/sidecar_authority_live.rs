@@ -8,12 +8,11 @@ use serde_json::json;
 use crate::harness::{CanonicalJsonBody, TestServerGroup, expect_json};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::live_gate::skip_or_fail;
-use crate::scenarios::cross_station_mls_welcome::genesis_creator_leaf_authority;
 use crate::scenarios::human_device_producer_live::{
     database, membership_payload, station_env, submit_and_expect_commit,
 };
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
-use crate::scenarios::mls_lifecycle_live::{ACTIVE_SUITE, Member, canonical};
+use crate::scenarios::mls_lifecycle_live::{Member, canonical};
 
 const GROUP: &str = "sidecar-authority-live";
 
@@ -83,6 +82,7 @@ pub trait SidecarSyncObserver {
     async fn before_genesis(
         &self,
         controller: &Member,
+        project: &arkret_wire::RealmId,
         scope: &arkret_wire::ScopeRef,
     ) -> Result<()>;
     async fn after_genesis(
@@ -271,10 +271,30 @@ async fn run_with_options(
         .client
         .default_strand_id(realm.as_str())?
         .parse()?;
-    let request = controller
+    let (mut request, mut group) = controller
         .client
-        .sidecar_unit(&realm, "sidecar-live-0001")
+        .sidecar_unit_with_group(&realm, "sidecar-live-0001")
         .await?;
+    let slot = request
+        .body
+        .mls_genesis_submission
+        .as_mut()
+        .context("private MLS Genesis")?;
+    if let Some(probe) = observer {
+        probe
+            .before(
+                &controller,
+                &mut slot.event,
+                &slot.mls_group_state_material,
+                &database.connect_url,
+            )
+            .await?;
+    }
+    let genesis = slot.event.clone();
+    let scope = genesis.scope_ref.clone();
+    if let Some(probe) = sync_observer {
+        probe.before_genesis(&controller, &realm, &scope).await?;
+    }
     let create = request
         .body
         .create_event
@@ -301,15 +321,14 @@ async fn run_with_options(
     let view = controller.client.sdk().sidecar_get(&sidecar_id).await?;
     ensure!(view.main_strand_id == arkret_wire::StrandId::from_event_id(&main.event_id));
     ensure!(
-        view.participant_authority
-            .desired_agents
+        view.current_permissions
             .as_deref()
             .is_none_or(<[_]>::is_empty)
             && view.effective_endpoints.is_empty()
     );
     ensure!(
-        view.mls_context.is_none(),
-        "an accepted ensure without MLS must not fabricate controller readiness"
+        view.mls_context.genesis_event_ref == genesis.event_id && view.mls_context.epoch == 0,
+        "private Genesis was not atomically activated"
     );
     expect_json(
         outsider
@@ -405,10 +424,10 @@ async fn run_with_options(
         let outcome = controller.client.sdk().scan_commit_stream(&query).await?;
         outcome.validate_for_request(&query)?;
         ensure!(
-            outcome.committed_events.len() == 2 && !outcome.truncated,
+            outcome.committed_events.len() == 3 && !outcome.truncated,
             "private ensure commits"
         );
-        for (position, expected) in [(0, &create), (1, &main)] {
+        for (position, expected) in [(0, &create), (1, &main), (2, &genesis)] {
             let row = outcome
                 .committed_events
                 .iter()
@@ -434,8 +453,6 @@ async fn run_with_options(
             "another Realm member must receive the universal private scan denial"
         );
     }
-    // Activate a real native OpenMLS group after proving the plaintext
-    // context unit alone never claims MLS readiness.
     let sidecar = match &stream {
         StreamRef::Realm { realm_id, .. } => realm_id.clone(),
         _ => unreachable!(),
@@ -450,55 +467,14 @@ async fn run_with_options(
         )
         .await?;
     }
-    let view = controller.client.sdk().sidecar_get(&sidecar).await?;
-    let scope = arkret_wire::ScopeRef::Realm {
-        realm_id: sidecar.clone(),
+    let SidecarEnsureResponseBody::Committed {
+        committed_event_refs,
+        ..
+    } = &accepted
+    else {
+        anyhow::bail!("fresh founding not committed")
     };
-    let binding = arkret::MlsGovernanceBindingPayload::sidecar(
-        sidecar.clone(),
-        None,
-        0,
-        0,
-        0,
-        view.participant_authority.digest()?,
-    )?;
-    let mut group = controller
-        .mls_identity()
-        .await?
-        .create_group_with_governance_binding(&scope, &binding)?;
-    let leaf = genesis_creator_leaf_authority(&mut group, &controller)?;
-    let (group_info, tree) = group.public_group_state_bytes()?;
-    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&group_info, &tree);
-    let group_info_ref = arkret_wire::BlobRef::from_bytes(&group_info).to_string();
-    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
-    let mut genesis=controller.client.author_event(realm.as_str(),EventKind::MlsGenesis.as_str(),canonical(json!({
-        "cipher_suite":ACTIVE_SUITE,"group_info_ref":group_info_ref,"ratchet_tree_ref":tree_ref,
-        "governance_binding":binding,"creator_leaf_authority":leaf,
-    }))?).await?;
-    genesis.scope_ref = scope.clone();
-    crate::harness::refresh_typed_event_proof(&mut genesis)?;
-    if let Some(probe) = observer {
-        probe
-            .before(
-                &controller,
-                &mut genesis,
-                &genesis_public,
-                &database.connect_url,
-            )
-            .await?;
-    }
-    if let Some(probe) = sync_observer {
-        probe.before_genesis(&controller, &scope).await?;
-    }
-    let accepted_genesis =
-        crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
-            &controller.client,
-            &controller.account,
-            controller.device.as_str(),
-            &genesis,
-            &genesis_public,
-        )
-        .await?;
+    let accepted_genesis = committed_event_refs.get(2).context("missing position 2")?;
     if let Some(probe) = sync_observer {
         probe
             .after_genesis(
@@ -523,13 +499,10 @@ async fn run_with_options(
     );
     let ready = controller.client.sdk().sidecar_get(&sidecar).await?;
     ensure!(
-        ready
-            .mls_context
-            .as_ref()
-            .is_some_and(|ctx| ctx.current_controller_device_ready && ctx.epoch == 0)
+        ready.mls_context.current_controller_device_ready
+            && ready.mls_context.epoch == 0
             && ready
-                .participant_authority
-                .desired_agents
+                .current_permissions
                 .as_deref()
                 .into_iter()
                 .flatten()
@@ -539,10 +512,11 @@ async fn run_with_options(
             && ready.effective_endpoints.is_empty(),
         "native Genesis creator is not ready at its accepted participant cut"
     );
+    let (group_info, tree) = group.public_group_state_bytes()?;
     let material=arkret_models_kernel::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody{
         effective_scope:scope.clone(),epoch:Default::default(),
         group_state_event_id:genesis.event_id.clone(),caller_actor_id:controller.actor.clone(),target_commit_event_ref:genesis.event_id.clone(),target_epoch:0,
-        group_info_ref:arkret_wire::BlobRef::new(group_info_ref)?,ratchet_tree_ref:arkret_wire::BlobRef::new(tree_ref)?,max_response_bytes:None,
+        group_info_ref:arkret_wire::BlobRef::from_bytes(&group_info),ratchet_tree_ref:arkret_wire::BlobRef::from_bytes(&tree),max_response_bytes:None,
     };
     if let Some(agent) = &agent {
         verify_desired_agent_without_add(
@@ -707,8 +681,7 @@ impl private_reply::JoinObserver for PendingAgentDisclosure<'_> {
         };
         let view = controller.client.sdk().sidecar_get(sidecar_id).await?;
         ensure!(
-            view.participant_authority
-                .desired_agents
+            view.current_permissions
                 .as_deref()
                 .into_iter()
                 .flatten()
@@ -870,7 +843,7 @@ async fn verify_pending_agent_reads(
             owner.snapshot_id
         )),
         reqwest::StatusCode::SERVICE_UNAVAILABLE,
-        arkret_wire::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
+        arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
     )
     .await?;
     Ok(())

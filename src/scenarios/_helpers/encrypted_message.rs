@@ -28,11 +28,6 @@ pub(crate) fn seal(
     .resolve(basis.clone())?;
     let key = crypto::derive_content_key(&root.root_base64url, &context)?;
     let commitment = crypto::content_key_commitment(&context, &key)?;
-    let protection = ContentProtection {
-        root_refs: vec![root.root_ref.clone()],
-        backup_refs: vec![packet.backup_id.clone()],
-        blob_refs: vec![],
-    };
     let header = EventContentPreEncryptionHeader::reconstruct(
         "1.0",
         "application/vnd.arkret.message+json",
@@ -46,7 +41,6 @@ pub(crate) fn seal(
         EventContentMaterial {
             content_context: context.clone(),
             outer_event: EventContentMaterial::outer_event_for(event)?,
-            protection: protection.clone(),
             key_commitment: commitment.clone(),
         },
     )?;
@@ -60,7 +54,6 @@ pub(crate) fn seal(
             content_key_salt: context.content_key_salt.clone(),
             root_ref: root.root_ref.clone(),
             key_commitment: commitment,
-            protection,
             routing_context: None,
         },
         ciphertext: crypto::seal_content(&root.root_base64url, &header, plain)?,

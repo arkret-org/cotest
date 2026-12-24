@@ -32,7 +32,7 @@ pub(super) async fn exercise(
     .await?;
     let grant = mls::accepted_full_view(&alice.client, &grant.event_ref).await?;
     let focus_id = "native-media-contract";
-    let descriptor=alice.client.author_event(realm.as_str(),arkret_wire::EventKind::RealmMediaService.as_str(),json!({"value":{"service_id":station.service_id(),"foci":[{"focus_id":focus_id,"focus_kind":"arkret_native","token_endpoint":station.base_url().join("/_arkret/self/calls/media-tokens/issue")?,"connect_url":station.base_url()}]}})).await?;
+    let descriptor=alice.client.author_realm_setting(realm.as_str(),"media_service",(json!({"value":{"service_id":station.service_id(),"foci":[{"focus_id":focus_id,"focus_kind":"arkret_native","token_endpoint":station.base_url().join("/_arkret/self/calls/media-tokens/issue")?,"connect_url":station.base_url()}]}}))["value"].clone()).await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(
         &alice.client,
         &alice.account,
@@ -93,11 +93,11 @@ pub(super) async fn exercise(
     let mut unregistered_focus = request.clone();
     unregistered_focus.focus_id = "not-in-the-accepted-media-focus-set".into();
     let refusals = [
-        expect_media_refusal(alice, unknown_call, arkret_wire::ErrorCode::CallNotFound).await?,
+        expect_media_refusal(alice, unknown_call, arkret_wire::ErrorCode::NotFound).await?,
         expect_media_refusal(
             alice,
             unregistered_focus,
-            arkret_wire::ErrorCode::SfuNotAllowed,
+            arkret_wire::ErrorCode::CapabilityDenied,
         )
         .await?,
     ];
@@ -169,7 +169,7 @@ pub(super) async fn exercise(
         envelope: envelope.clone(),
     });
     let screen_refusal =
-        expect_media_refusal(alice, screen, arkret_wire::ErrorCode::MediaPermissionDenied).await?;
+        expect_media_refusal(alice, screen, arkret_wire::ErrorCode::CapabilityDenied).await?;
 
     invitation.expires_at = envelope.sent_at + jiff::SignedDuration::from_millis(250);
     arkret_signatures::call_invitation::sign_call_invitation(&mut invitation, &inviter.key)?;
@@ -184,7 +184,7 @@ pub(super) async fn exercise(
         envelope,
     });
     let expiry_refusal =
-        expect_media_refusal(alice, expired, arkret_wire::ErrorCode::CallExpired).await?;
+        expect_media_refusal(alice, expired, arkret_wire::ErrorCode::NotFound).await?;
     let response: CallMediaTokenExchangeResponseBody = serde_json::from_value(
         expect_json(
             alice

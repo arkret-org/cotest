@@ -543,7 +543,6 @@ async fn publish_root(
         step_count == 2
             && terminal["winning_commit"]["commit_id"] == json!(final_view.commit.commit_id)
             && terminal["root_refs"] == json!([root.root_ref])
-            && terminal["backup_ids"] == json!([packet.backup_id])
             && terminal["remaining_old_leaf_count"] == 0
     );
 
@@ -559,7 +558,6 @@ async fn publish_root(
         },
         remaining_old_leaf_count: 0,
         root_refs: vec![root.root_ref.clone()],
-        backup_refs: vec![packet.backup_id],
     };
     let personal = serde_json::to_value(personal)?;
     ensure!(
@@ -746,7 +744,7 @@ async fn refuse_old_message(
     ensure!(
         refused.status == status.as_u16()
             && matches!(
-                (status, refused.code()),
+                (status, refused.diagnostic_code()),
                 (reqwest::StatusCode::FORBIDDEN, "device_unauthorized")
                     | (reqwest::StatusCode::CONFLICT, "device_revoked")
             ),

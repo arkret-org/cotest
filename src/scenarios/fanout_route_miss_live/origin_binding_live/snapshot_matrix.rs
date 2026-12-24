@@ -111,54 +111,6 @@ async fn run_matrix() -> Result<()> {
             .any(|head| head.stream_ref == target)
     );
     assert_hidden_private_stream(&outsider, &sidecar)?;
-    let opening_join = issued.current_state_entries.iter().find_map(|row| {
-        let arkret_wire::CurrentState::Value { selector, revision, .. } = row;
-        matches!(selector, arkret_wire::CurrentSelector::MemberState { actor_id } if actor_id == &actor).then(|| revision.commit_id.clone())
-    }).context("original accepted opening membership")?;
-    let history_request =
-        arkret_models_kernel::governance::realm_join_intake::PeerRealmJoinBootstrapRequestBody {
-            cursor: None,
-            snapshot_id: None,
-            governance_generation: None,
-            request_id: arkret_wire::RequestId::new(
-                "ak:request:01904100-0000-7000-8000-0000000000b1",
-            )
-            .map_err(anyhow::Error::msg)?,
-            realm_id: realm.clone(),
-            member_account_id: fixture.alice_account.clone(),
-            membership_commit_id: opening_join,
-            content_intent: None,
-            history_stream_ref: Some(target.clone()),
-        };
-    let (history_status, history_body) = fixture
-        .group
-        .server(0)
-        .signed_peer_post(
-            fixture.group.server(0),
-            "/_arkret/peer/realm-joins/bootstrap",
-            &arkret_canonical::canonical_json_bytes(&history_request)?,
-            fixture.group.server(0).service_id(),
-        )
-        .await?;
-    ensure!(
-        history_status == StatusCode::OK,
-        "source history issuance {history_status}: {}",
-        String::from_utf8_lossy(&history_body)
-    );
-    let history_outcome: arkret_models_kernel::governance::realm_join_intake::PeerRealmJoinBootstrapResponseBody = serde_json::from_slice(&history_body)?;
-    ensure!(history_outcome.request_id == history_request.request_id);
-    let stream_history = history_outcome.snapshot;
-    stream_history.validate_purpose()?;
-    ensure!(
-        stream_history.purpose == arkret_wire::RealmSnapshotPurpose::StreamHistory
-            && stream_history
-                .history_basis
-                .as_ref()
-                .is_some_and(|signed| signed.account_id == fixture.alice_account
-                    && signed.stream_ref == target)
-    );
-    assert_hidden_private_stream(&stream_history, &sidecar)?;
-    let history_bytes = arkret_canonical::canonical_json_bytes(&stream_history)?;
     let original_bytes = arkret_canonical::canonical_json_bytes(&issued)?;
     let hidden_request = StreamScanRequestBody {
         stream_ref: target.clone(),
@@ -273,16 +225,9 @@ async fn run_matrix() -> Result<()> {
         garth::historical_station_key_directory(&bundle, None, Some(&historical), &resolutions)?;
     let current_keys =
         garth::historical_station_key_directory(&bundle, None, Some(&current), &resolutions)?;
-    let history_keys = garth::historical_station_key_directory(
-        &bundle,
-        None,
-        Some(&stream_history),
-        &resolutions,
-    )?;
     let mut audit = garth::RealmReplica::new(realm.clone());
     audit.install_verified_authority(&request, bundle, &freshness, &keys)?;
     let mut current_audit = audit.clone();
-    let mut history_audit = audit.clone();
     audit.install_verified_snapshot_heads(&historical, &issued.snapshot_id, &freshness, &keys)?;
     let prior = audit.clone();
     ensure!(
@@ -302,17 +247,6 @@ async fn run_matrix() -> Result<()> {
     );
     ensure!(current_audit == established);
 
-    history_audit.install_verified_snapshot_heads(
-        &stream_history,
-        &stream_history.snapshot_id,
-        &freshness,
-        &history_keys,
-    )?;
-    ensure!(
-        history_audit
-            .install_verified_current_snapshot_heads(&stream_history, &freshness, &history_keys)
-            .is_err()
-    );
     withheld::run(&fixture, &successor.connect_url).await?;
 
     let target_page = fixture
@@ -365,10 +299,10 @@ async fn run_matrix() -> Result<()> {
     ensure!(
         arkret_canonical::canonical_json_bytes(
             &authority
-                .exact_snapshot(&description, &realm, &stream_history.snapshot_id)
+                .exact_snapshot(&description, &realm, &issued.snapshot_id)
                 .await?
-        )? == history_bytes,
-        "Account Station cold restart lost the issued independent history original"
+        )? == original_bytes,
+        "cold restart lost the exact issued snapshot"
     );
     println!(
         "[stream-history-snapshot] three_station_processes=1 three_databases=1 sidecar_hidden_from_project=1 generation=1 original_old_signature_verified=1 old_head_refused=1 realm_and_personal_sidecar_still_readable=1 full_original_retained=1 independent_target_original_retained=1 successor_restart=1 account_station_restart=1"

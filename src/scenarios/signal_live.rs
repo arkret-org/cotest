@@ -206,7 +206,6 @@ pub fn scoped_envelope_with_payload(
             domain: None,
             audience: None,
             signature: None,
-            jws: None,
         },
     };
     crate::harness::attach_signal_proof(&mut envelope, &sender.key);
@@ -280,7 +279,7 @@ async fn deny(
     expect_signal_rejection(
         &sender.client,
         signal,
-        arkret_wire::ErrorCode::SIGNAL_CLASS_DENIED,
+        arkret_wire::ReasonCode::SIGNAL_CLASS_DENIED,
     )
     .await?;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;

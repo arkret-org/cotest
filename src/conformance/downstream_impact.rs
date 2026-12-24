@@ -26,17 +26,17 @@ pub fn run_downstream_impact_contract_suite() -> Result<()> {
 }
 
 pub fn run_error_status_context_vector() -> Result<()> {
-    for code in [ErrorCode::AccountLocked, ErrorCode::AccountDeactivated] {
+    for reason in [arkret_wire::ReasonCode::ACCOUNT_LOCKED, arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED] {
         assert_eq!(
-            code.http_status_in(ErrorStatusContext::ProtectedResource),
-            401
+            arkret_wire::error_codes::problem_status_in(reason, ErrorStatusContext::ProtectedResource),
+            Some(401)
         );
         assert_eq!(
-            code.http_status_in(ErrorStatusContext::SessionIssuanceOrRefresh),
-            403
+            arkret_wire::error_codes::problem_status_in(reason, ErrorStatusContext::SessionIssuanceOrRefresh),
+            Some(403)
         );
     }
-    if ErrorCode::ServiceUnavailable.http_status() != 503 {
+    if ErrorCode::TemporarilyUnavailable.http_status() != 503 {
         return Err(anyhow!("service_unavailable must map to HTTP 503"));
     }
     Ok(())

@@ -249,6 +249,7 @@ pub(super) async fn create(
                 &arkret_signatures::approval_signature::approval_signature_signing_bytes(&vote)?,
             );
     let original = EventAdmissionSubmission {
+ device_revoke_approval:None,
         request_attestation: None,
         recovery_policy_approval: None,
         mls_group_state_material: None,
@@ -270,7 +271,6 @@ pub(super) async fn create(
         branch: AuthorityForwardBranch::AuthorityForward,
         event_submission: original,
         mls_group_state_material: None,
-        content_backup_sources: None,
         producer_device_evidence: None,
         producer_agent_evidence: None,
         successor_device_evidence: None,

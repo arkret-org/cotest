@@ -123,8 +123,8 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     ensure!(
         bootstrap["event_response"]["commits"]
             .as_array()
-            .is_some_and(|commits| commits.len() == 7),
-        "baseline bootstrap must accept exactly seven Events: {bootstrap}"
+            .is_some_and(|commits| commits.len() == 4),
+        "baseline bootstrap must accept exactly four Events: {bootstrap}"
     );
     let head_path = "/_arkret/self/realm-state-snapshots/head/resolve";
     let genesis_snapshot = expect_json(
@@ -149,12 +149,13 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     }
     let genesis_typed: arkret_wire::RealmStateSnapshot =
         checked_small_snapshot(genesis_snapshot.clone())
-            .context("seven-Commit head must be a signed wire snapshot")?;
+            .context("four-Commit head must be a signed wire snapshot")?;
     ensure!(
         genesis_typed.visible_stream_heads.len() == 1
-            && genesis_typed.visible_stream_heads[0].stream_position == 6
-            && genesis_typed.current_state_entries.len() == 8,
-        "seven-Commit creator cut is incomplete: {genesis_snapshot}"
+            && genesis_typed.visible_stream_heads[0].stream_position == 3
+            && genesis_typed.current_state_entries.len() == 5
+ && genesis_typed.current_state_entries.iter().any(|entry|matches!(entry,arkret_wire::CurrentState::Value{selector:arkret_wire::CurrentSelector::RealmSettings,revision,value} if revision.stream_position==2 && value.get("default_strand_id")==Some(&serde_json::Value::Null))),
+        "four-Commit creator cut is incomplete: {genesis_snapshot}"
     );
     verify_live_station_snapshot(author, &genesis_typed).await?;
     // The head was issued at its cut: the exact original object is now
@@ -176,12 +177,12 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         "wrong Realm in snapshot: {snapshot}"
     );
     ensure!(
-        typed.visible_stream_heads[0].stream_position == 8,
+        typed.visible_stream_heads[0].stream_position == 5,
         "creator cut must include bootstrap, Strand create, and default-Strand Commit: {snapshot}"
     );
     ensure!(
-        typed.current_state_entries.len() == 11,
-        "creator cut must disclose all eleven typed current results: {snapshot}"
+        typed.current_state_entries.len() == 7 && typed.current_state_entries.iter().any(|entry|matches!(entry,arkret_wire::CurrentState::Value{selector:arkret_wire::CurrentSelector::RealmSettings,revision,value} if revision.stream_position==5 && value["default_strand_id"].is_string())),
+        "creator cut must disclose all seven typed current results: {snapshot}"
     );
     ensure_paired_calendar_source(&snapshot)?;
     ensure!(
@@ -237,8 +238,8 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
 
     let with_plaintext = author
         .create_realm_with(json!({
-            "title": "Extra current family",
-            "summary": "Extra current family",
+            "title": "Plaintext service settings",
+            "summary": "Plaintext service settings",
             "public": false,
             "plaintext_visible_services": [server.service_id()]
         }))
@@ -249,11 +250,11 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     ensure!(
         with_plaintext["event_response"]["commits"]
             .as_array()
-            .is_some_and(|commits| commits.len() == 8),
-        "facet bootstrap must accept eight Events before the Strand pair: {with_plaintext}"
+            .is_some_and(|commits| commits.len() == 4),
+        "facet bootstrap must accept four Events before the Strand pair: {with_plaintext}"
     );
-    // The optional plaintext-services facet is a disclosed Realm singleton:
-    // eight bootstrap Commits plus the Strand pair are a complete cut.
+    // Plaintext services are included in the same settings row.
+    // four bootstrap Commits plus the Strand pair are a complete cut.
     let facet_snapshot = expect_json(
         author
             .post(head_path)
@@ -266,16 +267,16 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
             .context("facet head must be a signed wire snapshot")?;
     ensure!(
         facet_typed.visible_stream_heads.len() == 1
-            && facet_typed.visible_stream_heads[0].stream_position == 9
-            && facet_typed.current_state_entries.len() == 12
+            && facet_typed.visible_stream_heads[0].stream_position == 5
+            && facet_typed.current_state_entries.len() == 7
             && facet_typed.current_state_entries.iter().any(|row| matches!(
                 row,
                 arkret_wire::CurrentState::Value {
-                    selector: arkret_wire::CurrentSelector::RealmPlaintextVisibleServices,
+                    selector: arkret_wire::CurrentSelector::RealmSettings,value,
                     ..
-                }
+                } if value["plaintext_visible_services"].as_array().is_some_and(|services|!services.is_empty())
             )),
-        "facet cut must disclose the plaintext-services row: {facet_snapshot}"
+        "facet cut must disclose the plaintext services in the settings row: {facet_snapshot}"
     );
     ensure_paired_calendar_source(&facet_snapshot)?;
     verify_live_station_snapshot(author, &facet_typed).await?;
@@ -297,7 +298,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     )
     .context("head after a message must be a signed wire snapshot")?;
     ensure!(
-        with_message.visible_stream_heads[0].stream_position == 10
+        with_message.visible_stream_heads[0].stream_position == 6
             && with_message.current_state_entries.len() == facet_typed.current_state_entries.len()
             && !with_message
                 .current_state_entries
@@ -553,21 +554,15 @@ pub fn window_positions(
         .collect()
 }
 
-/// Fresh Coland + real PostgreSQL: an Account frame filtered to one Realm with
-/// a limited `max_window_event_count` names a committed-prefix basis only when `/head`
-/// already issued the exact snapshot at the window's anchor; that
-/// `snapshot_ref` reads back as an independent original signed for that stream. Without
-/// a prior issuance the limited window is `preview_only` with no basis. The
-/// retired `timeline_limit` member and an unprovable Sidecar selection are
-/// refused rather than degraded.
-pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> Result<()> {
+/// A limited window reports a target even before any snapshot has been issued.
+pub async fn limited_account_window_is_independent_of_snapshot_issuance() -> Result<()> {
     let deployment =
-        crate::harness::deployment::actual_agent_deployment("account-window-basis").await?;
+        crate::harness::deployment::actual_agent_deployment("account-window-tail").await?;
     let author = &deployment.controller;
     let bootstrap = author
         .create_realm_bootstrap_with(json!({
-            "title": "Window basis",
-            "summary": "Window basis",
+            "title": "Window continuity",
+            "summary": "Window continuity",
             "public": false,
             "plaintext_visible_services": []
         }))
@@ -590,7 +585,6 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         .first()
         .cloned()
         .context("issued head names its stream head")?;
-    ensure!(anchor.stream_position == 6, "bootstrap head is position 6");
     author.create_default_strand(&realm_id).await?;
 
     let frame = account_detail_frame(
@@ -606,24 +600,9 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         window.limited && window.complete && window.max_window_event_count == 2,
         "the limited window must be complete at its own ceiling: {window:?}"
     );
-    ensure!(window.next_position == 9, "window head is position 8");
+    ensure!(window.next_position == anchor.stream_position + 3);
     ensure!(
-        window.preview_only.is_none(),
-        "an exact reserved basis is not preview: {window:?}"
-    );
-    let basis = window
-        .window_start_basis
-        .as_ref()
-        .context("an issued anchor snapshot yields a basis")?;
-    ensure!(
-        basis.anchor_position == anchor.stream_position
-            && basis.anchor_commit_ref == anchor.commit_id
-            && basis.snapshot_ref != issued.snapshot_id
-            && basis.governance_generation == issued.governance_generation,
-        "the basis must name the exact issued anchor snapshot: {basis:?}"
-    );
-    ensure!(
-        window_positions(&entry) == vec![7, 8],
+        window_positions(&entry) == vec![anchor.stream_position + 1, anchor.stream_position + 2],
         "the window delivers the last two Commits"
     );
     let first = entry
@@ -633,7 +612,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         .context("window rows")?;
     ensure!(
         first.commit().previous_commit_ref.as_ref() == Some(&anchor.commit_id),
-        "the first window row continues the basis anchor"
+        "the first window row continues the previously observed stream head"
     );
     ensure!(
         entry.window_snapshot_cursor.is_some(),
@@ -644,51 +623,36 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         current.realm_id.as_str() == realm_id
             && current.governance_generation == issued.governance_generation
             && current.stream_heads.len() == 1
-            && current.stream_heads[0].stream_position == 8
+            && current.stream_heads[0].stream_position + 1 == window.next_position
             && current.stream_heads[0].commit_id == window.head_commit_ref,
         "current must be the window head cut: {current:?}"
     );
-    // The basis reads back by reference as the exact issued signed object.
-    // (This Station's signing seed is not the one `read_by_ref` pins, so the
-    // exact-object comparison against the verified `/head` body stands in.)
     let by_ref: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
-            by_ref_request(&author, &basis.snapshot_ref, &realm_id),
+            by_ref_request(&author, &issued.snapshot_id, &realm_id),
             StatusCode::OK,
         )
         .await?,
     )
     .context("by-ref body must be a closed signed snapshot")?;
-    by_ref.validate_purpose()?;
-    ensure!(by_ref.purpose == arkret_wire::RealmSnapshotPurpose::StreamHistory);
-    let signed = by_ref
-        .history_basis
-        .as_ref()
-        .context("signed history coverage")?;
-    ensure!(
-        signed.anchor_commit_ref == basis.anchor_commit_ref
-            && signed.anchor_position == basis.anchor_position
-            && signed.stream_ref == anchor.stream_ref
-    );
+    by_ref.validate_coverage()?;
+    ensure_same_object(&issued, &by_ref)?;
     ensure!(
         by_ref.current_state_entries == issued.current_state_entries
             && by_ref.visible_stream_heads == issued.visible_stream_heads
             && by_ref.retention_and_history_floor == issued.retention_and_history_floor,
         "independent original must preserve its exact old cut"
     );
-    ensure!(
-        by_ref.require_full_recovery().is_err(),
-        "history must never replace current"
-    );
+    by_ref.validate_coverage()?;
     let reread: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
-            by_ref_request(&author, &basis.snapshot_ref, &realm_id),
+            by_ref_request(&author, &issued.snapshot_id, &realm_id),
             StatusCode::OK,
         )
         .await?,
     )?;
     ensure_same_object(&by_ref, &reread)?;
-    // The window's current equals the signed current of a fresh head at 8.
+    // The window's current equals the signed current of a fresh head at 5.
     let at_head: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
             author
@@ -702,25 +666,22 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         "window current differs from the signed head current at the same cut"
     );
 
-    // The whole readable history fits: not limited, no basis needed.
+    // The whole readable history fits in the requested window.
     let whole = realm_detail(
         &account_detail_frame(&author, json!({"realm_ids": [realm_id]})).await?,
         &realm_id,
     )?;
     let whole_window = &whole.streams.as_deref().context("window")?[0];
     ensure!(
-        !whole_window.limited
-            && whole_window.preview_only.is_none()
-            && whole_window.window_start_basis.is_none()
-            && window_positions(&whole) == (0..=8).collect::<Vec<_>>(),
+        !whole_window.limited && window_positions(&whole) == (0..=5).collect::<Vec<_>>(),
         "default max_window_event_count 20 delivers the whole stream: {whole_window:?}"
     );
 
-    // No snapshot was ever issued for this Realm: preview only.
+    // Use two ordinary writes so no snapshot read is needed to build the tail.
     let unissued = author
         .create_realm_bootstrap_with(json!({
-            "title": "Window preview",
-            "summary": "Window preview",
+            "title": "Window tail",
+            "summary": "Window tail",
             "public": false,
             "plaintext_visible_services": []
         }))
@@ -729,8 +690,9 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         .as_str()
         .context("realm_id")?
         .to_owned();
-    author.create_default_strand(&unissued_id).await?;
-    let preview = realm_detail(
+    author.create_strand(&unissued_id, "First").await?;
+    author.create_strand(&unissued_id, "Second").await?;
+    let tail = realm_detail(
         &account_detail_frame(
             &author,
             json!({
@@ -742,13 +704,14 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         .await?,
         &unissued_id,
     )?;
-    let preview_window = &preview.streams.as_deref().context("window")?[0];
+    let tail_window = &tail.streams.as_deref().context("window")?[0];
     ensure!(
-        preview_window.limited
-            && preview_window.preview_only == Some(true)
-            && preview_window.window_start_basis.is_none()
-            && window_positions(&preview) == vec![7, 8],
-        "a limited window without an issued anchor is preview only: {preview_window:?}"
+        tail_window.limited
+            && tail_window.complete
+            && tail.current.is_some()
+            && window_positions(&tail)
+                == (tail_window.next_position - 2..tail_window.next_position).collect::<Vec<_>>(),
+        "limited history still carries a contiguous tail: {tail_window:?}"
     );
 
     // Private stream selection is independent of the project Realm filter.

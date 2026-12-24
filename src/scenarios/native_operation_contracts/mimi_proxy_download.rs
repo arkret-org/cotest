@@ -57,8 +57,8 @@ async fn policy(
     accept(
         actor,
         realm,
-        EventKind::RealmAssetPrivacyPolicy,
-        serde_json::to_value(payload)?,
+        EventKind::RealmSettingsUpdate,
+        actor.settings_update_payload(realm.as_str(),json!({"asset_privacy_policy":serde_json::to_value(payload)?["value"]})).await?,
     )
     .await
 }
@@ -259,7 +259,7 @@ pub(super) async fn run() -> Result<()> {
         let initial_request: MimiProxyDownloadRequestBody = serde_json::from_value(json!({"asset_ref":refs[0],
             "requester_id":station.service_id(),"strand_id":strand}))?;
         let empty_refusal = refuse(station,&realm,&refs,empty.mimi.provider_id.as_str(),&initial_room,
-            "/_arkret/peer/mimi/media/proxy-download","empty_configuration",&initial_request,501,arkret_wire::ErrorCode::UnsupportedFeature).await?;
+            "/_arkret/peer/mimi/media/proxy-download","empty_configuration",&initial_request,501,arkret_wire::ErrorCode::Unsupported).await?;
         station.restart_with_public_blob_refs(&allowlist).await?;
         let directory_value = expect_json(station.http().get(station.url("/_arkret/open/mimi/provider-directory")),reqwest::StatusCode::OK).await?;
         let directory: ProviderDirectory = serde_json::from_value(directory_value.clone())?;
@@ -307,7 +307,7 @@ pub(super) async fn run() -> Result<()> {
         let unsigned_body: Value = unsigned.json().await?;
         let unsigned_problem: arkret_wire::Problem = serde_json::from_value(unsigned_body.clone())?;
         ensure!(unsigned_status == reqwest::StatusCode::UNAUTHORIZED
-            && unsigned_problem.error_code() == Some(arkret_wire::ErrorCode::HttpSignatureRequired),
+            && unsigned_problem.error_code() == Some(arkret_wire::ErrorCode::Unauthenticated),
             "a real user session replaced the required provider transport signature");
         let unsigned_after = effects::snapshot(database, &realm, &refs).await?;
         ensure!(unsigned_after == unsigned_before, "unsigned MIMI request changed durable asset state");
@@ -315,7 +315,7 @@ pub(super) async fn run() -> Result<()> {
             "body":unsigned_body,"before":unsigned_before,"after":unsigned_after});
         let mut refusals = vec![empty_refusal,unapproved,unsigned_refusal];
         for (name,reference,status,code) in [
-            ("unlisted",&refs[2],501,arkret_wire::ErrorCode::UnsupportedFeature),
+            ("unlisted",&refs[2],501,arkret_wire::ErrorCode::Unsupported),
             ("private",&refs[1],404,arkret_wire::ErrorCode::NotFound),
             ("unreferenced",&refs[3],404,arkret_wire::ErrorCode::NotFound),
         ] {
@@ -328,17 +328,17 @@ pub(super) async fn run() -> Result<()> {
         refusals.push(refuse(station,&realm,&refs,provider,&room,path,"requester",&mismatch,403,arkret_wire::ErrorCode::CapabilityDenied).await?);
         let mut range = request.clone();
         range.range = Some(arkret_wire::NonEmptyString::new("bytes=0-3").map_err(anyhow::Error::msg)?);
-        refusals.push(refuse(station,&realm,&refs,provider,&room,path,"range",&range,501,arkret_wire::ErrorCode::UnsupportedFeature).await?);
+        refusals.push(refuse(station,&realm,&refs,provider,&room,path,"range",&range,501,arkret_wire::ErrorCode::Unsupported).await?);
         let mut ohttp = request.clone();
         ohttp.ohttp_context = Some(serde_json::from_value(json!({"context_id":"native-refused-ohttp",
             "request_digest":arkret_canonical::canonical_sha256(&request)?}))?);
-        refusals.push(refuse(station,&realm,&refs,provider,&room,path,"ohttp",&ohttp,501,arkret_wire::ErrorCode::UnsupportedFeature).await?);
+        refusals.push(refuse(station,&realm,&refs,provider,&room,path,"ohttp",&ohttp,501,arkret_wire::ErrorCode::Unsupported).await?);
         let mut uri = request.clone();
         uri.asset_ref = arkret_wire::NonEmptyString::new("file:///native-proxy-private-asset").map_err(anyhow::Error::msg)?;
         refusals.push(refuse(station,&realm,&refs,provider,&room,path,"egress",&uri,403,arkret_wire::ErrorCode::CapabilityDenied).await?);
         let mut missing = request.clone();
         missing.strand_id = None;
-        refusals.push(refuse(station,&realm,&refs,provider,&room,path,"missing_room",&missing,501,arkret_wire::ErrorCode::UnsupportedFeature).await?);
+        refusals.push(refuse(station,&realm,&refs,provider,&room,path,"missing_room",&missing,501,arkret_wire::ErrorCode::Unsupported).await?);
         let tightened = policy(actor,&realm,"provider_proxy",false).await?;
         refusals.push(refuse(station,&realm,&refs,provider,&room,path,"policy",&request,404,arkret_wire::ErrorCode::NotFound).await?);
         let restored = policy(actor,&realm,"direct",true).await?;
@@ -357,7 +357,7 @@ pub(super) async fn run() -> Result<()> {
             "withdrawn public deployment still advertised download");
         let cold_originals = effects::snapshot(station.owned_database_url().context("cold native asset database")?,&realm,&refs).await?;
         ensure!(cold_originals == final_originals,"configuration restart rewrote accepted asset originals");
-        refusals.push(refuse(station,&realm,&refs,provider,&room,path,"withdrawn_configuration",&request,501,arkret_wire::ErrorCode::UnsupportedFeature).await?);
+        refusals.push(refuse(station,&realm,&refs,provider,&room,path,"withdrawn_configuration",&request,501,arkret_wire::ErrorCode::Unsupported).await?);
         let withdrawn_at = arkret_canonical::Timestamp::now();
         ensure!(issued.expires_at.is_some_and(|expires|withdrawn_at < expires),
             "withdrawal check must precede the original presign expiry");

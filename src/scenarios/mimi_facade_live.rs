@@ -124,7 +124,7 @@ pub(crate) async fn accepted_remote_agent(
             .and_then(|v| v.remove("proof"))
             .context("mapping receipt proof")?,
     )?;
-    arkret_signatures::verify_ed25519_detached_jws_payload_proof(
+    arkret_signatures::verify_ed25519_payload_proof(
         &proof,
         &arkret_models_collaboration::mimi_operations::mimi_content_mapping_receipt_signature_bytes(&receipt)?,
         &arkret_signatures::PublicKeyMaterial::Ed25519Raw {

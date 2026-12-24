@@ -291,7 +291,7 @@ async fn wait_member_snapshot(
             Err(arkret_http_client::Error::Api {
                 status: 503, error, ..
             }) if error.error_code()
-                == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable)
+                == Some(arkret_wire::ErrorCode::TemporarilyUnavailable)
                 && tokio::time::Instant::now() < deadline =>
             {
                 // Native replica convergence can lag a replicated grant. Wait

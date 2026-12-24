@@ -146,8 +146,8 @@ pub fn next_typed_id(kind: &str) -> String {
 }
 
 /// Normalise a single `plaintext_visible_services` entry into the spec-typed
-/// `plaintext_visible_services_payload` `services[]` item shape
-/// (`event-payload.schema.json#/$defs/plaintext_visible_services_payload`).
+/// `realm_settings.plaintext_visible_services[]` item shape
+/// (`event-payload.schema.json#/$defs/realm_settings/properties/plaintext_visible_services`).
 ///
 /// A bare DID string carries no declared `data_classes`, so coland's realm
 /// projection records an empty per-service class map and fails closed on any
@@ -185,14 +185,8 @@ fn normalize_plaintext_visible_service(entry: &Value) -> Value {
 pub struct RealmBootstrapDraft {
     pub create: arkret_models_kernel::events_payloads::realm::RealmCreatePayload,
     pub profile: arkret_models_kernel::events_payloads::realm::RealmProfile,
-    pub policy_bundle: arkret_models_kernel::events_payloads::realm::RealmPolicyBundlePayload,
-    pub join_rule: arkret_models_kernel::governance::realm_lifecycle::RealmJoinRulePayload,
-    pub history_access: arkret_models_kernel::governance::realm_lifecycle::HistoryAccessPayload,
-    pub discovery: arkret_models_kernel::governance::realm_lifecycle::RealmDiscoveryPayload,
+    pub settings: arkret_models_collaboration::events_payloads::RealmSettingsUpdatePayload,
     pub alias: Option<arkret_models_kernel::governance::realm_governance::RealmAliasPayload>,
-    pub plaintext_visible_services: Option<
-        arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServicesPayload,
-    >,
 }
 
 pub fn realm_create_payload(service_id: &str, input: &Value) -> Result<RealmBootstrapDraft> {
@@ -237,7 +231,7 @@ pub fn realm_create_payload_for_station(
     // RealmMetaRecord::allows_plaintext_data_class). A flat DID string projects
     // to an EMPTY data-class map, so every private-realm plaintext send would
     // fail closed with `capability_denied` (403). Normalise each entry to the
-    // spec-typed `plaintext_visible_services_payload` item shape; pre-typed
+    // spec-typed `realm_settings.plaintext_visible_services[]` item shape; pre-typed
     // objects (e.g. the media-plaintext scenarios) pass through unchanged.
     // A Realm declares the conformance profiles it participates in through
     // `schema_refs` (`capabilities.md` section 3.2): a profile-gated action is
@@ -248,9 +242,6 @@ pub fn realm_create_payload_for_station(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_else(|| vec![json!("ak.schema.realm.v1")]);
-    if schema_refs != [json!("ak.schema.realm.v1")] {
-        anyhow::bail!("Realm bootstrap harness has no current schema-ref facet authoring path");
-    }
     if encryption_profile != "none" {
         anyhow::bail!("Realm MLS activation requires an accepted ak.mls.genesis Event");
     }
@@ -269,9 +260,6 @@ pub fn realm_create_payload_for_station(
             >(normalize_plaintext_visible_service(entry))
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    let plaintext_visible_services = (!services.is_empty()).then(|| {
-        arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServicesPayload::new(services)
-    });
 
     let genesis_salt = input
         .get("genesis_salt")
@@ -314,11 +302,7 @@ pub fn realm_create_payload_for_station(
         .transpose()?;
 
     policy_bundle.validate()?;
-    let history_access =
-        arkret_models_kernel::governance::realm_lifecycle::HistoryAccessPayload::initialize(
-            serde_json::from_value(json!(history_access_value))?,
-        );
-    history_access.validate()?;
+
     let alias = input
         .get("alias")
         .and_then(Value::as_str)
@@ -342,16 +326,13 @@ pub fn realm_create_payload_for_station(
     Ok(RealmBootstrapDraft {
         create: arkret_models_kernel::events_payloads::realm::RealmCreatePayload::new(genesis),
         profile,
-        policy_bundle,
-        join_rule: arkret_models_kernel::governance::realm_lifecycle::RealmJoinRulePayload::new(
-            serde_json::from_value(json!(join_rule))?,
-        ),
-        history_access,
-        discovery: arkret_models_kernel::governance::realm_lifecycle::RealmDiscoveryPayload::new(
-            serde_json::from_value(json!(discoverability))?,
-        ),
+        settings:serde_json::from_value(json!({"expected_commit_id":null,"settings":{"join_rule":join_rule,"discoverability":{"discoverability":discoverability},"history_access":history_access_value,"schema_refs":schema_refs,"default_strand_id":null,
+    "preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},
+    "asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},
+    "read_receipt_policy":{"disclosure":"disabled"},
+    "search_policy":{"enabled_profile_refs":[],"allowed_service_ids":[],"data_classes":[]},
+    "plaintext_visible_services":services,"media_service":null,"policy_components":policy_bundle}}))?,
         alias,
-        plaintext_visible_services,
     })
 }
 

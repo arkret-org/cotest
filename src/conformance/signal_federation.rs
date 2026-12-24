@@ -57,7 +57,6 @@ pub(super) fn envelope() -> Result<SignalEnvelope> {
             domain: None,
             audience: None,
             signature: None,
-            jws: None,
         },
     };
     crate::harness::attach_signal_proof(&mut envelope, &SigningKey::from_bytes(&SIGNING_SEED));

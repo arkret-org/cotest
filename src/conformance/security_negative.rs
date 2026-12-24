@@ -312,7 +312,6 @@ mod tests {
             audience: None,
             proof_purpose: None,
             signature: None,
-            jws: None,
         };
         let binding_bytes = proof
             .canonical_binding_bytes(&event_digest, &actor_id)
@@ -395,7 +394,7 @@ mod tests {
         let actor = serde_json::from_value(event["actor_id"].clone()).unwrap();
         let binding = proof.canonical_binding_bytes(&digest, &actor).unwrap();
         proof.signature = None;
-        proof.jws = Some(sign_ed25519_detached_jws(&signing_key, &binding).unwrap());
+        proof.signature = Some(sign_ed25519_detached_jws(&signing_key, &binding).unwrap());
         assert_eq!(
             verify_event_proof_signature(&event, &proof, &public_key(&signing_key)),
             Err("signature_invalid"),

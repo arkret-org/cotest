@@ -80,7 +80,7 @@ pub(super) async fn run_configuration(pool: PgPool) {
                 }
             }],
             "applet_namespaces":package.namespaces,
-            "managed_actor_authoring":{"principal_endpoint":package.base_url,"key_encryption_key_hex":"54".repeat(32)}
+            "managed_actor_authoring":{"key_encryption_key_hex":"54".repeat(32)}
         }
     })).unwrap();
     let path = std::env::temp_dir().join(format!(
@@ -101,9 +101,16 @@ pub(super) async fn run_configuration(pool: PgPool) {
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .unwrap();
-    let next_url: Url = next_governor.state.config().public_base_url.parse().unwrap();
+    let next_url: Url = next_governor
+        .state
+        .config()
+        .public_base_url
+        .parse()
+        .unwrap();
     assert_eq!(next_url.host_str(), station_url.host_str());
-    let client = client.with_additional_loopback_discovery_port(next_url.port().unwrap()).unwrap();
+    let client = client
+        .with_additional_loopback_discovery_port(next_url.port().unwrap())
+        .unwrap();
     let make_edge = || {
         Arc::new(
             ArkretEdge::new_outbound(
@@ -184,8 +191,7 @@ pub(super) async fn run_configuration(pool: PgPool) {
         .create_event
         .as_ref()
         .unwrap();
-    let candidate: RealmActorCreatePayload =
-        serde_json::from_value(json!(original.payload)).unwrap();
+    let candidate = BoundBot::from_event(original);
     assert_eq!(candidate.actor_role, RealmActorCreatePayloadActorRole::Bot);
     assert!(candidate.actor_id.as_realm_actor_id().is_some());
     let committed = factory
@@ -805,7 +811,7 @@ async fn set_fixture_mls_bytes(
 async fn activate_fixture_handoff(
     previous: &Fixture,
     next: &Fixture,
-    manifest: &arkret_models_kernel::authority_commit::ManagementPrivateHandoffManifest,
+    manifest: &arkret_models_kernel::authority_commit::PrivateHandoffManifest,
     bytes: &[u8],
 ) {
     use arkret_models_kernel::authority_commit::{
@@ -853,18 +859,15 @@ async fn activate_fixture_handoff(
     // The transport authenticates both directions before applying the
     // handoff. Verify both operator-provided locators over live HTTPS.
     for (reader, peer) in [(next, previous), (previous, next)] {
-        reader.state
+        reader
+            .state
             .service_route_resolver()
             .unwrap()
             .resolve_carrier(
                 &arkret_models_identity::ServiceResolutionCarrier::ResolutionUrl {
                     resolution_url: format!(
                         "{}{}",
-                        peer
-                            .state
-                            .config()
-                            .public_base_url
-                            .trim_end_matches('/'),
+                        peer.state.config().public_base_url.trim_end_matches('/'),
                         arkret_models_identity::canonical_service_resolution_path(
                             &peer.state.service_core_id(),
                         ),
@@ -1264,7 +1267,7 @@ async fn configuration_handoff_resume(
     previous: &Fixture,
     next: &Fixture,
     request: &arkret_models_applet::AppletConfigurationRequestBody,
-    manifest: &arkret_models_kernel::authority_commit::ManagementPrivateHandoffManifest,
+    manifest: &arkret_models_kernel::authority_commit::PrivateHandoffManifest,
     bytes: &[u8],
     pending: &Value,
     completion: &coland_storage::AppletAuthoringCompletion,
@@ -1306,8 +1309,7 @@ async fn configuration_handoff_resume(
     let outcome: arkret_models_applet::AppletConfigurationResponseBody =
         serde_json::from_value(pending.clone()).unwrap();
     let candidate = outcome.source_response_body.unwrap().create_event.unwrap();
-    let candidate_payload: RealmActorCreatePayload =
-        serde_json::from_value(json!(candidate.payload)).unwrap();
+    let candidate_payload = BoundBot::from_event(&candidate);
     let mut continued = request.clone();
     continued.command = arkret_models_applet::AppletConfigurationCommand::Recover;
     let path = format!(

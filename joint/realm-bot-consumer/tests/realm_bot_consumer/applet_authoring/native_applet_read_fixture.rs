@@ -1,7 +1,42 @@
+async fn query_managed_actor(
+    fixture: &Fixture,
+    service: &NativeService,
+    actor: &ActorId,
+) -> arkret_http_client::Result<arkret_models_applet::AppletActorView> {
+    let base: url::Url = service.package.base_url.parse().unwrap();
+    assert_eq!(
+        base.host_str(),
+        Some("127.0.0.1"),
+        "the fixture must own the loopback endpoint"
+    );
+    let client = arkret_http_client::Client::builder(base)
+        .allow_insecure_localhost()
+        .tls_certs_only(native_roots())
+        .timeout(std::time::Duration::from_secs(30))
+        .retry(arkret_http_client::RetryConfig::disabled())
+        .http_message_signer(arkret_http_client::HttpMessageSigner::new(
+            fixture
+                .state
+                .service_verification_method("station-signing")
+                .unwrap()
+                .to_string(),
+            fixture.state.station_signing_key().as_ref().clone(),
+        ))
+        .build()
+        .unwrap();
+    client
+        .applet_actor(
+            &fixture.state.service_core_id(),
+            &service.package.service_id,
+            actor,
+        )
+        .await
+}
+
 async fn native_applet_reads(
     fixture: &Fixture,
     native: &NativeService,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     edge: &arkret_bridge_runtime::ArkretEdge,
 ) {
     if !super::native_read_evidence::recording() {
@@ -21,7 +56,11 @@ async fn native_applet_reads(
         .unwrap();
     let original = originals
         .iter()
-        .find(|original| original.event.payload.get("actor_id") == Some(&json!(candidate.actor_id)))
+        .find(|original| {
+            crate::applet_authoring::realm_native_fixture::BoundBot::from_event(&original.event)
+                .actor_id
+                == candidate.actor_id
+        })
         .unwrap();
     let request = arkret_models_applet::AppletActorResolveRequestBody {
         actor_id: candidate.actor_id.clone(),

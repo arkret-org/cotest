@@ -14,8 +14,8 @@ use crate::harness::{
     expect_json,
 };
 use crate::scenarios::_helpers::canonical_api::CanonicalApiFixture;
-use crate::scenarios::security_rotation_live::{
-    RotationAuthor, create_verified_recovery_unlock_session_bound,
+use crate::scenarios::device_revoke_live::{
+    DeviceAuthor, create_verified_recovery_unlock_session_bound,
 };
 
 fn base64url(value: impl Into<String>) -> Result<Base64UrlString> {
@@ -91,7 +91,7 @@ pub(crate) async fn prepare_native(
 ) -> Result<PreparedCandidate> {
     let (candidate, gate, initial, handoff, grant_ref) = fixture.recovery_candidate().await?;
     let custody = candidate.principal.as_ref().context("candidate custody")?;
-    let author = RotationAuthor::from_client(&candidate)?;
+    let author = DeviceAuthor::from_client(&candidate)?;
     let session = create_verified_recovery_unlock_session_bound(
         &candidate,
         &author,
@@ -302,7 +302,7 @@ impl PreparedCandidate {
                 .post("/_arkret/self/security-transactions")
                 .canonical_json(&request)?,
             reqwest::StatusCode::CONFLICT,
-            ErrorCode::DEVICE_REANCHOR_AUTHORITY_MISMATCH,
+            arkret_wire::ReasonCode::DEVICE_REANCHOR_AUTHORITY_MISMATCH,
         )
         .await?;
         let session: RecoverySession = serde_json::from_value(
@@ -579,7 +579,7 @@ async fn publish_word_policy(
             payload,
         )
         .await?;
-    use crate::scenarios::security_rotation_live::submit_approved_recovery_policy;
+    use crate::scenarios::device_revoke_live::submit_approved_recovery_policy;
     let unapproved = arkret_wire::EventAdmissionSubmission::new(event.clone());
     let refused = submit_approved_recovery_policy(founding, &unapproved).await?;
     ensure!(
@@ -676,7 +676,7 @@ pub(super) async fn verify_recovery_generation_boundary(
     ensure!(
         matches!(
             refused.as_str(),
-            "device_revoked" | "device_revocation_pending" | "device_generation_fenced"
+            "device_revoked" | "device_generation_fenced"
         ),
         "stale recovery completion did not reach its real current-device/generation fence: {refused}"
     );

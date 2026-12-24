@@ -17,7 +17,7 @@ async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_key()
 
 #[tokio::test]
 #[serial]
-async fn limited_account_window_names_issued_basis_or_is_preview_only() -> Result<()> {
-    cotest::scenarios::protocol_payloads::limited_account_window_names_issued_basis_or_is_preview_only()
+async fn limited_account_window_is_independent_of_snapshot_issuance() -> Result<()> {
+    cotest::scenarios::protocol_payloads::limited_account_window_is_independent_of_snapshot_issuance()
         .await
 }

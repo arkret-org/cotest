@@ -425,7 +425,7 @@
         {
           "package": "cotest-inkson-client-tests",
           "target": "snapshot_head_disclosure",
-          "filter": "preview_account_window_backfills_without_failing_its_sibling_realm"
+          "filter": "limited_account_window_backfills_without_failing_its_sibling_realm"
         },
         {
           "package": "cotest-inkson-client-tests",
@@ -445,7 +445,7 @@
         {
           "package": "cotest-inkson-client-tests",
           "target": "snapshot_head_disclosure",
-          "filter": "unrelated_scope_revocation_rejects_the_whole_native_account_frame"
+          "filter": "unrelated_scope_revocation_isolates_only_its_native_account_stream"
         },
         {
           "package": "cotest-inkson-client-tests",

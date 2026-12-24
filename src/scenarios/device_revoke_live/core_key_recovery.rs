@@ -29,7 +29,7 @@ fn hpke_info(backup: &KeyBackup) -> Result<Vec<u8>> {
 }
 
 fn core_packet(
-    author: &RotationAuthor,
+    author: &DeviceAuthor,
     predecessor: &KeyBackup,
     policy: &arkret_models_crypto::RecoveryPolicy,
     recipient: &str,
@@ -216,7 +216,7 @@ async fn reject(response: reqwest::Response, reason: &str) -> Result<()> {
     Ok(())
 }
 
-async fn publish_core_recovery_policy(live: &LiveRotation, event: Event) -> Result<()> {
+async fn publish_core_recovery_policy(live: &LiveDevices, event: Event) -> Result<()> {
     use arkret_wire::recovery_policy_approval::{
         RecoveryPolicyApproval, RecoveryPolicyApprovalRequestBody,
     };
@@ -273,7 +273,7 @@ pub async fn account_core_recovery_two_devices_concurrent() -> Result<()> {
 async fn run_core_recovery_case(migration_first: bool) -> Result<()> {
     let mnemonic = generate_bip39_identity_recovery_mnemonic()?;
     let material = derive_identity_recovery_key_material_from_bip39(&mnemonic, "", 0)?;
-    let (live, policy) = live_rotation_with_initial_policy(
+    let (live, policy) = live_devices_with_initial_policy(
         "account-core-recovery-race",
         &[],
         Some(InitialPolicy::Core(&material)),
@@ -284,7 +284,7 @@ async fn run_core_recovery_case(migration_first: bool) -> Result<()> {
     let a = &live.events_a;
     let b = &live.client_b;
     let author = &live.signer;
-    let other = RotationAuthor::from_client(b)?;
+    let other = DeviceAuthor::from_client(b)?;
     let event = event_envelope_for_device(
         &author.actor,
         author.principal.device_id.as_str(),

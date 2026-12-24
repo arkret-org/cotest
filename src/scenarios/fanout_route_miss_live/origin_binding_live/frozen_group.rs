@@ -62,7 +62,7 @@ pub(super) async fn install(
         for table in [
             "realm_authorities", "realm_meta", "realm_bootstrap_current_states",
             "realm_authority_root_current_states", "realm_policy_bundle_current_states",
-            "realm_set_default_strand_current_states", "strand_current_states",
+            "strand_current_states",
             "capability_grant_current_states", "member_state_current_states",
         ] {
             copy_table(&mut src, &mut dst, table, &format!("SELECT * FROM {table} WHERE realm_id=@realm"), true)?;
@@ -95,7 +95,6 @@ fn copy_endpoint_originals(src: &mut Transaction<'_>, dst: &mut Transaction<'_>)
         let authorization = match &fact {
             Fact::AccountDevice(f) => &f.key.authorization_ref.event_id,
             Fact::AgentRuntime(f) => &f.authorization_event_ref,
-            Fact::MembershipCompensation(_) => continue,
             _ => anyhow::bail!("unexpected user certificate source"),
         };
         let original: serde_json::Value = src.query_one("SELECT original FROM endpoint_authority_bundles WHERE bundle_id=$1 UNION SELECT original FROM endpoint_remote_bundles WHERE bundle_id=$1", &[&id.as_str()])?.get(0);

@@ -73,7 +73,7 @@ async fn verified_policy_rows(
             matches!(
                 row,
                 arkret_wire::CurrentState::Value {
-                    selector: arkret_wire::CurrentSelector::ScopeReadReceiptPolicy,
+                    selector: arkret_wire::CurrentSelector::RealmSettings,
                     ..
                 }
             )
@@ -81,8 +81,8 @@ async fn verified_policy_rows(
         .collect::<Vec<_>>();
     rows.sort_by_key(|row| arkret_canonical::canonical_json_bytes(row).unwrap());
     for row in &rows {
-        let current: arkret_models_collaboration::events_payloads::CurrentScopeReadReceiptPolicy =
-            serde_json::from_value(serde_json::to_value(row)?)?;
+        let arkret_wire::CurrentState::Value { value,.. }=row;
+        let current: arkret_models_collaboration::events_payloads::ReadReceiptPolicyPayload=serde_json::from_value(value["read_receipt_policy"].clone())?;
         current.validate()?;
     }
     Ok(rows)
@@ -92,7 +92,6 @@ pub(super) async fn scope_policy_acceptance(
     ctx: &mut MlsApiContext<'_>,
     realm: &RealmId,
 ) -> Result<()> {
-    let scope = ScopeRef::realm(realm.clone());
     for value in [
         json!({"disclosure":"disabled"}),
         json!({"disclosure":"required","visibility":"private"}),
@@ -100,13 +99,7 @@ pub(super) async fn scope_policy_acceptance(
     ] {
         let payload: arkret_models_collaboration::events_payloads::ReadReceiptPolicyPayload =
             serde_json::from_value(value.clone())?;
-        let event = crate::scenarios::signal_live::scoped_event(
-            ctx.source,
-            &scope,
-            arkret::EventKind::ScopeReadReceiptPolicy,
-            serde_json::to_value(payload)?,
-        )
-        .await?;
+        let event=ctx.source.client.author_realm_setting(realm.as_str(),"read_receipt_policy",serde_json::to_value(payload)?).await?;
         let commit = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
             &ctx.source.client,
             &ctx.source.account,
@@ -126,7 +119,7 @@ pub(super) async fn scope_policy_acceptance(
             anyhow::bail!("expected one receipt policy for the Realm");
         };
         ensure!(
-            accepted == &value
+            accepted["read_receipt_policy"] == value
                 && revision.commit_id == commit.commit_id
                 && revision.stream_position == commit.stream_position,
             "receipt policy differs from its accepted whole value, source or revision"
@@ -410,9 +403,8 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         let event = ctx
             .source
             .client
-            .author_event(
-                ctx.realm.as_str(),
-                "ak.scope.read_receipt_policy",
+            .author_realm_setting(
+                ctx.realm.as_str(),"read_receipt_policy",
                 serde_json::to_value(&payload)?,
             )
             .await?;
@@ -435,7 +427,7 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         ensure!(
             revision.commit_id == commit.commit_id
                 && revision.stream_position == commit.stream_position
-                && value == &serde_json::to_value(payload)?,
+                && value["read_receipt_policy"] == serde_json::to_value(payload)?,
             "receipt policy snapshot lost its exact accepted current revision"
         );
         // An encrypted relay cannot select a plaintext target or reader.

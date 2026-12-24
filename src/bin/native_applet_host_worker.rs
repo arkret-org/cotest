@@ -154,18 +154,9 @@ async fn run() -> Result<()> {
     let edge = Arc::new(arkret_bridge_runtime::ArkretEdge::new_outbound(
         config, client, signer, journal,
     )?);
-    let wrapping_key = arkret::KeyBytes::new(std::fs::read(&launch.manager_key)?);
-    arkret_bridge_runtime::managed_actor_authoring::ManagedActorManagerService::validate_archive_wrapping_key(&edge,&wrapping_key)?;
-    let vault = Arc::new(
-        arkret_bridge_runtime::manager_archive::ManagerArchiveVault::open(
-            &launch.manager_archive,
-            wrapping_key,
-        )?,
-    );
     let manager = Arc::new(
         arkret_bridge_runtime::managed_actor_authoring::ManagedActorManagerService::new(
             edge.clone(),
-            vault,
         )?,
     );
     let host =

@@ -19,7 +19,7 @@
 //!     "discussion",
 //!     ContentBlock::text("wrong family"),
 //! );
-//! let _ = TypedEventDraft::<event_spec::RealmJoinRule>::new(
+//! let _ = TypedEventDraft::<event_spec::RealmSettingsUpdate>::new(
 //!     scope,
 //!     DidCoreId::new("ak:did_core:webvh:z6mkfixture").unwrap(),
 //!     DidCoreId::new("ak:did_core:web:principal.example").unwrap(),
@@ -122,7 +122,6 @@ pub fn fixture_verified_handle_claim_at(
         audience: None,
         proof_purpose: Some(purpose),
         signature: Some("A".repeat(86)),
-        jws: None,
     };
     let mut core = HandleClaimCore {
         schema: HandleClaimCore::SCHEMA.to_owned(),

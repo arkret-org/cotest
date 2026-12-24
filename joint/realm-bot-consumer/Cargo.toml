@@ -70,7 +70,14 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 tracing-subscriber = { version = "0.3.23" }
 url = "2.5"
 uuid = "1.26.0"
-savfox-gateway-server = { path = "../../../../savfox-ai/savfox/crates/gateway-server", default-features = false, features = ["arkret"] }
+# The default suite includes the external consumer. The native transport tests
+# can also be checked independently while upgrading the consumer checkout.
+[features]
+default = ["savfox"]
+savfox = ["dep:savfox-gateway-server"]
+
+[dependencies]
+savfox-gateway-server = { optional = true, path = "../../../../savfox-ai/savfox/crates/gateway-server", default-features = false, features = ["arkret"] }
 
 # Product consumers use one checked-out protocol and transport type universe.
 [patch."https://github.com/arkret-org/arkret-rust-sdk.git"]

@@ -267,7 +267,7 @@ fn run_case(
                 ensure!(!bool_at(case, "/expected/value_present")?);
                 ensure!(bool_at(
                     case,
-                    "/expected/can_omit_expected_value_for_first_write"
+                    "/expected/explicit_null_for_first_write"
                 )?);
                 (9, 1, 0, 0)
             }
@@ -298,19 +298,19 @@ fn run_case(
                 ensure!(wire["status"] == "present");
                 ensure!(wire["current_state"]["value"].is_null());
                 ensure!(bool_at(case, "/expected/revision_present")?);
-                ensure!(at(case, "/expected/next_write_expected_value")?.is_null());
+                ensure!(at(case, "/expected/next_write_expected_commit_id")? == &wire["current_state"]["revision"]["commit_id"]);
                 (8, 1, 0, 0)
             }
-            "whole_value_public_flag_must_match" => {
-                let current: StrandWatchExpectedValue =
-                    serde_json::from_value(at(case, "/current_value")?.clone())?;
-                let attempted: StrandWatchExpectedValue =
-                    serde_json::from_value(at(case, "/attempt_expected_value")?.clone())?;
+            "public_flag_change_rejects_stale_revision" => {
+                let current: arkret_wire::StreamCommitId =
+                    serde_json::from_value(at(case, "/current_commit_id")?.clone())?;
+                let attempted: arkret_wire::StreamCommitId =
+                    serde_json::from_value(at(case, "/attempt_expected_commit_id")?.clone())?;
                 ensure!(current != attempted);
-                ensure!(str_at(case, "/expected/decision")? == "failed_precondition");
+                ensure!(current.as_str() == COMMIT);
+                ensure!(str_at(case, "/expected/decision")? == "cas_conflict");
                 ensure!(u64_at(case, "/expected/effect_count")? == 0);
-                ensure!(current.level == attempted.level);
-                ensure!(current.level_public != attempted.level_public);
+                ensure!(bool_at(case, "/current_value/level_public")?);
                 (5, 0, 0, 1)
             }
             "reverse_arrival_and_missing_tail_do_not_change_current" => {

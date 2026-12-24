@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{Result, ensure};
 use arkret_models_identity::AccountDeviceSignerEvidence;
-use arkret_models_kernel::authority_commit::ManagementPrivateHandoffManifest;
+use arkret_models_kernel::authority_commit::PrivateHandoffManifest;
 use coland_services::authority_commit::AuthorityCommitApplication;
 use coland_services::persistence::PersistenceHandle;
 use coland_storage::AuditStore as _;
@@ -28,16 +28,16 @@ pub(crate) trait PrivateArchive {
     async fn export_management_private_state(
         &self,
         realm: &arkret_wire::RealmId,
-    ) -> coland_storage::PersistenceResult<(ManagementPrivateHandoffManifest, Vec<u8>)>;
+    ) -> coland_storage::PersistenceResult<(PrivateHandoffManifest, Vec<u8>)>;
     async fn import_management_private_state(
         &self,
-        manifest: &ManagementPrivateHandoffManifest,
+        manifest: &PrivateHandoffManifest,
         bytes: &[u8],
     ) -> coland_storage::PersistenceResult<()>;
     async fn export_pcr_private_state(
         &self,
         holder: &arkret_wire::AccountId,
-    ) -> coland_storage::PersistenceResult<(ManagementPrivateHandoffManifest, Vec<u8>)>;
+    ) -> coland_storage::PersistenceResult<(PrivateHandoffManifest, Vec<u8>)>;
 }
 
 #[async_trait::async_trait]
@@ -45,12 +45,12 @@ impl PrivateArchive for PgAuthorityCommitStore {
     async fn export_management_private_state(
         &self,
         realm: &arkret_wire::RealmId,
-    ) -> coland_storage::PersistenceResult<(ManagementPrivateHandoffManifest, Vec<u8>)> {
+    ) -> coland_storage::PersistenceResult<(PrivateHandoffManifest, Vec<u8>)> {
         PgAuthorityCommitStore::export_management_private_state(self, realm).await
     }
     async fn import_management_private_state(
         &self,
-        manifest: &ManagementPrivateHandoffManifest,
+        manifest: &PrivateHandoffManifest,
         bytes: &[u8],
     ) -> coland_storage::PersistenceResult<()> {
         PgAuthorityCommitStore::import_management_private_state(self, manifest, bytes).await
@@ -58,7 +58,7 @@ impl PrivateArchive for PgAuthorityCommitStore {
     async fn export_pcr_private_state(
         &self,
         holder: &arkret_wire::AccountId,
-    ) -> coland_storage::PersistenceResult<(ManagementPrivateHandoffManifest, Vec<u8>)> {
+    ) -> coland_storage::PersistenceResult<(PrivateHandoffManifest, Vec<u8>)> {
         PgAuthorityCommitStore::export_pcr_private_state(self, holder).await
     }
 }

@@ -619,8 +619,13 @@ fn run_schema_cases(cases: &[SchemaValidationCase]) -> Result<usize> {
         }
     }
     ensure!(
-        cases.len() == 6,
-        "expected all six revision and encrypted carrier cases"
+        names == BTreeSet::from([
+            "account_data_set_expected_server_revision_valid",
+            "account_data_set_missing_revision_rejected",
+            "encrypted_account_data_body_branch_rejected",
+            "encrypted_profile_fields_valid_envelope",
+        ]),
+        "revision or encrypted carrier case coverage drifted"
     );
     Ok(rejected)
 }
@@ -765,8 +770,8 @@ mod tests {
             ACCOUNT_DATA_CAS_CONVERGENCE_ENTRYPOINT
         );
         assert_eq!(execution.cases.len(), 8);
-        assert_eq!(execution.schema_cases, 6);
-        assert_eq!(execution.schema_rejections, 4);
+        assert_eq!(execution.schema_cases, 4);
+        assert_eq!(execution.schema_rejections, 2);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 

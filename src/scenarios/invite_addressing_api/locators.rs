@@ -214,7 +214,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
     let path_problem: Value = path.json().await?;
     ensure!(
         path_status == StatusCode::NOT_FOUND
-            && path_problem["type"] == "https://arkret.org/problems/unrecognized_endpoint",
+            && path_problem["type"] == "https://arkret.org/problems/not_found",
         "locator token path leak was accepted"
     );
     let response = resolve(station, &issued.locator_token).await?;

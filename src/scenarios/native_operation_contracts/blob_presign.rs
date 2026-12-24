@@ -32,11 +32,9 @@ async fn apply_download_policy(
         json!({"value":{"direct_download_allowed":allowed,"routing_unlinkability_required":routing,"client_digest_check_required":true}}),
     )?;
     let event = actor
-        .author_event(
+        .author_realm_setting(
             realm.as_str(),
-            EventKind::RealmAssetPrivacyPolicy.as_str(),
-            serde_json::to_value(payload)?,
-        )
+            "asset_privacy_policy",(serde_json::to_value(payload)?)["value"].clone())
         .await?;
     let account = event
         .actor_id
@@ -505,7 +503,7 @@ pub(super) async fn run() -> Result<()> {
         unavailable?;
         let unavailable_mint = unavailable_mint?;
         ensure!(unavailable_mint.json()?.get("reason_code").is_none());
-        verify_mint_rejection(unavailable_mint,&[ErrorCode::ServiceUnavailable]).await?;
+        verify_mint_rejection(unavailable_mint,&[ErrorCode::TemporarilyUnavailable]).await?;
         let tightened=policy(&deployment.controller,&realm,false).await?;
         deny_presigned_download(&http,&policy_url).await?;
         let denied=deployment.station.http().get(policy_issued.url).send().await?;let denied_status=denied.status();let denied_body:Value=denied.json().await?;ensure!(denied_status==reqwest::StatusCode::NOT_FOUND,"issued URL survived accepted policy tightening");

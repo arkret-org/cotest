@@ -252,7 +252,6 @@ impl Seed<'_> {
             let material = arkret_models_crypto::EventContentMaterial {
                 content_context: context,
                 outer_event: arkret_models_crypto::EventContentMaterial::outer_event_for(&event)?,
-                protection: self.template.protection.clone(),
                 key_commitment: commitment,
             };
             let header = arkret::EventContentPreEncryptionHeader::reconstruct(

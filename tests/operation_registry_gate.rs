@@ -728,23 +728,23 @@ fn canonical_post_retired_erase_requires_the_exact_negative_route_triple() -> Re
         &json!({
             "allowed": [],
             "negative_test_paths": [{
-                "source": "cotest", "source_file": "src/scenarios/security_rotation_live.rs",
-                "method": "POST", "path": "/_arkret/self/keys/backup-series/erase",
-                "reason": "This exact retired erase probe asserts 404/unrecognized_endpoint and an unchanged listing."
+                "source": "cotest", "source_file": "src/scenarios/device_revoke_live.rs",
+                "method": "POST", "path": "/_arkret/test-only/unsupported/erase",
+                "reason": "This isolated route-classification probe asserts 404/unrecognized_endpoint."
             }]
         }),
     )?;
     for (source, file, method, path, allowed) in [
         (
             "cotest",
-            "src/scenarios/security_rotation_live.rs",
+            "src/scenarios/device_revoke_live.rs",
             "post",
             "erase",
             true,
         ),
         (
             "coland",
-            "src/scenarios/security_rotation_live.rs",
+            "src/scenarios/device_revoke_live.rs",
             "post",
             "erase",
             false,
@@ -758,21 +758,21 @@ fn canonical_post_retired_erase_requires_the_exact_negative_route_triple() -> Re
         ),
         (
             "cotest",
-            "src/scenarios/security_rotation_live.rs",
+            "src/scenarios/device_revoke_live.rs",
             "get",
             "erase",
             false,
         ),
         (
             "cotest",
-            "src/scenarios/security_rotation_live.rs",
+            "src/scenarios/device_revoke_live.rs",
             "post",
             "other",
             false,
         ),
     ] {
         let snippet = format!(
-            "let foreign = canonical_{method}(\n &client_a,\n \"/_arkret/self/keys/backup-series/{path}\",\n &json!({{}}),\n)?.send().await?;"
+            "let foreign = canonical_{method}(\n &client_a,\n \"/_arkret/test-only/unsupported/{path}\",\n &json!({{}}),\n)?.send().await?;"
         );
         write_source(&source_dir, file, &snippet)?;
         let report = build_operation_registry_gate_report_from_paths(paths(

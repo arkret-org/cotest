@@ -13,7 +13,7 @@
 //!   verification-event side path.
 //! - [`key_backups`] — `/_arkret/self/keys/backups/*` PUT / list / unlock plus `/_arkret/describe`
 //!   operation advertisement.
-//! - [`backup_delete`] — terminal `POST /_arkret/self/keys/backups/{id}/erase`.
+//! - [`backup_delete`] — terminal `POST /_arkret/self/keys/backups/erase`.
 //! - [`blob`] — `/_arkret/self/blob/{upload,get}` (sha mismatch + happy-path range).
 //! - [`push`] — `/_arkret/edge/push/{register-device,unregister-device}` fail-closed registration
 //!   against a non-onboarded Gateway plus idempotent unregistration.
@@ -53,7 +53,7 @@ pub use bootstrap_variants::{
 pub use key_backup_pointer::key_backup_active_pointer_is_committed_and_listed_at_its_pcr_cut;
 pub use snapshot_head_disclosure::{
     exact_snapshot_by_ref_reads_through_garth_with_historical_station_key,
-    limited_account_window_names_issued_basis_or_is_preview_only,
+    limited_account_window_is_independent_of_snapshot_issuance,
     narrow_snapshot_head_discloses_only_complete_creator_cut,
 };
 

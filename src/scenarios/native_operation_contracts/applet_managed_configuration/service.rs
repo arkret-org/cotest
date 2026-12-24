@@ -179,9 +179,8 @@ impl ManagedService {
         );
         let governor_method = serde_json::from_value(trusted[0]["verification_method"].clone())?;
         let daily = random_key()?;
-        let manager = random_key()?;
         ensure!(
-            daily != signing_seed && manager != daily && manager != signing_seed,
+            daily != signing_seed,
             "independent Applet key generation collided"
         );
         let config = root.join("applet.yaml");
@@ -196,11 +195,9 @@ impl ManagedService {
                     "verification_method_fragment":"#applet-service-key",
                     "trusted_server_did":governor.service_did(),"trusted_verification_methods":trusted,
                     "applet_namespaces":package.namespaces,
-                    "managed_actor_authoring":{"principal_endpoint":origin,"key_encryption_key_hex":hex::encode(daily)}}
+                    "managed_actor_authoring":{"key_encryption_key_hex":hex::encode(daily)}}
             }))?,
         )?;
-        let manager_key = root.join("manager.key");
-        std::fs::write(&manager_key, manager)?;
         let ca_certificate = root.join("ca.pem");
         std::fs::copy(
             governor
@@ -218,8 +215,6 @@ impl ManagedService {
             root: root.clone(),
             config,
             journal: journal.clone(),
-            manager_archive: root.join("manager.redb"),
-            manager_key,
             ca_certificate,
             tls_certificate,
             tls_key,
@@ -363,7 +358,7 @@ impl ManagedService {
     }
 
     /// Read only public creation/configuration records after the owning process
-    /// has exited. Custody ciphertext and manager keys never enter the artifact.
+    /// has exited. Endpoint keys never enter the artifact.
     pub async fn cold_restart(&mut self, governor: &ArkretServer) -> Result<serde_json::Value> {
         use arkret_bridge_runtime::{AuthoringStore as _, FileAuthoringStore};
         let stopped = self.host.kill_and_wait()?;

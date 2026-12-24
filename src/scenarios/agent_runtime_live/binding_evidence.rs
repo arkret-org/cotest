@@ -3,7 +3,6 @@
 use std::path::PathBuf;
 
 use arkret_models_collaboration::agent_operations::AgentGetResponseBody;
-use arkret_models_collaboration::events_payloads::agent::AgentKeySupersession;
 use serde_json::Value;
 
 use super::*;
@@ -210,20 +209,6 @@ async fn build_claim_submission(
     let mut payload = AgentKeyAuthorizePayload::try_from(
         accepted.reducer_input().context("original accepted key")?,
     )?;
-    let supersedes: Vec<_> = ctrl_view
-        .key_state
-        .active_authorizations
-        .iter()
-        .map(|dot| AgentKeySupersession {
-            key_id: dot.key_id.clone(),
-            authorized_event_ref: dot.authorized_event_ref.clone(),
-        })
-        .collect();
-    payload.supersedes = if supersedes.is_empty() {
-        Default::default()
-    } else {
-        supersedes.into()
-    };
     payload.key_id = NonEmptyString::new(
         verification_method
             .as_str()

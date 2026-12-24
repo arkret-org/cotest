@@ -183,7 +183,6 @@ pub async fn registry_drift_with_client(client: &TestActorClient) -> Result<()> 
         .clone()
         .context("negative producer proof")?;
     let binding = proof.canonical_binding_bytes(&digest, &event.actor_id)?;
-    proof.jws = None;
     proof.signature = Some(arkret_canonical::base64url_encode(
         principal.device_signing_key.sign(&binding).to_bytes(),
     ));

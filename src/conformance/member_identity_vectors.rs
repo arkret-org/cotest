@@ -12,16 +12,13 @@
 //!     MUST schema-reject (VECT-COT-8 — reason `member_identity_handle_field_forbidden`).
 //!   * The carrier cache digest is locally derived with [`IdentityPayloadCarrier::carrier_sha256`]
 //!     and is not echoed on wire.
-//!   * `expected_state_digest` is the writer-observed effective-set guard computed by
-//!     [`member_identity_effective_set_digest`] — it is distinct from the locally derived carrier
-//!     digest and the roster `member_display_state_digest`.
+//!   * The guard binds the current revision even after clearing the value.
 //!
 //! Each vector pins one wire-level invariant of the
 //! `MemberIdentityUpdatePayload` reducer model. The vectors are
 //! SDK-pure — they exercise the canonical-bytes helpers
 //! ([`IdentityPayloadCarrier::carrier_sha256`],
 //! [`arkret_models_identity::effective_identity_events`],
-//! [`arkret_models_identity::member_identity_effective_set_digest`],
 //! [`MemberIdentity::canonical_payload_sha256`]) plus the
 //! `member_identity_*` error-code constants exported from
 //! [`arkret_wire::error_codes`]. Live integration is layered on top in
@@ -33,7 +30,7 @@ use arkret_identifiers::{DidCoreId, EventId, Hash, RealmId};
 use arkret_models_identity::{
     DisplayProfile, IdentityPayloadCarrier, MemberIdentity, MemberIdentityProof,
     MemberIdentityReplacementRef, MemberIdentitySegment, MemberIdentityUpdatePayload,
-    effective_identity_events, member_identity_effective_set_digest,
+    effective_identity_events,
 };
 use arkret_wire::{AccountId, ActorId};
 use serde_json::{Value, json};
@@ -43,8 +40,8 @@ pub const VECTOR_ID_MID_UPDATE_REPLACEMENT: &str =
     "ak.cotest_vector.member_identity.update_replacement.v1";
 pub const VECTOR_ID_MID_REPLACEMENT_DIGEST_MISMATCH: &str =
     "ak.cotest_vector.member_identity.replacement_digest_mismatch.v1";
-pub const VECTOR_ID_MID_EXPECTED_STATE_DIGEST_MISMATCH: &str =
-    "ak.cotest_vector.member_identity.expected_state_digest_mismatch.v1";
+pub const VECTOR_ID_MID_EXPECTED_COMMIT_ID_MISMATCH: &str =
+    "ak.cotest_vector.member_identity.expected_commit_id_mismatch.v1";
 pub const VECTOR_ID_MID_PROOF_INVALID: &str = "ak.cotest_vector.member_identity.proof_invalid.v1";
 pub const VECTOR_ID_MID_UNKNOWN_SEGMENT_REJECTED: &str =
     "ak.cotest_vector.member_identity.unknown_segment_rejected.v1";
@@ -62,7 +59,7 @@ pub const ALL_MEMBER_IDENTITY_VECTOR_IDS: &[&str] = &[
     VECTOR_ID_MID_UPDATE_INITIAL,
     VECTOR_ID_MID_UPDATE_REPLACEMENT,
     VECTOR_ID_MID_REPLACEMENT_DIGEST_MISMATCH,
-    VECTOR_ID_MID_EXPECTED_STATE_DIGEST_MISMATCH,
+    VECTOR_ID_MID_EXPECTED_COMMIT_ID_MISMATCH,
     VECTOR_ID_MID_PROOF_INVALID,
     VECTOR_ID_MID_UNKNOWN_SEGMENT_REJECTED,
     VECTOR_ID_MID_CROSS_SUBJECT_REPLACEMENT_IGNORED,
@@ -153,7 +150,7 @@ pub fn run_member_identity_update_initial_vector() -> Result<()> {
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: Default::default(),
         identity_payload: carrier,
-        expected_state_digest: None,
+        expected_commit_id: None,
     };
 
     if !payload.replaces.is_empty() {
@@ -175,21 +172,6 @@ pub fn run_member_identity_update_initial_vector() -> Result<()> {
         bail!("VECT-MID-1: effective entry event_id drifted");
     }
 
-    // `expected_state_digest` projection over the single effective entry
-    // MUST be a sha256-prefixed digest. Per R3.2 it differs from the
-    // locally derived per-event carrier digest.
-    let signed_payload = serde_json::to_value(effective[0].1)?;
-    let projected = member_identity_effective_set_digest(&[(&event_a, &signed_payload)])
-        .map_err(|e| anyhow!("member_identity_effective_set_digest: {e}"))?;
-    if !projected.starts_with("sha256:") {
-        bail!("VECT-MID-1: effective-set digest must be sha256:<hex>; got {projected}");
-    }
-    if projected == carrier_digest {
-        bail!(
-            "VECT-MID-1: expected_state_digest MUST differ from the carrier digest \
-             (distinct R3.2 digests)"
-        );
-    }
     if !carrier_digest.starts_with("sha256:") {
         bail!("VECT-MID-1: carrier digest must be sha256-prefixed");
     }
@@ -226,7 +208,7 @@ pub fn run_member_identity_update_replacement_vector() -> Result<()> {
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: Default::default(),
         identity_payload: carrier_a,
-        expected_state_digest: None,
+        expected_commit_id: None,
     };
     let payload_b = MemberIdentityUpdatePayload {
         member_id: fake_actor()?,
@@ -237,7 +219,7 @@ pub fn run_member_identity_update_replacement_vector() -> Result<()> {
         }]
         .into(),
         identity_payload: carrier_b,
-        expected_state_digest: None,
+        expected_commit_id: None,
     };
 
     let effective = effective_identity_events([(&event_a, &payload_a), (&event_b, &payload_b)])
@@ -279,7 +261,7 @@ pub fn run_member_identity_replacement_digest_mismatch_vector() -> Result<()> {
         identity_payload: IdentityPayloadCarrier::MemberIdentity {
             member_identity: identity_v1,
         },
-        expected_state_digest: None,
+        expected_commit_id: None,
     };
     let payload_b = MemberIdentityUpdatePayload {
         member_id: fake_actor()?,
@@ -292,7 +274,7 @@ pub fn run_member_identity_replacement_digest_mismatch_vector() -> Result<()> {
         identity_payload: IdentityPayloadCarrier::MemberIdentity {
             member_identity: identity_v2,
         },
-        expected_state_digest: None,
+        expected_commit_id: None,
     };
 
     let effective = effective_identity_events([(&event_a, &payload_a), (&event_b, &payload_b)])
@@ -321,66 +303,38 @@ pub fn run_member_identity_replacement_digest_mismatch_vector() -> Result<()> {
 
 // ── VECT-MID-4 ──────────────────────────────────────────────────────────────
 
-/// VECT-MID-4 — concurrent writer with stale `expected_state_digest` is
-/// rejected with `member_identity_state_mismatch`. R3.2 pins the new
-/// `expected_state_digest` formula: the writer-observed effective-set
-/// digest from [`member_identity_effective_set_digest`].
-pub fn run_member_identity_expected_state_digest_mismatch_vector() -> Result<()> {
+/// VECT-MID-4 — the signed guard binds the precise commit.
+pub fn run_member_identity_expected_commit_id_mismatch_vector() -> Result<()> {
     let identity = build_member_identity("Alice Concurrent", "AAAA")?;
     let carrier = IdentityPayloadCarrier::MemberIdentity {
         member_identity: identity,
     };
-    let carrier_digest = Hash::new(
-        carrier
-            .carrier_sha256()
-            .map_err(|e| anyhow!("carrier_sha256: {e}"))?,
-    )
-    .map_err(|e| anyhow!("carrier digest as Hash: {e}"))?;
-
-    // The "fresh" effective-set digest a server would have computed over a
-    // single prior event.
-    let prior_event = fake_event(0xd11)?;
-    let prior_payload = serde_json::json!({
-        "segment": "member_identity",
-        "identity_payload": { "carrier_digest": carrier_digest.as_str() },
-    });
-    let fresh_digest = member_identity_effective_set_digest(&[(&prior_event, &prior_payload)])
-        .map_err(|e| anyhow!("member_identity_effective_set_digest: {e}"))?;
-
-    // A stale writer carries an effective-set digest that no longer matches
-    // the server-observed one. Use a deliberately-wrong pinned digest.
-    let stale_digest =
-        Hash::new("sha256:dead000000000000000000000000000000000000000000000000000000000000")
-            .map_err(|e| anyhow!("stale digest as Hash: {e}"))?;
-    if stale_digest.as_str() == fresh_digest {
-        bail!("VECT-MID-4: vector setup error — stale digest equals fresh digest");
-    }
-
+    let stale = arkret_wire::StreamCommitId::from_digest([1; 32]);
     let payload = MemberIdentityUpdatePayload {
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: Default::default(),
         identity_payload: carrier,
-        expected_state_digest: Some(stale_digest.clone()),
+        expected_commit_id: Some(stale.clone()),
     };
-    if payload.expected_state_digest.as_ref() != Some(&stale_digest) {
-        bail!("VECT-MID-4: expected_state_digest field did not round-trip");
-    }
-    if arkret_wire::ReasonCode::MEMBER_IDENTITY_STATE_MISMATCH != "member_identity_state_mismatch" {
-        bail!(
-            "VECT-MID-4: error-code constant drifted; got \
-             `member_identity_state_mismatch`"
-        );
-    }
-    // When expected_state_digest is None, this is treated as "no optimistic
-    // concurrency guard" — the vector pins that the field is `Option<Hash>`.
-    let payload_no_guard = MemberIdentityUpdatePayload {
-        expected_state_digest: None,
-        ..payload
-    };
-    if payload_no_guard.expected_state_digest.is_some() {
-        bail!("VECT-MID-4: expected_state_digest MUST be Optional");
-    }
+    let mut value = serde_json::to_value(&payload)?;
+    let decoded: MemberIdentityUpdatePayload = serde_json::from_value(value.clone())?;
+    anyhow::ensure!(
+        decoded.expected_commit_id == Some(stale),
+        "commit guard failed to round trip"
+    );
+    value["expected_commit_id"] = serde_json::Value::Null;
+    anyhow::ensure!(
+        serde_json::from_value::<MemberIdentityUpdatePayload>(value.clone())?
+            .expected_commit_id
+            .is_none(),
+        "null denotes never written"
+    );
+    value.as_object_mut().unwrap().remove("expected_commit_id");
+    anyhow::ensure!(
+        serde_json::from_value::<MemberIdentityUpdatePayload>(value).is_err(),
+        "missing guard accepted"
+    );
     Ok(())
 }
 
@@ -430,7 +384,7 @@ pub fn run_member_identity_unknown_segment_rejected_vector() -> Result<()> {
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: Default::default(),
         identity_payload: carrier,
-        expected_state_digest: None,
+        expected_commit_id: None,
     };
     let mut value =
         serde_json::to_value(&payload).map_err(|e| anyhow!("serialise payload: {e}"))?;
@@ -490,7 +444,7 @@ pub fn run_member_identity_cross_subject_replacement_ignored_vector() -> Result<
         identity_payload: IdentityPayloadCarrier::MemberIdentity {
             member_identity: identity_b,
         },
-        expected_state_digest: None,
+        expected_commit_id: None,
     };
     let effective = effective_identity_events([(&event_b, &payload_b)])
         .map_err(|e| anyhow!("effective_identity_events: {e}"))?;
@@ -589,7 +543,7 @@ pub fn run_member_identity_vector_suite() -> Result<()> {
     run_member_identity_update_initial_vector()?;
     run_member_identity_update_replacement_vector()?;
     run_member_identity_replacement_digest_mismatch_vector()?;
-    run_member_identity_expected_state_digest_mismatch_vector()?;
+    run_member_identity_expected_commit_id_mismatch_vector()?;
     run_member_identity_proof_invalid_vector()?;
     run_member_identity_unknown_segment_rejected_vector()?;
     run_member_identity_cross_subject_replacement_ignored_vector()?;

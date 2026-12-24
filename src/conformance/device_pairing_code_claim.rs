@@ -44,7 +44,6 @@ const FAILURE_BUDGET_LIMIT: u32 = 10;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CurrentDeviceDecision {
     Allow,
-    RevocationPending,
     Revoked,
     GenerationMismatch,
     ReceiptMismatchOrExpired,
@@ -899,8 +898,7 @@ fn run_variant(variant: &str) -> Result<()> {
                 "an allowed current-device decision claims the exact request"
             );
         }
-        "claim_current_device_gate_revocation_pending"
-        | "claim_current_device_gate_revoked"
+        "claim_current_device_gate_revoked"
         | "claim_current_device_gate_generation_mismatch"
         | "claim_current_device_gate_receipt_mismatch_or_expired"
         | "claim_current_device_gate_unavailable"
@@ -908,9 +906,6 @@ fn run_variant(variant: &str) -> Result<()> {
         | "claim_session_grant_snapshot_only" => {
             let mut gate = ClaimGate::allowed();
             match variant {
-                "claim_current_device_gate_revocation_pending" => {
-                    gate.current_device = Some(CurrentDeviceDecision::RevocationPending);
-                }
                 "claim_current_device_gate_revoked" => {
                     gate.current_device = Some(CurrentDeviceDecision::Revoked);
                 }

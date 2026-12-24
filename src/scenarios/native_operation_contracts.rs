@@ -77,7 +77,7 @@ pub async fn recovery_policy_successor_republication() -> Result<()> {
 }
 
 mod private_storage;
-mod security_rotation;
+mod device_revoke;
 mod service_registrations;
 
 pub async fn organization_registrations() -> Result<()> {
@@ -131,9 +131,9 @@ pub async fn account_policy_recovery() -> Result<()> {
     policy_recovery::run().await
 }
 
-pub async fn account_security_rotation() -> Result<()> {
+pub async fn account_device_revoke() -> Result<()> {
     validate_registered_schema_bindings()?;
-    crate::harness::heap_future(security_rotation::run).await
+    crate::harness::heap_future(device_revoke::run).await
 }
 
 pub async fn account_device_pairing() -> Result<()> {
@@ -279,11 +279,6 @@ mod tests {
                 ServiceOperationId::SELF_AGENT_ACTION_REQUEST_COMMAND_SETTLE_V1,
                 Some("attestation"),
                 Some("decision"),
-            ),
-            (
-                ServiceOperationId::PEER_MLS_JOIN_FINALITY_READ_RESOLVE_V1,
-                Some("claim_attestation"),
-                None,
             ),
         ] {
             let descriptor = ServiceOperationId::from_wire(operation)

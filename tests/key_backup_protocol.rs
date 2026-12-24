@@ -1,8 +1,8 @@
 use anyhow::Result;
 
 #[tokio::test]
-async fn security_rotation_refuses_ineligible_approval_sidecars_before_writes() -> Result<()> {
-    cotest::scenarios::security_rotation_live::security_rotation_refuses_ineligible_approval_sidecars_before_writes().await
+async fn revoke_requires_matching_approval() -> Result<()> {
+    cotest::scenarios::device_revoke_live::revoke_requires_matching_approval().await
 }
 
 #[tokio::test]
@@ -27,49 +27,33 @@ async fn key_backup_active_pointer_is_committed_and_listed_at_its_pcr_cut() -> R
 }
 
 #[tokio::test]
-async fn security_rotation_runs_worker_steps_to_local_commit() -> Result<()> {
-    cotest::scenarios::security_rotation_live::security_rotation_runs_worker_steps_to_local_commit()
-        .await
+async fn revoke_immediately_fences_and_replays() -> Result<()> {
+    cotest::scenarios::device_revoke_live::revoke_immediately_fences_and_replays().await
 }
 
 #[tokio::test]
-async fn security_rotation_rejected_revoke_restores_the_target_device() -> Result<()> {
-    cotest::scenarios::security_rotation_live::security_rotation_rejected_revoke_restores_the_target_device().await
-}
-
-#[tokio::test]
-async fn security_rotation_erase_resumes_after_a_partial_failure() -> Result<()> {
-    cotest::scenarios::security_rotation_live::security_rotation_erase_resumes_after_a_partial_failure().await
+async fn erase_requires_successful_series_switch() -> Result<()> {
+    cotest::scenarios::device_revoke_live::erase_requires_successful_series_switch().await
 }
 
 #[tokio::test]
 async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()> {
-    cotest::scenarios::security_rotation_live::key_backup_device_quorum_delete_removes_an_envelope()
+    cotest::scenarios::device_revoke_live::key_backup_device_quorum_delete_removes_an_envelope()
         .await
 }
 
 #[tokio::test]
 async fn key_backup_recovery_unlock_delete_binds_online_proof_without_session_dependency()
 -> Result<()> {
-    cotest::scenarios::security_rotation_live::key_backup_recovery_unlock_delete_binds_online_proof_without_session_dependency().await
+    cotest::scenarios::device_revoke_live::key_backup_recovery_unlock_delete_binds_online_proof_without_session_dependency().await
 }
 
 #[tokio::test]
 async fn key_backup_unlock_rejects_published_test_signing_material_live() -> Result<()> {
-    cotest::scenarios::security_rotation_live::key_backup_unlock_rejects_published_test_signing_material_live().await
-}
-
-#[tokio::test]
-async fn security_rotation_erase_resumes_after_an_unrelated_pcr_commit() -> Result<()> {
-    cotest::scenarios::security_rotation_live::security_rotation_erase_resumes_after_an_unrelated_pcr_commit().await
-}
-
-#[tokio::test]
-async fn security_rotation_erase_resume_stops_after_a_pointer_change() -> Result<()> {
-    cotest::scenarios::security_rotation_live::security_rotation_erase_resume_stops_after_a_pointer_change().await
+    cotest::scenarios::device_revoke_live::key_backup_unlock_rejects_published_test_signing_material_live().await
 }
 
 #[tokio::test]
 async fn account_core_recovery_two_devices_concurrent() -> Result<()> {
-    cotest::scenarios::security_rotation_live::account_core_recovery_two_devices_concurrent().await
+    cotest::scenarios::device_revoke_live::account_core_recovery_two_devices_concurrent().await
 }

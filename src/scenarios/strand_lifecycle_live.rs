@@ -64,12 +64,12 @@ async fn stage(
     realm: &str,
     strand: &StrandId,
     next: &str,
-    expected: Option<&str>,
+    expected: arkret_wire::StreamCommitId,
 ) -> Result<Event> {
     let payload = StrandStageSetPayload {
         strand_id: strand.clone(),
         stage: next.to_owned(),
-        expected_stage: expected.map(str::to_owned),
+        expected_commit_id: expected,
     };
     client
         .author_event(
@@ -207,7 +207,27 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
             "a rejected old, dual or wrong-kind target changed the current value"
         );
     }
-    let first_event = stage(&alice, &realm, &strand, "in_progress", None).await?;
+    let initial_revision = signed_snapshot(&alice, &realm_id)
+        .await?
+        .current_state_entries
+        .into_iter()
+        .find_map(|row| match row {
+            CurrentState::Value {
+                selector: CurrentSelector::Strand { strand_id },
+                revision,
+                ..
+            } if strand_id == strand => Some(revision.commit_id),
+            _ => None,
+        })
+        .ok_or_else(|| anyhow::anyhow!("missing Strand revision"))?;
+    let first_event = stage(
+        &alice,
+        &realm,
+        &strand,
+        "in_progress",
+        initial_revision.clone(),
+    )
+    .await?;
     let first = accept(&alice, &alice_account, ALICE_DEVICE, &first_event).await?;
     ensure!(
         first.stream_position == named_commit.stream_position + 1,
@@ -224,14 +244,17 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
         first_value["stage_changed_at"] == serde_json::to_value(first_event.created_at)?,
         "stage timestamp differs from the accepted Event"
     );
-    for expected in [None, Some("draft")] {
+    for expected in [
+        initial_revision,
+        arkret_wire::StreamCommitId::from_digest([4; 32]),
+    ] {
         let bad = stage(&alice, &realm, &strand, "blocked", expected).await?;
         refuse(
             &alice,
             &alice,
             &bad,
             StatusCode::CONFLICT,
-            "failed_precondition",
+            "cas_conflict",
             None,
         )
         .await?;
@@ -240,7 +263,14 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
             "failed stage CAS changed current value"
         );
     }
-    let same_event = stage(&alice, &realm, &strand, "in_progress", Some("in_progress")).await?;
+    let same_event = stage(
+        &alice,
+        &realm,
+        &strand,
+        "in_progress",
+        first.commit_id.clone(),
+    )
+    .await?;
     let same = accept(&alice, &alice_account, ALICE_DEVICE, &same_event).await?;
     ensure!(
         same.stream_position == first.stream_position + 1,
@@ -276,7 +306,14 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
             message_create_text_payload(strand.as_str(), "forbidden while archived")?,
         )
         .await?;
-    let archived_stage = stage(&alice, &realm, &strand, "blocked", Some("in_progress")).await?;
+    let archived_stage = stage(
+        &alice,
+        &realm,
+        &strand,
+        "blocked",
+        archived.commit_id.clone(),
+    )
+    .await?;
     let twice_archive = lifecycle(&alice, &realm, &strand, EventKind::StrandArchive).await?;
     for refused in [&update, &message, &archived_stage, &twice_archive] {
         refuse(
@@ -328,7 +365,14 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
         Some("strand_not_archived"),
     )
     .await?;
-    let next_event = stage(&alice, &realm, &strand, "blocked", Some("in_progress")).await?;
+    let next_event = stage(
+        &alice,
+        &realm,
+        &strand,
+        "blocked",
+        restored.commit_id.clone(),
+    )
+    .await?;
     let next = accept(&alice, &alice_account, ALICE_DEVICE, &next_event).await?;
     ensure!(
         next.stream_position == restored.stream_position + 1,
@@ -364,7 +408,7 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
         )
         .await?;
     let joined = accept(&bob, &bob_account, BOB_DEVICE, &join).await?;
-    let denied = stage(&bob, &realm, &strand, "done", Some("blocked")).await?;
+    let denied = stage(&bob, &realm, &strand, "done", next.commit_id.clone()).await?;
     refuse(
         &bob,
         &alice,
@@ -396,7 +440,7 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
         grant.stream_position == joined.stream_position + 1,
         "permission refusals consumed a Commit"
     );
-    let done_event = stage(&bob, &realm, &strand, "done", Some("blocked")).await?;
+    let done_event = stage(&bob, &realm, &strand, "done", next.commit_id.clone()).await?;
     let done = accept(&bob, &bob_account, BOB_DEVICE, &done_event).await?;
     let done_value = value(&bob, &realm_id, &strand, Some(&done)).await?;
     ensure!(

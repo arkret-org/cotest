@@ -66,11 +66,20 @@ pub fn run_mimi_components_fixture_suite() -> Result<()> {
     let registered = registry["event_kinds"]
         .as_array()
         .ok_or_else(|| anyhow!("event-kind registry missing event_kinds[]"))?;
+    let schemas=crate::conformance::load_artifact_json("schemas/event-payload.schema.json")?;
+    let settings=&schemas["$defs"]["realm_settings"]["properties"];
+    let mut covered=std::collections::BTreeSet::new();
     let mut bidirectional = 0usize;
     let mut arkret_only = 0usize;
     for vector in component_vectors {
         let component_type = required_str(vector, "arkret_state_family")?;
         let event_kind = required_str(vector, "arkret_kind")?;
+        if component_type=="realm_settings"{
+            let field=required_str(vector,"settings_field")?;
+            if settings.get(field).is_none()||!covered.insert(field){
+                bail!("unknown or repeated Realm settings field {field}");
+            }
+        }
         let descriptor = arkret_wire::EventKind::try_new(event_kind)
             .and_then(|kind| kind.descriptor())
             .ok_or_else(|| {
@@ -256,15 +265,12 @@ fn scope_receipt_decision(input: &Value) -> Result<Value> {
             };
             // The vector annotates each snapshot row with its containing Realm.
             original.remove("owner_realm_id");
-            let Ok(current) = serde_json::from_value::<
-                arkret_models_collaboration::events_payloads::CurrentScopeReadReceiptPolicy,
-            >(Value::Object(original)) else {
-                return Ok(denied());
-            };
-            if current.validate().is_err() {
+            let Ok(arkret_wire::CurrentState::Value{selector:arkret_wire::CurrentSelector::RealmSettings,value,..})=serde_json::from_value::<arkret_wire::CurrentState>(Value::Object(original)) else {return Ok(denied())};
+            let Ok(current)=serde_json::from_value::<arkret_models_collaboration::events_payloads::RealmSettings>(value) else {return Ok(denied())};
+            if current.read_receipt_policy.validate().is_err() {
                 return Ok(denied());
             }
-            current.value.resolved()
+            current.read_receipt_policy.resolved()
         }
         _ => return Ok(denied()),
     };

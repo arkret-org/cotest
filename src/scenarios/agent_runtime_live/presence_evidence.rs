@@ -490,7 +490,6 @@ fn envelope(
             domain: None,
             audience: None,
             signature: None,
-            jws: None,
         },
     };
     crate::harness::attach_signal_proof(&mut signal, &agent.runtime_key);

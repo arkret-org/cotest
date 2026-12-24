@@ -158,7 +158,6 @@ async fn member_variant(scene: &Scene, name: &str) -> Result<()> {
             &candidate.tree,
         ),
         mls_add_claim_sources: None,
-        content_backup_sources: None,
         producer_device_evidence: None,
         producer_agent_evidence: None,
     };
@@ -177,7 +176,7 @@ async fn member_variant(scene: &Scene, name: &str) -> Result<()> {
     }
     let body = scene.sign_body(&candidate.event, body).await?;
     let expected = match name {
-        "different_content_address" => ErrorCode::DigestMismatch,
+        "different_content_address" => ErrorCode::SchemaViolation,
         _ => ErrorCode::SchemaViolation,
     };
     scene

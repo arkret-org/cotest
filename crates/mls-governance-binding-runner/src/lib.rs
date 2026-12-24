@@ -132,12 +132,7 @@ fn case_result(name: &str, assertions: usize) -> CaseExecutionResult {
     }
 }
 
-/// Negatives that pin the Sidecar-only members to the Sidecar scope.
-const SIDECAR_SCOPE_REJECTIONS: [&str; 3] = [
-    "sidecar_member_missing",
-    "non_sidecar_carries_sidecar_member",
-    "authority_stream_head_forbidden",
-];
+const BINDING_REJECTIONS: [&str; 3] = ["unknown_member", "missing_member", "authority_stream_head_forbidden"];
 
 fn string_list(value: &Value) -> Result<Vec<&str>> {
     value
@@ -148,21 +143,13 @@ fn string_list(value: &Value) -> Result<Vec<&str>> {
         .collect()
 }
 
-/// Five shared members plus one Sidecar-only member, in RFC 8949 section
-/// 4.2.1 order, with each accepted sample carrying exactly its scope's set.
+/// Every scope carries the same five deterministic CBOR members.
 fn check_member_sets(case: &Value) -> Result<usize> {
     let order = string_list(&case["canonical_member_order"])?;
-    let sidecar_only = string_list(&case["sidecar_only_members"])?
-        .into_iter()
-        .collect::<BTreeSet<_>>();
     let all = order.iter().copied().collect::<BTreeSet<_>>();
     ensure!(
-        order.len() == 6 && all.len() == 6,
-        "binding must have six registered members"
-    );
-    ensure!(
-        sidecar_only == BTreeSet::from(["participant_authority_digest"]),
-        "Sidecar-only members drifted"
+        order.len() == 5 && all.len() == 5,
+        "binding must have five registered members"
     );
     let mut deterministic = order.clone();
     deterministic.sort_by(|left, right| {
@@ -174,10 +161,6 @@ fn check_member_sets(case: &Value) -> Result<usize> {
         deterministic == order,
         "member order is not RFC 8949 deterministic order"
     );
-    let shared = all
-        .difference(&sidecar_only)
-        .copied()
-        .collect::<BTreeSet<_>>();
     let mut sidecar_samples = 0;
     for sample in case["accepted"].as_array().context("accepted[] missing")? {
         let members = sample["binding"]
@@ -190,19 +173,14 @@ fn check_member_sets(case: &Value) -> Result<usize> {
             && sample["binding"]["effective_scope"]["kind"] == "realm";
         sidecar_samples += usize::from(is_sidecar);
         ensure!(
-            members
-                == if is_sidecar {
-                    all.clone()
-                } else {
-                    shared.clone()
-                },
+            members == all,
             "accepted sample {} carries the wrong member set",
             sample["variant_id"]
         );
     }
     ensure!(
         sidecar_samples == 1,
-        "exactly one six-member Sidecar KAT is registered"
+        "exactly one five-member Sidecar KAT is registered"
     );
     let rejections = case["rejection_samples"]
         .as_array()
@@ -210,7 +188,7 @@ fn check_member_sets(case: &Value) -> Result<usize> {
         .iter()
         .filter_map(|sample| sample["variant_id"].as_str())
         .collect::<BTreeSet<_>>();
-    for name in SIDECAR_SCOPE_REJECTIONS {
+    for name in BINDING_REJECTIONS {
         ensure!(
             rejections.contains(name),
             "Sidecar scope negative {name} is missing"
@@ -250,26 +228,14 @@ fn run_wire_encoding(case: &Value) -> Result<CaseExecutionResult> {
             .as_array()
             .context("rejection_samples[] missing")?
             .len()
-            == 15
+            == 13
     );
     assertions += 2;
-    let private_scope: ScopeRef = serde_json::from_value(
-        case["accepted"]
-            .as_array()
-            .context("accepted[] missing")?
-            .iter()
-            .find(|row| row["name"] == "sidecar_scope_commit")
-            .context("private scope missing")?["binding"]["effective_scope"]
-            .clone(),
-    )?;
     for sample in case["accepted"].as_array().context("accepted[] missing")? {
         let encoded = hex::decode(sample["encoded_map_hex"].as_str().context("hex missing")?)?;
         let decoded = MlsGovernanceBindingPayload::from_deterministic_cbor(&encoded)?;
         ensure!(decoded == as_binding(&sample["binding"])?);
-        decoded.validate_for_scope(
-            decoded.effective_scope(),
-            decoded.effective_scope() == &private_scope,
-        )?;
+        decoded.validate_for_scope(decoded.effective_scope())?;
         ensure!(decoded.to_deterministic_cbor()? == encoded);
         effects.accept(verify_governance_binding_transition(
             &decoded,
@@ -283,19 +249,7 @@ fn run_wire_encoding(case: &Value) -> Result<CaseExecutionResult> {
     {
         let encoded = hex::decode(sample["encoded_map_hex"].as_str().context("hex missing")?)?;
         let decoded = MlsGovernanceBindingPayload::from_deterministic_cbor(&encoded);
-        match sample["name"].as_str() {
-            Some("sidecar_member_missing") => {
-                effects.reject_schema(decoded?.validate_for_scope(&private_scope, true))?
-            }
-            Some("non_sidecar_carries_sidecar_member") => {
-                let ordinary = decoded?;
-                ensure!(ordinary.effective_scope() != &private_scope);
-                effects.reject_schema(
-                    ordinary.validate_for_scope(ordinary.effective_scope(), false),
-                )?;
-            }
-            _ => effects.reject_schema(decoded)?,
-        }
+        effects.reject_schema(decoded)?;
         ensure!(reason(sample) == Some("schema_violation"));
         assertions += 3;
     }

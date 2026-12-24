@@ -97,11 +97,10 @@ async fn admission_native_upload(
 pub(super) async fn keypackage_admission(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     authority: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
     group: &mut arkret_mls::ArkretMlsGroup,
-    manager_archive: &super::realm_native_fixture::FixtureManagerArchive,
 ) {
     use diesel_async::SimpleAsyncConnection as _;
     let original = fixture
@@ -112,7 +111,10 @@ pub(super) async fn keypackage_admission(
         .await
         .unwrap()
         .into_iter()
-        .find(|p| p.event.payload.get("actor_id") == Some(&json!(candidate.actor_id)))
+        .find(|p| {
+            crate::applet_authoring::realm_native_fixture::BoundBot::from_event(&p.event).actor_id
+                == candidate.actor_id
+        })
         .unwrap();
     let seed = [90; 32];
     let device = boxed_step(|| {
@@ -121,9 +123,6 @@ pub(super) async fn keypackage_admission(
             candidate,
             &original.commit,
             90,
-            arkret_canonical::normalize_timestamp_canonical(
-                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15),
-            ),
         )
     })
     .await;
@@ -198,7 +197,11 @@ pub(super) async fn keypackage_admission(
         StatusCode::BAD_REQUEST,
         "valid transport cannot substitute the individual MLS signature: {problem}"
     );
-    assert_eq!(problem["type"], "https://arkret.org/problems/param_invalid");
+    assert_eq!(
+        problem["type"],
+        "https://arkret.org/problems/invalid_request"
+    );
+    assert_eq!(problem["reason_code"], "param_invalid");
     assert_eq!(problem["detail"], "key_package_invalid");
     assert_eq!(
         boxed_step(|| obligation_mls_footprint(fixture)).await,
@@ -405,19 +408,7 @@ pub(super) async fn keypackage_admission(
     })
     .await;
     boxed_step(|| {
-        admission_native_mls_writer_expiry(fixture, package, candidate, authority, child, group)
-    })
-    .await;
-    boxed_step(|| {
-        admission_claimed_target_fence(
-            fixture,
-            package,
-            candidate,
-            authority,
-            child,
-            group,
-            manager_archive,
-        )
+        admission_claimed_target_fence(fixture, package, candidate, authority, child, group)
     })
     .await;
     boxed_step(|| {
@@ -427,14 +418,8 @@ pub(super) async fn keypackage_admission(
     let restored_child =
         boxed_step(|| admission_terminal_read_renewal(fixture, package, candidate, authority))
             .await;
-    boxed_step(|| {
-        super::realm_native_fixture::policy_blocks_fresh_native_join(
-            fixture,
-            package,
-            manager_archive,
-        )
-    })
-    .await;
+    boxed_step(|| super::realm_native_fixture::policy_blocks_fresh_native_join(fixture, package))
+        .await;
     boxed_step(|| {
         admission_current_mls_policy(
             fixture,
@@ -546,7 +531,7 @@ fn admission_signed_claim(
 async fn admission_native_last_resort(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     source: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
     group: &mut arkret_mls::ArkretMlsGroup,
@@ -1117,7 +1102,7 @@ pub(super) async fn keypackage_before_genesis(
 async fn admission_current_mls_policy(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     authority: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
     group: &arkret_mls::ArkretMlsGroup,
@@ -1227,7 +1212,7 @@ async fn admission_current_mls_policy(
 async fn admission_accepted_self_update(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     authority: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
     group: &mut arkret_mls::ArkretMlsGroup,
@@ -1391,21 +1376,14 @@ async fn admission_read_parent(
 async fn admission_claimed_target_fence(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     source: &coland_storage::AppletManagedDeviceAuthority,
     child: &GrantId,
     group: &arkret_mls::ArkretMlsGroup,
-    manager_archive: &super::realm_native_fixture::FixtureManagerArchive,
 ) {
     let seed = [95; 32];
     let (target, recipient) = boxed_step(|| {
-        super::realm_native_fixture::admission_native_endpoint(
-            fixture,
-            package,
-            95,
-            false,
-            manager_archive,
-        )
+        super::realm_native_fixture::admission_native_endpoint(fixture, package, 95, false)
     })
     .await;
     assert_ne!(target.actor_id, source.actor_id);
@@ -1541,7 +1519,8 @@ async fn admission_claimed_target_fence(
     });
     submission.validate().unwrap();
     // Only the destination changes. The producer remains current and authorized.
-    boxed_step(|| super::realm_native_fixture::admission_pause_target(fixture, &target)).await;
+    boxed_step(|| super::realm_native_fixture::admission_pause_target(fixture, package, &target))
+        .await;
     let current_source = fixture
         .state
         .test_persistence()
@@ -1574,8 +1553,9 @@ async fn admission_claimed_target_fence(
     );
     assert_eq!(
         problem["type"],
-        "https://arkret.org/problems/device_unauthorized"
+        "https://arkret.org/problems/endpoint_revoked_or_fenced"
     );
+    assert_eq!(problem["reason_code"], "device_unauthorized");
     assert_eq!(problem["detail"], "Realm actor status gate is not active");
     assert_eq!(
         boxed_step(|| obligation_mls_footprint(fixture)).await,
@@ -1604,7 +1584,7 @@ async fn admission_claimed_target_fence(
 }
 
 fn admission_verify_snapshot(fixture: &Fixture, snapshot: &arkret_wire::RealmStateSnapshot) {
-    snapshot.require_full_recovery().unwrap();
+    snapshot.validate_coverage().unwrap();
     let key = arkret_signatures::PublicKeyMaterial::Ed25519Multibase {
         value: arkret_canonical::ed25519_pubkey_to_did_key_multibase(
             fixture
@@ -1652,11 +1632,7 @@ async fn admission_read_footprint(fixture: &Fixture) -> Value {
     }
     let mut value = boxed_step(|| obligation_mls_footprint(fixture)).await;
     let mut connection = fixture.pool.get().await.unwrap();
-    for table in [
-        "realm_state_snapshot_issuances",
-        "realm_state_snapshot_window_reservations",
-        "sync_cursor_handles",
-    ] {
+    for table in ["realm_state_snapshot_issuances", "sync_cursor_handles"] {
         let row = diesel::sql_query(format!("SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb) AS value FROM {table} r"))
             .get_result::<Row>(&mut connection).await.unwrap();
         value
@@ -1699,7 +1675,7 @@ async fn admission_snapshot_response(
 async fn admission_terminal_read_renewal(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     authority: &coland_storage::AppletManagedDeviceAuthority,
 ) -> GrantId {
     let rows = fixture
@@ -1810,7 +1786,7 @@ async fn admission_terminal_read_renewal(
 
 async fn admission_material_expiry(
     fixture: &Fixture,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     authority: &coland_storage::AppletManagedDeviceAuthority,
     group: &mut arkret_mls::ArkretMlsGroup,
     deadline: arkret_canonical::Timestamp,
@@ -1987,7 +1963,6 @@ async fn admission_snapshot_expiry(
             "realm_id",
             "governance_generation",
             "purpose",
-            "history_basis",
             "visible_stream_heads",
             "current_state_entries",
             "retention_and_history_floor",

@@ -1,48 +1,27 @@
-// Included in realm_native_fixture. Every candidate retains its real native
-// inception, control signature and Service-authored outer Event.
-
+// Every endpoint carries its own possession proof and the Service endorsement.
 async fn authority_admission_candidate(
     package: &AppletPackage,
     fixture: &Fixture,
     registration: &EventId,
     grant: &arkret_wire::GrantId,
-    manager_archive: &FixtureManagerArchive,
-) -> (RealmActorCreatePayload, Ed25519PayloadSigner) {
-    let (mut candidate, signer) = realm_candidate(
-        package,
-        &fixture.realm,
-        registration,
-        grant,
-        manager_archive,
-    );
-    candidate.request_id = arkret_wire::new_prefixed_uuid7("ak:request:")
-        .parse()
-        .unwrap();
-    assert_eq!(candidate.actor_role, RealmActorCreatePayloadActorRole::Bot);
-    candidate.expires_at =
-        candidate.control_signature.created_at + jiff::SignedDuration::from_hours(2);
-    candidate.control_signature = sign_detached_object(
-        &candidate.creation_transcript(),
-        DetachedSignatureContext::RealmActorCreation,
-        candidate.control_method_kid.clone(),
-        candidate.control_signature.created_at,
-        &SigningKey::from_bytes(&[33; 32]),
-    )
-    .unwrap();
-    arkret_identity::verify_realm_actor_initial_resolution(
-        &candidate,
-        arkret_canonical::Timestamp::now(),
-    )
-    .unwrap();
+) -> (BoundBot, Ed25519PayloadSigner) {
+    let (mut candidate, signer) = realm_candidate(package, &fixture.realm, registration, grant);
     // Ghost identifiers are forbidden even on a correctly signed Bot original.
     let external =
         json!({"protocol":"fixture","instance_id":"bridge-native","external_id":"other"});
     let mut payload = json!(candidate);
     payload["external_ref"] = external.clone();
     assert!(serde_json::from_value::<RealmActorCreatePayload>(payload).is_err());
-    let mut transcript = json!(candidate.creation_transcript());
-    transcript["external_ref"] = external;
-    assert!(serde_json::from_value::<RealmActorCreationTranscript>(transcript).is_err());
+    let mut tampered = candidate.payload.clone();
+    tampered.profile.display_name.push('!');
+    assert!(
+        arkret_identity::verify_realm_actor_creation_identity(
+            &tampered,
+            candidate.issued_at,
+            candidate.issued_at
+        )
+        .is_err()
+    );
     retain_candidate_preview(fixture, package, &candidate).await;
     (candidate, signer)
 }
@@ -52,14 +31,14 @@ async fn authority_admission_candidate(
 async fn retain_candidate_preview(
     fixture: &Fixture,
     package: &AppletPackage,
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
 ) {
     use arkret_models_applet::{
         AppletBotAuthoringRequestBasis as Bot, AppletManagedActorAuthoringRequest as Preview,
     };
     use coland_storage::{AppletAuthoringPreviewRecord, AppletStore};
     let governor = fixture.state.service_core_id();
-    let issued_at = candidate.control_signature.created_at;
+    let issued_at = candidate.issued_at;
     let signer = Ed25519PayloadSigner::new(
         fixture.state.station_signing_key().as_ref().clone(),
         fixture.state.service_did(),
@@ -112,13 +91,13 @@ async fn retain_candidate_preview(
 }
 
 fn authority_admission_create(
-    candidate: &RealmActorCreatePayload,
+    candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,
     signer: &Ed25519PayloadSigner,
 ) -> arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody {
     let event = arkret_identity::managed_actor_authoring::author_realm_actor_create(
-        candidate.clone(),
+        candidate.payload.clone(),
         arkret_canonical::DigestSuite::Sha256,
-        candidate.control_signature.created_at,
+        candidate.issued_at,
         signer,
     )
     .unwrap();
@@ -203,14 +182,9 @@ async fn authority_installation_case(pool: PgPool, revoke_parent: bool) {
     let mut actors = Vec::new();
     let mut originals = Vec::new();
     for _ in 0..2 {
-        let (candidate, signer) = authority_admission_candidate(
-            package,
-            &factory.fixture,
-            registration,
-            &bot_grant,
-            &native.archive,
-        )
-        .await;
+        let (candidate, signer) =
+            authority_admission_candidate(package, &factory.fixture, registration, &bot_grant)
+                .await;
         let request = authority_admission_create(&candidate, &signer);
         let (status, value) =
             boxed_step(|| authority_admission_send(&factory.fixture, package, &request)).await;
@@ -269,7 +243,6 @@ async fn authority_installation_case(pool: PgPool, revoke_parent: bool) {
         &factory.fixture,
         registration,
         &bot_grant,
-        &native.archive,
     )
     .await;
     let request = authority_admission_create(&outside, &signer);
@@ -325,14 +298,8 @@ async fn authority_installation_case(pool: PgPool, revoke_parent: bool) {
         "independent DID hosting must not duplicate the accepted creation or its effects"
     );
 
-    let (accepted_candidate, signer) = authority_admission_candidate(
-        package,
-        &factory.fixture,
-        registration,
-        &bot_grant,
-        &native.archive,
-    )
-    .await;
+    let (accepted_candidate, signer) =
+        authority_admission_candidate(package, &factory.fixture, registration, &bot_grant).await;
     let accepted = authority_admission_create(&accepted_candidate, &signer);
     let (status, value) =
         boxed_step(|| authority_admission_send(&factory.fixture, package, &accepted)).await;
@@ -341,14 +308,8 @@ async fn authority_installation_case(pool: PgPool, revoke_parent: bool) {
         StatusCode::OK,
         "accepted before grant closure: {value}"
     );
-    let (fresh, signer) = authority_admission_candidate(
-        package,
-        &factory.fixture,
-        registration,
-        &bot_grant,
-        &native.archive,
-    )
-    .await;
+    let (fresh, signer) =
+        authority_admission_candidate(package, &factory.fixture, registration, &bot_grant).await;
     let fresh = authority_admission_create(&fresh, &signer);
     let rows = factory
         .fixture
@@ -391,13 +352,16 @@ async fn authority_installation_case(pool: PgPool, revoke_parent: bool) {
     assert_eq!(problem.status, StatusCode::FORBIDDEN.as_u16());
     assert_eq!(
         problem.error_code(),
-        Some(arkret_wire::ErrorCode::AppletRevoked)
+        Some(arkret_wire::ErrorCode::CapabilityDenied)
     );
     assert_eq!(
         problem.problem_type,
-        "https://arkret.org/problems/applet_revoked"
+        "https://arkret.org/problems/capability_denied"
     );
-    assert_eq!(problem.title, arkret_wire::ErrorCode::AppletRevoked.title());
+    assert_eq!(
+        problem.title,
+        arkret_wire::ErrorCode::CapabilityDenied.title()
+    );
     assert_eq!(
         problem.detail,
         "Applet authorization grant is no longer active"
@@ -439,11 +403,10 @@ async fn authority_installation_case(pool: PgPool, revoke_parent: bool) {
         assert!(
             creations
                 .iter()
-                .any(|record| record.event.payload["actor_id"] == json!(actor))
+                .any(|record| BoundBot::from_event(&record.event).actor_id == actor)
         );
     }
-    let first_candidate: RealmActorCreatePayload =
-        serde_json::from_value(json!(originals[0].event.payload)).unwrap();
+    let first_candidate = BoundBot::from_event(&originals[0].event);
     boxed_step(|| {
         run_active_revoke(
             &factory.fixture,

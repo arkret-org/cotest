@@ -91,7 +91,7 @@ const MLS_IDEMPOTENCY_KEY: &str = "019a8500-0000-7000-8000-0000000000a1";
 /// attestation lies inside their Service history.
 const STATION_REGISTERED_AT: &str = "2026-09-25T09:00:00.000Z";
 
-const REGISTERED_VARIANTS: [&str; 26] = [
+const REGISTERED_VARIANTS: [&str; 24] = [
     "same_station_control_event_accepted",
     "same_station_data_event_uses_same_rule",
     "cross_station_forward_with_fresh_evidence_accepted",
@@ -99,10 +99,8 @@ const REGISTERED_VARIANTS: [&str; 26] = [
     "exact_replay_after_evidence_expiry_returns_original_outcome",
     "new_attempt_with_fresh_evidence_for_committed_event_returns_original_outcome",
     "same_station_device_revoked",
-    "same_station_device_revocation_pending",
     "same_station_generation_fenced",
     "forwarder_device_revoked_not_forwarded",
-    "forwarder_device_revocation_pending_not_forwarded",
     "forwarder_generation_fenced_not_forwarded",
     "forwarder_cannot_obtain_material",
     "authorization_window_not_yet_valid",
@@ -469,7 +467,6 @@ impl StationKeys {
 enum LiveDeviceState {
     Active,
     Revoked,
-    RevocationPending,
     GenerationFenced,
     /// The account Station cannot read its own gate right now.
     MaterialUnavailable,
@@ -480,7 +477,6 @@ impl LiveDeviceState {
         Ok(match value.as_str() {
             None => Self::Active,
             Some("revoked") => Self::Revoked,
-            Some("revocation_pending") => Self::RevocationPending,
             Some("generation_fenced") => Self::GenerationFenced,
             Some(other) => bail!("unknown device_state {other}"),
         })
@@ -492,9 +488,6 @@ impl LiveDeviceState {
         match self {
             Self::Active => Some(AccountDeviceRevocationAdmissionDecision::Allow),
             Self::Revoked => Some(AccountDeviceRevocationAdmissionDecision::Revoked),
-            Self::RevocationPending => {
-                Some(AccountDeviceRevocationAdmissionDecision::RevocationPending)
-            }
             Self::GenerationFenced => {
                 Some(AccountDeviceRevocationAdmissionDecision::GenerationMismatch)
             }
@@ -690,7 +683,6 @@ impl<'a> AccountStation<'a> {
         let mut request = PeerAuthorityForwardEventRequestBody::new(
             EventAdmissionSubmission::new(event),
             None,
-            None,
             evidence,
             vec![self.keys.resolution()?],
         )?;
@@ -714,7 +706,6 @@ impl<'a> AccountStation<'a> {
         let mut request = PeerAuthorityForwardMlsRequestBody::new(
             submission,
             material,
-            None,
             evidence,
             vec![self.keys.resolution()?],
         )?;
@@ -1300,7 +1291,6 @@ fn event_forward_body(
             session_anchor_at: None,
             endpoint_auth_bundles: vec![endpoint.clone()],
             service_resolutions: vec![],
-            content_backup_sources: None,
 
             branch: AuthorityForwardBranch::AuthorityForward,
             event_submission: EventAdmissionSubmission::new(event.clone()),
@@ -1393,9 +1383,9 @@ fn execute_variant(world: &World, variant: &Value) -> Result<Value> {
         "same_station_control_event_accepted" | "same_station_data_event_uses_same_rule" => {
             same_station_accepted(world, variant)
         }
-        "same_station_device_revoked"
-        | "same_station_device_revocation_pending"
-        | "same_station_generation_fenced" => same_station_rejected(world, variant),
+        "same_station_device_revoked" | "same_station_generation_fenced" => {
+            same_station_rejected(world, variant)
+        }
         "cross_station_forward_with_fresh_evidence_accepted" => {
             cross_station_accepted(world, variant)
         }
@@ -1406,9 +1396,7 @@ fn execute_variant(world: &World, variant: &Value) -> Result<Value> {
         "new_attempt_with_fresh_evidence_for_committed_event_returns_original_outcome" => {
             new_attempt_for_committed_event(world)
         }
-        "forwarder_device_revoked_not_forwarded"
-        | "forwarder_device_revocation_pending_not_forwarded"
-        | "forwarder_generation_fenced_not_forwarded" => {
+        "forwarder_device_revoked_not_forwarded" | "forwarder_generation_fenced_not_forwarded" => {
             forwarder_rejects(world, LiveDeviceState::parse(&variant["device_state"])?)
         }
         "forwarder_cannot_obtain_material" => {
@@ -1583,15 +1571,10 @@ fn mls_forward(world: &World) -> Result<Value> {
         idempotency_key: arkret_wire::UuidV7::new(MLS_IDEMPOTENCY_KEY.parse()?)?,
     };
     // The Commit Event's producer decides presence for the MLS branch too.
-    let missing = PeerAuthorityForwardMlsRequestBody::new(
-        submission.clone(),
-        material.clone(),
-        None,
-        None,
-        vec![],
-    )
-    .err()
-    .context("an MLS forward of a human Commit Event validated without evidence")?;
+    let missing =
+        PeerAuthorityForwardMlsRequestBody::new(submission.clone(), material.clone(), None, vec![])
+            .err()
+            .context("an MLS forward of a human Commit Event validated without evidence")?;
     ensure!(missing.error_code() == Some(ErrorCode::SchemaViolation));
 
     let mut account = world.account_station(LiveDeviceState::Active)?;
@@ -1650,7 +1633,7 @@ fn exact_replay_after_expiry(world: &World, variant: &Value) -> Result<Value> {
     let freshness_after_duplicate = fresh_judgement
         == Rejected {
             by: RejectedBy::GovernanceStation,
-            code: ErrorCode::DeviceUnauthorized,
+            code: ErrorCode::EndpointRevokedOrFenced,
         }
         && unseen.durable_writes() == 0;
     Ok(json!({
@@ -1971,7 +1954,6 @@ fn history_lacks_method(world: &World) -> Result<Value> {
         let mut request = PeerAuthorityForwardEventRequestBody::new(
             EventAdmissionSubmission::new(event),
             None,
-            None,
             Some(ForwardAccountDeviceSignerEvidence {
                 endpoint_liveness_attestation: attestation,
                 service_resolution_index: 0,
@@ -2007,7 +1989,6 @@ fn non_human_carries_evidence(world: &World, event: Event) -> Result<Value> {
     // independent Agent carrier, so absence is not a valid Agent forward.
     let without_human = PeerAuthorityForwardEventRequestBody::new(
         EventAdmissionSubmission::new(event.clone()),
-        None,
         None,
         None,
         vec![],
@@ -2064,7 +2045,6 @@ fn human_without_evidence(world: &World) -> Result<Value> {
         session_anchor_at: None,
         endpoint_auth_bundles: vec![],
         service_resolutions: vec![],
-        content_backup_sources: None,
 
         branch: AuthorityForwardBranch::AuthorityForward,
         event_submission: EventAdmissionSubmission::new(event),

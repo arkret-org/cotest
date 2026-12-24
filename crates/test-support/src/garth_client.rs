@@ -327,8 +327,7 @@ impl GarthClientHandle {
             "ak.realm_invite_link.accept" => author!(event_spec::RealmInviteLinkAccept),
             "ak.invite.accept" => author!(event_spec::InviteAccept),
             "ak.invite.revoke" => author!(event_spec::InviteRevoke),
-            "ak.realm.join_rule" => author!(event_spec::RealmJoinRule),
-            "ak.realm.policy_bundle" => author!(event_spec::RealmPolicyBundle),
+            "ak.realm.settings.update" => author!(event_spec::RealmSettingsUpdate),
             "ak.capability.grant" => author!(event_spec::CapabilityGrant),
             "ak.capability.revoke" => author!(event_spec::CapabilityRevoke),
             "ak.member.state" => author!(event_spec::MemberState),
@@ -343,19 +342,13 @@ impl GarthClientHandle {
     /// The explicitly declared Station receives plaintext; this does not claim MLS coverage.
     pub async fn create_realm(&self, title: &str) -> Result<Value> {
         // Each synchronous authoring frame has returned before any outbound future is polled.
-        // Keep bootstrap, Strand and default selection strictly sequential and submit their
-        // original bytes.
-        let (realm_id, genesis_id, bootstrap) = self.prepare_realm_bootstrap(title)?;
+        let (realm_id, genesis_id, strand_id, bootstrap) = self.prepare_realm_bootstrap(title)?;
         heap_future(|| self.submit(bootstrap)).await?;
-        let (strand_id, strand) = self.prepare_default_strand(&realm_id)?;
-        heap_future(|| self.submit(strand)).await?;
-        let selection = self.prepare_default_strand_selection(&realm_id, &strand_id)?;
-        heap_future(|| self.submit(selection)).await?;
         Ok(json!({"realm_id":realm_id,"strand_id":strand_id,"genesis_event_id":genesis_id}))
     }
 
     #[inline(never)]
-    fn prepare_realm_bootstrap(&self, title: &str) -> Result<(RealmId, EventId, QueuedSubmission)> {
+    fn prepare_realm_bootstrap(&self, title: &str) -> Result<(RealmId, EventId, StrandId, QueuedSubmission)> {
         let salt = arkret::GenesisSalt::generate()?;
         let station = &self
             .actor_id
@@ -408,30 +401,21 @@ impl GarthClientHandle {
             event_spec::RealmProfile,
             json!({"schema":"ak.schema.realm_profile.v1","title":title})
         );
-        slot!(
-            event_spec::RealmPolicyBundle,
-            json!({"policy_revision":1,"federation_policy":"restricted"})
-        );
-        slot!(event_spec::RealmJoinRule, json!({"value":"public"}));
-        slot!(
-            event_spec::RealmHistoryAccess,
-            json!({"from":null,"to":"all_history_for_current_members"})
-        );
-        slot!(
-            event_spec::RealmDiscovery,
-            json!({"value":{"discoverability":"listed"}})
-        );
-        slot!(
-            event_spec::RealmPlaintextVisibleServices,
-            json!({"services":[{
-                "service_id":station,"service_kind":"station","purposes":["message_index"],
-                "data_classes":["message_content"],"visibility":"private_plaintext"
-            }]})
-        );
+        let strand_created_at = arkret_canonical::Timestamp::now();
+        let mut strand = TypedEventDraft::<event_spec::StrandCreate>::new(scope.clone(),self.actor_id.clone(),serde_json::from_value(json!({"object":{
+            "schema":"ak.schema.strand.v1","realm_id":realm_id,
+            "tracks":{"discussion":{"enabled":true,"primary":true,"profile":"discussion"}},
+            "created_by":self.actor_id,"created_at":arkret_canonical::format_timestamp_canonical(strand_created_at)
+        }}))?)?.with_authorization_ref(genesis_id.clone().into()).author_with_digest_suite(strand_created_at,arkret_canonical::DigestSuite::Sha256)?;
+        sign_event(&mut strand, &self.signer, SignEventOptions::default())?;
+        let strand = strand.into_event();
+        let strand_id = StrandId::from_event_id(&strand.event_id);
+        slot!(event_spec::RealmSettingsUpdate,json!({"expected_commit_id":null,"settings":{"join_rule":"public","discoverability":{"discoverability":"listed"},"history_access":"all_history_for_current_members","schema_refs":["ak.schema.realm.v1"],"default_strand_id":strand_id,"preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},"asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},"read_receipt_policy":{"disclosure":"disabled"},"search_policy":{"enabled_profile_refs":[],"allowed_service_ids":[],"data_classes":[]},"plaintext_visible_services":[{"service_id":station,"service_kind":"station","purposes":["message_index"],"data_classes":["message_content"],"visibility":"private_plaintext"}],"media_service":null,"policy_components":{"policy_revision":1,"federation_policy":"restricted"}}}));
         slot!(
             event_spec::MemberState,
             json!({"realm_id":realm_id,"member_actor_id":self.actor_id,"membership":"join"})
         );
+        events.push(arkret_wire::EventAdmissionSubmission::new(strand));
         let request_id = arkret_wire::RequestId::new_v7_at(
             arkret_canonical::Timestamp::now().as_millisecond() as u64,
         );
@@ -443,50 +427,9 @@ impl GarthClientHandle {
         Ok((
             realm_id,
             genesis_id,
+            strand_id,
             QueuedSubmission::realm_bootstrap(unit)?,
         ))
-    }
-
-    #[inline(never)]
-    fn prepare_default_strand(&self, realm_id: &RealmId) -> Result<(StrandId, QueuedSubmission)> {
-        let scope = ScopeRef::Realm {
-            realm_id: realm_id.clone(),
-        };
-        let strand_created_at = arkret_canonical::Timestamp::now();
-        let mut strand = self.draft_at::<event_spec::StrandCreate>(scope.clone(), json!({"object":{
-            "schema":"ak.schema.strand.v1","realm_id":realm_id,
-            "tracks":{"discussion":{"enabled":true,"primary":true,"profile":"discussion"}},
-            "created_by":self.actor_id,"created_at":arkret_canonical::format_timestamp_canonical(strand_created_at)
-        }}), strand_created_at)?;
-        sign_event(&mut strand, &self.signer, SignEventOptions::default())?;
-        let strand = strand.into_event();
-        let strand_id = StrandId::from_event_id(&strand.event_id);
-        Ok((
-            strand_id,
-            QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
-                arkret_wire::EventAdmissionSubmission::new(strand),
-            ))?,
-        ))
-    }
-
-    #[inline(never)]
-    fn prepare_default_strand_selection(
-        &self,
-        realm_id: &RealmId,
-        strand_id: &StrandId,
-    ) -> Result<QueuedSubmission> {
-        Ok(QueuedSubmission::new(
-            arkret_wire::AuthoritySubmitRequestBody::Event(
-                arkret_wire::EventAdmissionSubmission::new(
-                    self.signed::<event_spec::RealmDefaultStrandSet>(
-                        ScopeRef::Realm {
-                            realm_id: realm_id.clone(),
-                        },
-                        json!({"strand_id":strand_id}),
-                    )?,
-                ),
-            ),
-        )?)
     }
 
     pub async fn join_realm(&self, realm_id: RealmId) -> Result<Value> {

@@ -13,6 +13,7 @@ use super::mls_lifecycle_live::{Member, MlsGenesisObserver};
 use crate::conformance::CaseExecutionResult;
 
 struct Probe {
+    private:bool,
     cases: Vec<Value>,
     results: Mutex<BTreeMap<String, CaseExecutionResult>>,
     winners: Mutex<Vec<Event>>,
@@ -225,9 +226,7 @@ impl MlsGenesisObserver for Probe {
         );
         let base = event.created_at;
         *event = signed(member, event.clone()).await?;
-        let is_sidecar = payload["governance_binding"]["participant_authority_digest"]
-            .as_str()
-            .is_some();
+        let is_sidecar=self.private;
         for case in self.for_scope(&event.scope_ref, is_sidecar)? {
             let declared = &case["event"];
             ensure!(
@@ -331,10 +330,7 @@ impl MlsGenesisObserver for Probe {
             .filter(|event| event.actor_id == member.actor)
         {
             self.winner(member, &event).await?;
-            let payload = serde_json::to_value(&event.payload)?;
-            let is_sidecar = payload["governance_binding"]["participant_authority_digest"]
-                .as_str()
-                .is_some();
+            let is_sidecar=self.private;
             for case in self.for_scope(&event.scope_ref, is_sidecar)? {
                 if case["expected"]["timestamp_gate_passes"] == true {
                     ensure!(
@@ -379,13 +375,14 @@ async fn run(cases: &[Value]) -> Result<Vec<CaseExecutionResult>> {
         !expected.is_empty() && expected.len() == cases.len(),
         "empty or duplicated timestamp cases"
     );
-    let probe = Probe {
+    let mut probe=Probe{private:false,
         cases: cases.to_vec(),
         results: Default::default(),
         winners: Default::default(),
         rejected: Default::default(),
     };
     super::mls_lifecycle_live::run_with_genesis_observer(&probe).await?;
+    probe.private=true;
     super::sidecar_authority_live::run_with_genesis_observer(Some(&probe)).await?;
     let results = probe.results.into_inner().unwrap();
     let executed = results.keys().cloned().collect::<BTreeSet<_>>();

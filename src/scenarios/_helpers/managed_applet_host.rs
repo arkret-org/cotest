@@ -22,8 +22,6 @@ pub struct Launch {
     pub root: PathBuf,
     pub config: PathBuf,
     pub journal: PathBuf,
-    pub manager_archive: PathBuf,
-    pub manager_key: PathBuf,
     pub ca_certificate: PathBuf,
     pub tls_certificate: PathBuf,
     pub tls_key: PathBuf,
@@ -55,12 +53,10 @@ impl Launch {
         let mut paths = BTreeSet::new();
         for (path, must_exist) in [
             (&self.config, true),
-            (&self.manager_key, true),
             (&self.ca_certificate, true),
             (&self.tls_certificate, true),
             (&self.tls_key, true),
             (&self.journal, false),
-            (&self.manager_archive, false),
             (&self.observations, false),
             (&self.ready, false),
             (&self.stdout, false),

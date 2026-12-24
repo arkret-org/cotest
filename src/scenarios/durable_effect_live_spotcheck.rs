@@ -217,7 +217,7 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
         "{push_operation} with a non-onboarded Gateway must fail closed: {push_body}"
     );
     assert_eq!(
-        push_body["type"], "https://arkret.org/problems/push_gateway_unreachable",
+        push_body["type"], "https://arkret.org/problems/temporarily_unavailable",
         "{push_operation} refusal code: {push_body}"
     );
     let after = realm_event_kinds(&alice, &realm_id).await?;

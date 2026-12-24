@@ -337,22 +337,15 @@ fn run_sidecar_view_state_fixture() -> Result<()> {
 }
 
 pub fn run_sidecar_mls_bootstrap_binding_vector() -> Result<()> {
-    let digest: Hash = serde_json::from_value(json!(format!("sha256:{}", "cd".repeat(32))))?;
     let binding =
-        MlsGovernanceBindingPayload::sidecar(sidecar_realm_id(), None, 0, 0, 0, digest.clone())?;
+        MlsGovernanceBindingPayload::realm(sidecar_realm_id(), None, 0, 0, 0)?;
     let bytes = binding.to_deterministic_cbor()?;
     let decoded = MlsGovernanceBindingPayload::from_deterministic_cbor(&bytes)?;
     ensure!(
         decoded.to_deterministic_cbor()? == bytes,
         "Sidecar MLS CBOR changed"
     );
-    let sidecar = decoded
-        .sidecar_binding()
-        .ok_or_else(|| anyhow!("Sidecar binding absent"))?;
-    ensure!(
-        sidecar.participant_authority_digest == digest,
-        "signed Sidecar authority cut was lost"
-    );
+    ensure!(decoded == binding, "Sidecar MLS coordinates changed");
     let mut forbidden = serde_json::to_value(&binding)?;
     forbidden["authority_stream_head"] = json!([event_id(8)]);
     ensure!(
@@ -390,7 +383,7 @@ pub fn run_sidecar_ensure_idempotent_vector() -> Result<()> {
         "trust_domain":"ak:trust_domain:station.example","security_class":"standard",
         "governance_station_id":account()["station_id"],"initial_join_rule":"closed",
         "initial_history_access":"since_join","initial_discoverability":"invite_only",
-        "encryption_mode":"mls_required","initial_encryption_backup_policy":"ak.encryption_backup.epoch_content_roots.v1"
+        "initial_encryption_backup_policy":"ak.encryption_backup.epoch_content_roots.v1"
     }});
     let create: RealmCreatePayload = serde_json::from_value(source.clone())?;
     create.object.validate()?;
@@ -409,22 +402,13 @@ pub fn run_sidecar_eligibility_states_vector() -> Result<()> {
         effective.is_subset(&desired),
         "effective access exceeds desired roster"
     );
-    let desired_agent: arkret_models_collaboration::sidecar::SidecarParticipantAuthorityAgent =
-        serde_json::from_value(json!({
-            "agent_account_id":{"principal_id":agent(),"station_id":account()["station_id"]},
-            "agent_join_event_id":event_id(7),"admission_generation":"1"
-        }))?;
-    ensure!(
-        desired_agent.agent_join_event_ref == event_id(7)
-            && desired_agent.admission_generation == 1
-    );
     Ok(())
 }
 
 pub fn run_sidecar_existence_privacy_vector() -> Result<()> {
     let sidecar: Sidecar = serde_json::from_value(json!({
         "id": RealmId::from_event_id(&event_id(2)), "schema": SchemaId::SIDECAR_V1,
-        "encryption_mode":"mls_required", "source_realm_id": realm_id(),
+        "source_realm_id":realm_id(),
         "controller_account_id": account(), "state": "active", "created_at": "2026-08-01T00:00:00.000Z"
     }))?;
     sidecar.validate_shape()?;

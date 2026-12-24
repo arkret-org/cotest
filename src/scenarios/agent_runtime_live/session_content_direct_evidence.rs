@@ -227,14 +227,13 @@ async fn require_content_refusal(
         (StatusCode::UNAUTHORIZED, Code::AUTH_EXPIRED),
         (StatusCode::FORBIDDEN, Code::CAPABILITY_DENIED),
         (StatusCode::FORBIDDEN, Code::FAILED_PRECONDITION),
-        (StatusCode::FORBIDDEN, Code::POLICY_VIOLATION),
         (StatusCode::NOT_FOUND, Code::NOT_FOUND),
     ];
     ensure!(
         current.contains(&(status, problem.code()))
             || (issuer
                 && status == StatusCode::SERVICE_UNAVAILABLE
-                && problem.code() == Code::SERVICE_UNAVAILABLE),
+                && problem.diagnostic_code() == arkret_wire::ReasonCode::SERVICE_UNAVAILABLE),
         "unexpected content refusal at {boundary}: {status} {}",
         problem.code()
     );

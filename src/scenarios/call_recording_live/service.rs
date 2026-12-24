@@ -299,7 +299,6 @@ impl RecorderService {
                 arkret_wire::EventAdmissionSubmission::new(event.clone()),
                 None,
                 None,
-                None,
                 vec![],
             )?,
         );

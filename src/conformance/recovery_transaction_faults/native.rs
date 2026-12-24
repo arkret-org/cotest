@@ -460,8 +460,8 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
             | "three_station_own_terminal_custody"
             | "three_station_encrypted_join_routes"
             | "three_station_original_author_offline"
-            | "three_station_compensation_handoff"
-            | "three_station_compensation_after_history_floor"
+            | "three_station_pending_leaf_handoff"
+            | "three_station_pending_leaf_after_history_floor"
             | "three_station_offline_roster_and_welcome"
             | "three_station_offline_roster_ack_first"
             | "three_station_oversized_roster_add"
@@ -714,7 +714,10 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                     *key,
                 )
                 .await?;
-                let ids: Vec<_> = packets.iter().map(|p| p.packet.backup_id.to_string()).collect();
+                let ids: Vec<_> = packets
+                    .iter()
+                    .map(|p| p.packet.backup_id.to_string())
+                    .collect();
                 let served:i64=query(&station_database,move|db|Ok(db.query_one("SELECT count(DISTINCT backup_id) FROM key_backup_unlock_entries WHERE consumed_at IS NOT NULL AND backup_id=ANY($1)",&[&ids])?.get(0))).await?;
                 ensure!(
                     served == 65,

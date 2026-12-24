@@ -1,4 +1,4 @@
-//! Whole-frame refusal when an actual referenced history original is revoked.
+//! Isolate a revoked history stream and durably checkpoint independent Account work.
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -7,8 +7,8 @@ use anyhow::{Context, Result, ensure};
 use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{
-    ActorId, CurrentSelector, CurrentState, Event, EventKind, RealmId, RealmSnapshotPurpose,
-    RealmStateSnapshot, StreamRef,
+    ActorId, CurrentSelector, CurrentState, Event, EventKind, RealmId, RealmStateSnapshot,
+    StreamRef,
 };
 use cotest::harness::TestActorClient;
 use cotest::scenarios::human_device_producer_live::{
@@ -32,87 +32,26 @@ impl RevokeAfterIssuance {
         &self,
         window: &arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow,
     ) -> Result<RealmStateSnapshot> {
-        self.issued.require_full_recovery()?;
-        let basis = window
-            .window_start_basis
-            .as_ref()
-            .context("real history basis")?;
+        self.issued.validate_coverage()?;
         let original = self
             .http
-            .realm_state_snapshot_by_ref(&window.stream_ref, &basis.snapshot_ref)
+            .realm_state_snapshot_by_ref(&window.stream_ref, &self.issued.snapshot_id)
             .await?;
-        original.validate_purpose()?;
-        let signed = original
-            .history_basis
-            .as_ref()
-            .context("signed history coverage")?;
+        original.validate_coverage()?;
+        cotest::scenarios::protocol_payloads::snapshot_head_disclosure::ensure_same_object(
+            &self.issued,
+            &original,
+        )?;
         ensure!(
-            self.issued.purpose == RealmSnapshotPurpose::FullRecovery
-                && window.limited
-                && window.complete
-                && window.max_window_event_count == 20
-                && window.preview_only.is_none()
-                && original.purpose == RealmSnapshotPurpose::StreamHistory
-                && original.snapshot_id == basis.snapshot_ref
-                && original.snapshot_id != self.issued.snapshot_id
-                && original.realm_id == self.issued.realm_id
-                && original.governance_generation == basis.governance_generation
-                && basis.governance_generation == self.issued.governance_generation
-                && signed.account_id == self.account_id
-                && signed.stream_ref == window.stream_ref
-                && signed.anchor_position == basis.anchor_position
-                && signed.anchor_commit_ref == basis.anchor_commit_ref
-                && signed.accepted_dependency_refs.as_slice()
-                    == basis
-                        .accepted_dependency_refs
-                        .as_deref()
-                        .unwrap_or_default()
-                && self
-                    .issued
-                    .visible_stream_heads
-                    .iter()
-                    .any(|head| head.stream_ref == window.stream_ref
-                        && head.stream_position == basis.anchor_position
-                        && head.commit_id == basis.anchor_commit_ref),
-            "the actual Account basis must bind an independent history original at the issued cut"
+            original
+                .active_realm_member_revision(&ActorId::account(self.account_id.clone()))
+                .is_some()
         );
-        let member = CurrentSelector::MemberState {
-            actor_id: ActorId::account(self.account_id.clone()),
-        };
-        let expected_entries = self
-            .issued
-            .current_state_entries
-            .iter()
-            .filter(|row| {
-                let CurrentState::Value { selector, .. } = row;
-                !matches!(selector, CurrentSelector::Sidecar { .. }) || selector == &member
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        let sources = BTreeSet::from([window.stream_ref.clone()]);
-        let expected_heads = self
-            .issued
-            .visible_stream_heads
-            .iter()
-            .filter(|head| sources.contains(&head.stream_ref))
-            .cloned()
-            .collect::<Vec<_>>();
-        let expected_floors = self
-            .issued
-            .retention_and_history_floor
-            .stream_floors
-            .iter()
-            .filter(|floor| sources.contains(&floor.stream_ref))
-            .cloned()
-            .collect::<Vec<_>>();
         ensure!(
-            original.current_state_entries == expected_entries
-                && original.visible_stream_heads == expected_heads
-                && original.retention_and_history_floor.history_access
-                    == self.issued.retention_and_history_floor.history_access
-                && original.retention_and_history_floor.stream_floors == expected_floors
-                && original.require_full_recovery().is_err(),
-            "the history original must retain the exact target selector closure, heads and floors"
+            original
+                .visible_stream_heads
+                .iter()
+                .any(|head| head.stream_ref == window.stream_ref)
         );
         let mut identity = serde_json::to_value(&original)?;
         let identity = identity.as_object_mut().context("snapshot identity")?;
@@ -153,10 +92,12 @@ impl AccountSubscribeTransport for RevokeAfterIssuance {
                 })
         };
         let revoked_window = window(&self.revoked)?;
-        if revoked_window
-            .window_start_basis
-            .as_ref()
-            .and_then(|basis| basis.anchor_position.checked_add(21))
+        if self
+            .issued
+            .visible_stream_heads
+            .iter()
+            .find(|head| head.stream_ref == revoked_window.stream_ref)
+            .and_then(|head| head.stream_position.checked_add(21))
             != Some(revoked_window.next_position)
         {
             return Err(garth::Error::Protocol(
@@ -185,7 +126,7 @@ impl AccountSubscribeTransport for RevokeAfterIssuance {
     }
 }
 
-pub async fn unrelated_scope_revocation_rejects_the_whole_native_account_frame() -> Result<()> {
+pub async fn unrelated_scope_revocation_isolates_only_its_native_account_stream() -> Result<()> {
     cotest::harness::heap_future(run).await
 }
 
@@ -282,8 +223,6 @@ async fn run() -> Result<()> {
         .await?;
     }
     let before = serde_json::to_value(host.state_store().load())?;
-    let committed =
-        serde_json::to_value(host.state_store().conformance_committed_account_state()?)?;
     let checkpoint = host.state_store().conformance_account_checkpoint_token()?;
     let leave = author
         .author_event(
@@ -306,22 +245,23 @@ async fn run() -> Result<()> {
         revoked,
         held: Default::default(),
     };
-    let refused = host.catch_up_with_conformance_transport(&rail).await;
+    host.catch_up_with_conformance_transport(&rail).await?;
+    let isolated = serde_json::to_value(host.state_store().load())?;
+    let key = serde_json::to_string(&rail.revoked)?;
+    let independent_key = serde_json::to_string(&independent_stream)?;
+    let blocked = &isolated["degraded_streams"][&key];
     ensure!(
-        rail.held.lock().unwrap().is_some(),
-        "real Account frame was never issued: {refused:?}"
+        blocked["reason"] == "stream_resync_required"
+            && blocked["pending_target_head"]["stream_ref"] == serde_json::to_value(&rail.revoked)?
+            && blocked["last_valid_head"] == before["verified_commit_stream_cursors"][&key]
+            && isolated["verified_commit_stream_cursors"][&key]
+                == before["verified_commit_stream_cursors"][&key]
+            && isolated["degraded_streams"][&independent_key].is_null(),
+        "withdrawal must isolate only its own stream and retain its last verified head"
     );
     ensure!(
-        matches!(&refused,Err(garth::Error::Api { status:403, error, .. })
-        if error.error_code() == Some(arkret_wire::ErrorCode::CapabilityDenied)),
-        "held frame did not fail at the Realm membership disclosure gate: {refused:?}"
-    );
-    ensure!(
-        serde_json::to_value(host.state_store().load())? == before
-            && serde_json::to_value(host.state_store().conformance_committed_account_state()?)?
-                == committed
-            && host.state_store().conformance_account_checkpoint_token()? == checkpoint,
-        "rejected whole Account frame changed durable rows, root or cursor"
+        host.state_store().conformance_account_checkpoint_token()? != checkpoint,
+        "the held Account frame did not durably checkpoint its healthy products"
     );
     let (_, revoked_original) = rail
         .held
@@ -369,6 +309,11 @@ async fn run() -> Result<()> {
         independent.clone(),
     )
     .await?;
+    let reopened = serde_json::to_value(host.state_store().load())?;
+    ensure!(
+        reopened["degraded_streams"][&key] == *blocked,
+        "reopening dropped the blocked target"
+    );
     host.catch_up_selected_realm_until_complete(&independent)
         .await?;
     ensure!(
@@ -390,7 +335,7 @@ async fn run() -> Result<()> {
         "cold reopening changed the recovered durable Account root"
     );
     println!(
-        "[2133-account-revocation] actual_held_frame=1 unrelated_scope_revoked=1 target_still_readable=1 whole_original_unavailable=1 durable_rows_and_cursor_unchanged=1 fresh_window_recovered=1 cold_root_preserved=1"
+        "[2133-account-revocation] actual_held_frame=1 unrelated_scope_revoked=1 target_still_readable=1 whole_original_unavailable=1 revoked_stream_isolated=1 independent_checkpoint_advanced=1 fresh_window_recovered=1 cold_root_preserved=1"
     );
     Ok(())
 }
