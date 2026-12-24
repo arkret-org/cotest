@@ -16,7 +16,7 @@ publish.workspace = true
 # Garth, which is the shared client engine those flows belong to. Inkson,
 # Dioxus and the coland implementation crates must not appear.
 #
-# Enforced by `scripts/check_package_graph.py`, including `[dev-dependencies]`:
+# Enforced by `cargo xtask check-package-graph`, including `[dev-dependencies]`:
 # the joint runner builds `--test provisioning_live` on every run with a live
 # Coauth, so a dev edge to Inkson costs exactly what a normal one does.
 [dependencies]

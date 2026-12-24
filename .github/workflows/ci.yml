@@ -206,7 +206,7 @@ jobs:
     - name: Diagnose the complete Contact federation target
       if: matrix.lane == 'contact'
       working-directory: cotest
-      run: bash ../inkson/scripts/with-native-keystore.sh python scripts/run-native-rust-tests.py cargo test --locked -p cotest
+      run: bash ../inkson/scripts/with-native-keystore.sh cargo xtask test-native cargo test --locked -p cotest
         --test contact_federation_live -- --nocapture
     - name: Verify complete native operation authority contracts
       if: matrix.lane == 'authority'
@@ -509,7 +509,7 @@ jobs:
         run: cargo +nightly fmt --manifest-path joint/realm-bot-consumer/Cargo.toml -- --check
       - name: Verify Applet and Realm admission, delivery and consumer recovery
         working-directory: cotest
-        run: bash ../inkson/scripts/with-native-keystore.sh python -B scripts/run-native-rust-tests.py -- cargo +1.99.0 test --locked --manifest-path joint/realm-bot-consumer/Cargo.toml --test realm_bot_consumer -- --test-threads=1
+        run: bash ../inkson/scripts/with-native-keystore.sh cargo xtask test-native -- cargo +1.99.0 test --locked --manifest-path joint/realm-bot-consumer/Cargo.toml --test realm_bot_consumer -- --test-threads=1
 
   workspace:
     name: complete native workspace
@@ -579,7 +579,6 @@ jobs:
           scripts.tests.test_api_test_selection
           scripts.tests.test_native_api_tests
           scripts.tests.test_joint_full_shards
-          scripts.tests.test_package_graph
           scripts.tests.test_capture_sdk_artifact
           scripts.tests.test_prepare_linux_joint_e2e
       - name: validate current cross-repository inventory
@@ -590,7 +589,7 @@ jobs:
         # Declaration checks intentionally certify no native execution coverage.
         run: |
           python -m pip install 'jsonschema>=4.18,<5'
-          python -B scripts/check_native_operation_contracts.py --declarations-only
+          cargo xtask check-contracts --declarations-only
           python -B scripts/check_realm_invite_links.py
           python -B scripts/check_artifact_metadata.py
           python -B -m unittest discover -s scripts -p test_native_operation_contracts.py -v
@@ -765,7 +764,9 @@ jobs:
           python-version: "3.13"
       - name: package graph gate
         working-directory: cotest
-        run: python scripts/check_package_graph.py
+        run: |
+          cargo test --locked --manifest-path xtask/Cargo.toml
+          cargo xtask check-package-graph
       - name: Check runner profiles and selection
         working-directory: cotest
         run: pwsh -NoProfile -File scripts/test-cotest-planner.ps1
@@ -927,7 +928,7 @@ jobs:
       - name: Run cargo audit
         continue-on-error: true
         working-directory: cotest
-        run: python scripts/audit_compiled_dependencies.py
+        run: cargo xtask audit-dependencies
 
   fuzz:
     needs: native-sources

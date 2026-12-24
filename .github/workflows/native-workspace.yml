@@ -323,9 +323,12 @@ jobs:
           & cargo metadata --manifest-path $manifest --locked --all-features --format-version 1 | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Directory build-input metadata warmup failed' }
         }
-        $prepared = @(./cotest/scripts/prepare-cargo-artifact.ps1 `
-          -ManifestPath flagon/Cargo.toml -PackageName server -BinaryName server `
-          -Jobs 1 -RepositoryRoots @((Join-Path (Get-Location).Path 'arkret-rust-sdk')))
+        Push-Location cotest
+        try {
+          $output = cargo xtask prepare-artifacts -ManifestPath ../flagon/Cargo.toml -PackageName server -BinaryName server -Jobs 1 -RepositoryRoots (Resolve-Path ../arkret-rust-sdk).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Directory binary preparation failed' }
+          $prepared = @($output | ConvertFrom-Json)
+        } finally { Pop-Location }
         if ($prepared.Count -ne 1) { throw 'Expected one real Directory service executable' }
         & createdb --maintenance-db $env:DATABASE_URL cotest_test_directory
         if ($LASTEXITCODE -ne 0) { throw 'Independent Directory database creation failed' }
@@ -359,7 +362,7 @@ jobs:
         python -B scripts/run-native-workspace.py snapshot \
           --metadata "$scope/metadata.json" --sources-json-env NATIVE_SOURCE_REFS \
           --output "$scope/before-context.json"
-        bash ../inkson/scripts/with-native-keystore.sh python scripts/run-native-rust-tests.py \
+        bash ../inkson/scripts/with-native-keystore.sh cargo xtask test-native \
           --cargo-messages "$scope/build.jsonl" \
           cargo test --workspace --locked --no-fail-fast --no-run --message-format=json
         python -B scripts/run-native-workspace.py plan \
@@ -370,7 +373,7 @@ jobs:
     - name: test
       id: rust_tests
       working-directory: cotest
-      run: bash ../inkson/scripts/with-native-keystore.sh python scripts/run-native-rust-tests.py cargo test --workspace --locked
+      run: bash ../inkson/scripts/with-native-keystore.sh cargo xtask test-native cargo test --workspace --locked
         --no-fail-fast
     - name: Publish complete workspace execution receipts
       if: always()

@@ -7,7 +7,8 @@ param(
     [string[]]$Features = @(),
     [string]$TargetDirectory,
     [ValidateRange(1, 256)][int]$Jobs = 4,
-    [string[]]$RepositoryRoots = @()
+    [string[]]$RepositoryRoots = @(),
+    [switch]$AsJson
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,7 +58,7 @@ try {
     foreach ($name in $names) { $buildArguments += @('--bin', $name) }
     if ($Features.Count -gt 0) { $buildArguments += @('--features', ($Features -join ',')) }
     if ($TargetDirectory) { $buildArguments += @('--target-dir', $env:CARGO_TARGET_DIR) }
-    Write-Host "Preparing Cargo binaries $($package.name)/$($names -join ',') (jobs=$Jobs)"
+    [Console]::Error.WriteLine("Preparing Cargo binaries $($package.name)/$($names -join ',') (jobs=$Jobs)")
     $phaseStart = $timer.Elapsed.TotalSeconds
     Push-Location $workingDirectory
     try {
@@ -67,7 +68,7 @@ try {
     $timings.build_seconds = $timer.Elapsed.TotalSeconds - $phaseStart
     $outputs = @($messages | ForEach-Object {
         $message = $_ | ConvertFrom-Json -AsHashtable -ErrorAction Stop
-        if ($message.reason -eq 'compiler-message' -and $message.message.rendered) { Write-Host $message.message.rendered }
+        if ($message.reason -eq 'compiler-message' -and $message.message.rendered) { [Console]::Error.WriteLine($message.message.rendered) }
         if ($message.reason -eq 'compiler-artifact' -and $message.package_id -ceq $package.id -and
             $names -ccontains $message.target.name -and $message.target.kind -contains 'bin' -and $message.executable) {
             $message
@@ -108,5 +109,9 @@ try {
     $timings.stamps_seconds = $timer.Elapsed.TotalSeconds - $phaseStart
     $timings.total_seconds = $timer.Elapsed.TotalSeconds
     $timings.binary_count = $names.Count
-    $prepared
+    if ($AsJson) {
+        ConvertTo-Json -InputObject $prepared -Depth 5 -Compress
+    } else {
+        $prepared
+    }
 } finally { $env:CARGO_TARGET_DIR = $previousTargetDirectory }

@@ -201,9 +201,8 @@ if (-not $SkipPackageGraph) {
     # `cotest-provision` nor `cotest-wire` may reach Inkson, Dioxus, a Coland
     # implementation crate or the root package. `cargo metadata` resolves the
     # graph without building anything, so this costs seconds, not a compile.
-    $packageGraph = Join-Path $scriptDir "check_package_graph.py"
-    $pythonPath = Resolve-CommandPath "python"
-    $results.Add((Invoke-HygieneCommand -Label "package-graph" -FilePath $pythonPath -Arguments @($packageGraph) -RunDir $runDir -RawLog $rawLog))
+    $cargoPath = Resolve-CommandPath "cargo"
+    $results.Add((Invoke-HygieneCommand -Label "package-graph" -FilePath $cargoPath -Arguments @("xtask", "check-package-graph") -RunDir $runDir -RawLog $rawLog))
 }
 if (-not $SkipBrowserlessLanes) {
     # The other half of the same boundary, on the Playwright side: `joint-api`

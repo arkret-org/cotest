@@ -5,6 +5,19 @@
 > **Spec target**: the sibling [arkret](../arkret) checkout used by
 > the current run; cotest does not pin a stale README hash.
 
+## Workspace tools
+
+Run these from the Cotest root. The tool has its own workspace and lockfile
+so building it does not compile the harness or any service.
+
+- `cargo xtask check-package-graph --json` resolves the locked application graph.
+- `cargo xtask check-contracts --declarations-only` checks declarations without running native tests.
+- `cargo xtask audit-dependencies` requires cargo-audit.
+- `cargo xtask prepare-artifacts -ManifestPath Cargo.toml -PackageName cotest-test-support -BinaryName cotest-wire` runs PowerShell 7 and prints a JSON array of verified build records.
+- `cargo xtask test-native` runs the root package tests with the native TLS setup. Use `cargo xtask test-native -- cargo test --locked -p cotest-test-support` to select a different suite.
+
+Test the tool with `cargo test --locked --manifest-path xtask/Cargo.toml`.
+
 ## Evidence boundaries
 
 - Process scenarios launch or attach to real services and drive HTTP. Identify
