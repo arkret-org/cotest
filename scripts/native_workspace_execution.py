@@ -18,7 +18,7 @@ DOC_ENV = 'COTEST_NATIVE_DOC_CONTEXT'
 REAL_DOC_ENV = 'COTEST_NATIVE_REAL_RUSTDOC'
 OLD_DOC_ENV = 'COTEST_NATIVE_ORIGINAL_RUSTDOC'
 REPOSITORIES = {'cotest', 'arkret', 'arkret-rust-sdk', 'inkson', 'coland',
-                'coauth', 'floria', 'flagon', 'chime', 'garth', 'bridges', 'savfox'}
+                'coauth', 'cadra', 'floria', 'flagon', 'chime', 'garth', 'bridges', 'savfox'}
 
 
 def _canonical(value):

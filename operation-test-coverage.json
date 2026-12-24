@@ -1,7 +1,5 @@
 {
   "allowed_uncovered_operation_ids": [
-    "ak.peer.mls.claim_finality.read.resolve.v1",
-    "ak.peer.mls.recovery_scope.command.reconcile.v1",
     "ak.self.account.current_principal.resource.get.v1",
     "ak.self.invite_locator.command.revoke.v1",
     "ak.self.sidecar.read.list.v1",

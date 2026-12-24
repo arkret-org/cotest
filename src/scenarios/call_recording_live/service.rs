@@ -544,7 +544,7 @@ pub(crate) async fn installation_request_for_package(
     let body = AppletInstallRequestBody {
         applet_package: package.clone(),
         authoring_request_basis: basis,
-        plan_digest: preview.plan.plan_digest,
+        plan_digest: preview.plan.compute_plan_digest()?,
     };
     Ok((body, registration, grant))
 }

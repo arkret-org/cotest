@@ -3,6 +3,11 @@ use anyhow::{Context as _, Result, ensure};
 use cotest_test_support::operation_observation::{NativeOperationObservations, observe};
 use serde_json::{Value, json};
 
+mod agent_action_requests;
+pub async fn agent_action_requests() -> Result<()> {
+    crate::harness::heap_future(agent_action_requests::run).await
+}
+
 mod call_invitation;
 pub(crate) use call_invitation::mls_pair;
 mod peer_consent;
@@ -52,6 +57,11 @@ pub async fn peer_keypackage_claims() -> Result<()> {
 }
 
 mod blob_presign;
+mod capture_blob;
+pub async fn capture_blob() -> Result<()> {
+    validate_registered_schema_bindings()?;
+    crate::harness::heap_future(capture_blob::run).await
+}
 mod consent;
 mod device_pairing;
 mod identity_reservations;
@@ -76,8 +86,8 @@ pub async fn recovery_policy_successor_republication() -> Result<()> {
     crate::harness::heap_future(policy_recovery::successor_republication).await
 }
 
-mod private_storage;
 mod device_revoke;
+mod private_storage;
 mod service_registrations;
 
 pub async fn organization_registrations() -> Result<()> {
@@ -837,7 +847,7 @@ async fn replay_original(
 pub async fn account_identity_creation() -> Result<()> {
     validate_registered_schema_bindings()?;
     let (deployment, mut observations) = observe(
-        crate::harness::deployment::actual_agent_deployment("native-operation-account-creation"),
+        cotest_test_support::operation_observation::retry_live_handoff(crate::harness::deployment::actual_agent_deployment("native-operation-account-creation")),
     )
     .await;
     if let Some(directory) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {
@@ -872,7 +882,7 @@ pub async fn account_identity_creation() -> Result<()> {
                 .strip_prefix("DPoP ")
                 .context("handoff token absent")?,
         ),
-        signing_key,
+        signing_key.as_ref(),
     )?
     .proof_jwt;
     let (onboarding, observed) = observe(
@@ -924,8 +934,10 @@ pub async fn account_identity_creation() -> Result<()> {
         accepted.issued_session.account_id == deployment.account,
         "issuer returned another account"
     );
+    let retry=observations.exchanges.iter().filter(|r| r.operation_id == handoff.operation_id && r.request_json_base64url==handoff.request_json_base64url).nth(1).context("live handoff replay absent")?;
+    ensure!(retry.response_body == handoff.response_body,"live handoff replay changed its original");
     let replays = [
-        replay_original(&deployment, handoff).await?,
+        json!({"operation_id":retry.operation_id,"status":retry.response_status,"decoded_response_bytes_base64url":retry.decoded_response_bytes_base64url}),
         replay_original(&deployment, registration).await?,
     ];
 
@@ -1061,4 +1073,58 @@ mod mimi_proxy_download;
 pub async fn mimi_proxy_download() -> Result<()> {
     validate_registered_schema_bindings()?;
     crate::harness::heap_future(mimi_proxy_download::run).await
+}
+
+pub async fn recovery_handoff() -> Result<()> {
+    validate_registered_schema_bindings()?;
+    crate::harness::heap_future(recovery_handoff_contract).await
+}
+
+async fn recovery_handoff_contract() -> Result<()> {
+    use crate::harness::deployment::actual_agent_deployment;
+    const SCOPE: [&str; 4] = [
+        "ak.peer.realm_authority.command.handoff.v1",
+        "ak.self.mls.content_recovery.resource.get.v1",
+        "ak.peer.mls.recovery_scope.command.reconcile.v1",
+        "ak.self.mls.recovery_scope.command.reconcile.v1",
+    ];
+    let (result, mut observations) = observe(crate::harness::heap_future(|| async {
+        let mut governor = actual_agent_deployment("contract-governor").await?;
+        let home = actual_agent_deployment("contract-home").await?;
+        let mut successor = actual_agent_deployment("contract-successor").await?;
+        let outgoing = governor.station.install_service_route_relay().await?;
+        let incoming = successor.station.install_service_route_relay().await?;
+        let mut processes = Vec::new();
+        crate::conformance::recovery_transaction_faults::run_availability(
+            "three_station_recovery_scope_handoff",
+            governor,
+            home,
+            successor,
+            Some(&mut processes),
+        )
+        .await?;
+        let exchanges = outgoing
+            .operation_observations()
+            .exchanges
+            .into_iter()
+            .chain(incoming.operation_observations().exchanges)
+            .collect::<Vec<_>>();
+        Ok::<_, anyhow::Error>((processes, exchanges))
+    }))
+    .await;
+    let (processes, exchanges) = result?;
+    observations.exchanges.extend(exchanges);
+    validate_exchange_schemas(&observations, &SCOPE)?;
+    if let Some(directory) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {
+        let artifact = json!({"case":"recovery_handoff","scope":SCOPE,
+            "observations":observations,"processes":processes});
+        std::fs::write(
+            std::path::PathBuf::from(directory).join("recovery-handoff.json"),
+            serde_json::to_vec_pretty(&artifact)?,
+        )?;
+    }
+    for operation in SCOPE {
+        println!("native operation contract passed: {operation}");
+    }
+    Ok(())
 }

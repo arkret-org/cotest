@@ -137,6 +137,7 @@ impl MlsPairOriginals {
             .post("/_arkret/self/device-messages/ack")
             .json(
                 &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
+                    acknowledged_indices: vec![0],
                     acknowledgement_token,
                 },
             )
@@ -397,7 +398,7 @@ async fn invitation(
         },
         plaintext,
         head.clone(),
-        json!(snapshot),
+        arkret_wire::stored_snapshot::serialize(&snapshot, serde_json::value::Serializer)?,
     ))
 }
 
@@ -701,7 +702,7 @@ pub(super) async fn run() -> Result<()> {
         "restored_basis",
     ] {
         let snapshot: arkret_wire::RealmStateSnapshot =
-            serde_json::from_value(artifact[name].clone())?;
+            arkret_wire::stored_snapshot::deserialize(artifact[name].clone())?;
         let key = native_station_key(
             &observations,
             &snapshot.signature.verification_method,

@@ -1071,7 +1071,7 @@ fn verify_handoff(fixture: &Value) -> Result<()> {
         arkret_models_kernel::authority_commit::AuthorityRealmAuthorityHandoffRequestBody {
             handoff: authority.handoff.clone(),
             final_stream_heads: authority.final_stream_heads.clone(),
-            snapshot: authority.snapshot.clone(),
+            snapshot: authority.snapshot.manifest()?,
             authority_bundle: authority.bundle.clone(),
             private_state: authority.private_state.clone(),
         };

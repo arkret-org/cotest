@@ -13,7 +13,8 @@ use ed25519_dalek::Signer as _;
 use super::*;
 use crate::harness::{CanonicalJsonBody as _, expect_json, expect_response};
 
-const SCOPE: [&str; 5] = [
+const SCOPE: [&str; 6] = [
+    "ak.gate.account.recovery_policy_approval.command.issue.v1",
     "ak.self.keys.backup.unlock_challenge.command.issue.v1",
     "ak.self.keys.backup.command.unlock.v1",
     "ak.self.keys.backup.delete_challenge.command.issue.v1",
@@ -216,7 +217,8 @@ pub(super) async fn run() -> Result<()> {
             }),
             reason: None,
         };
-        let replay_key=format!("{}:{}:{}",SCOPE[3],deletion_envelope.backup_id,delete_challenge.request_id);
+        let erase_operation = arkret_wire::ServiceOperationId::SELF_KEYS_BACKUP_COMMAND_ERASE_V1;
+        let replay_key=format!("{}:{}:{}",erase_operation,deletion_envelope.backup_id,delete_challenge.request_id);
         let rollback_before=delete_footprint(&database,deletion_envelope.backup_id.as_str(),delete_challenge.challenge_token.as_str(),&replay_key).await?;
         let fault_database=database.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
@@ -323,7 +325,7 @@ pub(super) async fn run() -> Result<()> {
                     == trusted_deleted,
             "trusted-service delete did not preserve its accepted original"
         );
-        let trusted_key=format!("{}:{}:{}",SCOPE[3],trusted_envelope.backup_id,trusted_challenge.request_id);
+        let trusted_key=format!("{}:{}:{}",erase_operation,trusted_envelope.backup_id,trusted_challenge.request_id);
         let trusted_original=delete_footprint(&database,trusted_envelope.backup_id.as_str(),trusted_challenge.challenge_token.as_str(),&trusted_key).await?;
         ensure!(accepted_delete["backups"].as_array().is_some_and(Vec::is_empty), "native delete did not remove the accepted envelope");
         let id=deletion_envelope.backup_id.to_string();

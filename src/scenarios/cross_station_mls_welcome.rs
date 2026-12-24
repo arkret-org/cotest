@@ -691,7 +691,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
         .validate_for_request(&request)
         .map_err(anyhow::Error::msg)?;
     ensure!(
-        original.claim_request_token == request.claim_request_token
+        original.claim_receipt.claim_request_token == request.claim_request_token
             && original.claims.len() == 1
             && original.claims[0].actor_id == bob.actor
     );
@@ -1042,6 +1042,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         .client
         .post("/_arkret/self/device-messages/ack")
         .json(&DeviceMessagesAcknowledgementRequestBody {
+            acknowledged_indices: vec![0],
             acknowledgement_token,
         })
         .send()
@@ -1054,7 +1055,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
         )
         .map_err(anyhow::Error::msg)?,
-        claim_request_token: carol_claim.claim_request_token.clone(),
+        claim_request_token: carol_claim.claim_receipt.claim_request_token.clone(),
         keypackage_ref: arkret_wire::NonEmptyString::new(claim.keypackage_ref.clone())
             .map_err(anyhow::Error::msg)?,
         recipient: arkret_models_crypto::RecipientMlsDurableSigner::Device {

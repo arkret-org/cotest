@@ -1,7 +1,7 @@
 import { sign } from "node:crypto";
 import { expect, type APIRequestContext, type APIResponse } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
-import { authHeaders, canonicalJson, wireErrCode } from "../../helpers/coland-api";
+import { sha256CanonicalJson, authHeaders, canonicalJson, wireErrCode } from "../../helpers/coland-api";
 import type { AppletInstallResponseBody } from "../../helpers/generated/spec-wire-objects";
 import { type SignedPackage, type AppletRegistration, botActorId, type GhostInstallAuthority, publishAppletServiceIdDocument, installRegistrationFromResponse } from "./applet-bridge-material";
 import { provisionAppletBot } from "./applet-bridge-provision";
@@ -107,12 +107,12 @@ export async function rawInstallApplet(
     const previewOutcome = (await preview.json()) as Record<string, unknown>;
     expect(previewOutcome).not.toHaveProperty("authoring_request");
     const plan = previewOutcome.plan as Record<string, unknown>;
-    if (!plan || typeof plan.plan_digest !== "string") throw new Error("Service install preview omitted plan digest");
+    if (!plan || "plan_digest" in plan || "plan_id" in plan) throw new Error("Expected a closed install plan");
     resolved = {
       commitBody: {
         applet_package: signed.applet_package,
         authoring_request_basis: authoring.sign(),
-        plan_digest: plan.plan_digest,
+        plan_digest: `sha256:${sha256CanonicalJson(plan)}`,
       },
       grantActionsById: authoring.grantActionsById,
     };

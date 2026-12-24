@@ -97,6 +97,7 @@ fn resolution_submission(
     Ok(EventAdmissionSubmission {
  device_revoke_approval:None,
         request_attestation: None,
+        request_descriptor: None,
         recovery_policy_approval: None,
         mls_group_state_material: None,
         mls_join_keypackage_grant: None,
@@ -370,6 +371,7 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
             .canonical_json(&EventAdmissionSubmission {
  device_revoke_approval:None,
                 request_attestation: None,
+                request_descriptor: None,
                 recovery_policy_approval: None,
                 mls_group_state_material: None,
                 mls_join_keypackage_grant: None,
@@ -389,6 +391,7 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
             .canonical_json(&EventAdmissionSubmission {
  device_revoke_approval:None,
                 request_attestation: None,
+                request_descriptor: None,
                 recovery_policy_approval: None,
                 mls_group_state_material: None,
                 mls_join_keypackage_grant: None,

@@ -43,12 +43,23 @@ fn decode_x25519_multikey_multibase(multibase: &str) -> Result<[u8; 32]> {
 }
 
 pub async fn run() -> Result<()> {
-    crate::harness::heap_future(run_owned).await
+    crate::harness::heap_future(|| run_owned(None)).await
 }
 
-async fn run_owned() -> Result<()> {
+pub(crate) async fn upload_contract() -> Result<serde_json::Value> {
+    let mut proof = serde_json::Value::Null;
+    crate::harness::heap_future(|| run_owned(Some(&mut proof))).await?;
+    ensure!(!proof.is_null(), "missing independent Cadra exchange");
+    Ok(proof)
+}
+
+async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     let binary = std::env::var_os("CADRA_TEST_BINARY").context("Cadra test executable required")?;
-    let phase = std::env::var("COTEST_CAPTURE_PHASE").unwrap_or_else(|_| "publish".to_owned());
+    let phase = if proof.is_some() {
+        "after".to_owned()
+    } else {
+        std::env::var("COTEST_CAPTURE_PHASE").unwrap_or_else(|_| "publish".to_owned())
+    };
     ensure!(matches!(
         phase.as_str(),
         "transcript" | "publish" | "after" | "during" | "late" | "lease" | "rekey" | "track-loss"
@@ -274,7 +285,7 @@ async fn run_owned() -> Result<()> {
         }
         cmd
     } else {
-        let mut cmd = Command::new(binary);
+        let mut cmd = Command::new(&binary);
         cmd.env_clear()
             .env(
                 "CADRA_TEST_SEGMENT",
@@ -301,10 +312,16 @@ async fn run_owned() -> Result<()> {
         getrandom::fill(&mut *seed)?;
         command.env("CADRA_KEY_PIPE", "1");
     }
-    // env_clear removes the writable Windows temporary directory. Keep the
-    // anonymous ciphertext spool inside this isolated segment's private job.
+    if proof.is_some() {
+        command.env("CADRA_TEST_TRACE_UPLOAD", "1");
+    }
+    // Preserve the caller's Windows temporary directories after env_clear.
     if cfg!(windows) && !systemd {
-        command.env("TEMP", &job).env("TMP", &job);
+        for key in ["TEMP", "TMP"] {
+            if let Some(path) = std::env::var_os(key) {
+                command.env(key, path);
+            }
+        }
     }
     let mut child = command
         .env(
@@ -315,6 +332,7 @@ async fn run_owned() -> Result<()> {
         .stdout(Stdio::piped())
         .spawn()?;
     let mut output = BufReader::new(child.stdout.take().context("Cadra stdout")?);
+    let producer_pid = child.id();
     if product && !desktop {
         child
             .stdin
@@ -415,11 +433,23 @@ async fn run_owned() -> Result<()> {
     let base = format!("https://{address}");
     let descriptor_payload = json!({"value":{"service_id":source,"recording_supported":true,"transcription_supported":transcript,
         "foci":[{"focus_id":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",base),"connect_url":base.replace("https:","wss:")} ]}});
-    let policy_original=owner_event(&member,&realm,EventKind::RealmSettingsUpdate,
-        member.client.settings_update_payload(realm.as_str(),json!({
-            "policy_components":bundle,"media_service":descriptor_payload["value"],
-            "plaintext_visible_services":visible
-        })).await?).await.context("publish Realm capture policy, descriptor and visibility atomically")?;
+    let policy_original = owner_event(
+        &member,
+        &realm,
+        EventKind::RealmSettingsUpdate,
+        member
+            .client
+            .settings_update_payload(
+                realm.as_str(),
+                json!({
+                    "policy_components":bundle,"media_service":descriptor_payload["value"],
+                    "plaintext_visible_services":visible
+                }),
+            )
+            .await?,
+    )
+    .await
+    .context("publish Realm capture policy, descriptor and visibility atomically")?;
     let grant = grant_start(&member, &realm, transcript)
         .await
         .context("publish recording capability")?;
@@ -966,7 +996,15 @@ async fn run_owned() -> Result<()> {
             encoder.wait_with_output()?
         }
     } else {
-        selection = json!([start.commit.commit_id, source, "fixture-sine"]);
+        selection = json!([
+            start.commit.commit_id,
+            source,
+            if proof.is_some() {
+                "fixture-silence"
+            } else {
+                "fixture-sine"
+            }
+        ]);
         Command::new("ffmpeg")
             .args([
                 "-nostdin",
@@ -975,7 +1013,11 @@ async fn run_owned() -> Result<()> {
                 "-f",
                 "lavfi",
                 "-i",
-                "sine=frequency=440:duration=0.25:sample_rate=48000",
+                if proof.is_some() {
+                    "anullsrc=r=48000:cl=mono:d=0.25"
+                } else {
+                    "sine=frequency=440:duration=0.25:sample_rate=48000"
+                },
                 "-c:a",
                 "libopus",
                 "-f",
@@ -1128,6 +1170,15 @@ async fn run_owned() -> Result<()> {
         } else {
             None
         };
+        let mut traces = Vec::<serde_json::Value>::new();
+        if proof.is_some() {
+            for _ in 0..2 {
+                traces.push(serde_json::from_str(&receive(
+                    &mut output,
+                    "CADRA_EXCHANGE=",
+                )?)?);
+            }
+        }
         let blob = receive(&mut output, "CADRA_RECEIPT=")?;
         if let Some(intent) = intent {
             if systemd {
@@ -1186,11 +1237,13 @@ async fn run_owned() -> Result<()> {
         eprintln!("Station accepted signed upload and re-signed retry {blob}");
         let expected_blob = blob.clone();
         let id = start.event.event_id.to_string();
-        tokio::task::spawn_blocking(move || -> Result<()> {
+        let committed = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
         let mut pg=postgres::Client::connect(&db_check,postgres::NoTls)?;
         let row=pg.query_one("SELECT count(*),bool_and(u.charged_bytes=u.size_bytes AND u.size_bytes=octet_length(b.capture_bytes) AND b.id='ak:blob:sha256:'||encode(sha256(b.capture_bytes),'hex') AND u.blob_ref=$2) FROM capture_blob_commits u JOIN blobs b ON b.id=u.blob_ref WHERE u.start_event_id=$1", &[&id,&blob])?;
         ensure!(row.get::<_,i64>(0)==1 && row.get::<_,bool>(1));
-        Ok(())
+        let row = pg.query_one("SELECT to_jsonb(u)::text, b.capture_bytes FROM capture_blob_commits u JOIN blobs b ON b.id=u.blob_ref WHERE u.start_event_id=$1", &[&id])?;
+        Ok(json!({"commit": serde_json::from_str::<serde_json::Value>(row.get(0))?,
+                  "ciphertext": arkret_canonical::base64url_encode(row.get::<_, &[u8]>(1))}))
     }).await??;
         let cut = own.snapshot_head(&stream).await?;
         ensure!(
@@ -1263,6 +1316,18 @@ async fn run_owned() -> Result<()> {
             read.status()
         );
         private_path = Some(path);
+        if let Some(destination) = proof.as_deref_mut() {
+            let executable = std::path::PathBuf::from(&binary);
+            *destination = json!({
+                "processes":[deployment.coauth.server.native_process_identity()?,
+                    station.native_process_identity()?,host.native_process_identity()?,
+                    {"role":"cadra_upload_peer","origin":base,"pid":producer_pid,
+                     "executable":executable,"sha256":arkret_canonical::canonical::sha256_hex(std::fs::read(&executable)?)}],
+                "traces":traces,"stored":committed,"start":start,"stop":stop,"ready":event,
+                "producer":source,"destination":station.service_id(),"signing_method":method,
+                "pending_read":read.status().as_u16()
+            });
+        }
         drop(signed);
         eprintln!("Independent Ready producer proof verified");
         let policy = serde_json::to_vec(
@@ -1825,6 +1890,9 @@ async fn run_owned() -> Result<()> {
     )
     .await?;
     verify_owned_originals(&member, &[&revoke]).await?;
+    if let Some(destination) = proof {
+        destination["revocation"] = json!(revoke);
+    }
     if let Some(event) = held {
         ensure!(forward(&inbox, &event, false).await?.is_none());
         audit(&db, &event, false).await?;
@@ -1868,7 +1936,14 @@ async fn run_owned() -> Result<()> {
     })).await?;
     match own.snapshot_head(&stream).await {
         Ok(after) => ensure!(!after.value()?.current_state_entries.iter().any(|entry|matches!(entry,CurrentState::Value{selector:CurrentSelector::MlsGroup{scope_ref},..} if scope_ref==&scope))),
-        Err(err) => ensure!(err.to_string().contains("realm_state_snapshot_unavailable"),"unexpected snapshot refusal after leave: {err}"),
+        Err(arkret_http_client::Error::Api { status: 503, error, .. }) => ensure!(
+            error.error_code() == Some(arkret_wire::ErrorCode::TemporarilyUnavailable)
+                && error.recovery_class == arkret_wire::RecoveryClass::RetryExactBackoff
+                && error.extensions.get("reason_code").and_then(serde_json::Value::as_str)
+                    == Some("realm_state_snapshot_unavailable"),
+            "unexpected snapshot Problem after leave: {error}"
+        ),
+        Err(err) => return Err(err.into()),
     }
     eprintln!("Call MLS current withheld after leave");
     origin.abort();

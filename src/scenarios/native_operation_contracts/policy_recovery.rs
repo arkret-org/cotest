@@ -7,7 +7,9 @@ use crate::harness::{ClientSession, expect_json};
 use crate::scenarios::_helpers::canonical_api::CanonicalApiFixture;
 use crate::scenarios::human_pcr_station_binding::recovery;
 
-const SCOPE: [&str; 6] = [
+const SCOPE: [&str; 8] = [
+    "ak.self.endpoint_reconfirmation.command.register.v1",
+    "ak.gate.station.endpoint_reconfirmation.command.exchange.v1",
     "ak.self.recovery_session.command.create.v1",
     "ak.self.recovery_session.proof.command.submit.v1",
     "ak.self.recovery_session.resource.get.v1",
@@ -19,6 +21,7 @@ const SCOPE: [&str; 6] = [
 pub(super) async fn run() -> Result<()> {
     let (result, observations) = observe(async {
         let deployment = crate::harness::deployment::actual_agent_deployment("native-policy-recovery").await?;
+        let survivor = crate::harness::heap_future(|| super::device_pairing::pair(&deployment)).await?;
         let http = deployment.http.clone();
         let coauth_origin = deployment.coauth.base_url().to_owned();
         let issuer_database = deployment.coauth.pg.connect_url.clone();
@@ -37,8 +40,8 @@ pub(super) async fn run() -> Result<()> {
             )?.proof_jwt;
             Ok(http.post(&url).header("Authorization", format!("DPoP {}", completed.handoff.account_handoff_grant)).header("DPoP", proof).json(&completed.request))
         };
-        let issued = cotest_test_support::operation_observation::send_json_exchange(SCOPE[5], issue()?).await?;
-        let replay = cotest_test_support::operation_observation::send_json_exchange(SCOPE[5], issue()?).await?;
+        let issued = cotest_test_support::operation_observation::send_json_exchange(arkret_wire::ServiceOperationId::GATE_ACCOUNT_RECOVERY_COMPLETION_GRANT_COMMAND_ISSUE_V1, issue()?).await?;
+        let replay = cotest_test_support::operation_observation::send_json_exchange(arkret_wire::ServiceOperationId::GATE_ACCOUNT_RECOVERY_COMPLETION_GRANT_COMMAND_ISSUE_V1, issue()?).await?;
         ensure!(issued == replay, "completion replay changed the original issuance");
         let response: IssueRecoveryCompletionGrantResponseBody = serde_json::from_value(issued.clone())?;
         let grant = response.issued_session;
@@ -56,6 +59,7 @@ pub(super) async fn run() -> Result<()> {
         principal.founding_authorize_event_id = c.device_authorization_event_ref.event_id.clone();
         let ClientSession::Canonical { signing_key, .. } = completed.candidate.session() else { anyhow::bail!("native recovery requires canonical holder custody") };
         let client = fixture.server.actor_client(principal.did.as_str(), principal.device_id.as_str(), ClientSession::Canonical { grant: grant.session_grant.as_str().to_owned(), signing_key: signing_key.clone() }, Some(principal.clone()))?;
+        crate::harness::heap_future(|| survivor.reconfirm(&client, &http, fixture.server.base_url())).await?;
         let transaction: SecurityTransaction = serde_json::from_value(expect_json(client.get(&format!("/_arkret/self/security-transactions/{}", c.transaction_id)), reqwest::StatusCode::OK).await?)?;
         ensure!(matches!(&transaction, SecurityTransaction::Recovery(value) if value == native), "resource lost the full original signed R or C");
         let authorize = crate::scenarios::mls_lifecycle_live::accepted_full_view(&client, &c.device_authorization_event_ref.event_id).await?;
@@ -103,7 +107,7 @@ pub(super) async fn run() -> Result<()> {
             && durable_native == *native
              , "Recovery native closure differs from served originals");
         ensure!(originals["sessions"].as_array().is_some_and(|rows| rows.len()==1 && rows[0]["state"]=="completed"), "recovery session did not complete durably");
-        Ok::<_, anyhow::Error>(json!({"policy":policy,"transaction":transaction,"completion_request":completed.request,"issued":issued,"metadata":metadata,"reanchor":reanchor,"reanchor_refusal":reanchor_refusal,"authorize":authorize,"authority_originals":originals,"processes":[deployment.coauth.server.native_process_identity()?,fixture.server.native_process_identity()?]}))
+        Ok::<_, anyhow::Error>(json!({"survivor":survivor.view,"policy":policy,"transaction":transaction,"completion_request":completed.request,"issued":issued,"metadata":metadata,"reanchor":reanchor,"reanchor_refusal":reanchor_refusal,"authorize":authorize,"authority_originals":originals,"processes":[deployment.coauth.server.native_process_identity()?,fixture.server.native_process_identity()?]}))
     }).await;
     retain_attempt("account-policy-recovery", &observations)?;
     let result = result?;

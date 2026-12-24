@@ -264,6 +264,28 @@ impl Fixture {
         )
         .await
         .unwrap();
+        // PCR admission persists the inception log. Approval also requires a
+        // fresh verified document bound to that exact locally admitted head.
+        let storage = state.test_persistence();
+        let history = storage.webvh().list_log_events(pcr.history.did.as_str()).await.unwrap();
+        let entries: Vec<_> = history.iter().map(|row| row.operation.clone()).collect();
+        let head = history.last().unwrap();
+        let observed = arkret_canonical::Timestamp::now();
+        let point = arkret_signatures::webvh::validate_webvh_history_at(
+            &pcr.history.did, &entries, observed,
+        ).unwrap();
+        assert_eq!(head.operation["versionId"], point.version_id);
+        assert_eq!(head.event_digest, arkret_canonical::canonical_sha256(&head.operation).unwrap());
+        storage.webvh().put_document(coland_storage::WebvhDocumentRecord {
+            did: point.did.to_string(),
+            did_document: point.document,
+            key_log_head: Some(head.event_digest.clone()),
+            sequence: head.sequence,
+            method_evidence: json!({"version_id":point.version_id}),
+            fetched_at: observed,
+            expires_at: observed + jiff::SignedDuration::from_mins(5),
+            updated_at: observed,
+        }).await.unwrap();
         let record = arkret_signatures::account_status::sign_account_status_record(
             arkret_models_kernel::account_status::UnsignedAccountStatusRecord {
                 schema: arkret_wire::SchemaId::ACCOUNT_STATUS_RECORD_V1.into(),
@@ -525,7 +547,7 @@ impl Fixture {
         assert_eq!(status, StatusCode::OK, "install preview: {preview}");
         assert!(preview.get("authoring_request").is_none());
         let plan: AppletInstallPlan = serde_json::from_value(preview["plan"].clone()).unwrap();
-        assert_eq!(plan.plan_digest, plan.compute_plan_digest().unwrap());
+        assert_eq!(plan.compute_plan_digest().unwrap().as_str(), arkret_wire::canonical::canonical_sha256(&plan).unwrap());
         assert_eq!(json!(plan.approved_scopes), json!(scopes));
         assert_eq!(json!(plan.planned_events), json!(planned));
         assert_eq!(plan.package_digest, intent.package_digest);
@@ -1884,7 +1906,7 @@ impl AppletFormalCommitFactory for AppletAuthoringFactory {
         let body = AppletInstallRequestBody {
             applet_package: package.clone(),
             authoring_request_basis: basis,
-            plan_digest: plan.plan_digest.clone(),
+            plan_digest: plan.compute_plan_digest().unwrap(),
         };
         let mut guards = vec![];
         for event in std::iter::once(&body.authoring_request_basis.registration_event)
@@ -3332,7 +3354,8 @@ let entries={
             )
             .await;
         assert_eq!(status, StatusCode::OK, "explicit Account audit: {response}");
-        let material: RealmActorMaterialResponseBody = serde_json::from_value(response.clone()).unwrap();
+        let material: RealmActorMaterialResponseBody =
+            serde_json::from_value(response.clone()).unwrap();
         material
             .validate_for_request(&audit_request, &admin, arkret_canonical::Timestamp::now())
             .unwrap();
@@ -3345,8 +3368,14 @@ let entries={
             },
         )
         .unwrap();
-        let accepted_grant = fixture.state.test_persistence().authority_commits()
-            .committed_event(&audit_permission.event_id).await.unwrap().unwrap();
+        let accepted_grant = fixture
+            .state
+            .test_persistence()
+            .authority_commits()
+            .committed_event(&audit_permission.event_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(accepted_grant.event, audit_permission);
         super::native_read_evidence::capture(
             arkret_wire::ServiceOperationId::SelfRealmActorMaterialReadResolveV1,
@@ -3357,11 +3386,16 @@ let entries={
             json!({"audit_grant":{"event":accepted_grant.event,"commit":accepted_grant.commit},"requester_genesis":super::native_read_evidence::pcr_originals(&fixture.pcr)}),
         );
         let mut foreign = pause.clone();
-        foreign.applet_id = Some(AppletId::new(format!("ak:applet:{}", uuid::Uuid::now_v7())).unwrap());
+        foreign.applet_id =
+            Some(AppletId::new(format!("ak:applet:{}", uuid::Uuid::now_v7())).unwrap());
         let foreign = fixture.sign_admin(foreign);
         let before = snapshot(fixture, &candidate.actor_id).await;
         let (status, _) = send(foreign).await;
-        assert_ne!(status, StatusCode::OK, "management grant is scoped to the target Applet");
+        assert_ne!(
+            status,
+            StatusCode::OK,
+            "management grant is scoped to the target Applet"
+        );
         assert_eq!(before, snapshot(fixture, &candidate.actor_id).await);
         let (status, response) = send(pause.clone()).await;
         assert_eq!(status, StatusCode::OK, "governance pause: {response}");
@@ -4444,6 +4478,7 @@ let entries={
         // Registration is the scope ceiling for this endpoint. Include the
         // actual blob operations before signing its registration epoch.
         native.package.requested_scopes.extend([
+            "ak.realm.ghost.resolve".to_owned(),
             "ak.self.blob.resource.get.v1".to_owned(),
             "ak.self.blob.command.presign.v1".to_owned(),
             "ak.self.blob.command.upload.v1".to_owned(),

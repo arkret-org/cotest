@@ -85,7 +85,6 @@ fn completion_vector() -> Result<CompletionVector> {
         preferred_locale: None,
         account_handoff_grant: "g".repeat(43),
         expires_at: at + SignedDuration::from_mins(5),
-        allowed_operations: ACCOUNT_HANDOFF_ALLOWED_OPERATIONS,
         binding: AccountHandoffBinding::Bound {
             principal_id: request
                 .accepted_device_possession_proof

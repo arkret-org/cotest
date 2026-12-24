@@ -369,6 +369,7 @@ pub(super) fn invalid_artifacts(
     ));
     for (field, label) in [
         ("key_ref", "ready-missing-key-ref"),
+        ("key_commitment", "ready-missing-key-commitment"),
         ("nonce_prefix", "ready-missing-nonce-prefix"),
         ("segment_bytes", "ready-missing-segment-size"),
     ] {

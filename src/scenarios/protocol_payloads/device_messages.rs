@@ -163,6 +163,7 @@ async fn list_delivered_keeps_ciphertext_only(
                 .bearer_auth(token)
                 .json(
                     &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
+                        acknowledged_indices: vec![0],
                         acknowledgement_token,
                     },
                 ),
@@ -390,6 +391,7 @@ async fn exact_retry_after_expiry_returns_original_result(
             .bearer_auth(token)
             .json(
                 &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
+                    acknowledged_indices: vec![0],
                     acknowledgement_token,
                 },
             ),

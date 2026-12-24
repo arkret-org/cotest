@@ -814,8 +814,8 @@ pub(super) fn validate_issue_problem(problem: &arkret_wire::Problem) -> Result<(
         !universal.is_empty()
             && universal
                 .iter()
-                .all(|code| arkret_wire::ErrorCode::is_registered(code)),
-        "universal error rule must name registered codes"
+                .all(|selector| arkret_wire::error_codes::problem_projection(selector).is_some()),
+        "universal error rule must name registered codes or diagnostic reasons"
     );
     let operation = arkret_wire::ServiceOperationId::from_wire(
         "ak.gate.account.session_grant.command.issue.v1",
@@ -853,6 +853,7 @@ pub(super) fn validate_issue_problem(problem: &arkret_wire::Problem) -> Result<(
     );
     ensure!(
         universal.contains(&code.as_str())
+            || universal.contains(&problem.diagnostic_code())
             || specific.iter().any(|entry| match entry {
                 arkret_wire::OperationSpecificError::Code(allowed) => *allowed == code,
                 arkret_wire::OperationSpecificError::Reason(allowed) =>
@@ -1096,9 +1097,15 @@ mod operation_error_tests {
     use super::*;
 
     fn problem(code: arkret_wire::ErrorCode, reason: Option<&str>) -> Result<arkret_wire::Problem> {
-        let mut value = serde_json::json!({"type":code.type_uri(),"title":code.title(),
-            "status":code.http_status_in(arkret_wire::ErrorStatusContext::SessionIssuanceOrRefresh),
-            "detail":"Operation error binding metadata fixture"});
+        let mut value = serde_json::to_value(
+            arkret_wire::Problem::from_code(
+                code.as_str(),
+                "Operation error binding metadata fixture",
+            )
+            .with_status(
+                code.http_status_in(arkret_wire::ErrorStatusContext::SessionIssuanceOrRefresh),
+            ),
+        )?;
         if let Some(reason) = reason {
             value["reason_code"] = serde_json::json!(reason);
             if reason == "human_approval_required" {
@@ -1118,13 +1125,13 @@ mod operation_error_tests {
             ErrorCode::ClaimRequired,
             Some("human_approval_required"),
         )?)?;
-        ensure!(validate_issue_problem(&problem(ErrorCode::CapabilityDenied, None)?).is_err());
         ensure!(
-            validate_issue_problem(&problem(
-                ErrorCode::CapabilityDenied,
-                Some("human_approval_required")
-            )?)
-            .is_err()
+            validate_issue_problem(&problem(ErrorCode::EndpointRevokedOrFenced, None)?).is_err()
+        );
+        ensure!(
+            problem(ErrorCode::CapabilityDenied, Some("human_approval_required"))
+                .and_then(|reply| validate_issue_problem(&reply))
+                .is_err()
         );
         let mut wrong = problem(ErrorCode::CapabilityDenied, None)?;
         wrong.status = 503;
@@ -1139,10 +1146,12 @@ mod operation_error_tests {
             AgentAuthRejection::PolicyViolation,
             AgentAuthRejection::PolicyUnavailable,
         ] {
-            let code = arkret_wire::ErrorCode::from_wire(rejection.code())
-                .context("registered renderer code")?;
-            let mut reply = problem(code, rejection.reason_code())?;
-            reply.status = rejection.http_status().as_u16();
+            let mut reply =
+                arkret_wire::Problem::from_code(rejection.code(), "Agent issuer policy rejection")
+                    .with_status(rejection.http_status().as_u16());
+            if let Some(reason) = rejection.reason_code() {
+                reply = reply.with_extension("reason_code", serde_json::json!(reason));
+            }
             validate_issue_problem(&reply)?;
         }
         Ok(())

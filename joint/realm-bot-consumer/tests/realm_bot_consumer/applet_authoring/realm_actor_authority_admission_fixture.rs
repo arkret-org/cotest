@@ -5,7 +5,7 @@ async fn authority_admission_candidate(
     registration: &EventId,
     grant: &arkret_wire::GrantId,
 ) -> (BoundBot, Ed25519PayloadSigner) {
-    let (mut candidate, signer) = realm_candidate(package, &fixture.realm, registration, grant);
+    let (candidate, signer) = realm_candidate(package, &fixture.realm, registration, grant);
     // Ghost identifiers are forbidden even on a correctly signed Bot original.
     let external =
         json!({"protocol":"fixture","instance_id":"bridge-native","external_id":"other"});
@@ -269,7 +269,10 @@ async fn authority_installation_case(pool: PgPool, revoke_parent: bool) {
         .unwrap();
     assert_eq!(accepted.event, submission.event);
     assert_eq!(accepted.commit.event_ref, submission.event.event_id);
-    assert_eq!(accepted.event.payload["actor_id"], json!(outside.actor_id));
+    assert_eq!(
+        BoundBot::from_event(&accepted.event).actor_id,
+        outside.actor_id
+    );
     boxed_step(|| private_material(&factory.fixture, &outside, &accepted.commit)).await;
     let before = boxed_step(|| native_business_footprint(&factory.fixture)).await;
     let (status, replay) =
@@ -366,7 +369,7 @@ async fn authority_installation_case(pool: PgPool, revoke_parent: bool) {
         problem.detail,
         "Applet authorization grant is no longer active"
     );
-    assert!(problem.extensions.is_empty());
+    assert_eq!(json!(problem.extensions), json!({"reason_code":"applet_revoked"}));
     arkret_wire::RequestId::new(problem.instance.as_deref().unwrap()).unwrap();
     assert_eq!(
         boxed_step(|| native_business_footprint(&factory.fixture)).await,
@@ -397,7 +400,7 @@ async fn authority_installation_case(pool: PgPool, revoke_parent: bool) {
     assert!(
         creations
             .iter()
-            .any(|record| record.event.payload["actor_id"] == json!(outside.actor_id))
+            .any(|record| BoundBot::from_event(&record.event).actor_id == outside.actor_id)
     );
     for actor in actors {
         assert!(

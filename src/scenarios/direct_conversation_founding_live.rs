@@ -1231,6 +1231,7 @@ pub(crate) async fn bind_recovery_direct(
     peer.client
         .post("/_arkret/self/device-messages/ack")
         .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
+            acknowledged_indices: vec![0],
             acknowledgement_token,
         })?
         .send()
@@ -2133,6 +2134,7 @@ async fn run(
     bob.client
         .post("/_arkret/self/device-messages/ack")
         .json(&DeviceMessagesAcknowledgementRequestBody {
+            acknowledged_indices: vec![0],
             acknowledgement_token,
         })
         .send()
@@ -2556,12 +2558,12 @@ async fn run(
                     _ => None,
                 })
                 .context("signed participant Snapshot omitted its exact DM binding current")?;
-            let value: arkret_models_collaboration::events_payloads::direct_conversation::DirectConversationBindingCurrentValue =
+            let value: arkret_models_collaboration::events_payloads::direct_conversation::DirectConversationBindingFacts =
                 serde_json::from_value(binding.clone())?;
             ensure!(
-                value.binding_event_ref == add_event.event_id
-                    && value.binding.initial_exact_pair_group_state_ref == add_ref
-                    && value.binding.pair_key == pair_key,
+                value.initial_exact_pair_group_state_ref == add_event.event_id
+                    && value.initial_exact_pair_group_state_ref == add_ref
+                    && value.pair_key == pair_key,
                 "signed participant Snapshot did not retain the original accepted binding"
             );
         }

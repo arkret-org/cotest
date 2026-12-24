@@ -171,10 +171,8 @@ fn validate_original_addresses(value: &Value) {
 }
 
 async fn bot_actor_read(pool: PgPool) {
-    realm_native_fixture::boxed_step(|| {
-        realm_native_fixture::run_bridge(pool, false, true, false)
-    })
-    .await;
+    realm_native_fixture::boxed_step(|| realm_native_fixture::run_bridge(pool, false, true, false))
+        .await;
 }
 
 pub async fn verify_bot_actor_read(pool: PgPool) {
@@ -216,6 +214,7 @@ pub async fn run(pool: PgPool) {
     let records = records.lock().unwrap();
     let expected = [
         "ak.edge.applet.actor.read.resolve.v1",
+        "ak.edge.applet.ghost.read.resolve.v1",
         "ak.open.principal.resolution.resource.get.v1",
         "ak.self.identity.resolution_audit.read.list.v1",
         "ak.self.actor_profile.read.resolve.v1",

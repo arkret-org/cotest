@@ -33,7 +33,12 @@ def audit(document: dict, observations: Path) -> dict:
     bindings = {row["operation_id"]: row for row in document["operations"]}
     checked = 0
     findings = []
-    for path in sorted(observations.glob("attempt-*.json")):
+    paths = set(observations.glob("attempt-*.json"))
+    for case in document.get("cases", {}).values():
+        artifact = observations / case["artifact"]
+        if artifact.is_file():
+            paths.add(artifact)
+    for path in sorted(paths):
         captured = json.loads(path.read_text(encoding="utf-8"))["observations"]
         for index, exchange in enumerate(captured["exchanges"]):
             binding = bindings.get(exchange["operation_id"])

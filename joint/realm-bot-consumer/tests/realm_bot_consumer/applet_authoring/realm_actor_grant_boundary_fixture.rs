@@ -78,7 +78,16 @@ async fn grant_boundary_assert_source_rejected(
     assert_eq!(problem.problem_type, expected_code.type_uri());
     assert_eq!(problem.title, expected_code.title());
     assert_eq!(problem.detail, expected_detail);
-    assert!(problem.extensions.is_empty());
+    if expected_code == arkret_wire::ErrorCode::CapabilityDenied
+        && expected_detail == "conflict: applet_revoked: Applet authorization grant is no longer active"
+    {
+        assert_eq!(
+            json!(problem.extensions),
+            json!({"reason_code":"applet_revoked"})
+        );
+    } else {
+        assert!(problem.extensions.is_empty());
+    }
     arkret_wire::RequestId::new(problem.instance.as_deref().unwrap()).unwrap();
     assert!(
         fixture

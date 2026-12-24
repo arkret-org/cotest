@@ -11,20 +11,20 @@ from urllib.parse import parse_qsl, urlsplit, unquote
 
 OPERATION = "ak.peer.mimi.media.command.proxy_download.v1"
 REFUSALS = {
-    "empty_configuration": (501, "unsupported_feature"),
+    "empty_configuration": (501, "unsupported"),
     "unapproved_room": (404, "not_found"),
-    "unsigned_session": (401, "http_signature_required"),
-    "unlisted": (501, "unsupported_feature"),
+    "unsigned_session": (401, "unauthenticated"),
+    "unlisted": (501, "unsupported"),
     "private": (404, "not_found"),
     "unreferenced": (404, "not_found"),
     "requester": (403, "capability_denied"),
-    "range": (501, "unsupported_feature"),
-    "ohttp": (501, "unsupported_feature"),
+    "range": (501, "unsupported"),
+    "ohttp": (501, "unsupported"),
     "egress": (403, "capability_denied"),
-    "missing_room": (501, "unsupported_feature"),
+    "missing_room": (501, "unsupported"),
     "policy": (404, "not_found"),
     "revoked_room": (404, "not_found"),
-    "withdrawn_configuration": (501, "unsupported_feature"),
+    "withdrawn_configuration": (501, "unsupported"),
 }
 
 
@@ -105,7 +105,10 @@ def check(e, *, require, digest, decode):
         item = e[name]
         require(originals.get(item["event"]["event_id"]) == item and
                 item["commit"]["event_id"] == item["event"]["event_id"] and
-                item["event"]["realm_id"] == item["commit"]["realm_id"] == realm and
+                item["commit"]["stream_ref"] == {"kind": "realm", "realm_id": realm} and
+                (item["event"]["scope_ref"] == {"kind": "realm_genesis"} and
+                 item["event"]["event_id"] == realm.replace("ak:realm:", "ak:event:", 1)
+                 if name == "genesis" else item["event"]["scope_ref"] == item["commit"]["stream_ref"]) and
                 item["commit"]["governance_generation"] in (0, "0"),
                 "asset authority state lacks the real accepted original: " + name)
     require(not any(item["event"]["kind"] in {"ak.mls.genesis", "ak.mls.commit"} for item in originals.values()),

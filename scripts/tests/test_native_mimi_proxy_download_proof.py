@@ -24,7 +24,7 @@ def require(value, message):
 
 
 def component():
-    station, realm, strand = "component-station", "component-realm", "component-strand"
+    station, realm, strand = "component-station", "ak:realm:component", "component-strand"
     provider = "mimi://component.example"
     room = provider + "/rooms/" + strand
     content = b"component actual public bytes"
@@ -36,8 +36,11 @@ def component():
                "binding_scope": {"realm_id": realm, "strand_id": strand},
                "status": "accepted", "hub_provider_id": station, "local_provider_role": "hub"}
     def original(label, kind, position, payload):
-        return {"event": {"event_id": label, "realm_id": realm, "kind": kind, "payload": payload},
-                "commit": {"event_id": label, "commit_id": "commit-" + label, "realm_id": realm,
+        stream = {"kind": "realm", "realm_id": realm}
+        scope = {"kind": "realm_genesis"} if label == "genesis" else stream
+        event_id = "ak:event:component" if label == "genesis" else label
+        return {"event": {"event_id": event_id, "scope_ref": scope, "kind": kind, "payload": payload},
+                "commit": {"event_id": event_id, "commit_id": "commit-" + label, "stream_ref": stream,
                            "governance_generation": "0", "stream_position": str(position)}}
     originals = {
         "genesis": original("genesis", "ak.realm.create", 0, {}),

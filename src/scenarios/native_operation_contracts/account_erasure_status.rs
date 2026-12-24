@@ -9,12 +9,14 @@ use super::*;
 use crate::harness::{expect_json, expect_response};
 
 type Deployment = crate::harness::deployment::ActualAgentDeployment;
-const SCOPE: [&str; 5] = [
+const SCOPE: [&str; 7] = [
     "ak.gate.account.erasure_request.command.create.v1",
     "ak.peer.account_status.command.submit.v1",
     "ak.peer.account_status.read.resolve.v1",
     "ak.peer.erasure_receipt.command.submit.v1",
     "ak.peer.erasure_receipt.resource.get.v1",
+    "ak.gate.account.erasure_request.command.recover.v1",
+    "ak.gate.account.erasure_request.resource.get.v1",
 ];
 
 async fn completed(source: &Deployment) -> Result<Value> {
@@ -279,8 +281,65 @@ async fn exercise() -> Result<Value> {
     .await?;
     let refusal: Value = serde_json::from_slice(&replay.body)?;
     ensure!(
-        serde_json::from_value::<arkret_wire::Problem>(refusal.clone())?.diagnostic_code() == "account_erased",
+        serde_json::from_value::<arkret_wire::Problem>(refusal.clone())?.diagnostic_code()
+            == "account_erased",
         "signed terminal status did not fence exact HTTP replay"
+    );
+    // Session credentials are fenced. Recover only the original holder's
+    // limited read capability and prove that it names the same application.
+    use cotest_test_support::operation_observation::send_json_exchange;
+    use ed25519_dalek::Signer as _;
+    let crate::harness::ClientSession::Canonical { signing_key, .. } = source.controller.session()
+    else {
+        anyhow::bail!("erasure recovery requires the original canonical holder");
+    };
+    let mut recovery = arkret_models_identity::AccountErasureRecoverRequestBody {
+        purpose: arkret_models_identity::ErasureRecoveryPurpose::Recover,
+        target_service_id: serde_json::from_value(original["issuer_id"].clone())?,
+        request_id: request.request_id.clone(),
+        account_id: source.account.clone(),
+        issued_at: arkret_canonical::Timestamp::now(),
+        holder_public_key: arkret_canonical::base64url_encode(
+            signing_key.verifying_key().as_bytes(),
+        ),
+        signature: String::new(),
+    };
+    recovery.signature = arkret_canonical::base64url_encode(
+        &signing_key.sign(&recovery.signing_bytes()?).to_bytes(),
+    );
+    let recovered: arkret_models_identity::AccountRequestErasureResponseBody =
+        serde_json::from_value(
+            send_json_exchange(
+                arkret_wire::ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_COMMAND_RECOVER_V1,
+                source.http.post(format!("{path}/recover")).json(&recovery),
+            )
+            .await?,
+        )?;
+    recovered.validate()?;
+    ensure!(
+        recovered.application == accepted_typed.application
+            && recovered.read_grant.erasure_status_token
+                != accepted_typed.read_grant.erasure_status_token,
+        "recovery changed the application or reused the previous capability"
+    );
+    let status_url = format!("{path}/{}", request.request_id);
+    let token = &recovered.read_grant.erasure_status_token;
+    let proof = arkret_signatures::dpop::build_dpop_proof(
+        &arkret_signatures::dpop::DpopProofRequest::new("GET", &status_url).access_token(token),
+        signing_key,
+    )?;
+    let status = send_json_exchange(
+        arkret_wire::ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_RESOURCE_GET_V1,
+        source
+            .http
+            .get(&status_url)
+            .header("Authorization", format!("DPoP {token}"))
+            .header("DPoP", proof.proof_jwt),
+    )
+    .await?;
+    ensure!(
+        status["application"] == accepted["application"],
+        "holder read another erasure request"
     );
     let after_refusal = originals::issuer(&source, &request).await?;
     for field in [

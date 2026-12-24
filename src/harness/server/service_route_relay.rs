@@ -187,7 +187,9 @@ impl Relay {
         .is_some_and(|operation| {
             matches!(
                 operation,
-                arkret_wire::ServiceOperationId::PEER_APPLET_CONFIGURATION_COMMAND_SUBMIT_V1
+                "ak.peer.realm_authority.command.handoff.v1"
+                    | "ak.peer.mls.recovery_scope.command.reconcile.v1"
+                    | arkret_wire::ServiceOperationId::PEER_APPLET_CONFIGURATION_COMMAND_SUBMIT_V1
                     | arkret_wire::ServiceOperationId::PEER_CONSENT_READ_CURRENT_V1
                     | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_REQUEST_V1
                     | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_PROXY_V1
@@ -398,8 +400,8 @@ impl ArkretServer {
     }
 
     /// Normalize the actual retained authority inputs, never returning secrets
-    /// to a scenario or artifact. Process-local ports/blob/log paths are not
-    /// shared authority inputs. The hash also commits to the real executable.
+    /// to a scenario or artifact. The hash binds the shared storage paths
+    /// and executable while excluding process-local ports and logs.
     pub(crate) fn service_route_configuration_digest(&self) -> Result<String> {
         let config = self.external_restart.as_ref().context("owned Station")?;
         arkret_canonical::canonical_sha256(&serde_json::json!({
@@ -415,7 +417,16 @@ impl ArkretServer {
         let config = self.external_restart.as_ref().context("owned Station")?;
         let mut env = config.extra_env.iter().cloned().collect::<BTreeMap<_, _>>();
         env.remove("COLAND_METRICS_BIND");
-        env.remove("COLAND_OBJECT_STORAGE_LOCAL_ROOT");
+        let blob = self.blob_root.as_ref().context("owned Station storage")?;
+        // Both processes share one database. Its Tus staging volume binding
+        // and object paths must survive the handoff to the sibling process.
+        for (key, child) in [
+            ("COLAND_RESUMABLE_UPLOAD_DIR", "resumable-uploads"),
+            ("COLAND_OBJECT_STORAGE_LOCAL_ROOT", "objects"),
+        ] {
+            env.entry(key.into())
+                .or_insert_with(|| blob.join(child).to_string_lossy().into_owned());
+        }
         env.insert(
             "DATABASE_URL".into(),
             self.configured_database_url()

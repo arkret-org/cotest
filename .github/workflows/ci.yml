@@ -33,7 +33,7 @@ jobs:
           script: |
             const refs = {cotest: context.sha};
             const siblings = ['arkret', 'arkret-rust-sdk', 'inkson', 'coland',
-              'coauth', 'floria', 'flagon', 'chime', 'garth', 'bridges'];
+              'coauth', 'cadra', 'floria', 'flagon', 'chime', 'garth', 'bridges'];
             await Promise.all(siblings.map(async repo => {
               const {data} = await github.rest.repos.getCommit({owner: context.repo.owner, repo, ref: 'main'});
               refs[repo] = data.sha;
@@ -93,7 +93,7 @@ jobs:
     - name: Install Linux desktop dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev dbus-x11 gnome-keyring libsecret-tools openssl curl ca-certificates
+        sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev dbus-x11 gnome-keyring libsecret-tools openssl curl ca-certificates ffmpeg
     - name: Select PostgreSQL 18 backup tools
       shell: bash
       run: |
@@ -213,6 +213,13 @@ jobs:
       if: matrix.lane == 'authority'
       working-directory: cotest
       run: bash ../inkson/scripts/with-native-keystore.sh python scripts/run-native-operation-contracts.py --output artifacts/native-operation-contracts-ci
+    - name: Cross-check Inkson native operation review against the verified run
+      if: matrix.lane == 'authority'
+      working-directory: cotest
+      run: >-
+        python -B ../inkson/tools/check_mock_operation_review.py
+        --evidence-dir artifacts/native-operation-contracts-ci/observations
+        --execution artifacts/native-operation-contracts-ci/native-result.json
     - name: Execute independent native acceptance compositions
       if: ${{ !cancelled() && matrix.lane == 'authority' }}
       working-directory: cotest

@@ -110,7 +110,7 @@ impl Fixture {
         let body = serde_json::to_value(AppletInstallRequestBody {
             applet_package: package.clone(),
             authoring_request_basis: basis,
-            plan_digest: plan.plan_digest,
+            plan_digest: plan.compute_plan_digest().unwrap(),
         })
         .unwrap();
         let key = format!("install-{}", uuid::Uuid::now_v7());

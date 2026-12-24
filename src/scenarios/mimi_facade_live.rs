@@ -243,6 +243,8 @@ pub(crate) async fn signed_post_from(
             room.context("MIMI submission room")?,
             body,
         ))?)
+    } else if path.ends_with("/update") || path.starts_with("/_arkret/peer/mimi/consents/") {
+        Some(arkret_canonical::canonical_sha256(&(server.service_id(), path, room, body))?)
     } else {
         None
     };

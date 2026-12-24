@@ -1081,7 +1081,7 @@ async fn realm_device_prepared_claim_guard_crosses_actual_deadline(
         .test_persistence()
         .mls_key_packages()
         .peer_claim_original(
-            outcome.claim_request_token.as_str(),
+            outcome.claim_receipt.claim_request_token.as_str(),
             outcome.claim_receipt.request_digest.as_str(),
         )
         .await

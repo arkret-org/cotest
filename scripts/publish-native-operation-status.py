@@ -21,6 +21,7 @@ REPO = Path(__file__).resolve().parents[1]
 ARTIFACTS = REPO / "artifacts"
 DECLARATIONS = REPO / "tests/fixtures/native-operation-contracts.json"
 REQUIRED = (
+    "recovery_handoff_preserves_retirement_across_three_native_stations",
     "applet_managed_configuration_retains_bot_originals_and_native_route",
     "push_gateway_retains_native_registration_receipt_and_provider_dispatch",
     "applet_installations_retain_original_sources_and_exact_fenced_replays",
@@ -36,11 +37,13 @@ REQUIRED = (
     "service_registrations_retain_actual_native_bootstrap_and_receipt",
     "organization_registrations_retain_external_control_and_native_lifecycle",
     "blob_presign_retains_classified_native_object_and_live_policy",
+    "capture_blob_retains_cadra_upload_and_unique_commit",
     "peer_keypackage_claims_retain_two_native_authorities_and_original_cas",
     "peer_contacts_retain_two_native_authorities_and_nonempty_originals",
     "call_invitation_retains_real_recipient_and_fresh_holder_verdict",
     "account_erasure_retains_native_terminal_intent_and_physical_receipt",
     "mimi_proxy_download_retains_public_object_current_policy_and_provider_originals",
+    "agent_action_requests_retain_authenticated_home_and_governor_terminals",
     "peer_consent_retains_real_hosting_current_request_and_worker_effects",
 )
 META = (
@@ -56,7 +59,7 @@ MLS_SOURCE = "src/scenarios/native_operation_contracts/mls_interop.rs"
 MLS_STAGES = frozenset((
     "deployment", "recipient_session", "realm_membership", "keypackage_upload",
     "keypackage_claim", "mls_genesis", "mls_add_welcome", "durable_snapshot",
-    "keypackage_consume", "keypackage_revoke", "mimi_control", "peer_membership_reads",
+    "keypackage_consume", "keypackage_revoke", "owner_disposal", "mimi_control", "peer_membership_reads",
     "peer_signal", "mimi_message", "mimi_notify", "watch_current", "media_token",
     "peer_invite", "authority_originals", "retain_attempt", "verify_schemas",
     "verify_claim_receipt", "verify_consume_receipt", "verify_stream_commits",

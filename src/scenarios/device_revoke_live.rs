@@ -318,10 +318,10 @@ impl DeviceAuthor {
         )
     }
 
-    pub(crate) async fn revoke(
+    pub(crate) fn revoke_intent(
         &self,
         target: &str,
-    ) -> Result<arkret_wire::EventAdmissionSubmission> {
+    ) -> (Event, arkret_wire::DeviceRevokeApprovalRequestBody) {
         let now =
             arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let revoke = crate::harness::event_envelope_with_signing_identity(
@@ -345,6 +345,14 @@ impl DeviceAuthor {
             device_generation: 1,
             revoke_event_id: revoke.event_id.clone(),
         };
+        (revoke, target)
+    }
+
+    pub(crate) async fn revoke(
+        &self,
+        target: &str,
+    ) -> Result<arkret_wire::EventAdmissionSubmission> {
+        let (revoke, target) = self.revoke_intent(target);
         let approval = self
             .approval_client()
             .await?
@@ -2177,4 +2185,5 @@ pub async fn key_backup_recovery_unlock_delete_binds_online_proof_without_sessio
 }
 
 mod core_key_recovery;
+pub(crate) use core_key_recovery::core_packet;
 pub use core_key_recovery::account_core_recovery_two_devices_concurrent;

@@ -575,6 +575,7 @@ pub(super) async fn join(
         .header("Content-Type", "application/json")
         .body(arkret_canonical::canonical_json_bytes(
             &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
+                acknowledged_indices: vec![0],
                 acknowledgement_token,
             },
         )?)

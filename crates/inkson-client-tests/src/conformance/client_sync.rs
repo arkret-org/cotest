@@ -671,6 +671,7 @@ impl Probe {
         .await?;
         let old_ack = http
             .ack_device_messages(&DeviceMessagesAcknowledgementRequestBody {
+                acknowledged_indices: vec![0],
                 acknowledgement_token: main_token.into(),
             })
             .await?;
@@ -779,6 +780,7 @@ impl Probe {
             .client
             .sdk()
             .ack_device_messages(&DeviceMessagesAcknowledgementRequestBody {
+                acknowledged_indices: vec![0],
                 acknowledgement_token: token.to_owned(),
             })
             .await?;

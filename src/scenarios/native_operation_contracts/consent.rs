@@ -18,7 +18,7 @@ const SCOPE: [&str; 3] = [
 async fn observe_current(
     holder: &crate::harness::TestActorClient,
     cut: &crate::scenarios::consent_call_context::HumanConsentCut,
-) -> Result<()> {
+) -> Result<Value> {
     use crate::harness::CanonicalJsonBody;
     let mut request = cut.request().clone();
     let mut nonce = [0u8; 32];
@@ -31,7 +31,7 @@ async fn observe_current(
         reqwest::StatusCode::OK,
     )
     .await?;
-    ensure!(raw.get("proof").is_none());
+    ensure!(raw.get("proof").is_none() && raw.get("governance_generation").is_none());
     let observed: HumanSelfConsentCurrentReadResponseBody = serde_json::from_value(raw)?;
     observed.validate_for_request(&request, arkret_canonical::Timestamp::now())?;
     let expected = cut.value()?;
@@ -40,7 +40,8 @@ async fn observe_current(
             && observed.realm_id == expected.realm_id
             && observed.effective_stream_head == expected.effective_stream_head
     );
-    Ok(())
+    // Retain the exchange just observed. The SDK read has a separate nonce.
+    Ok(json!({"request":request,"response":observed}))
 }
 
 async fn originals(database: &str, holder: &arkret_wire::AccountId) -> Result<Value> {
@@ -78,23 +79,20 @@ pub(super) async fn run() -> Result<()> {
         let pending_replay=originals(database,&deployment.account).await?;
         ensure!(replay==accepted && pending_replay==pending,"repeated pending Consent request duplicated or changed the actual admission");
         let first=read_peer_current(&deployment.controller,&peer).await?;
-        observe_current(&deployment.controller,&first).await?;
-        let first_observation=json!({"request":first.request(),"response":first.value()?});
+        let first_observation=observe_current(&deployment.controller,&first).await?;
         ensure!(matches!(&first.value()?.current,ConsentCurrentReadState::NeverWritten),"fresh peer unexpectedly has an existing consent");
         let permissions=vec![ConsentPermission {consent_scope:ConsentScope::VoiceCall,not_before:None,expires_at:Some(arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()+jiff::SignedDuration::from_mins(10))),constraints:None,evidence_ref:None,reason:None}];
         let (granted,grant)=crate::scenarios::consent_call_context::replace_peer_permissions(&deployment.controller,peer.clone(),&first,permissions.clone()).await?;
         let grant_commit=crate::scenarios::mls_lifecycle_live::accepted_full_view(&deployment.controller,&grant.event_id).await?;
         let second=read_peer_current(&deployment.controller,&peer).await?;
-        observe_current(&deployment.controller,&second).await?;
-        let second_observation=json!({"request":second.request(),"response":second.value()?});
+        let second_observation=observe_current(&deployment.controller,&second).await?;
         let ConsentCurrentReadState::Present {current_state}=&second.value()?.current else {anyhow::bail!("admitted consent was absent from authenticated current");};
         ensure!(current_state.value.permissions==permissions,"authenticated Consent current changed accepted permissions");
         let granted_originals=originals(database,&deployment.account).await?;
         let (revoked,revoke)=crate::scenarios::consent_call_context::replace_peer_permissions(&deployment.controller,peer.clone(),&second,Vec::new()).await?;
         let revoke_commit=crate::scenarios::mls_lifecycle_live::accepted_full_view(&deployment.controller,&revoke.event_id).await?;
         let third=read_peer_current(&deployment.controller,&peer).await?;
-        observe_current(&deployment.controller,&third).await?;
-        let third_observation=json!({"request":third.request(),"response":third.value()?});
+        let third_observation=observe_current(&deployment.controller,&third).await?;
         let ConsentCurrentReadState::Present {current_state}=&third.value()?.current else {anyhow::bail!("revocation lost the accepted empty current tombstone");};
         ensure!(current_state.value.permissions.is_empty() && current_state.revision!=granted.revision,"Consent revocation did not advance its exact current revision");
         // A second authenticated endpoint cannot turn the holder's previous

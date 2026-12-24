@@ -384,7 +384,7 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
     receipt.signature.signature =
         sign(&arkret_models_crypto::peer_keypackage_claim_receipt_signing_bytes(&receipt)?)?;
     Ok(
-        json!({ "claim_request_token": request["claim_request_token"], "claims": claims, "claim_receipt": receipt, "endpoint_auth_bundles": [bundle] }),
+        json!({ "claims": claims, "claim_receipt": receipt, "endpoint_auth_bundles": [bundle] }),
     )
 }
 

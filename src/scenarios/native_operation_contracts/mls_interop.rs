@@ -14,7 +14,7 @@ use super::*;
 use crate::harness::{CanonicalClientRequest, TestActorClient, expect_json};
 use crate::scenarios::mls_lifecycle_live::{self as mls, Member};
 
-const SCOPE: [&str; 18] = [
+const SCOPE: [&str; 25] = [
     "ak.self.keys.keypackages.command.claim.v1",
     "ak.self.keys.keypackage_claim.read.resolve.v1",
     "ak.self.keys.keypackages.command.consume.v1",
@@ -33,6 +33,13 @@ const SCOPE: [&str; 18] = [
     "ak.self.current_state.read.exact.v1",
     "ak.self.call.media_token.exchange.issue.v1",
     "ak.peer.invites.command.submit.v1",
+    "ak.self.mls.first_leaf.command.reconcile.v1",
+    "ak.peer.mls.first_leaf.command.reconcile.v1",
+    "ak.self.mls.removal_target.read.resolve.v1",
+    "ak.peer.mls.removal_target.read.resolve.v1",
+    "ak.peer.mls.claim_finality.read.resolve.v1",
+    "ak.self.keys.keypackage_disposal.read.resolve.v1",
+    "ak.peer.call.media_token.exchange.issue.v1",
 ];
 
 pub(super) fn member(client: TestActorClient, station: &arkret_wire::DidCoreId) -> Result<Member> {
@@ -149,6 +156,26 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         phase.mark("keypackage_claim", line!());
         let mut claim_request=mls::claim_request_between(&alice,&deployment.station,&deployment.station,&bob,&realm,group_id.as_str(),request_id,jiff::SignedDuration::from_mins(4))?;
         crate::scenarios::cross_station_mls_welcome::authorize_leaf_request(&mut claim_request,&alice,&bob,&base,&joined,None)?;
+        let leaf = claim_request.leaf_allocation.as_ref().context("missing signed first leaf")?;
+        let mut first_request = arkret_wire::MlsFirstLeafRequestBody {
+            realm_id: realm.clone(),
+            caller: leaf.target.clone(),
+            target_membership_commit_id: joined.commit_id.clone(),
+            leaf_allocation: Some(leaf.clone()),
+        };
+        let leaf_path = "/_arkret/self/mls/first-leaves/reconcile";
+        let published = expect_json(bob.client.post(leaf_path).json(&first_request), reqwest::StatusCode::OK).await?;
+        first_request.leaf_allocation = None;
+        // Only a current MLS leaf may retrieve a newly joined member's consent.
+        first_request.caller = arkret_wire::MlsJoinSigner {
+            actor_id: alice.actor.clone(),
+            endpoint: EndpointId::Device { device_id: alice.device.clone() },
+            authorization_event_ref: alice.authorize_event_id.clone(),
+            verification_method: alice.method.clone(),
+        };
+        let disclosed = super::peer_membership_reads::peer(&deployment.station,
+            "/_arkret/peer/mls/first-leaves/reconcile", &first_request).await?;
+        ensure!(published == disclosed && disclosed == json!(leaf), "first leaf changed between owner publication and peer lookup");
         let send_claim=||alice.client.post("/_arkret/self/keys/keypackages/claim").header("Idempotency-Key",claim_request.claim_request_token.as_str()).json(&claim_request);
         let original=expect_json(send_claim(),reqwest::StatusCode::OK).await?;
         ensure!(expect_json(send_claim(),reqwest::StatusCode::OK).await?==original,"claim retry changed the original");
@@ -192,7 +219,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         let mut restored=ArkretMlsGroup::restore_from_state_record(&restored_record)?;
         crate::scenarios::message_mls_cross_station_live::install_bindings(&mut restored,&[&alice,&bob]).await?;
         ensure!(restored.epoch()==1 && restored.group_id()==group_id,"recipient durable snapshot did not restore the accepted group");
-        bob.client.post("/_arkret/self/device-messages/ack").json(&DeviceMessagesAcknowledgementRequestBody { acknowledgement_token:ack }).send().await?.error_for_status()?;
+        bob.client.post("/_arkret/self/device-messages/ack").json(&DeviceMessagesAcknowledgementRequestBody { acknowledged_indices: vec![0], acknowledgement_token:ack }).send().await?.error_for_status()?;
         phase.mark("keypackage_consume", line!());
         let receipt=RecipientMlsDurableReceipt {
             claim_id: claim.claim_id.clone().parse()?,
@@ -207,6 +234,31 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         let revoked=expect_json(bob.client.post("/_arkret/self/keys/keypackages/revoke").json(&revoke),reqwest::StatusCode::OK).await?;
         ensure!(revoked["revoked_keypackage_ids"]==json!([unused]),"native revoke did not remove the unused accepted package");
         let membership=mls::accepted_full_view(&bob.client,&join.event_id).await?;
+        phase.mark("owner_disposal", line!());
+        let disposed = expect_json(bob.client.post("/_arkret/self/keys/keypackage-disposals/resolve")
+            .json(&json!({"keypackage_ref":unused})), reqwest::StatusCode::OK).await?;
+        ensure!(disposed["disposable"] == true && disposed["keypackage_ref"] == json!(unused),
+            "revoked package not disposable to its exact owner");
+        let finality = super::peer_membership_reads::peer(&deployment.station,
+            "/_arkret/peer/mls/claim-finality/resolve", &json!({"claim_attestation":claim.claim_attestation})).await?;
+        let proof: arkret_wire::MlsClaimFinalityProof = serde_json::from_value(finality["proof"].clone())?;
+        ensure!(proof.claim_attestation == claim.claim_attestation && proof.commit_event_ref.as_ref() == Some(&commit_event.event_id)
+            && proof.is_timely_at(arkret_canonical::Timestamp::now()), "finality did not bind the original accepted claim");
+        let removal_request = arkret_models_kernel::mls_roster_authority::MlsRemovalTargetsReadRequestBody {
+            effective_scope: scope.clone(), genesis_event_ref: genesis.event_id.clone(),
+            current_mls_commit_event_ref: commit_event.event_id.clone(), caller_actor_id: alice.actor.clone(),
+            endpoint: arkret_wire::EndpointId::Device { device_id: alice.device.clone() },
+            authorization_event_ref: alice.authorize_event_id.clone(), recovery_authorization_event_ref: None,
+        };
+        let local = expect_json(alice.client.post("/_arkret/self/mls/removal-targets/resolve")
+            .json(&removal_request), reqwest::StatusCode::OK).await?;
+        let remote = super::peer_membership_reads::peer(&deployment.station,
+            "/_arkret/peer/mls/removal-targets/resolve", &removal_request).await?;
+        let targets: arkret_models_kernel::mls_roster_authority::MlsRemovalTargetsReadResponseBody =
+            serde_json::from_value(local.clone())?;
+        targets.validate_for_request(&removal_request)?;
+        ensure!(local == remote && targets.removal_leaf_indices.is_empty() && targets.epoch == restored.epoch(),
+            "different removal plan or fabricated eviction for current leaves");
         phase.mark("mimi_control", line!());
         let mimi_control=crate::harness::heap_future(|| super::mimi_control::exercise(&deployment.station,&alice,&bob,&membership.commit,&committed)).await?;
         phase.mark("peer_membership_reads", line!());
@@ -236,7 +288,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         }).await??;
         retain_diagnostic("mls-lifecycle",&json!({"originals":originals,"claim":original,"consumed":consumed,"revoked":revoked}))?;
         ensure!(originals["claim"]["state"]=="consumed" && originals["claim"]["outcome"]==original && originals["revoked_package"]["claimed_by_mls_group_id"]=="revoked" && originals["revoked_package"]["claim_expires_at_unix_ms"].is_null(),"native KeyPackage ledger lost its accepted lifecycle");
-        Ok::<_,anyhow::Error>(json!({"mimi_notify":mimi_notify,"mimi_message":mimi_message,"watch_current":watch_current,"media_token":media_token,"peer_invite":peer_invite,"peer_reads":peer_reads,"signal":signal,"mimi_control":mimi_control,"claim_request":claim_request,"claim":claimed,"query":queried,"upload":upload,"uploaded":uploaded,"member_join":join,"member_join_commit":joined,"genesis":genesis,"accepted_genesis":accepted_genesis,"realm_genesis":realm_genesis,"submission":submission,"accepted":accepted,"committed":committed,"welcome":welcome,"consume_request":consume,"consumed":consumed,"revoke_request":revoke,"revoked":revoked,"durable_snapshot_digest":arkret_canonical::sha256_digest(&bytes),"restored_epoch":restored.epoch(),"authority_originals":originals,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
+        Ok::<_,anyhow::Error>(json!({"finality":finality,"mimi_notify":mimi_notify,"mimi_message":mimi_message,"watch_current":watch_current,"media_token":media_token,"peer_invite":peer_invite,"peer_reads":peer_reads,"signal":signal,"mimi_control":mimi_control,"claim_request":claim_request,"claim":claimed,"query":queried,"upload":upload,"uploaded":uploaded,"member_join":join,"member_join_commit":joined,"genesis":genesis,"accepted_genesis":accepted_genesis,"realm_genesis":realm_genesis,"submission":submission,"accepted":accepted,"committed":committed,"welcome":welcome,"consume_request":consume,"consumed":consumed,"revoke_request":revoke,"revoked":revoked,"durable_snapshot_digest":arkret_canonical::sha256_digest(&bytes),"restored_epoch":restored.epoch(),"authority_originals":originals,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
     })).await;
     let retained = retain_attempt("mls-interop", &observations);
     if retained.is_err() {
@@ -246,6 +298,21 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
     let mut artifact = result?;
     phase.mark("verify_schemas", line!());
     validate_exchange_schemas(&observations, &SCOPE)?;
+    for exchange in &observations.exchanges {
+        if SCOPE[18..].contains(&exchange.operation_id.as_str())
+            && exchange.operation_id.as_str().starts_with("ak.peer.")
+        {
+            verify_native_station_http_request(&observations, exchange, &[])?;
+        }
+    }
+    let proof: arkret_wire::MlsClaimFinalityProof =
+        serde_json::from_value(artifact["finality"]["proof"].clone())?;
+    verify_native_station_keypackage_signature(
+        &observations,
+        &proof.signature,
+        proof.checked_at,
+        &proof.signing_bytes()?,
+    )?;
     phase.mark("verify_claim_receipt", line!());
     let claimed: KeyPackagesClaimResponseBody = serde_json::from_value(artifact["claim"].clone())?;
     let original_request: KeyPackagesClaimRequestBody =
@@ -308,7 +375,9 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         .as_object_mut()
         .and_then(|body| body.remove("mimi_room_uri"))
         .context("binding room URI")?;
-    let snapshot = &artifact["peer_reads"]["bootstrap"]["snapshot"];
+    let stored = &artifact["peer_reads"]["bootstrap"]["snapshot"];
+    let assembled = arkret_wire::stored_snapshot::deserialize(stored.clone())?;
+    let snapshot = &stored["manifest"];
     ensure!(
         snapshot["realm_id"] == json!(binding.event.scope_ref.require_realm_id()?)
             && snapshot["visible_stream_heads"]
@@ -331,10 +400,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         "value":value
     });
     ensure!(
-        artifact["peer_reads"]["bootstrap"]["snapshot"]["current_state_entries"]
-            .as_array()
-            .context("actual bootstrap current absent")?
-            .contains(&expected),
+        assembled.current_state_entries.iter().any(|entry| json!(entry) == expected),
         "peer bootstrap omitted or changed its accepted MIMI binding Current"
     );
     phase.mark("verify_mimi_message", line!());

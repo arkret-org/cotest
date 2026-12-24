@@ -443,9 +443,17 @@ pub(super) async fn run() -> Result<()> {
         let mut unknown = url.clone();
         unknown.query_pairs_mut().clear().append_pair("purpose","download").append_pair("presign", &arkret_canonical::base64url_encode([0_u8;32]));
         deny_presigned_download(&http,&unknown).await?;
-        // Exercise the issuer's clock allowance against its private record.
+        // Future clock tolerance never extends expiry. Keep the original
+        // grant unchanged for the independent hold and revocation checks.
+        let expiring: BlobPresignResponseBody = serde_json::from_value(expect_json(
+            deployment.controller.post("/_arkret/self/blobs/presign").json(&request),
+            reqwest::StatusCode::OK,
+        ).await?)?;
+        let expiry_url: reqwest::Url = expiring.url.parse()?;
+        let (_, expiry_digest) = observed_grant(database, &expiry_url, &uploaded.blob_ref).await?;
+        ensure!(expiry_digest != digest);
+        allow_presigned_download(&http, &expiry_url, &content).await?;
         let db = database.to_owned();
-        let tolerance_digest = digest.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
             let mut conn = postgres::Client::connect(&db, postgres::NoTls)?;
             let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
@@ -453,9 +461,10 @@ pub(super) async fn run() -> Result<()> {
                 "issued_at": now - jiff::SignedDuration::from_secs(61),
                 "expires_at": now - jiff::SignedDuration::from_secs(1),
             });
-            ensure!(conn.execute("UPDATE blob_presign_grants SET authorization_record=authorization_record || $2::jsonb WHERE token_digest=$1", &[&tolerance_digest, &times])? == 1);
+            ensure!(conn.execute("UPDATE blob_presign_grants SET authorization_record=authorization_record || $2::jsonb WHERE token_digest=$1", &[&expiry_digest, &times])? == 1);
             Ok(())
         }).await??;
+        deny_presigned_download(&http, &expiry_url).await?;
         allow_presigned_download(&http,&url,&content).await?;
         hold_before_delivery(database, uploaded.blob_ref.as_str(), &http, &url).await?;
         deny_presigned_download(&http, &url).await?;

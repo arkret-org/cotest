@@ -305,7 +305,8 @@ async fn scenario() -> Result<Value> {
     let bad_problem: arkret_wire::Problem = serde_json::from_slice(&bad_body)?;
     ensure!(
         bad_status == reqwest::StatusCode::UNAUTHORIZED
-            && bad_problem.error_code() == Some(arkret_wire::ErrorCode::SignatureInvalid),
+            && bad_problem.error_code() == Some(arkret_wire::ErrorCode::SignatureInvalid)
+            && bad_problem.diagnostic_code() == arkret_wire::ReasonCode::HTTP_SIGNATURE_INVALID,
         "material did not reject the invalid signature at its registered gate"
     );
     ensure!(

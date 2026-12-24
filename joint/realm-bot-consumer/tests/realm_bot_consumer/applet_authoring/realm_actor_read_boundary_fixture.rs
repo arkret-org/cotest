@@ -1,7 +1,5 @@
-// Included in realm_native_fixture. The caller supplies two genuinely accepted
-// Devices from the existing Realm runtime: content reader and Realm-join-only.
-// No Account/PCR surrogate or newly asserted receiver authority is constructed.
-
+// A second local plan is still bound to the same Service-endorsed endpoint.
+// A different signing key and Device ID cannot claim that endorsement.
 fn native_read_refusal(
     error: arkret_http_client::Error,
     status: u16,
@@ -43,7 +41,8 @@ async fn realm_native_read_boundaries(
         }
     );
     assert_eq!(reader.actor_id, parent.actor_id);
-    assert_ne!(reader.device_id, parent.device_id);
+    assert_eq!(reader.device_id, parent.device_id);
+    assert_eq!(reader.authorization_event_id, parent.authorization_event_id);
     assert!(reader.actor_id.as_account_id().is_none());
     let authority = fixture
         .state
@@ -77,16 +76,7 @@ async fn realm_native_read_boundaries(
         parent.effective_scope(),
         &[arkret_wire::CapabilityActionId::AppletJoin]
     ));
-    assert!(!parent_authority.scopes.permits(
-        parent.effective_scope(),
-        &[arkret_wire::CapabilityActionId::EventRead]
-    ));
-    assert!(
-        parent_authority
-            .scopes
-            .contains_scope(reader.effective_scope())
-    );
-
+    assert_eq!(parent_authority, authority);
     let original = fixture
         .state
         .test_persistence()
@@ -226,13 +216,12 @@ async fn realm_native_read_boundaries(
     .unwrap();
 
     // A complete, structurally valid same-Realm subject may not replace the
-    // authenticated recipient. Its principal is the actual native Service,
-    // not an invented personal Account or accepted RealmActor assertion.
+    // authenticated recipient. Use a different creation Event token.
     let mut wrong_recipient = query.clone();
     wrong_recipient.recipient_actor_id = Some(ActorId::realm(
         arkret_wire::RealmActorId::new(
             fixture.realm.clone(),
-            "ak:did_core:webvh:zOtherRecipient".parse().unwrap(),
+            arkret_wire::BotId::from_event_id(&arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [0x95;32])),
         )
         .unwrap(),
     ));
@@ -361,54 +350,70 @@ async fn realm_native_read_boundaries(
             ErrorCode::NotFound,
         );
     }
-    // This is an actual accepted private control original, not a made-up ID.
-    assert!(
-        fixture
-            .state
-            .test_persistence()
-            .authority_commits()
-            .committed_event(&parent.authorization_event_id)
-            .await
-            .unwrap()
-            .is_some()
-    );
-    native_read_refusal(
-        boxed_step(|| {
-            reader
-                .client()
-                .committed_event_get(&parent.authorization_event_id)
-        })
+    let creation = fixture
+        .state
+        .test_persistence()
+        .authority_commits()
+        .committed_event(&parent.authorization_event_id)
         .await
-        .unwrap_err(),
-        404,
-        ErrorCode::NotFound,
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        BoundBot::from_event(&creation.event).actor_id,
+        reader.actor_id
     );
-    // This independently signed Device can join the parent Realm, but has no
-    // EventRead. None of these calls may borrow its sibling's
-    // business authority merely because actor_id and host are equal.
+    let unendorsed_key = SigningKey::from_bytes(&[127; 32]);
+    let fingerprint = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+        unendorsed_key.verifying_key().as_bytes(),
+    );
+    let method = DidUrl::new(format!("did:key:{fingerprint}#{fingerprint}")).unwrap();
+    let metadata = arkret_models_applet::AppletManagedDeviceMetadata {
+        actor_id: reader.actor_id.clone(),
+        device_id: arkret_wire::DeviceId::new(format!("ak:device:{}", uuid::Uuid::now_v7()))
+            .unwrap(),
+        applet_id: authority.applet_id.clone(),
+        authorization_event_id: parent.authorization_event_id.clone(),
+        effective_scope: reader.effective_scope().clone(),
+    };
+    assert_ne!(metadata.device_id, reader.device_id);
+    let unendorsed = parent
+        .client()
+        .clone()
+        .with_managed_device_http_signer(
+            metadata.clone(),
+            authority.governance_service_id.clone(),
+            arkret_http_client::HttpMessageSigner::new(method.to_string(), unendorsed_key),
+        )
+        .unwrap();
     native_read_refusal(
-        boxed_step(|| parent.client().committed_event_get(event_id))
+        boxed_step(|| unendorsed.committed_event_get(event_id))
             .await
             .unwrap_err(),
         401,
         ErrorCode::Unauthenticated,
     );
-    let parent_lease = boxed_step(|| devices.open_reader(parent)).await.unwrap();
-    native_read_refusal(
-        boxed_step(|| parent_lease.client().signer_keys_query(&query))
-            .await
-            .err()
-            .expect("unauthorized parent signer query must fail"),
-        401,
-        ErrorCode::Unauthenticated,
-    );
+    let (status, problem) = boxed_step(|| async {
+        managed_device_post(
+            fixture,
+            &metadata,
+            &method,
+            "/_arkret/self/signer-keys/resolve",
+            arkret_wire::ServiceOperationId::SelfSignerKeysReadResolveV1,
+            &json!(query),
+            &[127; 32],
+        )
+        .await
+    })
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{problem}");
+    assert_eq!(problem["type"], ErrorCode::Unauthenticated.type_uri());
     let request = StreamScanRequestBody {
         stream_ref: stream,
         direction: StreamScanDirection::After(None),
         limit: 1,
     };
     native_read_refusal(
-        boxed_step(|| parent.client().scan_commit_stream(&request))
+        boxed_step(|| unendorsed.scan_commit_stream(&request))
             .await
             .unwrap_err(),
         401,

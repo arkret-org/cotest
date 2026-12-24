@@ -2136,7 +2136,7 @@ export async function pairSiblingDeviceSession(
     const targetProof = createBody.target_proof as Record<string, unknown>;
     const candidatePop = createBody.candidate_pop as Record<string, unknown>;
     const finalizeUrl = `${coauth}/_arkret/gate/account/device-pairings`;
-    const stage = await expectJsonOk<{ state: string; device_pairing_request_id: string; pairing_code: string }>(
+    const stage = await expectJsonOk<{ device_pairing_request_id: string; pairing_code: string }>(
       await candidate.post(finalizeUrl, {
         data: canonicalJson(createBody),
         headers: {
@@ -2152,7 +2152,7 @@ export async function pairSiblingDeviceSession(
       }),
       "create sibling device pairing",
     );
-    expect(stage.state).toBe("ready_for_claim");
+    expect(stage).not.toHaveProperty("state");
     const pairingCredential = {
       device_pairing_request_id: stage.device_pairing_request_id,
       pairing_code: stage.pairing_code,

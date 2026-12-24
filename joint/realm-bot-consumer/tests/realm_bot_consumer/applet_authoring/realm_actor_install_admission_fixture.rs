@@ -109,7 +109,7 @@ async fn install_admission_repreview(fixture: &Fixture, body: &mut AppletInstall
         "valid original signatures and recomputed plan, before independent installation consent: {value}"
     );
     let plan: AppletInstallPlan = serde_json::from_value(value["plan"].clone()).unwrap();
-    body.plan_digest = plan.plan_digest;
+    body.plan_digest = plan.compute_plan_digest().unwrap();
 }
 
 pub(super) async fn prepare_expiring_install(
@@ -738,13 +738,14 @@ pub(super) async fn policy_blocks_fresh_native_join(fixture: &Fixture, package: 
                 .any(|a| a == "ak.applet.join")
         })
         .unwrap();
-    let (candidate, signer) = authority_admission_candidate(
+    let (candidate, signer) = realm_candidate(
         package,
-        fixture,
+        &fixture.realm,
         &registration.event_id,
         &arkret_wire::GrantId::from_event_id(&creation.event_id),
-    )
-    .await;
+    );
+    let candidate = bind_endpoint(candidate.payload, candidate.issued_at, &signer, 92);
+    retain_candidate_preview(fixture, package, &candidate).await;
     let event = arkret_identity::managed_actor_authoring::author_realm_actor_create(
         candidate.payload.clone(),
         arkret_canonical::DigestSuite::Sha256,

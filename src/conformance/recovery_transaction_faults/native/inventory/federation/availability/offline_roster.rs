@@ -362,6 +362,7 @@ pub(super) async fn run(
             .client
             .post("/_arkret/self/device-messages/ack")
             .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
+                acknowledged_indices: vec![0],
                 acknowledgement_token: ack.clone(),
             })?
             .send()

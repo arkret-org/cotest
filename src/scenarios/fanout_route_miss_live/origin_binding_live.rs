@@ -378,7 +378,7 @@ async fn activate_successor_from_material(
     let activation = AuthorityRealmAuthorityHandoffRequestBody {
         handoff,
         final_stream_heads: heads,
-        snapshot,
+        snapshot: snapshot.manifest()?,
         authority_bundle: bundle,
         private_state,
     };

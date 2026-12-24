@@ -47,6 +47,7 @@ pub async fn to_device_messages_are_idempotent_opaque_and_drained_once() -> Resu
         expect_json(
             alice.post("/_arkret/self/device-messages/ack").json(
                 &DeviceMessagesAcknowledgementRequestBody {
+                    acknowledged_indices: vec![0],
                     acknowledgement_token: acknowledgement_token.to_owned(),
                 },
             ),
@@ -151,6 +152,7 @@ pub async fn to_device_messages_are_idempotent_opaque_and_drained_once() -> Resu
                     .post(server.url("/_arkret/self/device-messages/ack"))
                     .bearer_auth(&token)
                     .json(&DeviceMessagesAcknowledgementRequestBody {
+                        acknowledged_indices: vec![0],
                         acknowledgement_token: delivered["acknowledgement_token"]
                             .as_str()
                             .unwrap()

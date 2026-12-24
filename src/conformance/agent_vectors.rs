@@ -129,7 +129,8 @@ pub fn run_agent_provision_vector() -> Result<()> {
             item["initial_resolution"]["did"] == item["did"] && item["agent_id"] == agent.as_str(),
             "Agent birth identity differs from its resolution"
         );
-        if item["status"] == "complete" {
+        anyhow::ensure!(item.get("status").is_none());
+        {
             let account: arkret_wire::AccountId =
                 serde_json::from_value(item["agent_account_id"].clone())?;
             anyhow::ensure!(

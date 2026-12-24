@@ -42,28 +42,30 @@ def component():
         return {"report": report, "cli": {"operation": operation, "exit_code": 0, "pid": 9,
                 "sha256": processes[1]["sha256"], "executable": processes[1]["executable"]}}
     def exchange(op, request, response):
-        source, destination = (g, h) if op == proof.OPERATIONS[2] else (h, g)
-        path = dict(zip(proof.OPERATIONS, ("current", "proxy", "effects")))[op]
+        source, destination = (g, h) if op in proof.OPERATIONS[2:] else (h, g)
+        path = dict(zip(proof.OPERATIONS, ("current", "proxy", "effects/publish", "request")))[op]
         e["observations"]["exchanges"].append({"operation_id": op, "method": "POST",
-            "url": "https://" + destination.lower() + ".example/_arkret/peer/consent/" + path,
+            "url": "https://" + destination.lower() + ".example/_arkret/peer/consents/" + path,
             "response_status": 200, "explicit_request_headers": {"source-service-id": source,
-                "destination-service-id": destination,
+                "destination-service-id": destination, "idempotency-key": "component",
                 "signature": "component", "signature-input": "component", "content-digest": "component"},
             "request_body": request, "request_json_base64url": encoded(request),
             "response_body": response, "decoded_response_bytes_base64url": encoded(response)})
     for producer in ("service", "device"):
         holder = {"principal_id": producer, "station_id": h}
         realm = "realm-" + producer
-        event = {"event_id": "event-" + producer, "realm_id": realm,
+        event = {"event_id": "event-" + producer, "scope_ref": {"kind": "realm_genesis"},
                  "actor_id": {"kind": "account", "account_id": holder}, "producer_proof": {"signature": "component"}}
-        commit = {"event_id": event["event_id"], "stream_position": "0", "governance_generation": "0"}
+        commit = {"event_id": event["event_id"], "stream_position": "0", "governance_generation": "0",
+                  "stream_ref": {"kind": "realm", "realm_id": realm}}
         original = {"event": event, "approval_signatures": [{"signed": "finite-original"}]}
         fact = {"event_id": event["event_id"], "method_history_evidence": {"kind": "webvh_log"},
                 "approval_signatures": original["approval_signatures"]}
         fact["producer_resolution" if producer == "service" else "public_key_base64url"] = {"service_id": g} if producer == "service" else "component"
         bundle = {"realm_id": realm, "genesis_event": event, "genesis_commit": commit, "producer_signer_fact": fact,
-                  "current_service_id": g, "current_generation": "0", "authority_transitions": [],
-                  "realm_stream_head": {"commit_id": "commit-" + producer, "stream_position": "0"}}
+                  "current_route_record": {"service_id": g}, "authority_transitions": [],
+                  "current_assertion": {"realm_id": realm, "current_service_id": g, "current_generation": "0",
+                                        "realm_stream_head": {"commit_id": "commit-" + producer, "stream_position": "0"}}}
         report = {"holder_account_id": holder, "realm_id": realm, "outcome": {"status": "committed", "commit": commit}}
         request = {"holder_account_id": holder, "consent_scope": "voice_call"}
         accepted = {"accepted_for_processing": True}
@@ -91,21 +93,27 @@ def component():
                        "audience_actor_id": {"kind": "service", "service_id": h}, "nonce": producer + str(i)}
             response = {"realm_id": realm, "governance_generation": "0", "current": {"state": "never_written"},
                         "proof": {"signature": "component"}, "request_digest": "sha256:" + digest(current),
-                        "effective_stream_head": bundle["realm_stream_head"]}
+                        "effective_stream_head": bundle["current_assertion"]["realm_stream_head"]}
             case["currents"].append({"request": current, "response": response, "cli": cli("inspect-consent", response)})
             exchange(proof.OPERATIONS[0], current, response)
-        for i in range(2):
-            proxy = {"holder_account_id": holder, "realm_id": realm, "nonce": str(i),
-                     "command": {"kind": "request", "body": {"requester_actor_id": actor, "request": request}},
-                     "context": {"kind": "station", "actor_id": {"kind": "service", "service_id": h}}}
-            response = {"realm_id": realm, "request_digest": "sha256:" + digest(proxy),
-                        "effective_stream_head": bundle["realm_stream_head"],
-                        "response_body": {"kind": "request", "body": accepted}}
-            exchange(proof.OPERATIONS[1], proxy, response)
+        for _ in range(2):
+            e["observations"]["exchanges"].append({
+                "operation_id": "ak.self.consent.command.request.v1", "request_body": request,
+                "url": processes[3]["origin"] + "/_arkret/self/consents/request",
+                "explicit_request_headers": {"idempotency-key": producer},
+                "response_status": 200, "response_body": accepted})
+        proxy = {"holder_account_id": holder, "realm_id": realm, "nonce": producer,
+                 "command": {"kind": "request", "body": {"requester_actor_id": actor, "request": request}},
+                 "context": {"kind": "station", "actor_id": {"kind": "service", "service_id": h}}}
+        response = {"realm_id": realm, "request_digest": "sha256:" + digest(proxy),
+                    "effective_stream_head": bundle["current_assertion"]["realm_stream_head"],
+                    "response_body": {"kind": "request", "body": accepted}}
+        exchange(proof.OPERATIONS[1], proxy, response)
         publication = {"holder_account_id": holder, "realm_id": realm,
-                       "effective_stream_head": bundle["realm_stream_head"],
+                       "effective_stream_head": bundle["current_assertion"]["realm_stream_head"],
                        "effects": {"holder_quarantine": {"content": cell["payload"], "revision": "1"}}}
         exchange(proof.OPERATIONS[2], publication, {"request_digest": "sha256:" + digest(publication), "status": "applied"})
+        exchange(proof.OPERATIONS[3], dict(request, requester_actor_id=actor), accepted)
         e["organizations"].append(case)
     return e
 
@@ -127,9 +135,11 @@ class PeerConsentStructuralProof(unittest.TestCase):
             "missing_device_branch": lambda e: e["organizations"].pop(),
             "missing_current": missing_current,
             "missing_worker": missing_effect,
+            "missing_peer_request": lambda e: e["observations"]["exchanges"].pop(),
+            "missing_request_key": lambda e: e["observations"]["exchanges"][-1]["explicit_request_headers"].pop("idempotency-key"),
             "wrong_source": lambda e: e["observations"]["exchanges"][0]["explicit_request_headers"].update({"source-service-id": "other"}),
             "wrong_destination": lambda e: e["observations"]["exchanges"][0]["explicit_request_headers"].update({"destination-service-id": "other"}),
-            "wrong_https_origin": lambda e: e["observations"]["exchanges"][0].update(url="https://other.example/_arkret/peer/consent/current"),
+            "wrong_https_origin": lambda e: e["observations"]["exchanges"][0].update(url="https://other.example/_arkret/peer/consents/current"),
             "raw_request": lambda e: e["observations"]["exchanges"][0].update(request_json_base64url=encoded({})),
             "raw_response": lambda e: e["observations"]["exchanges"][0].update(decoded_response_bytes_base64url=encoded({})),
             "wrong_cli_product": lambda e: e["organizations"][0]["admission_cli"]["cli"].update(sha256="different"),

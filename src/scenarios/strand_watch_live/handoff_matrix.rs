@@ -242,7 +242,7 @@ pub(super) async fn run(
     let activation = AuthorityRealmAuthorityHandoffRequestBody {
         handoff,
         final_stream_heads: heads,
-        snapshot,
+        snapshot: snapshot.manifest()?,
         authority_bundle: bundle,
         private_state,
     };

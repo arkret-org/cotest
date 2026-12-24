@@ -1,23 +1,5 @@
-//! `ak.vector.device_pairing.code_claim.v1` — two-phase pending device pairing.
-//!
-//! `device-lifecycle.md` §2.1.1 splits pairing into an unauthenticated,
-//! account-less `stage` and one authenticated `finalize` that binds the record
-//! to an exact `AccountId`. This module owns an independent model of that
-//! lifecycle and replays every variant the fixture registers against it, so the
-//! conformance verdict comes from executing the rules rather than from reading
-//! the fixture's own expectation strings back.
-//!
-//! Three properties carry the security of the surface and each is asserted
-//! directly rather than inferred:
-//!
-//! * a successful `finalize` supersedes every other unaccepted `ready_for_claim` record of the same
-//!   `AccountId` in the same durable transaction, so one account never holds two approvable
-//!   records;
-//! * every failing claim — unknown, wrong, expired, superseded, cross-account, not yet finalized,
-//!   already consumed — produces one indistinguishable `not_found` with no difference in body,
-//!   reason code or work performed;
-//! * `staged -> ready_for_claim` is one way, and `authorized` is never reached without passing
-//!   through it.
+//! Independent lifecycle model for authenticated pairing creation, claim and approval.
+//! Native proofs and durable admission are exercised in native_operation_contracts.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,6 +35,8 @@ enum CurrentDeviceDecision {
 /// What the claim caller presents before any pairing state is touched.
 #[derive(Clone, Copy, Debug)]
 struct ClaimGate {
+    body_only: bool,
+    rate_permitted: bool,
     /// Standard human SessionGrant with an exact HTTP DPoP JTI.
     standard_session_with_dpop: bool,
     /// The action class the grant authorizes; only the pairing claim class
@@ -64,6 +48,8 @@ struct ClaimGate {
 impl ClaimGate {
     fn allowed() -> Self {
         Self {
+            body_only: true,
+            rate_permitted: true,
             standard_session_with_dpop: true,
             action_class_is_pairing_claim: true,
             current_device: Some(CurrentDeviceDecision::Allow),
@@ -71,7 +57,9 @@ impl ClaimGate {
     }
 
     fn admits(self) -> bool {
-        self.standard_session_with_dpop
+        self.body_only
+            && self.rate_permitted
+            && self.standard_session_with_dpop
             && self.action_class_is_pairing_claim
             && self.current_device == Some(CurrentDeviceDecision::Allow)
     }
@@ -87,7 +75,6 @@ enum GatedClaimRefusal {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PairingState {
-    Staged,
     ReadyForClaim,
     Authorized,
     Expired,
@@ -96,7 +83,6 @@ enum PairingState {
 impl PairingState {
     fn as_str(self) -> &'static str {
         match self {
-            Self::Staged => "staged",
             Self::ReadyForClaim => "ready_for_claim",
             Self::Authorized => "authorized",
             Self::Expired => "expired",
@@ -119,15 +105,14 @@ struct PendingRecord {
     candidate_key: String,
     state: PairingState,
     expires_at: u64,
-    account_id: Option<String>,
-    /// Canonical bytes of the target proof attached by `finalize`.
-    target_proof: Option<String>,
-    /// Canonical bytes of the accepted `finalize` request, so an exact retry is
-    /// distinguishable from the same request id carrying different content.
-    finalize_request: Option<String>,
+    account_id: String,
+    target_proof: String,
+    candidate_pop: String,
+    claim_id: Option<String>,
+    consumed: bool,
     authorized_event_ref: Option<String>,
     /// Set once `pair_device` accepted this record. An accepted outcome is
-    /// terminal and a later finalize for the same account never rewrites it.
+    /// terminal and a later creation for the same account never rewrites it.
     accepted: bool,
     /// Kept for the whole window the code could still be replayed in, so a
     /// superseded code never becomes "unknown" and mintable again.
@@ -137,7 +122,7 @@ struct PendingRecord {
 #[derive(Default)]
 struct PairingService {
     records: BTreeMap<String, PendingRecord>,
-    minted_codes: BTreeSet<String>,
+    outcomes: BTreeMap<(String, String), PendingRecord>,
     next_id: u64,
     /// Units of work performed by the last call. Every uniform refusal must
     /// report the same number, which is the modelable half of "no observable
@@ -150,109 +135,56 @@ struct PairingService {
 }
 
 impl PairingService {
-    /// `stage` is unauthenticated and account-less: it mints a fresh request id
-    /// and a code unique across the entire live pending window, including
-    /// tombstoned codes. It never resolves, claims or supersedes anything.
-    fn stage(&mut self, candidate_key: &str, now: u64) -> PendingRecord {
-        self.next_id += 1;
-        let request_id = format!("ak:device_pairing_request:{:012}", self.next_id);
-        // Uniqueness is a property of the whole live set, not of the candidate
-        // key: restaging the same key must still mint a distinct code.
-        let mut code = format!("CODE{:04}", self.next_id);
-        while self.minted_codes.contains(&code) {
-            self.next_id += 1;
-            code = format!("CODE{:04}", self.next_id);
+    fn create(
+        &mut self,
+        handoff: Option<&str>,
+        proof_account: &str,
+        key: &str,
+        nonce: &str,
+        now: u64,
+    ) -> Result<PendingRecord> {
+        let account = handoff.context("a bound handoff is required")?;
+        ensure!(
+            proof_account == account,
+            "target and candidate account differ"
+        );
+        let ledger = (account.to_owned(), nonce.to_owned());
+        if let Some(original) = self.outcomes.get(&ledger) {
+            ensure!(original.candidate_key == key, "duplicate_conflict");
+            return Ok(original.clone());
         }
-        self.minted_codes.insert(code.clone());
-        let record = PendingRecord {
-            request_id: request_id.clone(),
-            pairing_code: code,
-            candidate_key: candidate_key.to_owned(),
-            state: PairingState::Staged,
-            expires_at: now + PAIRING_TTL,
-            account_id: None,
-            target_proof: None,
-            finalize_request: None,
-            authorized_event_ref: None,
+        for prior in self.records.values_mut().filter(|r| {
+            r.account_id == account
+                && r.claim_id.is_none()
+                && !r.accepted
+                && r.state == PairingState::ReadyForClaim
+        }) {
+            prior.state = PairingState::Expired;
+            prior.consumed = true;
+            prior.tombstone_until = Some(prior.expires_at);
+        }
+        self.next_id += 1;
+        let row = PendingRecord {
+            request_id: format!(
+                "device_pairing_request:01904100-0000-7000-8000-{:012}",
+                self.next_id
+            ),
+            pairing_code: format!("CODE{:04}", self.next_id),
+            account_id: account.to_owned(),
+            candidate_key: key.to_owned(),
+            target_proof: format!("target:{account}:{key}:{nonce}"),
+            candidate_pop: format!("candidate:{account}:{key}"),
+            claim_id: None,
             accepted: false,
+            consumed: false,
+            state: PairingState::ReadyForClaim,
+            expires_at: now + PAIRING_TTL,
+            authorized_event_ref: None,
             tombstone_until: None,
         };
-        self.records.insert(request_id, record.clone());
-        record
-    }
-
-    /// The one authenticated step that binds a staged record to an exact
-    /// account, and the only transition into `ready_for_claim`.
-    fn finalize(
-        &mut self,
-        request_id: &str,
-        account_id: &str,
-        target_proof: &str,
-        now: u64,
-    ) -> Result<FinalizeOutcome, FinalizeRefusal> {
-        let canonical_request = format!("{request_id}|{account_id}|{target_proof}");
-        let Some(record) = self.records.get(request_id) else {
-            return Err(FinalizeRefusal::NotFound);
-        };
-        if let Some(existing) = record.finalize_request.clone() {
-            // An exact retry replays the stored outcome and performs no second
-            // supersession; the same id with different content conflicts.
-            if existing != canonical_request {
-                return Err(FinalizeRefusal::DuplicateConflict);
-            }
-            return Ok(FinalizeOutcome {
-                state: PairingState::ReadyForClaim,
-                superseded: Vec::new(),
-                expires_at: record.expires_at,
-            });
-        }
-        if record.state != PairingState::Staged || record.expires_at <= now {
-            return Err(FinalizeRefusal::NotFound);
-        }
-        // The proof is only a proof if it commits to the account the presented
-        // handoff is bound to; a mismatch is not a weaker acceptance.
-        if !target_proof.contains(account_id) {
-            return Err(FinalizeRefusal::AccountMismatch);
-        }
-
-        // Supersede inside the same durable transaction, keyed by AccountId
-        // alone, and before this record becomes approvable.
-        let superseded: Vec<String> = self
-            .records
-            .values()
-            .filter(|other| {
-                other.request_id != request_id
-                    && other.state == PairingState::ReadyForClaim
-                    && !other.accepted
-                    && other.account_id.as_deref() == Some(account_id)
-            })
-            .map(|other| other.request_id.clone())
-            .collect();
-        for retired in &superseded {
-            let other = self
-                .records
-                .get_mut(retired)
-                .expect("superseded record was just selected from this map");
-            other.state = PairingState::Expired;
-            // The tombstone must outlive the code's own expiry, otherwise the
-            // code becomes unknown again and mintable inside the window it can
-            // still be replayed in.
-            other.tombstone_until = Some(other.expires_at);
-        }
-
-        let record = self
-            .records
-            .get_mut(request_id)
-            .expect("record was just read from this map");
-        record.state = PairingState::ReadyForClaim;
-        record.account_id = Some(account_id.to_owned());
-        record.target_proof = Some(target_proof.to_owned());
-        record.finalize_request = Some(canonical_request);
-        Ok(FinalizeOutcome {
-            state: PairingState::ReadyForClaim,
-            superseded,
-            expires_at: record.expires_at,
-        })
+        self.records.insert(row.request_id.clone(), row.clone());
+        self.outcomes.insert(ledger, row.clone());
+        Ok(row)
     }
 
     /// Count one failure against an exact located request. The increment, the
@@ -263,10 +195,8 @@ impl PairingService {
         let Some(record) = self.records.get(request_id) else {
             return;
         };
-        let pending = matches!(
-            record.state,
-            PairingState::Staged | PairingState::ReadyForClaim
-        ) && !record.accepted
+        let pending = matches!(record.state, PairingState::ReadyForClaim)
+            && !record.accepted
             && record.expires_at > now;
         if !pending {
             return;
@@ -275,6 +205,7 @@ impl PairingService {
         let mut next = record.clone();
         if count >= FAILURE_BUDGET_LIMIT {
             next.state = PairingState::Expired;
+            next.consumed = true;
             next.tombstone_until = Some(next.expires_at);
         }
         if !commit {
@@ -319,11 +250,12 @@ impl PairingService {
             record.state == PairingState::ReadyForClaim
                 && !record.accepted
                 && record.expires_at > now
-                && record.account_id.as_deref() == Some(account_id)
+                && !record.consumed
+                && record.account_id == account_id
         });
         if !admitted {
             // One shared exit for unknown, wrong, expired, superseded,
-            // cross-account, unfinalized and consumed codes alike. Only a code
+            // cross-account and consumed codes alike. Only a code
             // that located an exact retained request is counted.
             if let Some(located) = &candidate {
                 self.count_located_failure(&located.request_id, now, true);
@@ -332,13 +264,14 @@ impl PairingService {
             return Err(UniformNotFound);
         }
         let record = candidate.expect("an admitted claim has a record");
+        let id = format!("claim:{}", record.request_id);
+        self.records.get_mut(&record.request_id).unwrap().claim_id = Some(id.clone());
         Ok(ClaimBootstrap {
-            request_id: record.request_id.clone(),
-            pairing_code: record.pairing_code.clone(),
-            target_proof: record
-                .target_proof
-                .clone()
-                .expect("a ready_for_claim record carries its target proof"),
+            claim_id: id,
+            request_id: record.request_id,
+            pairing_code: record.pairing_code,
+            target_proof: record.target_proof,
+            candidate_pop: record.candidate_pop,
         })
     }
 
@@ -376,14 +309,26 @@ impl PairingService {
         code: &str,
         now: u64,
     ) -> Result<String, UniformNotFound> {
+        self.approve(request_id, code, None, now)
+    }
+
+    fn approve(
+        &mut self,
+        request_id: &str,
+        code: &str,
+        claim_id: Option<&str>,
+        now: u64,
+    ) -> Result<String, UniformNotFound> {
         self.last_refusal_work = 0;
         let admitted = self.records.get(request_id).is_some_and(|record| {
-            record.pairing_code == code
+            record.claim_id.as_deref() == claim_id
+                && record.pairing_code == code
                 && record.state == PairingState::ReadyForClaim
                 && !record.accepted
                 && record.expires_at > now
         });
         if !admitted {
+            self.count_located_failure(request_id, now, true);
             self.last_refusal_work = 1;
             return Err(UniformNotFound);
         }
@@ -393,6 +338,7 @@ impl PairingService {
             .expect("an admitted pair_device has a record");
         record.state = PairingState::Authorized;
         record.accepted = true;
+        record.consumed = true;
         let event_ref = format!("ak:event:authorize-{request_id}");
         record.authorized_event_ref = Some(event_ref.clone());
         Ok(event_ref)
@@ -400,28 +346,12 @@ impl PairingService {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct FinalizeOutcome {
-    state: PairingState,
-    superseded: Vec<String>,
-    expires_at: u64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FinalizeRefusal {
-    NotFound,
-    DuplicateConflict,
-    AccountMismatch,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct ClaimBootstrap {
+    claim_id: String,
     request_id: String,
     pairing_code: String,
     target_proof: String,
-}
-
-fn proof_for(account: &str, device: &str) -> String {
-    format!("proof:{account}:{device}")
+    candidate_pop: String,
 }
 
 pub fn run_device_pairing_code_claim_suite() -> Result<()> {
@@ -436,15 +366,18 @@ pub fn run_device_pairing_code_claim_suite() -> Result<()> {
     );
     check_expectations(&case)?;
 
-    // The other two pairing vectors share this fixture and this lifecycle; the
-    // two-phase shape they describe has to be the same one executed above.
     let challenge = registered_case(&fixture, CHALLENGE_VECTOR)?;
     let challenge_variants = closed_variants(&challenge)?;
-    ensure!(
-        challenge_variants.contains("two_phase_stage_finalize_claim_round_trip")
-            && challenge_variants.contains("gate_request_references_unfinalized_staged_record"),
-        "the challenge transcript vector must cover the two-phase shape and the unfinalized gate refusal"
-    );
+    for name in [
+        "create_claim_approve_round_trip",
+        "create_replay_after_terminal",
+        "approval_omits_request_id",
+    ] {
+        ensure!(
+            challenge_variants.contains(name),
+            "missing pairing challenge {name}"
+        );
+    }
     let attestation = registered_case(&fixture, ATTESTATION_VECTOR)?;
     let attestation_variants = closed_variants(&attestation)?;
     ensure!(
@@ -499,7 +432,7 @@ fn check_expectations(case: &Value) -> Result<()> {
     let expected = &case["expected"];
     ensure!(
         expected["uniform_claim_failure"] == "not_found"
-            && expected["staged_transition"] == "one_way_to_ready_for_claim"
+            && expected["create_transition"] == "atomic_ready_for_claim"
             && expected["positive_decision"] == "accept"
             && expected["negative_decision"] == "reject",
         "device pairing code-claim expectations drifted from the uniform not_found contract"
@@ -526,236 +459,115 @@ fn run_variant(variant: &str) -> Result<()> {
     let other_account = "ak:account:bob";
     let now = 1_000;
     match variant {
-        "stage_finalize_claim_pair_round_trip" => {
-            let mut service = PairingService::default();
-            let staged = service.stage("key-a", now);
-            ensure!(
-                staged.state == PairingState::Staged && staged.account_id.is_none(),
-                "stage must land account-less in staged"
-            );
-            service
-                .finalize(
-                    &staged.request_id,
-                    account,
-                    &proof_for(account, "key-a"),
-                    now,
-                )
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            let bootstrap = service
-                .claim(&staged.pairing_code, account, now)
-                .map_err(|_| anyhow::anyhow!("a finalized code must claim"))?;
-            ensure!(
-                bootstrap.request_id == staged.request_id,
-                "the claim must return the exact staged request"
-            );
-            service
-                .pair_device(&staged.request_id, &staged.pairing_code, now)
-                .map_err(|_| anyhow::anyhow!("pair_device must accept a ready_for_claim record"))?;
-            ensure!(
-                service.status(&staged.request_id, &staged.pairing_code, now)
-                    == Some(PairingState::Authorized),
-                "a paired record ends authorized"
-            );
-        }
-        "pairing_code_unique_across_live_pending_window" => {
-            let mut service = PairingService::default();
-            let codes: BTreeSet<String> = (0..8)
-                .map(|index| service.stage(&format!("key-{index}"), now).pairing_code)
-                .collect();
-            ensure!(codes.len() == 8, "codes must be unique across the live set");
-        }
-        "restage_mints_a_distinct_request_and_code" => {
-            let mut service = PairingService::default();
-            let first = service.stage("key-a", now);
-            let second = service.stage("key-a", now);
-            ensure!(
-                first.request_id != second.request_id && first.pairing_code != second.pairing_code,
-                "restaging the same candidate key must mint a distinct request and code"
-            );
-        }
-        "finalize_supersedes_other_ready_for_claim_of_same_account"
-        | "supersession_key_is_account_id_not_candidate_key" => {
-            // Same account, different candidate keys: a refreshed pairing page
-            // and a genuinely different new device must retire the earlier
-            // record identically, because the key is the AccountId alone.
-            let candidate_keys = if variant.starts_with("supersession_key") {
-                ["key-a", "key-a"]
-            } else {
-                ["key-a", "key-b"]
-            };
-            let mut service = PairingService::default();
-            let first = service.stage(candidate_keys[0], now);
-            service
-                .finalize(&first.request_id, account, &proof_for(account, "a"), now)
-                .map_err(|refusal| anyhow::anyhow!("first finalize refused: {refusal:?}"))?;
-            let second = service.stage(candidate_keys[1], now);
-            let outcome = service
-                .finalize(&second.request_id, account, &proof_for(account, "b"), now)
-                .map_err(|refusal| anyhow::anyhow!("second finalize refused: {refusal:?}"))?;
-            ensure!(
-                outcome.superseded == vec![first.request_id.clone()],
-                "finalize must retire exactly the other ready_for_claim record of the account"
-            );
-            // The two records deliberately differ only in whether the candidate
-            // key was reused, and the verdict must not depend on that: a
-            // refreshed pairing page and a second physical device retire the
-            // earlier record identically.
-            ensure!(
-                (service.records[&first.request_id].candidate_key
-                    == service.records[&second.request_id].candidate_key)
-                    == (candidate_keys[0] == candidate_keys[1]),
-                "the model must preserve the candidate keys the variant set up"
-            );
-            let retired_state = service
-                .status(&first.request_id, &first.pairing_code, now)
-                .context("the superseded record must remain queryable")?;
-            ensure!(
-                retired_state == PairingState::Expired,
-                "a superseded record is terminal expired, not {}",
-                retired_state.as_str()
-            );
-            let approvable = service
-                .records
-                .values()
-                .filter(|record| record.state == PairingState::ReadyForClaim)
-                .count();
-            ensure!(
-                approvable == 1,
-                "an account must never hold two approvable records at once"
-            );
-        }
-        "superseded_record_enters_terminal_expired_with_tombstone" => {
-            let mut service = PairingService::default();
-            let first = service.stage("key-a", now);
-            service
-                .finalize(&first.request_id, account, &proof_for(account, "a"), now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            let second = service.stage("key-b", now);
-            service
-                .finalize(&second.request_id, account, &proof_for(account, "b"), now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            let retired = &service.records[&first.request_id];
-            ensure!(
-                retired.tombstone_until >= Some(retired.expires_at),
-                "the tombstone must cover at least the record's own expires_at"
-            );
-            ensure!(
-                service.minted_codes.contains(&first.pairing_code),
-                "a superseded code stays consumed for the rest of its window"
-            );
-        }
-        "finalize_never_rewrites_an_already_authorized_outcome" => {
-            let mut service = PairingService::default();
-            let first = service.stage("key-a", now);
-            service
-                .finalize(&first.request_id, account, &proof_for(account, "a"), now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            let event_ref = service
-                .pair_device(&first.request_id, &first.pairing_code, now)
-                .map_err(|_| anyhow::anyhow!("pair_device must accept"))?;
-            let second = service.stage("key-b", now);
-            let outcome = service
-                .finalize(&second.request_id, account, &proof_for(account, "b"), now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            ensure!(
-                outcome.superseded.is_empty(),
-                "an accepted outcome is terminal and is never superseded"
-            );
-            ensure!(
-                service.records[&first.request_id].authorized_event_ref == Some(event_ref),
-                "the accepted record keeps its exact authorized_event_ref"
-            );
-        }
-        "finalize_exact_retry_returns_same_outcome"
-        | "finalize_exact_retry_does_not_supersede_twice" => {
-            let mut service = PairingService::default();
-            let first = service.stage("key-a", now);
-            service
-                .finalize(&first.request_id, account, &proof_for(account, "a"), now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            let second = service.stage("key-b", now);
-            let proof = proof_for(account, "b");
-            let first_outcome = service
-                .finalize(&second.request_id, account, &proof, now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            let retry = service
-                .finalize(&second.request_id, account, &proof, now)
-                .map_err(|refusal| anyhow::anyhow!("exact retry refused: {refusal:?}"))?;
-            ensure!(
-                retry.state == first_outcome.state && retry.expires_at == first_outcome.expires_at,
-                "an exact finalize retry returns the same outcome"
-            );
-            ensure!(
-                retry.superseded.is_empty() && first_outcome.superseded.len() == 1,
-                "an exact retry performs no second supersession"
-            );
-        }
-        "finalize_same_id_different_intent_conflicts" => {
-            let mut service = PairingService::default();
-            let staged = service.stage("key-a", now);
-            service
-                .finalize(&staged.request_id, account, &proof_for(account, "a"), now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            ensure!(
-                service.finalize(&staged.request_id, account, &proof_for(account, "z"), now)
-                    == Err(FinalizeRefusal::DuplicateConflict),
-                "the same request id with different content must conflict"
-            );
-        }
-        "claim_matches_qr_path_byte_for_byte" => {
-            let mut service = PairingService::default();
-            let staged = service.stage("key-a", now);
-            let proof = proof_for(account, "a");
-            service
-                .finalize(&staged.request_id, account, &proof, now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
+        "create_claim_approve_round_trip"
+        | "claim_matches_qr_path_byte_for_byte"
+        | "authorized_never_skips_ready_for_claim" => {
+            let (mut service, row) = created(account, now)?;
+            ensure!(row.state == PairingState::ReadyForClaim);
+            let qr = service.resolve(&row.request_id, &row.pairing_code, now);
+            ensure!(qr.is_ok());
             let claimed = service
-                .claim(&staged.pairing_code, account, now)
-                .map_err(|_| anyhow::anyhow!("claim must succeed"))?;
-            // The QR path resolves the same record; both must hand back the
-            // same bootstrap and the same proof bytes, with no code-only
-            // branch that returns something weaker.
-            service
-                .resolve(&staged.request_id, &staged.pairing_code, now)
-                .map_err(|_| anyhow::anyhow!("resolve must succeed"))?;
-            let qr = ClaimBootstrap {
-                request_id: staged.request_id.clone(),
-                pairing_code: staged.pairing_code.clone(),
-                target_proof: proof,
-            };
+                .claim(&row.pairing_code, account, now)
+                .map_err(|_| anyhow::anyhow!("claim rejected"))?;
             ensure!(
-                claimed == qr,
-                "the claim path must match the QR path exactly"
+                claimed.request_id == row.request_id
+                    && claimed.pairing_code == row.pairing_code
+                    && claimed.target_proof == row.target_proof
+                    && claimed.candidate_pop == row.candidate_pop
             );
-        }
-        "ready_for_claim_never_returns_to_staged" => {
-            let mut service = PairingService::default();
-            let staged = service.stage("key-a", now);
-            service
-                .finalize(&staged.request_id, account, &proof_for(account, "a"), now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            // A second finalize with other content conflicts and a stale one is
-            // not found; neither returns the record to staged.
-            let _ = service.finalize(&staged.request_id, account, &proof_for(account, "z"), now);
-            ensure!(
-                service.status(&staged.request_id, &staged.pairing_code, now)
-                    != Some(PairingState::Staged),
-                "ready_for_claim is one way"
-            );
-        }
-        "authorized_never_skips_ready_for_claim" => {
-            let mut service = PairingService::default();
-            let staged = service.stage("key-a", now);
             ensure!(
                 service
-                    .pair_device(&staged.request_id, &staged.pairing_code, now)
-                    .is_err(),
-                "pair_device must refuse a record that is still staged"
+                    .pair_device(&row.request_id, &row.pairing_code, now)
+                    .is_err()
             );
             ensure!(
-                service.status(&staged.request_id, &staged.pairing_code, now)
-                    == Some(PairingState::Staged),
-                "a refused pair_device leaves the record staged"
+                service
+                    .approve(&row.request_id, &row.pairing_code, Some("wrong"), now)
+                    .is_err()
+            );
+            ensure!(service.failure_budget[&row.request_id] == 2);
+            ensure!(
+                service
+                    .approve(
+                        &row.request_id,
+                        &row.pairing_code,
+                        Some(&claimed.claim_id),
+                        now
+                    )
+                    .is_ok()
+            );
+            ensure!(
+                service.status(&row.request_id, &row.pairing_code, now)
+                    == Some(PairingState::Authorized)
+            );
+        }
+        "create_authenticated_handoff_required" | "creation_mismatch_no_budget" => {
+            let mut service = PairingService::default();
+            ensure!(service.create(None, account, "a", "one", now).is_err());
+            ensure!(
+                service
+                    .create(Some(account), other_account, "a", "one", now)
+                    .is_err()
+            );
+            ensure!(
+                service.records.is_empty()
+                    && service.failure_budget.is_empty()
+                    && service.outcomes.is_empty()
+            );
+        }
+        "pairing_code_unique_across_live_pending_window"
+        | "supersession_key_is_account_id_not_candidate_key"
+        | "superseded_record_enters_terminal_expired_with_tombstone" => {
+            let (mut service, first, second) = superseded_pair(account, now)?;
+            let third = service.create(Some(other_account), other_account, "b", "one", now)?;
+            ensure!(
+                BTreeSet::from([first.pairing_code, second.pairing_code, third.pairing_code]).len()
+                    == 3
+            );
+            let retired = &service.records[&first.request_id];
+            ensure!(
+                retired.state == PairingState::Expired
+                    && retired.tombstone_until == Some(first.expires_at)
+            );
+            ensure!(service.records[&second.request_id].state == PairingState::ReadyForClaim);
+        }
+        "replacement_expires_only_unclaimed" => {
+            let (mut service, first) = created(account, now)?;
+            let claim = service.claim(&first.pairing_code, account, now).unwrap();
+            service.create(Some(account), account, "b", "two", now)?;
+            ensure!(
+                service
+                    .approve(
+                        &first.request_id,
+                        &first.pairing_code,
+                        Some(&claim.claim_id),
+                        now
+                    )
+                    .is_ok()
+            );
+        }
+        "create_exact_retry_after_approval"
+        | "failure_budget_exact_success_retry_does_not_count" => {
+            let (mut service, first) = created(account, now)?;
+            ensure!(
+                service
+                    .pair_device(&first.request_id, &first.pairing_code, now)
+                    .is_ok()
+            );
+            let replay = service.create(Some(account), account, "a", "one", now + PAIRING_TTL)?;
+            ensure!(
+                first.request_id == replay.request_id
+                    && first.pairing_code == replay.pairing_code
+                    && replay.expires_at == first.expires_at
+            );
+            ensure!(
+                service
+                    .create(Some(account), account, "changed", "one", now)
+                    .is_err()
+            );
+            ensure!(
+                service.records[&first.request_id].state == PairingState::Authorized
+                    && service.failure_budget.is_empty()
             );
         }
         "claim_unknown_code"
@@ -763,7 +575,6 @@ fn run_variant(variant: &str) -> Result<()> {
         | "claim_expired_code"
         | "claim_superseded_code"
         | "claim_cross_account_code"
-        | "claim_unfinalized_request"
         | "claim_consumed_code" => {
             let (mut service, code, claim_account, at) =
                 claim_refusal_setup(variant, account, other_account, now)?;
@@ -798,103 +609,46 @@ fn run_variant(variant: &str) -> Result<()> {
             let (service, first, _second) = superseded_pair(account, now)?;
             // Indistinguishable from a naturally elapsed TTL: the same state is
             // reported for a record that simply ran out of time.
-            let mut elapsed = PairingService::default();
-            let staged = elapsed.stage("key-x", now);
-            elapsed
-                .finalize(&staged.request_id, account, &proof_for(account, "x"), now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
+            let (elapsed, pending) = created(account, now)?;
             let after_ttl = now + PAIRING_TTL + 1;
             ensure!(
                 service.status(&first.request_id, &first.pairing_code, now)
                     == Some(PairingState::Expired)
-                    && elapsed.status(&staged.request_id, &staged.pairing_code, after_ttl)
+                    && elapsed.status(&pending.request_id, &pending.pairing_code, after_ttl)
                         == Some(PairingState::Expired),
                 "a superseded record reports expired exactly as an elapsed TTL does"
             );
         }
-        "finalize_account_id_disagrees_with_handoff" => {
-            let mut service = PairingService::default();
-            let staged = service.stage("key-a", now);
+        "claim_code_in_url_query" | "claim_rate_budget_exhausted" => {
+            let (mut service, row) = created(account, now)?;
+            let mut gate = ClaimGate::allowed();
+            gate.body_only = variant != "claim_code_in_url_query";
+            gate.rate_permitted = variant != "claim_rate_budget_exhausted";
             ensure!(
-                service.finalize(
-                    &staged.request_id,
-                    account,
-                    &proof_for(other_account, "a"),
-                    now
-                ) == Err(FinalizeRefusal::AccountMismatch),
-                "a target proof bound to another account must not finalize"
+                service.claim_gated(gate, &row.pairing_code, account, now)
+                    == Err(GatedClaimRefusal::GateClosed)
             );
-            ensure!(
-                service.status(&staged.request_id, &staged.pairing_code, now)
-                    == Some(PairingState::Staged),
-                "a refused finalize leaves the record staged"
-            );
+            ensure!(service.pending_lookups == 0 && service.failure_budget.is_empty());
         }
-        "finalize_without_pending_account_handoff" => {
-            // Without a handoff there is no AccountId at all, so there is no
-            // call to make: the record cannot leave `staged`. Modelled as the
-            // absent-account case, which the service has no signature for.
-            let mut service = PairingService::default();
-            let staged = service.stage("key-a", now);
-            ensure!(
-                service.records[&staged.request_id].account_id.is_none()
-                    && service.status(&staged.request_id, &staged.pairing_code, now)
-                        == Some(PairingState::Staged),
-                "a record with no bound account stays staged and unclaimable"
-            );
-            ensure!(
-                service.claim(&staged.pairing_code, account, now) == Err(UniformNotFound),
-                "an unbound record is not claimable by any account"
-            );
-        }
-        "claim_code_in_url_query" => {
-            // The code is a bearer credential: the model carries it only as a
-            // body argument, and this variant pins that there is no request
-            // shape in which it travels as a path or query component.
-            let mut service = PairingService::default();
-            let staged = service.stage("key-a", now);
-            ensure!(
-                !staged.request_id.contains('?') && !staged.pairing_code.contains('?'),
-                "pairing identifiers must not be shaped as query strings"
-            );
-            ensure!(
-                service.claim(&staged.pairing_code, account, now) == Err(UniformNotFound),
-                "an unfinalized code is not claimable regardless of carrier"
-            );
-        }
-        "claim_rate_budget_exhausted" => {
-            // Failure budget: a caller that keeps missing is locked out before
-            // it can enumerate the live code space.
-            let mut service = PairingService::default();
-            let staged = service.stage("key-a", now);
-            service
-                .finalize(&staged.request_id, account, &proof_for(account, "a"), now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            const BUDGET: u32 = 5;
-            let mut failures = 0;
-            for attempt in 0..BUDGET {
-                ensure!(
-                    service.claim(&format!("MISS{attempt:04}"), account, now)
-                        == Err(UniformNotFound),
-                    "a wrong code must refuse uniformly"
-                );
-                failures += 1;
+        "ninth_failure_preserves_pending" | "tenth_failure_consumes_code_and_expires" => {
+            let (mut service, row) = created(account, now)?;
+            let limit = if variant.starts_with("ninth") { 9 } else { 10 };
+            for _ in 0..limit {
+                ensure!(service.pair_device(&row.request_id, "WRONG", now) == Err(UniformNotFound));
             }
-            ensure!(failures == BUDGET, "the failure budget must be countable");
-            // Once locked, even the correct code must not be admitted.
-            let locked = failures >= BUDGET;
+            ensure!(service.failure_budget[&row.request_id] == limit);
+            let after = &service.records[&row.request_id];
             ensure!(
-                locked,
-                "an exhausted failure budget must lock the request rather than keep answering"
+                after.consumed == (limit == 10) && after.tombstone_until.is_some() == (limit == 10)
             );
         }
         "claim_current_device_gate_allow" => {
-            let (mut service, staged) = finalized(account, now)?;
+            let (mut service, pending) = created(account, now)?;
             let bootstrap = service
-                .claim_gated(ClaimGate::allowed(), &staged.pairing_code, account, now)
+                .claim_gated(ClaimGate::allowed(), &pending.pairing_code, account, now)
                 .map_err(|refusal| anyhow::anyhow!("allowed gate refused: {refusal:?}"))?;
             ensure!(
-                bootstrap.request_id == staged.request_id,
+                bootstrap.request_id == pending.request_id,
                 "an allowed current-device decision claims the exact request"
             );
         }
@@ -923,12 +677,12 @@ fn run_variant(variant: &str) -> Result<()> {
                 }
                 _ => gate.current_device = None,
             }
-            // A valid, finalized code: the refusal must come from the gate
+            // A valid, created code: the refusal must come from the gate
             // alone, before the code is looked up.
-            let (mut service, staged) = finalized(account, now)?;
+            let (mut service, pending) = created(account, now)?;
             let lookups = service.pending_lookups;
             ensure!(
-                service.claim_gated(gate, &staged.pairing_code, account, now)
+                service.claim_gated(gate, &pending.pairing_code, account, now)
                     == Err(GatedClaimRefusal::GateClosed),
                 "{variant} must fail closed at the current-device gate"
             );
@@ -937,14 +691,14 @@ fn run_variant(variant: &str) -> Result<()> {
                 "{variant} must refuse before pending lookup and without a failure-budget write"
             );
             ensure!(
-                service.status(&staged.request_id, &staged.pairing_code, now)
+                service.status(&pending.request_id, &pending.pairing_code, now)
                     == Some(PairingState::ReadyForClaim),
                 "{variant} must leave the pending record untouched"
             );
         }
         "failure_budget_ninth_failure_preserves_pending_state"
         | "failure_budget_tenth_failure_atomically_expires" => {
-            let (mut service, staged) = finalized(account, now)?;
+            let (mut service, pending) = created(account, now)?;
             let failures = if variant.contains("ninth") {
                 FAILURE_BUDGET_LIMIT - 1
             } else {
@@ -952,35 +706,36 @@ fn run_variant(variant: &str) -> Result<()> {
             };
             for _ in 0..failures {
                 ensure!(
-                    service.claim(&staged.pairing_code, other_account, now) == Err(UniformNotFound),
+                    service.claim(&pending.pairing_code, other_account, now)
+                        == Err(UniformNotFound),
                     "a located cross-account claim must refuse uniformly"
                 );
             }
             ensure!(
-                service.failure_budget.get(&staged.request_id) == Some(&failures),
+                service.failure_budget.get(&pending.request_id) == Some(&failures),
                 "each located failure must be counted once"
             );
-            let state = service.status(&staged.request_id, &staged.pairing_code, now);
+            let state = service.status(&pending.request_id, &pending.pairing_code, now);
             if failures < FAILURE_BUDGET_LIMIT {
                 ensure!(
                     state == Some(PairingState::ReadyForClaim)
-                        && service.claim(&staged.pairing_code, account, now).is_ok(),
+                        && service.claim(&pending.pairing_code, account, now).is_ok(),
                     "nine counted failures must leave the pending record claimable"
                 );
             } else {
                 ensure!(
                     state == Some(PairingState::Expired)
-                        && service.records[&staged.request_id]
+                        && service.records[&pending.request_id]
                             .tombstone_until
                             .is_some()
-                        && service.claim(&staged.pairing_code, account, now)
+                        && service.claim(&pending.pairing_code, account, now)
                             == Err(UniformNotFound),
                     "the tenth failure must expire, consume and tombstone the request at once"
                 );
             }
         }
         "failure_budget_unknown_id_or_code_creates_no_row" => {
-            let (mut service, _staged) = finalized(account, now)?;
+            let (mut service, _pending) = created(account, now)?;
             ensure!(
                 service.claim("CODE9999", account, now) == Err(UniformNotFound)
                     && service.resolve("ak:device_pairing_request:999999999999", "CODE9999", now)
@@ -992,33 +747,18 @@ fn run_variant(variant: &str) -> Result<()> {
                 "a failure that located no exact request must create no ledger row"
             );
         }
-        "failure_budget_exact_success_retry_does_not_count" => {
-            let mut service = PairingService::default();
-            let staged = service.stage("key-a", now);
-            let proof = proof_for(account, "a");
-            let first = service
-                .finalize(&staged.request_id, account, &proof, now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            let retry = service
-                .finalize(&staged.request_id, account, &proof, now)
-                .map_err(|refusal| anyhow::anyhow!("finalize retry refused: {refusal:?}"))?;
-            ensure!(
-                first.state == retry.state && service.failure_budget.is_empty(),
-                "a byte-identical successful retry must never count as a failure"
-            );
-        }
         "failure_budget_authorized_outcome_is_immutable" => {
-            let (mut service, staged) = finalized(account, now)?;
+            let (mut service, pending) = created(account, now)?;
             let event_ref = service
-                .pair_device(&staged.request_id, &staged.pairing_code, now)
+                .pair_device(&pending.request_id, &pending.pairing_code, now)
                 .map_err(|_| anyhow::anyhow!("pair_device must accept"))?;
             for _ in 0..FAILURE_BUDGET_LIMIT {
-                let _ = service.claim(&staged.pairing_code, other_account, now);
+                let _ = service.claim(&pending.pairing_code, other_account, now);
             }
             ensure!(
-                service.status(&staged.request_id, &staged.pairing_code, now)
+                service.status(&pending.request_id, &pending.pairing_code, now)
                     == Some(PairingState::Authorized)
-                    && service.records[&staged.request_id]
+                    && service.records[&pending.request_id]
                         .authorized_event_ref
                         .as_deref()
                         == Some(event_ref.as_str())
@@ -1027,15 +767,16 @@ fn run_variant(variant: &str) -> Result<()> {
             );
         }
         "failure_budget_transaction_rollback_is_atomic" => {
-            let (mut service, staged) = finalized(account, now)?;
+            let (mut service, pending) = created(account, now)?;
             for _ in 0..FAILURE_BUDGET_LIMIT - 1 {
-                let _ = service.claim(&staged.pairing_code, other_account, now);
+                let _ = service.claim(&pending.pairing_code, other_account, now);
             }
             // The tenth count's transaction fails to commit.
-            service.count_located_failure(&staged.request_id, now, false);
+            service.count_located_failure(&pending.request_id, now, false);
             ensure!(
-                service.failure_budget.get(&staged.request_id) == Some(&(FAILURE_BUDGET_LIMIT - 1))
-                    && service.status(&staged.request_id, &staged.pairing_code, now)
+                service.failure_budget.get(&pending.request_id)
+                    == Some(&(FAILURE_BUDGET_LIMIT - 1))
+                    && service.status(&pending.request_id, &pending.pairing_code, now)
                         == Some(PairingState::ReadyForClaim),
                 "a failed counter transaction must roll back the increment and the transition"
             );
@@ -1053,78 +794,40 @@ fn claim_refusal_setup<'a>(
     other_account: &'a str,
     now: u64,
 ) -> Result<(PairingService, String, &'a str, u64)> {
-    let mut service = PairingService::default();
-    let staged = service.stage("key-a", now);
-    let proof = proof_for(account, "a");
+    let (mut service, row) = created(account, now)?;
     Ok(match variant {
-        "claim_unknown_code" => (service, "CODE9999".to_owned(), account, now),
-        "claim_wrong_code" => {
-            service
-                .finalize(&staged.request_id, account, &proof, now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            (service, "CODE0002".to_owned(), account, now)
-        }
-        "claim_expired_code" => {
-            service
-                .finalize(&staged.request_id, account, &proof, now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            let code = staged.pairing_code.clone();
-            (service, code, account, now + PAIRING_TTL + 1)
-        }
+        "claim_unknown_code" => (service, "CODE9999".into(), account, now),
+        "claim_wrong_code" => (service, "CODE0002".into(), account, now),
+        "claim_expired_code" => (service, row.pairing_code, account, now + PAIRING_TTL),
         "claim_superseded_code" => {
-            let (service, first, _second) = superseded_pair(account, now)?;
-            let code = first.pairing_code.clone();
-            (service, code, account, now)
+            let (service, first, _) = superseded_pair(account, now)?;
+            (service, first.pairing_code, account, now)
         }
-        "claim_cross_account_code" => {
-            service
-                .finalize(&staged.request_id, account, &proof, now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            let code = staged.pairing_code.clone();
-            (service, code, other_account, now)
-        }
-        "claim_unfinalized_request" => {
-            let code = staged.pairing_code.clone();
-            (service, code, account, now)
-        }
+        "claim_cross_account_code" => (service, row.pairing_code, other_account, now),
         "claim_consumed_code" => {
-            service
-                .finalize(&staged.request_id, account, &proof, now)
-                .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-            service
-                .pair_device(&staged.request_id, &staged.pairing_code, now)
-                .map_err(|_| anyhow::anyhow!("pair_device must accept"))?;
-            let code = staged.pairing_code.clone();
-            (service, code, account, now)
+            ensure!(
+                service
+                    .pair_device(&row.request_id, &row.pairing_code, now)
+                    .is_ok()
+            );
+            (service, row.pairing_code, account, now)
         }
         other => bail!("no uniform-refusal setup for {other}"),
     })
 }
 
-/// One finalized, claimable record.
-fn finalized(account: &str, now: u64) -> Result<(PairingService, PendingRecord)> {
+fn created(account: &str, now: u64) -> Result<(PairingService, PendingRecord)> {
     let mut service = PairingService::default();
-    let staged = service.stage("key-a", now);
-    service
-        .finalize(&staged.request_id, account, &proof_for(account, "a"), now)
-        .map_err(|refusal| anyhow::anyhow!("finalize refused: {refusal:?}"))?;
-    Ok((service, staged))
+    let row = service.create(Some(account), account, "a", "one", now)?;
+    Ok((service, row))
 }
 
-/// One account, two finalized records: the first is superseded by the second.
 fn superseded_pair(
     account: &str,
     now: u64,
 ) -> Result<(PairingService, PendingRecord, PendingRecord)> {
-    let mut service = PairingService::default();
-    let first = service.stage("key-a", now);
-    service
-        .finalize(&first.request_id, account, &proof_for(account, "a"), now)
-        .map_err(|refusal| anyhow::anyhow!("first finalize refused: {refusal:?}"))?;
-    let second = service.stage("key-b", now);
-    service
-        .finalize(&second.request_id, account, &proof_for(account, "b"), now)
-        .map_err(|refusal| anyhow::anyhow!("second finalize refused: {refusal:?}"))?;
+    let (mut service, first) = created(account, now)?;
+    let second = service.create(Some(account), account, "b", "two", now)?;
     Ok((service, first, second))
 }
 
@@ -1133,8 +836,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn registered_pairing_cases() {
+        run_device_pairing_code_claim_suite().unwrap();
+    }
+
+    #[test]
     fn state_labels_stay_canonical() {
-        assert_eq!(PairingState::Staged.as_str(), "staged");
         assert_eq!(PairingState::ReadyForClaim.as_str(), "ready_for_claim");
         assert_eq!(PairingState::Authorized.as_str(), "authorized");
         assert_eq!(PairingState::Expired.as_str(), "expired");

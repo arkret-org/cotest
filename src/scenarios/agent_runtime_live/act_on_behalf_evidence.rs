@@ -341,15 +341,17 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         .into_iter()
         .find(|item| {
             item.attestation.request_event_id == private.event_id
-                && item.attestation.request_id == selected_request.request_id
+                && item.descriptor.request_id == selected_request.request_id
                 && item.terminal_decision.is_none()
         })
-        .context("missing H attestation for the private request")?
-        .attestation;
-    attestation.matches_approval(&approved)?;
+        .context("missing H attestation for the private request")?;
+    let descriptor = attestation.descriptor;
+    let attestation = attestation.attestation;
+    attestation.matches_approval(&descriptor, &approved)?;
     let with_request = |event| {
         let mut submission = arkret_wire::EventAdmissionSubmission::new(event);
         submission.request_attestation = Some(Box::new(attestation.clone()));
+        submission.request_descriptor = Some(Box::new(descriptor.clone()));
         submission
     };
     let approved_outcome: AuthoritySubmitResponseBody = serde_json::from_value(
@@ -833,11 +835,11 @@ async fn confirm_target(
             item.attestation.request_event_id == private.event_id
                 && item.terminal_decision.is_none()
         })
-        .context("H did not list the current negative-case request")?
-        .attestation;
-    proof.matches_approval(&event)?;
+        .context("H did not list the current negative-case request")?;
+    proof.attestation.matches_approval(&proof.descriptor, &event)?;
     let mut submission = arkret_wire::EventAdmissionSubmission::new(event);
-    submission.request_attestation = Some(Box::new(proof));
+    submission.request_attestation = Some(Box::new(proof.attestation));
+    submission.request_descriptor = Some(Box::new(proof.descriptor));
     expect_json(
         deployment
             .controller

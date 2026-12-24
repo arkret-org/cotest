@@ -24,6 +24,35 @@ with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
 
 
 class FrozenProductTests(unittest.TestCase):
+    def test_cadra_requires_one_local_library_test_product(self):
+        target = {"name": "cadra", "kind": ["lib"], "src_path": str(runner.gate.ROOT / "cadra/src/lib.rs")}
+        metadata = {"target_directory": str(self.output),
+                    "packages": [{"id": "peer", "targets": [target]}]}
+        binary = self.output / "cadra-test"
+        binary.write_bytes(b"product metadata fixture only")
+        row = {"reason": "compiler-artifact", "executable": str(binary), "target": target,
+               "package_id": "peer", "profile": {"test": True}}
+        verify = runner.gate.cadra_peer_executable
+        self.assertEqual(verify(json.dumps(row), metadata), binary.resolve())
+        for log in ("", json.dumps(row) + "\n" + json.dumps(row),
+                    json.dumps(dict(row, profile={"test": False})),
+                    json.dumps(dict(row, package_id="foreign")),
+                    json.dumps(dict(row, executable=str(Path(__file__).resolve())))):
+            with self.assertRaises(ValueError):
+                verify(log, metadata)
+
+    def test_managed_host_keeps_the_caller_build_configuration(self):
+        # The successful path validates the binary against cargo metadata.
+        # Stop at the build boundary to check both inherited and unset paths.
+        for environment in ({}, {"CARGO_TARGET_DIR": "caller-owned"}):
+            with self.subTest(environment=environment):
+                original = environment.copy()
+                with patch.object(runner, "execute", side_effect=RuntimeError("build boundary")) as execute:
+                    with self.assertRaisesRegex(RuntimeError, "build boundary"):
+                        runner.build_managed_applet_host(self.output, environment)
+                    self.assertEqual(execute.call_args.args[4], original)
+                    self.assertEqual(environment, original)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="cotest-native-product-copy-")
         self.addCleanup(self.temp.cleanup)
@@ -180,6 +209,7 @@ class FrozenProductTests(unittest.TestCase):
         self.assertEqual(runner.native_service_names(None), ("coland", "coauth", "floria"))
         self.assertEqual(runner.native_service_names(["push_gateway"]), ("coland", "coauth", "floria"))
         self.assertEqual(runner.native_service_names(["account_erasure_status"]), ("coland", "coauth", "floria"))
+        self.assertEqual(runner.native_service_names(["account_private_storage"]), ("coland", "coauth", "floria"))
         self.assertEqual(runner.native_service_names(["account_device_pairing"]), ("coland", "coauth"))
         self.assertEqual(runner.native_service_names(["account_device_pairing", "push_gateway"]), ("coland", "coauth", "floria"))
 

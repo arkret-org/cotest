@@ -792,7 +792,7 @@ async fn admission_native_last_resort(
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
         )
         .unwrap(),
-        claim_request_token: claim.claim_request_token.clone(),
+        claim_request_token: claim.claim_receipt.claim_request_token.clone(),
         keypackage_ref: arkret_wire::NonEmptyString::new(reference.clone()).unwrap(),
         recipient: RecipientMlsDurableSigner::RealmDevice {
             recipient_actor_id: recipient.actor_id.clone(),
@@ -1556,7 +1556,10 @@ async fn admission_claimed_target_fence(
         "https://arkret.org/problems/endpoint_revoked_or_fenced"
     );
     assert_eq!(problem["reason_code"], "device_unauthorized");
-    assert_eq!(problem["detail"], "Realm actor status gate is not active");
+    assert_eq!(
+        problem["recovery_class"],
+        json!(arkret_wire::RecoveryClass::ReauthenticateOrRecover)
+    );
     assert_eq!(
         boxed_step(|| obligation_mls_footprint(fixture)).await,
         before
@@ -1581,6 +1584,29 @@ async fn admission_claimed_target_fence(
         .unwrap()
         .unwrap();
     assert!(retained.consumed_at.is_none());
+}
+
+async fn admission_snapshot(
+    fixture: &Fixture,
+    authority: &coland_storage::AppletManagedDeviceAuthority,
+    response: &mut salvo::Response,
+) -> arkret_wire::RealmStateSnapshot {
+    let body: Value = response.take_json().await.unwrap();
+    assert!(body["manifest"].get("signature").is_none());
+    let id = serde_json::from_value(body["manifest"]["snapshot_id"].clone()).unwrap();
+    let original = fixture.state.test_persistence().authority_commits()
+        .issued_realm_state_snapshot_for_actor(&fixture.realm, &authority.actor_id, &id, &fixture.state.service_core_id())
+        .await.unwrap().expect("actor-bound issued original");
+    admission_verify_snapshot(fixture, &original);
+    let manifest = arkret_canonical::unsigned_value(&original, &["signature"]).unwrap();
+    assert_eq!(body["manifest"], manifest);
+    let pages = original.compact_pages().unwrap();
+    assert_eq!(pages.len(), 1);
+    assert_eq!(body["page"]["snapshot_id"], serde_json::json!(id));
+    assert_eq!(body["page"]["page_index"], 0);
+    assert_eq!(body["page"]["entries"], serde_json::json!(pages[0]));
+    assert!(body.get("next_cursor").is_none() && body["page"].get("next_cursor").is_none());
+    original
 }
 
 fn admission_verify_snapshot(fixture: &Fixture, snapshot: &arkret_wire::RealmStateSnapshot) {
@@ -1747,7 +1773,7 @@ async fn admission_terminal_read_renewal(
     })
     .await;
     let mut head = boxed_step(|| admission_snapshot_response(fixture, authority, None)).await;
-    let snapshot: arkret_wire::RealmStateSnapshot = head.take_json().await.unwrap();
+    let snapshot = admission_snapshot(fixture, authority, &mut head).await;
     admission_verify_snapshot(fixture, &snapshot);
     // A short terminal grant does not remove an independently authorized
     // Service read. The actual installation deadlines are tested separately.
@@ -1760,10 +1786,7 @@ async fn admission_terminal_read_renewal(
         boxed_step(|| admission_snapshot_response(fixture, authority, Some(&snapshot.snapshot_id)))
             .await;
     assert_eq!(
-        independently_authorized
-            .take_json::<arkret_wire::RealmStateSnapshot>()
-            .await
-            .unwrap(),
+        admission_snapshot(fixture, authority, &mut independently_authorized).await,
         snapshot
     );
     let restored = boxed_step(|| {
@@ -1778,7 +1801,7 @@ async fn admission_terminal_read_renewal(
         Some(StatusCode::OK),
         "a new terminal source preserves the same archived snapshot"
     );
-    let same: arkret_wire::RealmStateSnapshot = response.take_json().await.unwrap();
+    let same = admission_snapshot(fixture, authority, &mut response).await;
     assert_eq!(same, snapshot);
     admission_verify_snapshot(fixture, &same);
     restored
@@ -1910,19 +1933,13 @@ async fn admission_snapshot_expiry(
 ) {
     let mut head = boxed_step(|| admission_snapshot_response(fixture, authority, None)).await;
     assert_eq!(head.status_code, Some(StatusCode::OK));
-    let snapshot: arkret_wire::RealmStateSnapshot = head.take_json().await.unwrap();
+    let snapshot = admission_snapshot(fixture, authority, &mut head).await;
     admission_verify_snapshot(fixture, &snapshot);
     let mut by_ref =
         boxed_step(|| admission_snapshot_response(fixture, authority, Some(&snapshot.snapshot_id)))
             .await;
     assert_eq!(by_ref.status_code, Some(StatusCode::OK));
-    assert_eq!(
-        by_ref
-            .take_json::<arkret_wire::RealmStateSnapshot>()
-            .await
-            .unwrap(),
-        snapshot
-    );
+    assert_eq!(admission_snapshot(fixture, authority, &mut by_ref).await, snapshot);
     let before = boxed_step(|| admission_read_footprint(fixture)).await;
     let mut prepared =
         boxed_step(|| admission_snapshot_response(fixture, authority, Some(&snapshot.snapshot_id)))

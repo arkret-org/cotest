@@ -960,6 +960,7 @@ async fn run_lifecycle(
     bob.client
         .post("/_arkret/self/device-messages/ack")
         .json(&DeviceMessagesAcknowledgementRequestBody {
+            acknowledged_indices: vec![0],
             acknowledgement_token,
         })
         .send()

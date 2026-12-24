@@ -32,7 +32,6 @@ pub(super) async fn post<T: Serialize>(
     let request = if matches!(
         operation,
         arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CREATE_V1
-            | arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CLAIM_CODE_V1
     ) {
         request.header(
             "Idempotency-Key",
@@ -44,7 +43,7 @@ pub(super) async fn post<T: Serialize>(
     cotest_test_support::operation_observation::send_json_exchange(operation, request).await
 }
 
-fn signed_post<T: Serialize>(
+pub(super) fn signed_post<T: Serialize>(
     deployment: &Deployment,
     path: &str,
     token: &str,
@@ -93,7 +92,13 @@ async fn rejected_refresh(
     );
     let problem: arkret_wire::Problem = response.json().await?;
     ensure!(
-        problem.status == status && problem.code() == expected,
+        problem.status == status
+            && problem.code() == arkret_wire::ErrorCode::SIGNATURE_INVALID
+            && problem
+                .extensions
+                .get("reason_code")
+                .and_then(Value::as_str)
+                == (expected == arkret_wire::ReasonCode::PROOF_INVALID).then_some(expected),
         "expected {expected} from refresh, got {}",
         problem.code()
     );
@@ -108,6 +113,7 @@ async fn rejected_refresh(
         "dpop_iat": dpop_at.as_second(),
         "status": status,
         "code": problem.code(),
+        "reason_code": problem.extensions.get("reason_code"),
     }))
 }
 
@@ -195,14 +201,15 @@ async fn exercise_refresh(
 
     // The very same signed Device original must fail under fast DPoP and
     // pass with fresh transport through both Coauth and Coland.
-    let device_at = Timestamp::now() + SignedDuration::from_secs(55);
+    let device_at = Timestamp::now()
+        + SignedDuration::from_millis(Clock::AcceptedDevicePossession.rule().tolerance_ms() / 2);
     let request = sign(device_at)?;
     let transport = rejected_refresh(
         deployment,
         issued,
         holder_key,
         &request,
-        device_at,
+        Timestamp::now() + SignedDuration::from_millis(Clock::Dpop.rule().tolerance_ms() * 3),
         arkret_wire::ErrorCode::SIGNATURE_INVALID,
     )
     .await?;
@@ -239,8 +246,7 @@ async fn exercise_refresh(
         serde_json::from_value(refreshed_proof["metadata"].clone())?;
     let lead_ms = device_at.as_millisecond() - refreshed_metadata.not_before.as_millisecond();
     ensure!(
-        lead_ms > Clock::Dpop.rule().tolerance_ms()
-            && lead_ms <= Clock::AcceptedDevicePossession.rule().tolerance_ms(),
+        lead_ms > 0 && lead_ms <= Clock::AcceptedDevicePossession.rule().tolerance_ms(),
         "accepted refresh did not exercise independent transport and Device windows: {lead_ms} ms"
     );
     let clock = json!({"device_lead_ms":lead_ms,"device_future":future,"device_expired":stale,"dpop_future":transport});

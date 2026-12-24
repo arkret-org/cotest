@@ -95,7 +95,8 @@ class NativeOperationContractGates(unittest.TestCase):
         sender = {"kind": "account", "account_id": {"principal_id": "sender", "station_id": "A"}}
         holder = {"principal_id": "holder", "station_id": "H"}
         envelope = {"component": "same actual encrypted envelope"}
-        invitation = {"call_id": "call", "media": {"audio": True, "video": False, "screen": False},
+        invitation = {"call_id": "call", "holder_account_id": holder, "inviter_actor_id": sender,
+                      "media": {"audio_enabled": True, "video_enabled": False, "screen_share_enabled": False},
                       "expires_at": "2026-11-15T00:00:30.000Z", "proof": {"verification_method": "method"}}
         request = {"invitation": invitation, "envelope": envelope}
         outstanding = {**request, "subject_actor_id": {"kind": "account", "account_id": holder},
@@ -106,28 +107,43 @@ class NativeOperationContractGates(unittest.TestCase):
                     "authority_generation": "0", "evaluated_at": "2026-11-15T00:00:00.000Z",
                     "expires_at": "2026-11-15T00:00:30.000Z"}
         plaintext = {"kind": "ak.call.signal", "signal_kind": "invite", "call_id": "call",
-                     "data": {"media": {"audio": True, "video": False}}}
+                     "data": {"media": {"audio_enabled": True, "video_enabled": False}}}
         encoded = base64.urlsafe_b64encode(json.dumps(plaintext).encode()).decode().rstrip("=")
         delivery = {"envelope": envelope, "plaintext_base64url": encoded, "received_at": "2026-11-15T00:00:01.000Z",
-                    "delivery_authority": {"recipient_account_id": holder,
+                    "delivery_authority": {
                     "key": {"actor": sender, "verification_method": "method"},
-                    "call_invitation": {"invitation": invitation, "request": outstanding, "decision": decision}}}
+                    "call_invitation": invitation}}
         gate.call_invitation_delivery(delivery, request, sender, holder, "device", True)
+        gate.call_invitation_verdict(outstanding, decision, delivery["received_at"], True)
         missing = copy.deepcopy(delivery)
         missing["delivery_authority"].pop("call_invitation")
-        with self.assertRaisesRegex(ValueError, "Deferred has no exact actual recipient"):
-            gate.call_invitation_delivery(missing, request, sender, holder, "device", True)
-        with self.assertRaisesRegex(ValueError, "revoked invitation retained"):
-            gate.call_invitation_delivery(delivery, request, sender, holder, "device", False)
         gate.call_invitation_delivery(missing, request, sender, holder, "device", False)
+        for item, admitted in ((missing, True), (delivery, False)):
+            with self.subTest(admitted=admitted), self.assertRaisesRegex(ValueError, "ringing evidence"):
+                gate.call_invitation_delivery(item, request, sender, holder, "device", admitted)
         changed = copy.deepcopy(delivery)
-        changed["delivery_authority"]["call_invitation"]["request"]["nonce"] = "eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXk"
-        with self.assertRaisesRegex(ValueError, "Deferred has no exact actual recipient"):
+        changed["delivery_authority"]["call_invitation"]["call_id"] = "other"
+        with self.assertRaisesRegex(ValueError, "ringing evidence"):
             gate.call_invitation_delivery(changed, request, sender, holder, "device", True)
         changed = copy.deepcopy(delivery)
-        changed["delivery_authority"]["recipient_account_id"]["station_id"] = "other"
+        changed["delivery_authority"]["key"]["verification_method"] = "other"
+        with self.assertRaisesRegex(ValueError, "actual producer"):
+            gate.call_invitation_delivery(changed, request, sender, holder, "device", True)
+        changed = copy.deepcopy(request)
+        changed["invitation"]["holder_account_id"]["station_id"] = "other"
         with self.assertRaisesRegex(ValueError, "full recipient"):
-            gate.call_invitation_delivery(changed, request, sender, holder, "device", True)
+            gate.call_invitation_delivery(delivery, changed, sender, holder, "device", True)
+        for field in ("audio_enabled", "video_enabled", "screen_share_enabled"):
+            changed = copy.deepcopy(delivery)
+            modified = copy.deepcopy(plaintext)
+            modified["data"]["media"][field] = not invitation["media"][field]
+            changed["plaintext_base64url"] = base64.urlsafe_b64encode(json.dumps(modified).encode()).decode().rstrip("=")
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "decrypted Call invite"):
+                gate.call_invitation_delivery(changed, request, sender, holder, "device", True)
+        changed = copy.deepcopy(outstanding)
+        changed["nonce"] = "eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXk"
+        with self.assertRaisesRegex(ValueError, "fresh outstanding"):
+            gate.call_invitation_verdict(changed, decision, delivery["received_at"], True)
         for received in ("2026-11-14T23:59:59.000Z", "2026-11-15T00:00:30.000Z"):
             with self.subTest(received=received), self.assertRaisesRegex(ValueError, "fresh outstanding"):
                 gate.call_invitation_verdict(outstanding, decision, received, True)
@@ -336,10 +352,20 @@ class NativeOperationContractGates(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exact accepted Realm"):
             gate.native_genesis_realm(original)
 
+    def test_authenticated_snapshot_pages_cannot_be_lost_or_reordered(self):
+        pages = [[{"key": 1}], [{"key": 2}]]
+        manifest = {"page_digests": ["sha256:" + gate.canonical_digest(p) for p in pages],
+                    "total_entry_count": "2"}
+        stored = {"manifest": manifest, "pages": pages}
+        self.assertEqual(gate.snapshot_pages(stored)[1], pages[0] + pages[1])
+        for altered in (pages[:1], pages[::-1], [pages[0], pages[0]]):
+            with self.assertRaises(ValueError):
+                gate.snapshot_pages(dict(stored, pages=altered))
+
     def test_snapshot_receive_cut_cannot_be_an_earlier_remote_signature_or_expired_time(self):
         evidence = {"bootstrap": {"authority_bundle": {"current_assertion": {
             "signature": {"created_at": "2026-10-26T00:00:00Z"}, "expires_at": "2026-10-26T00:05:00Z"}},
-            "snapshot": {"created_at": "2026-10-26T00:00:01Z"}},
+            "snapshot": {"manifest": {"created_at": "2026-10-26T00:00:01Z"}}},
             "bootstrap_received_at": "2026-10-26T00:00:02Z"}
         # This checks the local clock boundary only, never native authority.
         gate.native_snapshot_receive_cut(evidence)
@@ -378,6 +404,40 @@ class NativeOperationContractGates(unittest.TestCase):
             capture(valid, base64.urlsafe_b64encode(b"null").decode().rstrip("="))
             report = schema_audit.audit(document, directory)
             self.assertEqual(report["findings"][0]["keyword"], "registered_empty_body")
+
+            # A valid attempt must never hide a malformed retained artifact.
+            capture(valid)
+            path = directory / "component.json"
+            document["cases"] = {"component": {"artifact": path.name}}
+            capture(root)
+            report = schema_audit.audit(document, directory)
+            self.assertEqual(report["checked_bodies"], 4)
+            self.assertFalse(report["schema_valid"])
+            self.assertEqual(report["findings"][0]["artifact"], path.name)
+
+    def test_survivor_rejects_another_device_and_reused_nonce(self):
+        prior = {"account_id": "account", "device_generation": 1, "endpoint_subject": "device",
+                 "candidate_pop_signature": "prior", "issuer_signature": "issuer"}
+        candidate = {"account_id": "account", "device_generation": 2, "endpoint_subject": "device"}
+        pending = {"candidate": candidate, "candidate_digest": "digest"}
+        request = {"account_id": "account", "endpoint_subject": "device", "holder_signature": "holder"}
+        operation = "ak.gate.station.endpoint_reconfirmation.command.exchange.v1"
+        initial = {"operation_id": operation, "request_body": dict(request, nonce="one"),
+                   "explicit_request_headers": {}, "response_body": pending}
+        confirmed = {"operation_id": operation, "explicit_request_headers": {},
+                     "request_body": dict(request, nonce="two", candidate_digest="digest", candidate_pop_signature="pop"),
+                     "response_body": dict(pending, candidate_pop_signature="pop")}
+        rows = [{"operation_id": "ak.self.endpoint_reconfirmation.command.register.v1",
+                 "request_body": {"candidate": candidate}, "response_body": pending}, initial, confirmed]
+        evidence = {"survivor": {"event": {"payload": {"endpoint_capability_certificate": prior}}},
+                    "observations": {"exchanges": rows}}
+        gate.survivor_reconfirmation(evidence)
+        for obj, changes in ((prior, {"endpoint_subject": "different"}), (prior, {"device_generation": 2}),
+                             (initial["request_body"], {"nonce": "two"}),
+                             (confirmed["explicit_request_headers"], {"authorization": "injected"}),
+                             (confirmed["response_body"], {"candidate_pop_signature": "changed"})):
+            with self.subTest(changes=changes), patch.dict(obj, changes), self.assertRaises(ValueError):
+                gate.survivor_reconfirmation(evidence)
 
     def test_altered_or_unbound_native_original_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -469,8 +529,34 @@ class NativeOperationContractGates(unittest.TestCase):
         with self.assertRaises((KeyError, ValueError)):
             gate.account_identity_creation({"authority_originals": {}, "observations": {"exchanges": []}})
 
+    def test_private_push_route_revocation_advances_the_same_registered_route_once(self):
+        route = {"device_id": "device", "account_id": "account", "push_route": "route"}
+        active = {"event_id": "first", "kind": "ak.device.push_route", "actor_id": "owner",
+                  "payload": {**route, "expected_server_revision": "0"}}
+        revoked = {**active, "event_id": "second", "payload": {**route, "revoked": True,
+                                                              "expected_server_revision": "1"}}
+        response = {"revision": "2", "accepted_event_id": "second"}
+        original = {"route": {"route_value": revoked["payload"], "revoked": True,
+                               "accepted_event_id": "second", "revision": 2},
+                    "event_original": {"outcome": response, "envelope": revoked},
+                    "shared_events": 0, "stream_commits": 0}
+        evidence = {"request": revoked, "registration": {"device_id": "device", "event": active},
+                    "registered": {"registration_id": "registration"},
+                    "unregistration": {"registration_id": "registration", "event": revoked},
+                    "response": response, "replay": response, "original": original, "after": original,
+                    "device_authorization": {"event": {"actor_id": "owner"}}}
+        gate.actor_private(evidence)
+        for mutate in (lambda row: row["response"].update(revision="1"),
+                       lambda row: row["unregistration"].update(registration_id="other"),
+                       lambda row: row["registration"]["event"]["payload"].update(push_route="other")):
+            changed = copy.deepcopy(evidence)
+            mutate(changed)
+            with self.assertRaises(ValueError):
+                gate.actor_private(changed)
+
     def test_new_native_acknowledgements_cannot_replace_domain_effects(self):
-        for proof in (gate.actor_private, gate.mimi_message, gate.watch_current,
+        for proof in (gate.capture_blob, gate.recovery_handoff, gate.account_policy_recovery, gate.mls_interop,
+                      gate.actor_private, gate.mimi_message, gate.watch_current,
                       gate.media_token, gate.peer_invite, gate.peer_keypackage_claims, gate.peer_contacts):
             with self.subTest(proof=proof.__name__), self.assertRaises((KeyError, ValueError)):
                 proof({"accepted": True})
@@ -555,7 +641,8 @@ class AppletInstallationProofGates(unittest.TestCase):
                  "applet_id":"component-applet","service_id":"component-service","package_digest":"component-package",
                  "approval_request":{},"actor_policy":{},"e2ee_policy":{},"widget_policy":{},
                  "registration_event":reg["event"],"capability_grant_events":[grant["event"]]}
-        request = {"applet_package":package,"authoring_request_basis":basis,"plan_digest":"component-plan"}
+        install_plan = {"applet_id":basis["applet_id"], "package_digest":basis["package_digest"]}
+        request = {"applet_package":package,"authoring_request_basis":basis,"plan_digest":"sha256:"+gate.canonical_digest(install_plan)}
         install = {"install_id":"component-install","applet_id":"component-applet","service_id":"component-service",
                    "registration_event_id":reg["event"]["event_id"],"registration_epoch":"component-epoch",
                    "capability_grant_ids":["component-grant"],"rejections":[]}
@@ -584,7 +671,7 @@ class AppletInstallationProofGates(unittest.TestCase):
                     "snapshots":{"before":before,"after_preview":before,"installed":installed,"install_replay":installed,"revoke_preview":installed,"revoked":revoked,"after_replays":revoked},
                     "material_request":{"effective_scope":scope,"grant_ids":["component-grant"]},"active":material(True),"inactive":material(False),"still_inactive":material(False),
                     "revoke_preview_request":{"component":"preview"},"revoke_preview":{"revoke_plan":plan},"revoke_request":revoke_request,"revoke_key":"component-revoke-key",
-                    "revoked":outcome,"revoke_replay":outcome,"invalid_material_signature":{"status":401,"problem":{"status":401,"type":"https://arkret.org/problems/http_signature_invalid"}}}
+                 "revoked":outcome,"revoke_replay":outcome,"invalid_material_signature":{"status":401,"problem":{"status":401,"type":"https://arkret.org/problems/signature_invalid","reason_code":"http_signature_invalid"}}}
         exchanges = []
         def exchange(operation, body, response, status=200, headers=None):
             raw = json.dumps(body,sort_keys=True,separators=(",",":")).encode()
@@ -596,7 +683,7 @@ class AppletInstallationProofGates(unittest.TestCase):
             exchanges.append({"operation_id":operation,"request_body":body,"response_body":response,"response_status":status,
                               "explicit_request_headers":h,"request_json_base64url":base64.urlsafe_b64encode(raw).decode().rstrip("=")})
         intent = {k:copy.deepcopy(v) for k,v in basis.items() if k not in {"registration_event","capability_grant_events"}}
-        exchange("ak.self.applet.install.read.preview.v1",{"install_intent":intent,"applet_package":copy.deepcopy(package)},{"plan":{"plan_digest":"component-plan"}})
+        exchange("ak.self.applet.install.read.preview.v1",{"install_intent":intent,"applet_package":copy.deepcopy(package)},{"plan":install_plan})
         for status in [201,200,200]:exchange("ak.self.applet.command.install.v1",request,install,status,{"idempotency-key":"component-install-key"})
         for name in ["active","inactive","still_inactive"]:exchange("ak.edge.applet.authority_material.read.resolve.v1",evidence["material_request"],evidence[name])
         exchange("ak.self.applet.revoke.read.preview.v1",evidence["revoke_preview_request"],evidence["revoke_preview"])
@@ -630,6 +717,8 @@ class AppletInstallationProofGates(unittest.TestCase):
             lambda x:x["observations"]["exchanges"][1]["explicit_request_headers"].update({"idempotency-key":"new-key"}),
             lambda x:x["observations"]["exchanges"][4]["explicit_request_headers"].update({"source-service-id":"borrowed-station"}),
             lambda x:x["invalid_material_signature"].update(status=200),
+            lambda x:x["invalid_material_signature"]["problem"].update(type="https://arkret.org/problems/invalid_request"),
+            lambda x:x["invalid_material_signature"]["problem"].pop("reason_code"),
         ]
         for mutate in changes:
             changed=copy.deepcopy(evidence); mutate(changed)

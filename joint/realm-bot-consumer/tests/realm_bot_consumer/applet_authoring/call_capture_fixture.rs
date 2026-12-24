@@ -365,6 +365,27 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
         pending
     );
 
+    // Seal under the Start epoch before advancing the group. The frozen
+    // stream binds its key commitment, nonce prefix and exact blob bytes.
+    let context = serde_json::from_value(json!({
+        "scope_ref":scope, "call_id":call, "recording_id":"segment-1",
+        "focus_id":"capture-focus", "media_service_id":package.service_id,
+        "recording_start_event_id":start.event_id,
+    })).unwrap();
+    let key = arkret_mls::derive_rtc_recording_key(&recording_group, &context).unwrap();
+    let mut encoder = arkret_crypto::call_recording::RecordingStreamEncoder::fresh(
+        key.as_slice().try_into().unwrap(), context, recording_key_ref.clone(), 1024,
+        "audio/ogg".into(), arkret_canonical::DigestSuite::Sha256,
+    ).unwrap();
+    let mut ciphertext = Vec::new();
+    let mut collect = |segment: &[u8]| {
+        ciphertext.extend_from_slice(segment);
+        Ok(())
+    };
+    encoder.push_to(b"recording fixture", &mut collect).unwrap();
+    let encoded = encoder.finish(collect).unwrap();
+    assert_eq!(encoded.size_bytes(), ciphertext.len() as u64);
+
     let next_recording_key = if matches!(scenario, CaptureScenario::KeySources) {
         let next = realm_native_fixture::boxed_step(|| {
             key_source_cases::advance(&factory.fixture, &call_scope, &mut recording_group)
@@ -381,9 +402,9 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
 
     // Store public ciphertext metadata through the real delivery service. It
     // is deliberately opaque to the Station; receiver AEAD is a separate test.
-    let ciphertext = b"opaque encrypted recording fixture".to_vec();
     let digest = arkret_canonical::sha256_hex(&ciphertext);
     let blob_ref = format!("ak:blob:sha256:{digest}");
+    assert_eq!(encoded.blob_ref().as_str(), blob_ref);
     let storage_key = factory.fixture.state.test_object_key_for_sha256(&digest);
     factory
         .fixture
@@ -438,10 +459,7 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
     assert_eq!(stored_blob.size_bytes, ciphertext.len() as i64);
     let artifact = json!({"schema":"ak.schema.call_recording_artifact.v1","scope_ref":{"kind":"realm","realm_id":factory.fixture.realm},"call_id":call,
         "recording_id":"segment-1","recording_start_event_id":start.event_id,"blob_ref":blob_ref,"size_bytes":ciphertext.len(),
-        "duration_ms":10,"media_type":"audio/ogg","encryption":{"encryption_algorithm":"mls_exporter_aead_xchacha20poly1305_stream",
-            "exporter_label":"ak.rtc-recording-key-v1","context":{"scope_ref":{"kind":"realm","realm_id":factory.fixture.realm},"call_id":call,"recording_id":"segment-1",
-                "focus_id":"capture-focus","media_service_id":package.service_id,"recording_start_event_id":start.event_id},
-            "key_ref":recording_key_ref,"nonce_prefix":arkret_canonical::base64url_encode([0x53;19]),"segment_bytes":1024},
+        "duration_ms":10,"media_type":"audio/ogg","encryption":encoded.encryption(),
         "retention":retention,"produced_by":{"kind":"media_service","service_id":package.service_id},"recording_initiator_capability_grant_id":initiator,
         "created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())});
     let service_grant_for = |action: &str| {

@@ -1087,7 +1087,13 @@ async fn activate_fixture_handoff(
     bundle.current_assertion.current_service_id = handoff.to_service_id.clone();
     bundle.current_assertion.last_handoff_ref = Some(handoff.handoff_id.clone());
     bundle.current_assertion.realm_stream_head = head;
-    bundle.current_assertion.expires_at = at + jiff::SignedDuration::from_mins(5);
+    bundle.current_assertion.expires_at = at
+        + jiff::SignedDuration::from_millis(
+            arkret_wire::ProtocolTimeToleranceScenario::RealmCurrentAssertion
+                .rule()
+                .max_lifetime_ms
+                .expect("registered assertion lifetime"),
+        );
     bundle.current_assertion.signature = sign_detached_object(
         &arkret_canonical::unsigned_value(&bundle.current_assertion, &["signature"]).unwrap(),
         DetachedSignatureContext::RealmAuthorityCurrentAssertion,
@@ -1102,7 +1108,7 @@ async fn activate_fixture_handoff(
     let activation = AuthorityRealmAuthorityHandoffRequestBody {
         handoff,
         final_stream_heads: heads,
-        snapshot,
+        snapshot: snapshot.manifest().unwrap(),
         authority_bundle: bundle,
         private_state: manifest.clone().into(),
     };

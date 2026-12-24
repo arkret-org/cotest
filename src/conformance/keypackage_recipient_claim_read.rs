@@ -547,7 +547,6 @@ impl World {
                     .context("claim endpoint certificate")?
                     .clone(),
             ],
-            claim_request_token,
             claim_receipt: receipt,
             claims,
         };

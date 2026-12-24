@@ -109,9 +109,13 @@ impl RealmBotConsumer for SavfoxBotConsumer {
                 socket.shutdown().await.unwrap();
             }
         }));
-        let home =
-            std::env::temp_dir().join(format!("realm-bot-consumer-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&home).unwrap();
+        // Both worker incarnations must observe the same durable state.
+        // Release this test's isolated home only after the replacement exits.
+        let home_guard = tempfile::Builder::new()
+            .prefix("realm-bot-consumer-")
+            .tempdir()
+            .unwrap();
+        let home = home_guard.path().to_path_buf();
         std::fs::write(
             home.join("config.toml"),
             format!(

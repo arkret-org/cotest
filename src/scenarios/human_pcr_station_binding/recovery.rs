@@ -335,6 +335,11 @@ impl PreparedCandidate {
             )
             .await?,
         )?;
+        let replay = expect_json(
+            candidate.post("/_arkret/self/security-transactions").canonical_json(&body)?,
+            reqwest::StatusCode::OK,
+        ).await?;
+        ensure!(replay == serde_json::to_value(&projected)?, "Recovery create replay differed");
         let completion = completion_from_create_response(projected, create)?;
         self.finish(completion)
     }
@@ -587,11 +592,30 @@ async fn publish_word_policy(
         "recovery policy without Authority approval returned {}",
         refused.status()
     );
-    let approved = cotest_test_support::native_content::approved_recovery_policy_submission(
-        &founding.sdk(),
-        event.clone(),
+    let authority = founding
+        .sdk()
+        .describe_for_role(arkret_wire::ServiceKind::Station)
+        .await?
+        .authentication_metadata
+        .account_authority
+        .context("missing Account Authority")?;
+    let gate = founding
+        .sdk()
+        .with_account_gate(&authority.gate_account_base_url)?;
+    let endpoint = gate
+        .base_url()
+        .join("/_arkret/gate/account/recovery-policy-approvals")?;
+    let target =
+        arkret_wire::recovery_policy_approval::RecoveryPolicyApprovalRequestBody::for_event(
+            &event,
+        )?;
+    let response = cotest_test_support::operation_observation::send_json_exchange(
+        "ak.gate.account.recovery_policy_approval.command.issue.v1",
+        founding.post(endpoint.as_str()).json(&target),
     )
     .await?;
+    let mut approved = arkret_wire::EventAdmissionSubmission::new(event.clone());
+    approved.recovery_policy_approval = Some(Box::new(serde_json::from_value(response)?));
     let approval = approved.recovery_policy_approval.as_ref().context(
         "ak.gate.account.recovery_policy_approval.command.issue.v1 returned no approval",
     )?;

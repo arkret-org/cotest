@@ -28,7 +28,7 @@ fn hpke_info(backup: &KeyBackup) -> Result<Vec<u8>> {
     }))?)
 }
 
-fn core_packet(
+pub(crate) fn core_packet(
     author: &DeviceAuthor,
     predecessor: &KeyBackup,
     policy: &arkret_models_crypto::RecoveryPolicy,

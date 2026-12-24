@@ -6,7 +6,7 @@ import { randomBytes, sign, type KeyObject } from "node:crypto";
 import { activateRealmMlsApi, addRealmMlsMemberApi } from "../../helpers/coland-api/mls";
 import { expect, test, type APIRequestContext } from "../../helpers/arkret-test";
 import { colandBaseUrl, colandServiceDid, colandServiceId } from "../../helpers/env";
-import { accountActorId, authHeaders, canonicalEventTimestamp, canonicalTimestamp, canonicalJson, sdkEventDerivedIds, createRealmApi, joinRealmMemberByInviteApi, sendMessageApi, discoverRealmAuthorityRootRef, queryRealmEventsApi, rawSubmitSignedEventApi, realmAuthorityRootRef, retypeEventDerivedId, resolveDefaultStrandId, signedEventEnvelope, submitSignedEventApi, typedId, uuidV7, serviceActorId, wireErrCode } from "../../helpers/coland-api";
+import { sha256CanonicalJson, accountActorId, authHeaders, canonicalEventTimestamp, canonicalTimestamp, canonicalJson, sdkEventDerivedIds, createRealmApi, joinRealmMemberByInviteApi, sendMessageApi, discoverRealmAuthorityRootRef, queryRealmEventsApi, rawSubmitSignedEventApi, realmAuthorityRootRef, retypeEventDerivedId, resolveDefaultStrandId, signedEventEnvelope, submitSignedEventApi, typedId, uuidV7, serviceActorId, wireErrCode } from "../../helpers/coland-api";
 import { assertJointStackNotRequired, ensureRegistered, issueUserSession, openDpopUserPage, uniqueUser } from "../../helpers/users";
 import { generateWebvhKey } from "../../helpers/webvh-api";
 import type { ActorId, CapabilityGrantObject } from "../../helpers/generated/spec-wire-objects";
@@ -983,7 +983,7 @@ test.describe("applet bridge", () => {
         data: canonicalJson({
           applet_package: signed.applet_package,
           authoring_request_basis: candidate.sign(),
-          plan_digest:plan.plan_digest,
+          plan_digest:`sha256:${sha256CanonicalJson(plan)}`,
         }),
       });
       const deniedBody = await denied.json();

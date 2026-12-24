@@ -25,7 +25,7 @@
 //! Status: real test, runs against the in-process coland harness.
 //!
 //! Uses the normal Coland harness prerequisites and authorized device bootstrap.
-//! Additional probes cover read-only pagination, cumulative and cross-bound
+//! Additional probes cover read-only pagination, partial and cross-bound
 //! acknowledgements, concurrent retry and logical message target conflicts.
 
 use anyhow::{Result, anyhow, bail};
@@ -255,6 +255,7 @@ async fn ack_to_device(
             .bearer_auth(recipient_token)
             .json(
                 &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
+                    acknowledged_indices: vec![0, 1, 2],
                     acknowledgement_token: acknowledgement_token.to_owned(),
                 },
             ),
@@ -295,7 +296,7 @@ fn assert_message_ciphertext(event: &Value, expected: &str) -> Result<()> {
 // Complement: csapi/to_device_test.go and federation_to_device_test.go.
 // Arkret deliberately uses explicit acknowledgement instead of Matrix's
 // implicit sync acknowledgement: client-sync §10.1 and device-lifecycle §7.
-pub async fn device_message_pagination_is_read_only_and_ack_is_cumulative() -> Result<()> {
+pub async fn device_message_pagination_is_read_only_and_ack_is_page_scoped() -> Result<()> {
     let server = spawn_with_harness_account_authority("device-ack-pagination", &[]).await?;
     let did = actor_did_for_service_did(server.service_did(), "device-ack-owner")?;
     let device = "ak:device:01904100-0000-7000-8000-0000000000a1";
@@ -351,10 +352,18 @@ pub async fn device_message_pagination_is_read_only_and_ack_is_cumulative() -> R
         "after must not delete unacknowledged messages"
     );
     let latest_ack = delivery_token(&all)?;
+    // Commit the middle row alone. Losing its response must leave both
+    // neighbors untouched, even though another token overlaps this page.
+    assert_eq!(ack_indices(&owner, &latest_ack, vec![1]).await?, 1);
+    assert_eq!(ack_indices(&owner, &latest_ack, vec![1]).await?, 0);
+    assert_eq!(
+        queue_ids(&poll_to_device(&server, token, None).await?)?,
+        vec![ids[0].clone(), ids[2].clone()]
+    );
     assert_eq!(ack_count(&owner, &old_ack).await?, 1);
     assert_eq!(
         queue_ids(&poll_to_device(&server, token, None).await?)?,
-        ids[1..]
+        ids[2..]
     );
     assert_eq!(ack_count(&owner, &old_ack).await?, 0);
 
@@ -366,19 +375,19 @@ pub async fn device_message_pagination_is_read_only_and_ack_is_cumulative() -> R
     )
     .await?;
     assert_eq!(
-        ack_count(&owner, &latest_ack).await?,
-        2,
+        ack_indices(&owner, &latest_ack, vec![0, 1, 2]).await?,
+        1,
         "old delivery token must not acknowledge a later enqueue"
     );
     assert_eq!(
         ack_count(&owner, &old_ack).await?,
         0,
-        "old ack must not regress the high-water mark"
+        "old ack must not prune another page"
     );
     let tail = poll_to_device(&server, token, None).await?;
     assert_eq!(queue_ids(&tail)?, vec![tail_id]);
     assert_eq!(ack_count(&owner, &delivery_token(&tail)?).await?, 1);
-    assert_eq!(ack_count(&owner, &latest_ack).await?, 0);
+    assert_eq!(ack_indices(&owner, &latest_ack, vec![0, 1, 2]).await?, 0);
     assert!(queue_ids(&poll_to_device(&server, token, None).await?)?.is_empty());
     Ok(())
 }
@@ -427,6 +436,7 @@ pub async fn device_ack_rejects_cross_binding_without_pruning(same_account: bool
     let denied = expect_json(
         other.post("/_arkret/self/device-messages/ack").json(
             &DeviceMessagesAcknowledgementRequestBody {
+                acknowledged_indices: vec![0],
                 acknowledgement_token: first_ack.clone(),
             },
         ),
@@ -766,9 +776,14 @@ fn delivery_token(page: &Value) -> Result<String> {
 }
 
 async fn ack_count(client: &crate::harness::TestActorClient, token: &str) -> Result<u64> {
+    ack_indices(client, token, vec![0]).await
+}
+
+async fn ack_indices(client: &crate::harness::TestActorClient, token: &str, acknowledged_indices: Vec<u8>) -> Result<u64> {
     let outcome = expect_json(
         client.post("/_arkret/self/device-messages/ack").json(
             &DeviceMessagesAcknowledgementRequestBody {
+                acknowledged_indices,
                 acknowledgement_token: token.to_owned(),
             },
         ),
@@ -790,7 +805,7 @@ async fn acknowledge_bootstrap_messages(client: &crate::harness::TestActorClient
         .len();
     if count > 0 {
         assert_eq!(
-            ack_count(client, &delivery_token(&page)?).await?,
+            ack_indices(client, &delivery_token(&page)?, (0..u8::try_from(count)?).collect()).await?,
             count as u64
         );
     }
@@ -800,7 +815,7 @@ async fn acknowledge_bootstrap_messages(client: &crate::harness::TestActorClient
 }
 
 /// `device-lifecycle.md` §7: an unacknowledged DeviceMessage persists until
-/// the recipient endpoint's cumulative ACK cancels it. After the Station
+/// the recipient endpoint's indexed ACK cancels it. After the Station
 /// process restarts over the same durable database, the recipient reads the
 /// byte-identical closed envelope (including the queue-materialized
 /// `sent_at`), the send replays its stored outcome without a second enqueue,

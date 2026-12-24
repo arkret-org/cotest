@@ -32,7 +32,12 @@ pub(super) async fn exercise(
     .await?;
     let grant = mls::accepted_full_view(&alice.client, &grant.event_ref).await?;
     let focus_id = "native-media-contract";
-    let descriptor=alice.client.author_realm_setting(realm.as_str(),"media_service",(json!({"value":{"service_id":station.service_id(),"foci":[{"focus_id":focus_id,"focus_kind":"arkret_native","token_endpoint":station.base_url().join("/_arkret/self/calls/media-tokens/issue")?,"connect_url":station.base_url()}]}}))["value"].clone()).await?;
+    let descriptor = alice.client.author_realm_setting(realm.as_str(), "media_service", json!({
+        "service_id":station.service_id(),
+        "foci":[{"focus_id":focus_id,"focus_kind":"arkret_native",
+            "token_endpoint":station.base_url().join("/_arkret/self/calls/media-tokens/issue")?,
+            "connect_url":station.base_url()}]
+    })).await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(
         &alice.client,
         &alice.account,
@@ -195,6 +200,41 @@ pub(super) async fn exercise(
         )
         .await?,
     )?;
+    // A distinct voluntary intent is required. Reusing the self nonce
+    // would exercise the rejection path instead of native peer issuance.
+    use arkret_models_collaboration::objects::media::{
+        MediaEndpointSigner, PeerCallMediaTokenRequestBody,
+    };
+    let mut peer_request = request.clone();
+    let CallMediaJoinContext::Voluntary(intent) = &mut peer_request.join_context else {
+        anyhow::bail!("expected the authenticated home voluntary leg");
+    };
+    getrandom::fill(&mut entropy)?;
+    intent.nonce = arkret_canonical::base64url_encode(entropy);
+    intent.created_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    intent.expires_at = intent.created_at + jiff::SignedDuration::from_secs(60);
+    getrandom::fill(&mut entropy)?;
+    let raw = alice.key.verifying_key().to_bytes();
+    let multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(&raw);
+    let relay = PeerCallMediaTokenRequestBody {
+        nonce: arkret_canonical::base64url_encode(entropy),
+        request: peer_request,
+        endpoint_signer: MediaEndpointSigner {
+            verification_method: arkret_wire::DidUrl::new(format!(
+                "did:key:{multibase}#{multibase}"
+            ))
+            .map_err(anyhow::Error::msg)?,
+            public_key_base64url: arkret_canonical::base64url_encode(raw),
+        },
+        consent_admission_cut: None,
+    };
+    let peer_response = super::peer_membership_reads::peer(
+        station,
+        "/_arkret/peer/calls/media-tokens/issue",
+        &relay,
+    )
+    .await?;
     let verified_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let database = station
@@ -205,7 +245,7 @@ pub(super) async fn exercise(
     let endpoint = json!(request.endpoint);
     let original=tokio::task::spawn_blocking(move || ->Result<Value> {let mut db=postgres::Client::connect(&database,postgres::NoTls)?;let row=db.query_one("SELECT to_jsonb(n) FROM call_voluntary_join_nonces n WHERE subject_actor_id=$1 AND subject_endpoint=$2 AND nonce=$3",&[&actor,&endpoint,&nonce])?;Ok(row.get(0))}).await??;
     Ok(
-        json!({"request":request,"response":response,"verified_at":arkret_canonical::format_timestamp_canonical(verified_at),"grant":grant,"descriptor":descriptor,"call":call,"focus":focus,"nonce_original":original,"refusals":refusals,"screen_refusal":screen_refusal,"expiry_refusal":expiry_refusal}),
+        json!({"relay":relay,"peer_response":peer_response,"request":request,"response":response,"verified_at":arkret_canonical::format_timestamp_canonical(verified_at),"grant":grant,"descriptor":descriptor,"call":call,"focus":focus,"nonce_original":original,"refusals":refusals,"screen_refusal":screen_refusal,"expiry_refusal":expiry_refusal}),
     )
 }
 
@@ -250,7 +290,8 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         views[1]
             .event
             .payload
-            .get("value")
+            .get("settings")
+            .and_then(|v| v.get("media_service"))
             .and_then(|v| v.get("service_id"))
             == Some(&json!(service)),
         "media issuer was not selected by the actual accepted Realm descriptor"
@@ -265,6 +306,15 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
             .context("actual verification instant")?,
     )?;
     arkret_signatures::media::verify_call_media_token_outcome(&request, &response, &anchors, now)?;
+    let relay: arkret_models_collaboration::objects::media::PeerCallMediaTokenRequestBody =
+        serde_json::from_value(evidence["relay"].clone())?;
+    let issued = serde_json::from_value(evidence["peer_response"].clone())?;
+    arkret_signatures::media::verify_call_media_token_outcome(
+        &relay.request,
+        &issued,
+        &anchors,
+        now,
+    )?;
     ensure!(
         &token.kid == method
             && token.payload.participant_id == response.participant_id

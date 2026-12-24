@@ -1356,3 +1356,5 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
     // all real ordinary handoffs and native requests above have finished.
     Ok(())
 }
+
+pub(crate) use inventory::federation::availability::run_with_deployments as run_availability;

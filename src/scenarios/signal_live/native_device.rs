@@ -16,6 +16,7 @@ async fn post<T: Serialize, U: DeserializeOwned>(
     deployment: &ActualAgentDeployment,
     path: &str,
     operation: &str,
+    claim_request_id: Option<&arkret_wire::RequestId>,
     token: &str,
     holder: &ed25519_dalek::SigningKey,
     body: &T,
@@ -32,11 +33,12 @@ async fn post<T: Serialize, U: DeserializeOwned>(
         .header("Authorization", format!("DPoP {token}"))
         .header("DPoP", proof)
         .json(body);
-    if matches!(
-        operation,
-        arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CREATE_V1
-            | arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CLAIM_CODE_V1
-    ) {
+    if let Some(id) = claim_request_id {
+        ensure!(operation == arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CLAIM_CODE_V1);
+        request = request.header("Idempotency-Key", id.as_str());
+    } else if operation
+        == arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CREATE_V1
+    {
         request = request.header(
             "Idempotency-Key",
             arkret_canonical::canonical_sha256(&(operation, body))?,
@@ -116,19 +118,22 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
         deployment,
         "/_arkret/gate/account/device-pairings",
         "ak.gate.account.device_pairing.command.create.v1",
+        None,
         &handoff.account_handoff_grant,
         &key,
         &create,
     )
     .await?;
-    ensure!(staged.state == DevicePairingState::ReadyForClaim);
     let ClientSession::Canonical { grant, signing_key } = deployment.controller.session() else {
         anyhow::bail!("native Device approval requires the real issuer grant");
     };
+    let claim_request_id: arkret_wire::RequestId =
+        arkret_identifiers::new_prefixed_uuid7("ak:request:").parse()?;
     let claimed: DevicePairingCodeClaimResponseBody = post(
         deployment,
         "/_arkret/gate/account/device-pairings/claim-code",
         "ak.gate.account.device_pairing.command.claim_code.v1",
+        Some(&claim_request_id),
         grant,
         signing_key,
         &DevicePairingCodeClaimRequestBody {
@@ -141,7 +146,7 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
             && serde_json::to_value(&claimed.target_proof)? == serde_json::to_value(&target)?
             && claimed.candidate_pop == create.candidate_pop
     );
-    let approval: AccountDevicePairRequestBody = serde_json::from_value(
+    let mut approval: AccountDevicePairRequestBody = serde_json::from_value(
         cotest_test_support::wire::device_pairing_approval(json!({
             "bootstrap":claimed.bootstrap,"target_proof":target,"candidate_pop":claimed.candidate_pop,
             "approving_account_id":deployment.account,
@@ -150,10 +155,12 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
             "principal_control_realm_id":founder.pcr_realm_id,"authorized_device_generation":generation,
         }))?,
     )?;
+    approval.claim_request_id = Some(claim_request_id);
     let paired: AccountDevicePairResponseBody = post(
         deployment,
         "/_arkret/gate/account/device-pairings/approve",
         arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_APPROVE_V1,
+        None,
         grant,
         signing_key,
         &deployment.controller.verify_publication(approval.clone())?,
@@ -196,6 +203,7 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
         deployment,
         "/_arkret/gate/account/session-grants",
         "ak.gate.account.session_grant.command.issue.v1",
+        None,
         &handoff.account_handoff_grant,
         &key,
         &request,

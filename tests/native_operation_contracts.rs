@@ -1,6 +1,11 @@
 //! Positive operation contracts require real owned services and accepted originals.
 
 #[tokio::test(flavor = "multi_thread")]
+async fn capture_blob_retains_cadra_upload_and_unique_commit() -> anyhow::Result<()> {
+    cotest::scenarios::native_operation_contracts::capture_blob().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn call_invitation_retains_real_recipient_and_fresh_holder_verdict() -> anyhow::Result<()> {
     cotest::scenarios::native_operation_contracts::call_invitation().await
 }
@@ -138,4 +143,14 @@ async fn mimi_proxy_download_retains_public_object_current_policy_and_provider_o
 async fn peer_consent_retains_real_hosting_current_request_and_worker_effects() -> anyhow::Result<()>
 {
     cotest::scenarios::native_operation_contracts::peer_consent().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_action_requests_retain_authenticated_home_and_governor_terminals() -> anyhow::Result<()> {
+    cotest::scenarios::native_operation_contracts::agent_action_requests().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recovery_handoff_preserves_retirement_across_three_native_stations() -> anyhow::Result<()> {
+    cotest::scenarios::native_operation_contracts::recovery_handoff().await
 }

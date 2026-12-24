@@ -93,13 +93,11 @@ def build(output, name, environment):
 
 def build_managed_applet_host(output, environment):
     name = gate.APPLET_HOST_TARGET
-    # Cargo test also builds binary targets. Preserve the producer's executable
-    # at its original Cargo path throughout this evidence run.
-    build_root = Path(environment.get("CARGO_TARGET_DIR") or "target")
-    run_id = hashlib.sha256(os.fsencode(output.resolve())).hexdigest()[:16]
-    worker_target = (gate.REPO / build_root / "managed-applet-host" / run_id).resolve()
-    environment = {**environment, "CARGO_TARGET_DIR": str(worker_target)}
+    # Build in the same profile and feature graph as the integration test.
+    # Otherwise cargo test may relink the worker at the same workspace path.
+    # Its own target must still be the real binary with profile.test=false.
     command = ["cargo", "build", "--locked", "--bin", name,
+               "--test", "native_operation_contracts", "--profile", "test",
                "--message-format=json-render-diagnostics"]
     result = execute(output, name, gate.REPO, command, environment)
     cargo_log = (output / result["log"]).read_text(encoding="utf-8")
@@ -120,7 +118,22 @@ def build_managed_applet_host(output, environment):
 
 
 def native_service_names(selected_cases):
-    return ("coland", "coauth", "floria") if selected_cases is None or "push_gateway" in selected_cases or "account_erasure_status" in selected_cases else ("coland", "coauth")
+    gateway_cases = {"push_gateway", "account_erasure_status", "account_private_storage"}
+    if selected_cases is None or gateway_cases.intersection(selected_cases):
+        return ("coland", "coauth", "floria")
+    return ("coland", "coauth")
+
+
+def build_cadra_peer(output, environment):
+    gate.require(shutil.which("ffmpeg"), "capture_blob requires ffmpeg for its silent input")
+    result = execute(output, "cadra", gate.ROOT / "cadra", gate.CADRA_COMMAND, environment)
+    log = (output / result["log"]).read_text(encoding="utf-8")
+    path = gate.cadra_peer_executable(log, gate.read(output / "cadra-metadata.json"))
+    product = {"role": gate.CADRA_ROLE, "producer_result": "cadra-result.json",
+               "executable": str(path), "sha256": digest(path)}
+    result.update(role=gate.CADRA_ROLE, executable=str(path), sha256=product["sha256"])
+    write(output / "cadra-result.json", result)
+    return product
 
 
 def main():
@@ -142,11 +155,16 @@ def main():
         gate.require(bool(environment.get(variable)), f"{variable} is required; a missing native database cannot be skipped")
     environment.setdefault("COLAND_TEST_DATABASE_URL", environment["COTEST_COLAND_DATABASE_URL"])
     environment["COTEST_NATIVE_OPERATION_EVIDENCE_DIR"] = str(observations)
+    environment["COTEST_ARTIFACT_DIR"] = str(output)
     environment["COTEST_SERVICE_LOG_DIR"] = str(output / "services")
     environment["COTEST_TRANSCRIPT_PATH"] = str(output / "transcript.ndjson")
     execute(output, "service-isolation", gate.REPO,
             [sys.executable, "-B", str(gate.REPO / "scripts/check_service_isolation.py")], environment)
     products = []
+    if not args.case or "capture_blob" in args.case:
+        product = build_cadra_peer(output, environment)
+        products.append(product)
+        environment["CADRA_TEST_BINARY"] = product["executable"]
     for name in native_service_names(args.case):
         print(f"Building native {name}", flush=True)
         product = build(output, name, environment)

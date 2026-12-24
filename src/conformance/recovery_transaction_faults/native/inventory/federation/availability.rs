@@ -159,6 +159,7 @@ pub(super) async fn add_with_join(
         .client
         .post("/_arkret/self/device-messages/ack")
         .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
+            acknowledged_indices: vec![0],
             acknowledgement_token: token,
         })?
         .send()
@@ -426,14 +427,15 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
         actual_agent_deployment("availability-departing").await?
     };
     let third = actual_agent_deployment("availability-retained").await?;
-    crate::harness::heap_future(|| run_with_deployments(case, governor, home, third)).await
+    crate::harness::heap_future(|| run_with_deployments(case, governor, home, third, None)).await
 }
 
-async fn run_with_deployments(
+pub(crate) async fn run_with_deployments(
     case: &str,
     mut governor: ActualAgentDeployment,
     mut home: ActualAgentDeployment,
     mut third: ActualAgentDeployment,
+    observed_processes: Option<&mut Vec<serde_json::Value>>,
 ) -> Result<()> {
     let urls = [
         governor.station.base_url().to_string(),
@@ -447,6 +449,14 @@ async fn run_with_deployments(
         site.station
             .restart_with_federation_mesh(&[urls[(i + 1) % 3].clone(), urls[(i + 2) % 3].clone()])
             .await?;
+    }
+    // Mesh configuration starts new processes. Retain the identities serving
+    // the signed peer exchanges, after that restart.
+    if let Some(processes) = observed_processes {
+        for site in [&governor, &home, &third] {
+            processes.push(site.station.native_process_identity()?);
+            processes.push(site.coauth.server.native_process_identity()?);
+        }
     }
     if case == "three_station_concurrent_rekey" {
         return crate::harness::heap_future(|| concurrent::run(&mut governor, &home, &third)).await;

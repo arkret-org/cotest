@@ -334,6 +334,20 @@ async fn exchange_account_handoff(
         &text,
     )?;
 
+    if crate::operation_observation::observes_live_handoff_recovery() {
+        let replay = crate::operation_observation::send_json_exchange(
+            CREATE_HANDOFF_OPERATION_ID,
+            http.post(&url)
+                .header("DPoP", device_key.handoff_dpop_header(&url, &body)?)
+                .json(&body),
+        )
+        .await?;
+        ensure!(
+            replay == serde_json::from_str::<Value>(&text)?,
+            "active handoff replay returned a different original"
+        );
+    }
+
     Ok(AccountHandoff {
         request_id,
         account_subject: serde_json::from_value(

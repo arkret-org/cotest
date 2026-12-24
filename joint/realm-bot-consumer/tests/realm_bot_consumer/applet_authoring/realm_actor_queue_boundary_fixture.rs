@@ -35,6 +35,29 @@ impl NativeRecipientStoreFault {
         else {
             return Ok(());
         };
+        // With item-level ACK, the active reader retires the scanned page
+        // even if no Welcome was installed. Check the failed installation's
+        // exact postimage before that independent cursor write replaces it.
+        if self.phase.load(SeqCst) == 1 && self.remaining.load(SeqCst) == 0 {
+            let mut hits = self.hits.lock().unwrap();
+            let hit = hits.last_mut().unwrap();
+            assert_eq!(hit["phase"], 1);
+            assert_eq!(hit["key"], key.as_str());
+            assert_eq!(inner.load(key)?.as_ref(), Some(previous));
+            assert_eq!(
+                hit["expected_sha256"],
+                json!(arkret_canonical::sha256_digest(previous.as_bytes()))
+            );
+            let next = writes
+                .iter()
+                .find(|(candidate, _)| candidate == key)
+                .and_then(|(_, value)| value.as_ref())
+                .expect("cursor CAS must write custody");
+            hit["cursor_sha256"] = json!(arkret_canonical::sha256_digest(next.as_bytes()));
+            assert_ne!(hit["cursor_sha256"], hit["proposed_sha256"]);
+            self.phase.store(0, SeqCst);
+            return Ok(());
+        }
         let n = self.remaining.load(SeqCst);
         if n == 0 || self.remaining.fetch_sub(1, SeqCst) != 1 {
             return Ok(());
@@ -76,10 +99,11 @@ impl NativeRecipientStoreFault {
         let hit = exact[0];
         let store = arkret_bridge_runtime::FileAuthoringStore::new(path.to_owned()).unwrap();
         let raw = store.load(hit["key"].as_str().unwrap()).unwrap().unwrap();
+        let durable = if phase == 1 { "cursor_sha256" } else { "expected_sha256" };
         assert_eq!(
             json!(arkret_canonical::sha256_digest(raw.as_bytes())),
-            hit["expected_sha256"],
-            "failed encrypted custody write must leave its exact previous bytes"
+            hit[durable],
+            "only a successful independent cursor write may replace custody"
         );
     }
 }
@@ -224,7 +248,9 @@ async fn welcome_checkpoint_consume_and_ack_recovery<F>(
     assert_eq!(device.device_id, id);
     assert_eq!(device.authorization_event_id, auth);
     let reader = boxed_step(|| runtime.open_reader(&device)).await.unwrap();
-    fault.arm(2, 2);
+    // The unacknowledged original is paged again, then installed. Fail the
+    // third write, which records the successful remote ACK.
+    fault.arm(2, 3);
     let error = boxed_step(|| runtime.poll_welcome_queue(&device, &reader))
         .await
         .unwrap_err();

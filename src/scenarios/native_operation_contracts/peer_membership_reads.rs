@@ -1,7 +1,7 @@
 //! Native peer reads bind actual membership, current disclosure and device custody.
 use arkret_models_crypto::*;
 use arkret_models_kernel::governance::realm_join_intake::*;
-use arkret_wire::{EventKind, RealmId};
+use arkret_wire::RealmId;
 
 use super::*;
 use crate::harness::ArkretServer;
@@ -13,7 +13,11 @@ const SCOPE: [&str; 3] = [
     "ak.peer.keys.read.lookup.v1",
 ];
 
-async fn peer(station: &ArkretServer, path: &str, body: &impl serde::Serialize) -> Result<Value> {
+pub(super) async fn peer(
+    station: &ArkretServer,
+    path: &str,
+    body: &impl serde::Serialize,
+) -> Result<Value> {
     let bytes = arkret_canonical::canonical_json_bytes(body)?;
     let request = station.signed_peer_post_request_with_idempotency_key(
         station,
@@ -63,7 +67,9 @@ pub(super) async fn exercise(
         .client
         .author_realm_setting(
             realm.as_str(),
-            "preview_policy",(serde_json::to_value(policy)?)["value"].clone())
+            "preview_policy",
+            (serde_json::to_value(policy)?)["value"].clone(),
+        )
         .await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(
         &alice.client,

@@ -581,7 +581,9 @@ pub(super) async fn run(
     let delete = delete_request(delete_template, &challenge, delete_signer)?;
     let key = format!(
         "{}:{}:{}",
-        SCOPE[3], inactive.backup_id, challenge.request_id
+        arkret_wire::ServiceOperationId::SELF_KEYS_BACKUP_COMMAND_ERASE_V1,
+        inactive.backup_id,
+        challenge.request_id
     );
     let before = delete_footprint(
         &database,

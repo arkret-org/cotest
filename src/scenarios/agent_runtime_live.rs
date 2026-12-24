@@ -178,7 +178,7 @@ fn runtime_operations() -> [&'static str; 4] {
     ]
 }
 
-fn requested_scope(operations: &[&str]) -> Result<AgentKeyScope> {
+pub(super) fn requested_scope(operations: &[&str]) -> Result<AgentKeyScope> {
     Ok(serde_json::from_value(json!({
         "actions": operations,
         "resources": operations
@@ -190,7 +190,7 @@ fn requested_scope(operations: &[&str]) -> Result<AgentKeyScope> {
 }
 
 /// A fresh UUIDv7-shaped token for identifiers the fixture mints.
-fn unique_uuid7() -> String {
+pub(super) fn unique_uuid7() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let millis =
@@ -207,7 +207,11 @@ fn unique_uuid7() -> String {
 }
 
 /// Sign an authored Event with an Ed25519 key under `method`.
-fn sign(authored: arkret_wire::AuthoredEvent, method: &DidUrl, seed: [u8; 32]) -> Result<Event> {
+pub(super) fn sign(
+    authored: arkret_wire::AuthoredEvent,
+    method: &DidUrl,
+    seed: [u8; 32],
+) -> Result<Event> {
     let (controller, _) = method
         .as_str()
         .split_once('#')
@@ -2505,6 +2509,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         .post("/_arkret/self/device-messages/ack")
         .json(
             &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
+                acknowledged_indices: vec![0],
                 acknowledgement_token,
             },
         )

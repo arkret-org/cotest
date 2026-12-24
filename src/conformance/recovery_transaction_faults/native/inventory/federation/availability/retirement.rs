@@ -116,10 +116,16 @@ pub(super) async fn run(
     );
     human::ensure_commit_signed_by(&accepted.commit, &governor.station)?;
     group.install_accepted_commit(&accepted, &base)?;
-    let original = client
-        .sdk()
-        .self_mls_reconcile_recovery_scope(&request)
-        .await?;
+    let original: arkret_models_crypto::ContentRecoveryScopeCleanupSelfResponseBody =
+        serde_json::from_value(
+            crate::harness::expect_json(
+                client
+                    .post(arkret_wire::PATH_SELF_MLS_RECOVERY_SCOPE_CLEANUP)
+                    .canonical_json(&request)?,
+                reqwest::StatusCode::OK,
+            )
+            .await?,
+        )?;
     let Response::Retired(ref retired) = original.delivery else {
         anyhow::bail!("accepted RFC Remove still pending")
     };

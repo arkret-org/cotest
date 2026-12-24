@@ -42,6 +42,12 @@ runs:
         token: ${{ inputs.token }}
     - uses: actions/checkout@v4
       with:
+        repository: ${{ github.repository_owner }}/cadra
+        path: cadra
+        ref: ${{ fromJSON(inputs.refs).cadra }}
+        token: ${{ inputs.token }}
+    - uses: actions/checkout@v4
+      with:
         repository: ${{ github.repository_owner }}/floria
         path: floria
         ref: ${{ fromJSON(inputs.refs).floria }}
@@ -98,7 +104,7 @@ runs:
         import subprocess
         refs = json.loads(os.environ['NATIVE_SOURCE_REFS'])
         required = {'cotest', 'arkret', 'arkret-rust-sdk', 'inkson', 'coland',
-                    'coauth', 'floria', 'flagon', 'chime', 'garth', 'bridges', 'savfox'}
+                    'coauth', 'cadra', 'floria', 'flagon', 'chime', 'garth', 'bridges', 'savfox'}
         if set(refs) != required:
             raise SystemExit('incomplete native source set')
         workspace = Path(os.environ['GITHUB_WORKSPACE'])

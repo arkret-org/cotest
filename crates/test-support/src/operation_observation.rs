@@ -37,6 +37,19 @@ tokio::task_local! {
     static OBSERVATIONS: Arc<Mutex<NativeOperationObservations>>;
 }
 
+tokio::task_local! {
+    static RETRY_LIVE_HANDOFF: ();
+}
+
+/// Exercise creation recovery before the registration transaction consumes the grant.
+pub async fn retry_live_handoff<F: Future>(future: F) -> F::Output {
+    RETRY_LIVE_HANDOFF.scope((), future).await
+}
+
+pub(crate) fn observes_live_handoff_recovery() -> bool {
+    RETRY_LIVE_HANDOFF.try_with(|_| ()).is_ok()
+}
+
 pub async fn observe<F: Future>(future: F) -> (F::Output, NativeOperationObservations) {
     let records = Arc::new(Mutex::new(NativeOperationObservations::default()));
     let result = OBSERVATIONS.scope(records.clone(), future).await;

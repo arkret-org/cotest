@@ -463,7 +463,8 @@ class ExecutionTests(unittest.TestCase):
         self.assertNotEqual(execution.source_snapshot(self.workspace, refs), before)
         files["coland"].write_bytes(b"original tracked input")
         self.assertEqual(execution.source_snapshot(self.workspace, refs), before)
-        self.assertEqual(checked.call_count, 12 * 2 * 3)
+        self.assertIn("cadra", refs)
+        self.assertEqual(checked.call_count, len(refs) * 2 * 3)
 
     def test_source_fence_rejects_mismatched_head_and_incomplete_or_unknown_repository_sets(self):
         refs, _, heads, _, checked = self.mock_source_repositories()

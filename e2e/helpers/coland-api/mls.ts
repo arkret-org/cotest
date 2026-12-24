@@ -551,24 +551,45 @@ export async function joinRealmMlsWelcomeApi(
   const queueUrl = `${colandBaseUrl(member.server)}/_arkret/self/device-messages`;
   let welcome: Record<string, unknown> | undefined;
   let ackToken: string | undefined;
+  let ackIndex = -1;
   await expect
     .poll(
       async () => {
-        const page = await expectJsonOk<{
-          deliveries?: Array<Record<string, unknown>>;
-          acknowledgement_token?: string;
-        }>(
-          await request.get(queueUrl, {
-            headers: authHeaders(member.token, "GET", queueUrl),
-          }),
-          `read recipient queue of ${member.id}`,
-        );
-        welcome = (page.deliveries ?? [])
-          .filter((delivery) => delivery.delivery_kind === "mls_welcome")
-          .map((delivery) => delivery.mls_welcome as Record<string, unknown>)
-          .find((candidate) => candidate?.welcome_id === pending.welcomeId);
-        ackToken = page.acknowledgement_token;
-        return welcome !== undefined;
+        let cursor: string | undefined;
+        const seen = new Set<string>();
+        do {
+          const url = cursor ? queueUrl + "?cursor=" + encodeURIComponent(cursor) : queueUrl;
+          const page = await expectJsonOk<{
+            deliveries: Array<Record<string, unknown>>;
+            acknowledgement_token?: string;
+            next_cursor?: string;
+            has_more: boolean;
+          }>(
+            await request.get(url, {
+              headers: authHeaders(member.token, "GET", url),
+            }),
+            "read recipient queue of " + member.id,
+          );
+          if (page.deliveries.length > 100 ||
+              Boolean(page.acknowledgement_token) !== (page.deliveries.length > 0) ||
+              Boolean(page.next_cursor) !== page.has_more) {
+            throw new Error("invalid recipient page");
+          }
+          ackIndex = page.deliveries.findIndex((delivery) =>
+            delivery.delivery_kind === "mls_welcome" &&
+            (delivery.mls_welcome as Record<string, unknown>)?.welcome_id === pending.welcomeId);
+          if (ackIndex >= 0) {
+            welcome = page.deliveries[ackIndex]!.mls_welcome as Record<string, unknown>;
+            ackToken = page.acknowledgement_token;
+            return true;
+          }
+          cursor = page.next_cursor;
+          if (cursor) {
+            if (seen.has(cursor) || seen.size >= 32) throw new Error("invalid recipient continuation");
+            seen.add(cursor);
+          }
+        } while (cursor);
+        return false;
       },
       {
         message: `MLS Welcome for ${member.id} reaches its recipient queue`,
@@ -602,7 +623,7 @@ export async function joinRealmMlsWelcomeApi(
           ...authHeaders(member.token, "POST", ackUrl),
           "content-type": "application/json",
         },
-        data: canonicalJson({ acknowledgement_token: ackToken }),
+        data: canonicalJson({ acknowledgement_token: ackToken, acknowledged_indices: [ackIndex] }),
       }),
       `ACK recipient queue of ${member.id}`,
     );

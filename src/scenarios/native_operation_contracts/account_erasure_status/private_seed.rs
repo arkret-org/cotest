@@ -83,13 +83,85 @@ pub(super) async fn seed(source: &mut Deployment) -> Result<Value> {
         accepted["status"] == "accepted",
         "native erasure backup was not accepted"
     );
+    // An encrypted account cell requires the exact core secret under the
+    // active series and the original RecoveryUnlock recipient.
+    let client = &source.controller;
+    let author = crate::scenarios::device_revoke_live::DeviceAuthor::from_client(client)?;
+    let policy = principal
+        .founding_policy
+        .as_ref()
+        .context("missing founding policy")?;
+    let words = &principal
+        .native_root_rotation
+        .as_ref()
+        .context("missing recovery custody")?
+        .recovery_words;
+    let material = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
+        words, "", 0,
+    )?;
+    let recipient = policy
+        .methods
+        .iter()
+        .find_map(|method| match method {
+            arkret_models_crypto::RecoveryMethod::RecoveryUnlock { keys } => {
+                keys.iter().find(|key| {
+                    key.backup_hpke.public_key_multibase == material.backup_hpke_public_key_multikey
+                })
+            }
+            _ => None,
+        })
+        .context("missing registered backup recipient")?;
+    let account_secret = zeroize::Zeroizing::new(entropy()?);
+    let packet = crate::scenarios::device_revoke_live::core_packet(
+        &author,
+        &envelope,
+        policy,
+        recipient.backup_hpke.key_agreement_ref.as_str(),
+        &material,
+        &[(1, *account_secret)],
+    )?;
+    let stored = expect_json(
+        client
+            .put(&format!("/_arkret/self/keys/backups/{}", packet.backup_id))
+            .header(
+                "Idempotency-Key",
+                arkret_identifiers::new_prefixed_uuid7("ak:request:"),
+            )
+            .json(&packet.upload_for_path(&packet.backup_id)?),
+        reqwest::StatusCode::OK,
+    )
+    .await?;
+    ensure!(stored["status"] == "accepted");
+    let listing = client
+        .sdk()
+        .list_key_backups(&arkret_models_crypto::KeyBackupsListQuery {
+            series_id: None,
+            backup_kind: None,
+            cursor: None,
+            limit: None,
+        })
+        .await?;
+    let pointer = author.pointer(
+        &envelope.series_id,
+        1,
+        Vec::new(),
+        None,
+        &listing.active_series.authority_commit_id,
+    )?;
+    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+        client,
+        &source.account,
+        principal.device_id.as_str(),
+        &pointer,
+    )
+    .await?;
     let actor = arkret_wire::ActorId::account(source.account.clone());
     let key = arkret_wire::AccountDataKey::ACCOUNT_BLOCKLIST;
     let encrypted = arkret_crypto::account_data_crypto::seal_account_data_value(
-        &entropy()?,
+        &account_secret,
         &actor,
         key,
-        &json!({"entries":[]}),
+        &json!({"blocked_accounts":[]}),
     )?;
     let payload = AccountDataSetPayload {
         key: arkret_wire::NonEmptyString::new(key).map_err(anyhow::Error::msg)?,
@@ -121,7 +193,7 @@ pub(super) async fn seed(source: &mut Deployment) -> Result<Value> {
         "native private cell did not commit its first CAS"
     );
     Ok(
-        json!({"backup":envelope,"backup_acceptance":accepted,"private_route":route,"private_data_event":event,"private_data":data,
+        json!({"core_backup":packet,"backup":envelope,"backup_acceptance":accepted,"private_route":route,"private_data_event":event,"private_data":data,
         "gateway_boundary":{"active_targets":[],"claim":"revoked route private-copy erasure only; no active Gateway stop-delivery claim"}}),
     )
 }

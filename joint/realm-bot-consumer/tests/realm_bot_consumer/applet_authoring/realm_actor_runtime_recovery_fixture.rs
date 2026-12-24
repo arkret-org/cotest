@@ -1,10 +1,10 @@
-// Included inside realm_native_fixture; failures occur only after the real
-// HTTP acceptance and before the corresponding encrypted local outcome CAS.
+// The Station endorses the Device in RealmActorCreate. Fail the first local
+// materialization of that endpoint, then fail the accepted KeyPackage upload CAS.
 #[derive(Clone)]
 struct NativeRuntimeRecoveryWrite {
     phase: usize,
     key: String,
-    previous: String,
+    previous: Option<String>,
     proposed: String,
 }
 
@@ -30,15 +30,27 @@ impl NativeRuntimeRecoveryFault {
         writes: &[(String, Option<String>)],
         inner: &arkret_bridge_runtime::FileAuthoringStore,
     ) -> arkret_bridge_runtime::Result<()> {
+        use std::sync::atomic::Ordering;
+
         use arkret_bridge_runtime::AuthoringStore as _;
-        let Some((key, Some(previous))) = expected
-            .iter()
-            .find(|(key, value)| key.starts_with("managed-device/v1/") && value.is_some())
-        else {
+        let phase = self.armed.load(Ordering::SeqCst);
+        if phase == 0 {
+            return Ok(());
+        }
+        let Some((key, previous)) = expected.iter().find(|(key, value)| {
+            key.starts_with("managed-device/v1/")
+                && value.is_some() == (phase == 2)
+                && writes
+                    .iter()
+                    .any(|(candidate, value)| candidate == key && value.is_some())
+        }) else {
             return Ok(());
         };
-        let phase = self.armed.swap(0, std::sync::atomic::Ordering::SeqCst);
-        if phase == 0 {
+        if self
+            .armed
+            .compare_exchange(phase, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
             return Ok(());
         }
         let proposed = writes
@@ -46,8 +58,8 @@ impl NativeRuntimeRecoveryFault {
             .find(|(candidate, _)| candidate == key)
             .and_then(|(_, value)| value.as_ref())
             .expect("Device outcome must update its original encrypted custody");
-        assert_eq!(inner.load(key)?.as_ref(), Some(previous));
-        assert_ne!(previous, proposed);
+        assert_eq!(inner.load(key)?.as_ref(), previous.as_ref());
+        assert_ne!(previous.as_ref(), Some(proposed));
         self.hits.lock().unwrap().push(NativeRuntimeRecoveryWrite {
             phase,
             key: key.clone(),
@@ -73,42 +85,29 @@ impl NativeRuntimeRecoveryFault {
         assert_eq!(exact.len(), 1, "each actual outcome CAS must fail once");
         let hit = exact[0].clone();
         let store = arkret_bridge_runtime::FileAuthoringStore::new(path.to_owned()).unwrap();
-        assert_eq!(store.load(&hit.key).unwrap(), Some(hit.previous.clone()));
+        assert_eq!(store.load(&hit.key).unwrap(), hit.previous);
         assert_ne!(store.load(&hit.key).unwrap(), Some(hit.proposed.clone()));
         hit
     }
 }
 
-async fn runtime_recovery_authorizations(
+async fn runtime_recovery_creation(
     fixture: &Fixture,
     actor: &ActorId,
-) -> Vec<coland_storage::CommittedEventRecord> {
-    let mut result = Vec::new();
-    for row in fixture
+) -> coland_storage::CommittedEventRecord {
+    let id = actor.as_realm_actor_id().unwrap().bot_id.event_id();
+    let original = fixture
         .state
         .test_persistence()
-        .events()
-        .snapshot_all()
+        .authority_commits()
+        .committed_event(&id)
         .await
         .unwrap()
-    {
-        if row.kind != "ak.device.authorize" || row.envelope["actor_id"] != json!(actor) {
-            continue;
-        }
-        let event: Event = serde_json::from_value(row.envelope).unwrap();
-        let original = fixture
-            .state
-            .test_persistence()
-            .authority_commits()
-            .committed_event(&event.event_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(original.event, event);
-        result.push(original);
-    }
-    result.sort_by(|a, b| a.event.event_id.cmp(&b.event.event_id));
-    result
+        .unwrap();
+    assert_eq!(original.event.event_id, id);
+    assert_eq!(original.event.kind, EventKind::RealmActorCreate);
+    assert_eq!(&BoundBot::from_event(&original.event).actor_id, actor);
+    original
 }
 
 async fn run_native_runtime_recovery<F>(
@@ -125,16 +124,18 @@ async fn run_native_runtime_recovery<F>(
     use arkret_bridge_runtime::AuthoringStore as _;
     use arkret_bridge_runtime::managed_device::ManagedDeviceRuntime;
 
-    assert!(
-        boxed_step(|| runtime_recovery_authorizations(fixture, actor))
-            .await
-            .is_empty()
-    );
-    let before = boxed_step(|| native_business_footprint(fixture)).await;
+    let original = boxed_step(|| runtime_recovery_creation(fixture, actor)).await;
+    let bot = BoundBot::from_event(&original.event);
+    assert_eq!(&bot.creation_scope, scope);
+    assert_eq!(bot.applet_id, package.applet_id);
+    assert_eq!(bot.service_id, package.service_id);
+    assert_eq!(bot.active_endpoint_keys.len(), 1);
+    let endpoint = &bot.active_endpoint_keys[0];
+    let accepted = boxed_step(|| native_business_footprint(fixture)).await;
     let edge = make_edge();
     let runtime = ManagedDeviceRuntime::new(edge.clone()).unwrap();
-    // Initial preparation uses an absent expected value. The next Device CAS
-    // can only be the verified real HTTP outcome, after its acceptance.
+    // Creation already committed the endpoint. No separate authorization
+    // Event or pending Device command may be created during bootstrap.
     fault.arm(1);
     let error = boxed_step(|| runtime.device_for_actor(actor))
         .await
@@ -147,30 +148,15 @@ async fn run_native_runtime_recovery<F>(
         "{error}"
     );
     let pending_device = fault.unchanged_pending(1, path);
-    let originals = boxed_step(|| runtime_recovery_authorizations(fixture, actor)).await;
-    assert_eq!(originals.len(), 1, "the actual Station accepted one Device");
-    let original = originals.into_iter().next().unwrap();
-    let payload: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload =
-        serde_json::from_value(json!(original.event.payload)).unwrap();
-    assert_eq!(original.event.actor_id, *actor);
-    let accepted = boxed_step(|| native_business_footprint(fixture)).await;
-    for table in [
-        "canonical_events",
-        "stream_commits",
-        "realm_actor_private_signer_facts",
-    ] {
-        assert_eq!(
-            accepted[table].as_array().unwrap().len(),
-            before[table].as_array().unwrap().len() + 1,
-            "real initial Device footprint: {table}"
-        );
-    }
+    assert!(pending_device.previous.is_none());
+    assert_eq!(
+        boxed_step(|| native_business_footprint(fixture)).await,
+        accepted
+    );
     drop(runtime);
     drop(edge);
 
-    // Every owner is closed before a fresh FileAuthoringStore/runtime reopens.
-    // The ordinary product entry must recover its frozen plan, never author a
-    // second Device, change its expiry or replace the accepted original Commit.
+    // A fresh store must reconstruct local custody from the same endorsed key.
     let edge = make_edge();
     let runtime = ManagedDeviceRuntime::new(edge.clone()).unwrap();
     assert_eq!(
@@ -178,19 +164,19 @@ async fn run_native_runtime_recovery<F>(
             .unwrap()
             .load(&pending_device.key)
             .unwrap(),
-        Some(pending_device.previous)
+        pending_device.previous
     );
     let device = boxed_step(|| runtime.device_for_actor(actor))
         .await
         .unwrap();
     assert_eq!(device.actor_id, *actor);
     assert_eq!(device.effective_scope(), scope);
-    assert_eq!(device.device_id, payload.device_id);
+    assert_eq!(device.device_id, endpoint.device_id);
     assert_eq!(device.authorization_event_id, original.event.event_id);
     assert_eq!(device.authorization_commit, original.commit);
     assert_eq!(
-        boxed_step(|| runtime_recovery_authorizations(fixture, actor)).await,
-        vec![original.clone()]
+        boxed_step(|| runtime_recovery_creation(fixture, actor)).await,
+        original
     );
     assert_eq!(
         boxed_step(|| native_business_footprint(fixture)).await,
@@ -246,7 +232,7 @@ async fn run_native_runtime_recovery<F>(
     );
     let failed_publication = fault.unchanged_pending(2, path);
     assert_eq!(failed_publication.key, pending_device.key);
-    assert_eq!(failed_publication.previous, pending_package);
+    assert_eq!(failed_publication.previous.as_ref(), Some(&pending_package));
     assert!(
         runtime
             .mls_key_package_inventory(&device)
@@ -359,11 +345,11 @@ async fn run_native_runtime_recovery<F>(
         accepted_packages
     );
     assert_eq!(
-        boxed_step(|| runtime_recovery_authorizations(fixture, actor)).await,
-        vec![original]
+        boxed_step(|| runtime_recovery_creation(fixture, actor)).await,
+        original
     );
     assert_eq!(fault.hits.lock().unwrap().len(), 2);
     eprintln!(
-        "native runtime recovery: initial authorization and KeyPackage publication preserved exact pending custody, original Device/Commit and private package bundles across two cold reopens"
+        "native runtime recovery: creation-endorsed Device and KeyPackage publication retained their original Commit and private bundles across two cold reopens"
     );
 }

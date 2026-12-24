@@ -1849,6 +1849,7 @@ async fn receive_and_consume(
     // remain independent of the queue row and recover the retained claim.
     let delivered_page = delivered_page.unwrap();
     let ack = DeviceMessagesAcknowledgementRequestBody {
+        acknowledged_indices: vec![0],
         acknowledgement_token: delivered_page.acknowledgement_token.unwrap(),
     };
     let (status, acknowledged) = boxed_step(|| {
@@ -1940,7 +1941,7 @@ async fn receive_and_consume(
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
         )
         .unwrap(),
-        claim_request_token: claim.claim_request_token.clone(),
+        claim_request_token: claim.claim_receipt.claim_request_token.clone(),
         keypackage_ref: arkret_wire::NonEmptyString::new(claim.claims[0].keypackage_ref.clone())
             .unwrap(),
         recipient: RecipientMlsDurableSigner::Device {

@@ -396,7 +396,14 @@ export type AppletInstallRequestBody = {
         "critical": boolean;
       }>;
       "payload": Record<string, unknown>;
-      "producer_proof": unknown;
+      "producer_proof": {
+        "verification_method": string;
+        "created_at": string;
+        "domain"?: string;
+        "audience"?: string | string[];
+        "proof_purpose"?: "issuer_attestation" | "holder_acceptance";
+        "signature": string;
+      };
     } & {
       "kind": "ak.applet.registration";
       "payload": {
@@ -510,7 +517,14 @@ export type AppletInstallRequestBody = {
         "critical": boolean;
       }>;
       "payload": Record<string, unknown>;
-      "producer_proof": unknown;
+      "producer_proof": {
+        "verification_method": string;
+        "created_at": string;
+        "domain"?: string;
+        "audience"?: string | string[];
+        "proof_purpose"?: "issuer_attestation" | "holder_acceptance";
+        "signature": string;
+      };
     } & {
       "kind": "ak.capability.grant";
       "scope_ref"?: {
@@ -778,7 +792,14 @@ export type AppletAuthorityMaterialResponseBody = {
         "critical": boolean;
       }>;
       "payload": Record<string, unknown>;
-      "producer_proof": unknown;
+      "producer_proof": {
+        "verification_method": string;
+        "created_at": string;
+        "domain"?: string;
+        "audience"?: string | string[];
+        "proof_purpose"?: "issuer_attestation" | "holder_acceptance";
+        "signature": string;
+      };
     };
     "producer_device_evidence"?: {
       "endpoint_liveness_attestation": {
@@ -1158,7 +1179,14 @@ export type AppletAuthorityMaterialResponseBody = {
         "critical": boolean;
       }>;
       "payload": Record<string, unknown>;
-      "producer_proof": unknown;
+      "producer_proof": {
+        "verification_method": string;
+        "created_at": string;
+        "domain"?: string;
+        "audience"?: string | string[];
+        "proof_purpose"?: "issuer_attestation" | "holder_acceptance";
+        "signature": string;
+      };
     };
     "producer_device_evidence"?: {
       "endpoint_liveness_attestation": {
@@ -1685,7 +1713,7 @@ export type AppletAuthorityMaterialResponseBody = {
         "realm_id": string;
         "request_event_id": string;
       };
-      "revision": {
+      "revision"?: {
         "commit_id": string;
         "stream_position": number;
       };
@@ -1693,7 +1721,7 @@ export type AppletAuthorityMaterialResponseBody = {
         "request_event_id": string;
         "decision": "approved" | "closed_expired";
         "approve_event_id"?: string;
-        "commit_id": string;
+        "commit_id"?: string;
         "committed_at": string;
       };
     } | {
@@ -4644,7 +4672,14 @@ export type ContactRequestBody = {
       "critical": boolean;
     }>;
     "payload": Record<string, unknown>;
-    "producer_proof": unknown;
+    "producer_proof": {
+      "verification_method": string;
+      "created_at": string;
+      "domain"?: string;
+      "audience"?: string | string[];
+      "proof_purpose"?: "issuer_attestation" | "holder_acceptance";
+      "signature": string;
+    };
   } & {
     "kind": "ak.contact.requested";
     [key: string]: unknown;
@@ -4919,7 +4954,15 @@ export type ContactRequestBody = {
       };
       "proofs": Array<{
         "proof_purpose": "recipient_service_acceptance";
-        "proof": unknown;
+        "proof": {
+          "verification_method": string;
+          "payload_digest"?: string;
+          "created_at": string;
+          "domain"?: string;
+          "audience"?: string | string[];
+          "proof_purpose"?: "issuer_attestation" | "holder_acceptance" | "status_attestation" | "revocation_authorization" | "governance_authorization";
+          "signature": string;
+        };
       }>;
     };
   } | {
@@ -4973,6 +5016,14 @@ export type ContactRequestBody = {
         };
         "revoked_at": string;
         "proof": {
+          "verification_method": string;
+          "payload_digest"?: string;
+          "created_at": string;
+          "domain"?: string;
+          "audience"?: string | string[];
+          "proof_purpose"?: "issuer_attestation" | "holder_acceptance" | "status_attestation" | "revocation_authorization" | "governance_authorization";
+          "signature": string;
+        } & {
           "domain": "ak.handle_claim_revocation.v1";
           "proof_purpose": "revocation_authorization";
           [key: string]: unknown;
@@ -4980,6 +5031,14 @@ export type ContactRequestBody = {
       } | null;
       "cache_expires_at": string;
       "status_proof": {
+        "verification_method": string;
+        "payload_digest"?: string;
+        "created_at": string;
+        "domain"?: string;
+        "audience"?: string | string[];
+        "proof_purpose"?: "issuer_attestation" | "holder_acceptance" | "status_attestation" | "revocation_authorization" | "governance_authorization";
+        "signature": string;
+      } & {
         "domain": "ak.handle_claim_status.v1";
         "proof_purpose": "status_attestation";
         [key: string]: unknown;
@@ -5082,7 +5141,14 @@ export type ContactRespondRequestBody = {
       "critical": boolean;
     }>;
     "payload": Record<string, unknown>;
-    "producer_proof": unknown;
+    "producer_proof": {
+      "verification_method": string;
+      "created_at": string;
+      "domain"?: string;
+      "audience"?: string | string[];
+      "proof_purpose"?: "issuer_attestation" | "holder_acceptance";
+      "signature": string;
+    };
   } & {
     "kind": "ak.contact.accepted";
     [key: string]: unknown;
@@ -5177,7 +5243,14 @@ export type ContactRejectRequestBody = {
       "critical": boolean;
     }>;
     "payload": Record<string, unknown>;
-    "producer_proof": unknown;
+    "producer_proof": {
+      "verification_method": string;
+      "created_at": string;
+      "domain"?: string;
+      "audience"?: string | string[];
+      "proof_purpose"?: "issuer_attestation" | "holder_acceptance";
+      "signature": string;
+    };
   } & {
     "kind": "ak.contact.rejected";
     [key: string]: unknown;
@@ -5272,7 +5345,14 @@ export type ContactTombstoneRequestBody = {
       "critical": boolean;
     }>;
     "payload": Record<string, unknown>;
-    "producer_proof": unknown;
+    "producer_proof": {
+      "verification_method": string;
+      "created_at": string;
+      "domain"?: string;
+      "audience"?: string | string[];
+      "proof_purpose"?: "issuer_attestation" | "holder_acceptance";
+      "signature": string;
+    };
   } & {
     "kind": "ak.contact.tombstone";
     [key: string]: unknown;
@@ -5407,7 +5487,7 @@ export type SidecarEnsureResponseBody = {
       "controller_join_event_id": string;
       "agent_join_event_id": string;
       "admission_generation": string;
-      "permission_commit_id": string;
+      "permission_commit_id": string | null;
       "reply_allowed": boolean;
       "call_initiate_allowed": boolean;
       "allowed_call_media": {
@@ -5420,7 +5500,6 @@ export type SidecarEnsureResponseBody = {
     }>;
   };
   "claimed_agent_keypackages": Array<{
-    "claim_request_token": string;
     "claims": unknown[];
     "claim_receipt": {
       "claim_request_token": string;
@@ -5896,7 +5975,7 @@ export type SidecarEnsureResponseBody = {
       "controller_join_event_id": string;
       "agent_join_event_id": string;
       "admission_generation": string;
-      "permission_commit_id": string;
+      "permission_commit_id": string | null;
       "reply_allowed": boolean;
       "call_initiate_allowed": boolean;
       "allowed_call_media": {
@@ -5909,7 +5988,6 @@ export type SidecarEnsureResponseBody = {
     }>;
   };
   "claimed_agent_keypackages": Array<{
-    "claim_request_token": string;
     "claims": unknown[];
     "claim_receipt": {
       "claim_request_token": string;
@@ -6472,7 +6550,7 @@ export type SidecarView = {
     "controller_join_event_id": string;
     "agent_join_event_id": string;
     "admission_generation": string;
-    "permission_commit_id": string;
+    "permission_commit_id": string | null;
     "reply_allowed": boolean;
     "call_initiate_allowed": boolean;
     "allowed_call_media": {
@@ -6620,7 +6698,15 @@ export type MembershipPayload = {
     "issuer_id"?: string;
     "claims"?: string[];
     "created_at": string;
-    "proofs": unknown[];
+    "proofs": Array<{
+      "verification_method": string;
+      "payload_digest"?: string;
+      "created_at": string;
+      "domain"?: string;
+      "audience"?: string | string[];
+      "proof_purpose"?: "issuer_attestation" | "holder_acceptance" | "status_attestation" | "revocation_authorization" | "governance_authorization";
+      "signature": string;
+    }>;
   }>;
   "reason"?: string;
   "membership_cause"?: "controller_membership_ended";
@@ -7472,7 +7558,14 @@ export type InviteDeliveryRequestBody = {
       "critical": boolean;
     }>;
     "payload": Record<string, unknown>;
-    "producer_proof": unknown;
+    "producer_proof": {
+      "verification_method": string;
+      "created_at": string;
+      "domain"?: string;
+      "audience"?: string | string[];
+      "proof_purpose"?: "issuer_attestation" | "holder_acceptance";
+      "signature": string;
+    };
   };
   "invite_commit": {
     "event_id": string;
@@ -7599,6 +7692,14 @@ export type InviteDeliveryRequestBody = {
         };
         "revoked_at": string;
         "proof": {
+          "verification_method": string;
+          "payload_digest"?: string;
+          "created_at": string;
+          "domain"?: string;
+          "audience"?: string | string[];
+          "proof_purpose"?: "issuer_attestation" | "holder_acceptance" | "status_attestation" | "revocation_authorization" | "governance_authorization";
+          "signature": string;
+        } & {
           "domain": "ak.handle_claim_revocation.v1";
           "proof_purpose": "revocation_authorization";
           [key: string]: unknown;
@@ -7606,6 +7707,14 @@ export type InviteDeliveryRequestBody = {
       } | null;
       "cache_expires_at": string;
       "status_proof": {
+        "verification_method": string;
+        "payload_digest"?: string;
+        "created_at": string;
+        "domain"?: string;
+        "audience"?: string | string[];
+        "proof_purpose"?: "issuer_attestation" | "holder_acceptance" | "status_attestation" | "revocation_authorization" | "governance_authorization";
+        "signature": string;
+      } & {
         "domain": "ak.handle_claim_status.v1";
         "proof_purpose": "status_attestation";
         [key: string]: unknown;
@@ -7905,7 +8014,15 @@ export type SelfInviteDispatchRequestBody = {
       };
       "proofs": Array<{
         "proof_purpose": "recipient_service_acceptance";
-        "proof": unknown;
+        "proof": {
+          "verification_method": string;
+          "payload_digest"?: string;
+          "created_at": string;
+          "domain"?: string;
+          "audience"?: string | string[];
+          "proof_purpose"?: "issuer_attestation" | "holder_acceptance" | "status_attestation" | "revocation_authorization" | "governance_authorization";
+          "signature": string;
+        };
       }>;
     };
   } | {
@@ -7962,6 +8079,14 @@ export type SelfInviteDispatchRequestBody = {
         };
         "revoked_at": string;
         "proof": {
+          "verification_method": string;
+          "payload_digest"?: string;
+          "created_at": string;
+          "domain"?: string;
+          "audience"?: string | string[];
+          "proof_purpose"?: "issuer_attestation" | "holder_acceptance" | "status_attestation" | "revocation_authorization" | "governance_authorization";
+          "signature": string;
+        } & {
           "domain": "ak.handle_claim_revocation.v1";
           "proof_purpose": "revocation_authorization";
           [key: string]: unknown;
@@ -7969,6 +8094,14 @@ export type SelfInviteDispatchRequestBody = {
       } | null;
       "cache_expires_at": string;
       "status_proof": {
+        "verification_method": string;
+        "payload_digest"?: string;
+        "created_at": string;
+        "domain"?: string;
+        "audience"?: string | string[];
+        "proof_purpose"?: "issuer_attestation" | "holder_acceptance" | "status_attestation" | "revocation_authorization" | "governance_authorization";
+        "signature": string;
+      } & {
         "domain": "ak.handle_claim_status.v1";
         "proof_purpose": "status_attestation";
         [key: string]: unknown;
@@ -8065,7 +8198,14 @@ export type SelfInviteDispatchRequestBody = {
       "critical": boolean;
     }>;
     "payload": Record<string, unknown>;
-    "producer_proof": unknown;
+    "producer_proof": {
+      "verification_method": string;
+      "created_at": string;
+      "domain"?: string;
+      "audience"?: string | string[];
+      "proof_purpose"?: "issuer_attestation" | "holder_acceptance";
+      "signature": string;
+    };
   };
   "invite_id"?: never;
   "service_resolution"?: {
@@ -8470,7 +8610,15 @@ export type SelfInviteDispatchRequestBody = {
       };
       "proofs": Array<{
         "proof_purpose": "recipient_service_acceptance";
-        "proof": unknown;
+        "proof": {
+          "verification_method": string;
+          "payload_digest"?: string;
+          "created_at": string;
+          "domain"?: string;
+          "audience"?: string | string[];
+          "proof_purpose"?: "issuer_attestation" | "holder_acceptance" | "status_attestation" | "revocation_authorization" | "governance_authorization";
+          "signature": string;
+        };
       }>;
     };
   } | {
@@ -8527,6 +8675,14 @@ export type SelfInviteDispatchRequestBody = {
         };
         "revoked_at": string;
         "proof": {
+          "verification_method": string;
+          "payload_digest"?: string;
+          "created_at": string;
+          "domain"?: string;
+          "audience"?: string | string[];
+          "proof_purpose"?: "issuer_attestation" | "holder_acceptance" | "status_attestation" | "revocation_authorization" | "governance_authorization";
+          "signature": string;
+        } & {
           "domain": "ak.handle_claim_revocation.v1";
           "proof_purpose": "revocation_authorization";
           [key: string]: unknown;
@@ -8534,6 +8690,14 @@ export type SelfInviteDispatchRequestBody = {
       } | null;
       "cache_expires_at": string;
       "status_proof": {
+        "verification_method": string;
+        "payload_digest"?: string;
+        "created_at": string;
+        "domain"?: string;
+        "audience"?: string | string[];
+        "proof_purpose"?: "issuer_attestation" | "holder_acceptance" | "status_attestation" | "revocation_authorization" | "governance_authorization";
+        "signature": string;
+      } & {
         "domain": "ak.handle_claim_status.v1";
         "proof_purpose": "status_attestation";
         [key: string]: unknown;
@@ -8773,7 +8937,14 @@ export type EventAdmissionSubmission = {
       "critical": boolean;
     }>;
     "payload": Record<string, unknown>;
-    "producer_proof": unknown;
+    "producer_proof": {
+      "verification_method": string;
+      "created_at": string;
+      "domain"?: string;
+      "audience"?: string | string[];
+      "proof_purpose"?: "issuer_attestation" | "holder_acceptance";
+      "signature": string;
+    };
   };
   "approval_signatures"?: Array<{
     "input": {
@@ -8956,11 +9127,8 @@ export type EventAdmissionSubmission = {
     };
     "agent_id": string;
     "target_realm_id": string;
-    "request_id": string;
     "request_event_id": string;
-    "request_canonical_digest": string;
-    "proposed_action": string;
-    "target_descriptor": unknown;
+    "descriptor_digest": string;
     "request_expires_at": string;
     "verification_method": string;
     "signature": string;
@@ -8979,6 +9147,12 @@ export type EventAdmissionSubmission = {
     "expires_at": string;
     "verification_method": string;
     "signature": string;
+  };
+  "request_descriptor"?: {
+    "request_id": string;
+    "request_canonical_digest": string;
+    "proposed_action": string;
+    "target_descriptor": unknown;
   };
 };
 

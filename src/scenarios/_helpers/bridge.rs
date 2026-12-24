@@ -105,7 +105,7 @@ struct PolicyApprovalSource {
 
 #[derive(Default)]
 struct MockPairingLedger {
-    staged: Vec<(DevicePairingRequestId, DevicePairingCode)>,
+    ready: Vec<(DevicePairingRequestId, DevicePairingCode)>,
     calls: Vec<&'static str>,
 }
 
@@ -180,9 +180,8 @@ impl MockCoauthIntrospectionServer {
         Self::spawn_with_optional_pairing(internal_secret, false).await
     }
 
-    /// Test AA for the Station's three open handoff routes only. This models
-    /// account-less stage and staged visibility; it cannot finalize or pair a
-    /// device, so the separate real Coauth two-process suite remains required.
+    /// Test AA for public resolve and status. The real Coauth suite handles
+    /// authenticated creation, code claim and approval.
     pub async fn spawn_with_pairing_handoff(internal_secret: &str) -> Result<Self> {
         Self::spawn_with_optional_pairing(internal_secret, true).await
     }
@@ -645,7 +644,7 @@ impl MockCoauthIntrospectionServer {
             .expect("pairing enabled")
             .lock()
             .expect("mock pairing lock")
-            .staged
+            .ready
             .push((id, code));
     }
     pub fn pairing_calls(&self) -> Vec<&'static str> {
@@ -757,7 +756,7 @@ async fn mock_pairing_status(req: &mut Request, depot: &mut Depot, res: &mut Res
         .expect("mock pairing lock");
     ledger.calls.push("status");
     if !ledger
-        .staged
+        .ready
         .iter()
         .any(|(id, code)| *id == query.device_pairing_request_id && *code == query.pairing_code)
     {

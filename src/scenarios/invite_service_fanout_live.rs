@@ -334,6 +334,7 @@ async fn receive_verified_fanout_batch(
         .acknowledgement_token
         .context("non-empty to-device response omitted acknowledgement_token")?;
     let ack_request = DeviceMessagesAcknowledgementRequestBody {
+        acknowledged_indices: vec![0],
         acknowledgement_token,
     };
     let ack_raw = expect_json(

@@ -143,6 +143,60 @@ async fn native_applet_reads(
         arkret_models_applet::GhostExternalTuple::from(&original.external_ref),
         external
     );
+    let query = arkret_models_applet::AppletGhostLookupQuery {
+        applet_id: candidate.applet_id.clone(),
+        realm_id: fixture.realm.clone(),
+        protocol: external.protocol.clone(),
+        instance_id: external.instance_id.clone(),
+        external_id: external.external_id.clone(),
+    };
+    let resolved = boxed_step(|| edge.resolve_ghost(&query)).await.unwrap();
+    assert_eq!(resolved.as_ref(), Some(&actor));
+    // Retain the complete signed-request response at its verification cut.
+    // The Bridge convenience method returns just the active identity.
+    let station: url::Url = fixture.state.config().public_base_url.parse().unwrap();
+    let method = &native.package.webhook_signature_policy.key_ref;
+    let client = arkret_http_client::Client::builder(station)
+        .allow_insecure_localhost()
+        .tls_certs_only(native_roots())
+        .timeout(std::time::Duration::from_secs(30))
+        .retry(arkret_http_client::RetryConfig::disabled())
+        .http_message_signer(arkret_http_client::HttpMessageSigner::new(
+            method.to_string(),
+            applet_service_signing_key(method),
+        ))
+        .build()
+        .unwrap();
+    let destination = fixture.state.service_core_id();
+    let response = boxed_step(|| {
+        client.applet_resolve_ghost(&native.package.service_id, &destination, &query)
+    })
+    .await
+    .unwrap();
+    assert_eq!(response.actor_id.as_ref(), Some(&actor));
+    assert_eq!(response.external_ref.as_ref(), Some(&external));
+    assert_eq!(
+        response.status,
+        Some(arkret_models_kernel::events_payloads::realm::RealmGhostStatus::Active)
+    );
+    let path = format!(
+        "/_arkret/edge/applets/ghosts/resolve?{}",
+        url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("applet_id", query.applet_id.as_str())
+            .append_pair("realm_id", query.realm_id.as_str())
+            .append_pair("protocol", &query.protocol)
+            .append_pair("instance_id", &query.instance_id)
+            .append_pair("external_id", &query.external_id)
+            .finish()
+    );
+    super::native_read_evidence::capture(
+        arkret_wire::ServiceOperationId::EdgeAppletGhostReadResolveV1,
+        "GET",
+        &path,
+        None,
+        json!(response),
+        json!({"creation":{"event":accepted.event,"commit":accepted.commit},"applet_package":native.package}),
+    );
     let old = format!(
         "{}/_arkret/edge/applet/third-party/users",
         native.package.base_url.trim_end_matches('/')

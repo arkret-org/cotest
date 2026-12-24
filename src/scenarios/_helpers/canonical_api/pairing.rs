@@ -174,10 +174,6 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
                 .map_err(anyhow::Error::msg)?,
         )
         .await?;
-    ensure!(
-        staged.state == DevicePairingState::ReadyForClaim,
-        "sibling proof did not become claimable"
-    );
     let token = arkret_canonical::base64url_encode(arkret_canonical::canonical_json_bytes(
         &json!({"r":staged.device_pairing_request_id,"c":staged.pairing_code}),
     )?);

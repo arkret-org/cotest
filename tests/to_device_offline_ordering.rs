@@ -19,8 +19,8 @@ async fn to_device_queue_preserves_order_across_disconnect() -> Result<()> {
 
 #[tokio::test]
 #[serial]
-async fn device_message_pagination_is_read_only_and_ack_is_cumulative() -> Result<()> {
-    cotest::scenarios::to_device_offline_ordering::device_message_pagination_is_read_only_and_ack_is_cumulative().await
+async fn device_message_pagination_is_read_only_and_ack_is_page_scoped() -> Result<()> {
+    cotest::scenarios::to_device_offline_ordering::device_message_pagination_is_read_only_and_ack_is_page_scoped().await
 }
 
 #[tokio::test]

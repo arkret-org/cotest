@@ -1826,9 +1826,7 @@ pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
     )?;
     let request: arkret_models_kernel::device_pairing::DevicePairingCreateRequestBody =
         serde_json::from_value(json!({
-            "device_id":proof.device_id,"hpke_key":proof.hpke_key,"algorithms":proof.algorithms,
-            "target_proof":proof,"candidate_pop":candidate_pop,"client_nonce":input.client_nonce,
-            "new_device_public_key":{"device_id":proof.device_id,"kty":"OKP","algorithm":"Ed25519","key":canonical::base64url_encode(public_key)}
+            "target_proof":proof,"candidate_pop":candidate_pop
         }))?;
     pairing::verify_device_pairing_create(
         &request,
@@ -1994,14 +1992,7 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
     .context("sign the accepted-device authorize Event")?;
     let request = AccountDevicePairRequestBody {
         pairing_code: input.bootstrap.pairing_code.clone(),
-        new_device_public_key: input.bootstrap.new_device_public_key.clone(),
         authorize_event: EventAdmissionSubmission::new(authorize.into_event()),
-        display_name: input
-            .bootstrap
-            .display_name
-            .as_ref()
-            .map(|value| value.as_str().to_owned()),
-        device_metadata: input.bootstrap.device_metadata.clone(),
         device_pairing_request_id: input.bootstrap.device_pairing_request_id.clone(),
         claim_request_id: None,
     };

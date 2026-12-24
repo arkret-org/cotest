@@ -1,4 +1,4 @@
-"""Bind real H operator originals to the three actual peer operations.
+"""Bind real H operator originals to the four actual peer operations.
 
 Cryptographic and native-execution credit remains with the source-fenced Rust
 driver, the original process supply and the strict execution ledger.
@@ -6,7 +6,7 @@ driver, the original process supply and the strict execution ledger.
 from urllib.parse import urlsplit
 
 OPERATIONS = ["ak.peer.consent.read.current.v1", "ak.peer.consent.command.proxy.v1",
-              "ak.peer.consent.effect.command.publish.v1"]
+              "ak.peer.consent.effect.command.publish.v1", "ak.peer.consent.command.request.v1"]
 IMMUTABLE = ["accounts", "events", "commits", "authority", "typed_resolution",
              "g_sources", "g_approval_audit", "h_original", "facts", "consents"]
 
@@ -31,13 +31,13 @@ def check(e, *, require, decode, digest):
     require(set(x["operation_id"] for x in exchanges) == set(OPERATIONS),
             "a required actual peer operation was not observed")
     for x in exchanges:
-        source, destination = (g, h) if x["operation_id"] == OPERATIONS[2] else (h, g)
+        source, destination = (g, h) if x["operation_id"] in OPERATIONS[2:] else (h, g)
         headers, target = x["explicit_request_headers"], urlsplit(x["url"])
-        path = dict(zip(OPERATIONS, ("current", "proxy", "effects")))[x["operation_id"]]
+        path = dict(zip(OPERATIONS, ("current", "proxy", "effects/publish", "request")))[x["operation_id"]]
         require(x["method"] == "POST" and x["response_status"] == 200 and
                 headers["source-service-id"] == source and headers["destination-service-id"] == destination and
                 target.scheme == "https" and target.netloc == origins[destination].netloc and
-                target.path == "/_arkret/peer/consent/" + path and not target.query and not target.fragment and
+                target.path == "/_arkret/peer/consents/" + path and not target.query and not target.fragment and
                 all(headers.get(k) for k in ("signature", "signature-input", "content-digest")) and
                 decode(x["request_json_base64url"]) == x["request_body"] and
                 decode(x["decoded_response_bytes_base64url"]) == x["response_body"],
@@ -50,12 +50,16 @@ def check(e, *, require, decode, digest):
     for c in cases:
         original, bundle = c["original_submission"], c["bundle"]
         event, commit = bundle["genesis_event"], bundle["genesis_commit"]
+        assertion = bundle["current_assertion"]
         holder, realm = c["self_request"]["holder_account_id"], bundle["realm_id"]
         require(holder["station_id"] == h and event == original["event"] and
                 event["actor_id"] == {"kind": "account", "account_id": holder} and
-                event["realm_id"] == realm and commit["event_id"] == event["event_id"] and
+                event["scope_ref"] == {"kind": "realm_genesis"} and
+                commit["stream_ref"] == {"kind": "realm", "realm_id": realm} and
+                commit["event_id"] == event["event_id"] and
                 int(commit["stream_position"]) == int(commit["governance_generation"]) == 0 and
-                bundle["current_service_id"] == g and int(bundle["current_generation"]) == 0 and
+                assertion["realm_id"] == realm and assertion["current_service_id"] == g and
+                bundle["current_route_record"]["service_id"] == g and int(assertion["current_generation"]) == 0 and
                 bundle["authority_transitions"] == [] and original["approval_signatures"],
                 "an arbitrary public bundle substituted for the H accepted exact Org source")
         fact = bundle["producer_signer_fact"]
@@ -80,6 +84,12 @@ def check(e, *, require, decode, digest):
                 "exact local hosting replay changed its first original")
         require(c["accepted"] == c["repeated"] == {"accepted_for_processing": True},
                 "self Consent request changed its fixed anti-enumeration response")
+        requests = [x for x in exchanges if x["operation_id"] == OPERATIONS[3] and
+                    x["request_body"]["holder_account_id"] == holder]
+        require(len(requests) == 1 and all(
+            x["request_body"] == {**c["self_request"], "requester_actor_id": c["requester"]} and
+            x["explicit_request_headers"].get("idempotency-key") and x["response_body"] == c["accepted"]
+            for x in requests), "peer request changed authenticated requester, holder, scope or admission")
         before = c["before"]
         require(len(before["h"]["h_original"]) == len(before["h"]["facts"]) == 1 and
                 before["h"]["g_sources"] == [] and len(before["g"]["g_sources"]) == 1 and
@@ -114,7 +124,7 @@ def check(e, *, require, decode, digest):
                     request["peer"] == {"kind": "actor", "actor_id": c["requester"]} and
                     request["audience_actor_id"] == {"kind": "service", "service_id": h} and
                     response["realm_id"] == realm and int(response["governance_generation"]) == 0 and
-                    response["effective_stream_head"] == bundle["realm_stream_head"] and
+                    response["effective_stream_head"] == assertion["realm_stream_head"] and
                     response["current"] == {"state": "never_written"} and response["proof"]["signature"] and
                     response["request_digest"] == "sha256:" + digest(request) and
                     command["report"] == response and command["cli"]["operation"] == "inspect-consent" and
@@ -126,11 +136,21 @@ def check(e, *, require, decode, digest):
                     "local inspection lacks its exact typed, signed real H to G current exchange")
         proxies = [x for x in exchanges if x["operation_id"] == OPERATIONS[1] and
                    x["request_body"]["holder_account_id"] == holder]
-        require(len(proxies) >= 2, "both true self requests must reach the private G owner")
+        submissions = [x for x in e["observations"]["exchanges"]
+                       if x["operation_id"] == "ak.self.consent.command.request.v1" and
+                       x["request_body"] == c["self_request"]]
+        require(len(submissions) == 2 and len(proxies) == 1 and
+                submissions[0]["explicit_request_headers"].get("idempotency-key") and
+                all(x["explicit_request_headers"]["idempotency-key"] ==
+                    submissions[0]["explicit_request_headers"]["idempotency-key"] and
+                    x["url"] == processes[3]["origin"].rstrip("/") + "/_arkret/self/consents/request" and
+                    x["response_status"] == 200 and x["response_body"] == c["accepted"]
+                    for x in submissions),
+                "the exact self retry must replay its opaque response without another private proxy")
         for x in proxies:
             request, response = x["request_body"], x["response_body"]
             require(request["realm_id"] == response["realm_id"] == realm and
-                    response["effective_stream_head"] == bundle["realm_stream_head"] and
+                    response["effective_stream_head"] == assertion["realm_stream_head"] and
                     request["command"] == {"kind": "request", "body": {
                         "requester_actor_id": c["requester"], "request": c["self_request"]}} and
                     request["context"] == {"kind": "station", "actor_id": {"kind": "service", "service_id": h}} and
@@ -144,7 +164,7 @@ def check(e, *, require, decode, digest):
             request, response = x["request_body"], x["response_body"]
             cell = request["effects"]["holder_quarantine"]
             require(request["realm_id"] == realm and
-                    request["effective_stream_head"] == bundle["realm_stream_head"] and
+                    request["effective_stream_head"] == assertion["realm_stream_head"] and
                     cell["content"] == current_cell["payload"] and
                     int(cell["revision"]) == current_cell["revision"] and
                     response["request_digest"] == "sha256:" + digest(request) and response["status"] in ("applied", "duplicate"),

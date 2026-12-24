@@ -39,6 +39,7 @@ class ManagedAppletHostProductGates(unittest.TestCase):
                         "executable": str(executable), "sha256": sha256}
         self.producer = {"role": gate.APPLET_HOST_ROLE, "exit_code": 0, "sources_unchanged": True,
                          "command": ["cargo", "build", "--locked", "--bin", gate.APPLET_HOST_TARGET,
+                                     "--test", "native_operation_contracts", "--profile", "test",
                                      "--message-format=json-render-diagnostics"],
                          "compiler_target": target, "executable": str(executable), "sha256": sha256,
                          "target_directory": str(target_directory)}
@@ -122,6 +123,10 @@ class ManagedAppletHostProductGates(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exact Cargo binary target"):
             self.verify()
         self.producer["command"][4] = gate.APPLET_HOST_TARGET
+        self.producer["command"][6] = "unrelated"
+        with self.assertRaisesRegex(ValueError, "exact Cargo binary target"):
+            self.verify()
+        self.producer["command"][6] = "native_operation_contracts"
         changed = copy.deepcopy(self.artifact)
         changed["target"]["name"] = "native_operation_contracts"
         with self.assertRaisesRegex(ValueError, "exactly one successfully built"):

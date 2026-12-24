@@ -7,3 +7,5 @@ pub(crate) use native::{
 pub use native::{
     forwarded_member_post_state, forwarded_recovery_post_state, run_native_recovery_fault_case,
 };
+
+pub(crate) use native::run_availability;

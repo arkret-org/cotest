@@ -500,6 +500,7 @@ async fn run_at_stations(
         h.client
             .post("/_arkret/self/device-messages/ack")
             .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
+                acknowledged_indices: vec![0],
                 acknowledgement_token,
             })?
             .send()
