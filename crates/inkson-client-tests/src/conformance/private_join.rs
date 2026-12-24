@@ -300,7 +300,7 @@ async fn admit_member(
         .claim_attestation;
     ensure!(
         claim.target_membership_commit_id.as_ref() == Some(&accepted.commit().commit_id)
-            && claim.claim_request_token == first.claim_request_token
+            && claim.claim_request_token == first.claim_receipt.claim_request_token
             && claim.actor_id == target.actor,
         "claim does not attest this target and its accepted membership"
     );
