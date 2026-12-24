@@ -170,7 +170,7 @@ async fn tombstone_contact(
     holder: &TestActorClient,
     row: &arkret::contact_operations::ContactView,
 ) -> Result<()> {
-    use arkret::contact_operations::{ContactAcceptedResponseBody, ContactOperationResponseBody};
+    use arkret::contact_operations::ContactTombstoneResponseBody;
     let next = row
         .next_prepare_input
         .as_ref()
@@ -182,7 +182,7 @@ async fn tombstone_contact(
     let commit = holder.verify_publication(ContactTombstoneRequestBody { signed_event })?;
     let frozen = arkret_canonical::canonical_json_bytes(&commit)?;
     let deadline = Instant::now() + Duration::from_secs(15);
-    let committed: ContactOperationResponseBody = loop {
+    let committed: ContactTombstoneResponseBody = loop {
         let response = crate::harness::send_recorded(
             holder
                 .post(path)
@@ -206,12 +206,9 @@ async fn tombstone_contact(
         // Event and its idempotency key. A lineage conflict is never retried.
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
-    let ContactOperationResponseBody::Accepted {
-        outcome:
-            ContactAcceptedResponseBody::Tombstone {
-                head_event_id,
-                revision,
-            },
+    let ContactTombstoneResponseBody::Accepted {
+        head_event_id,
+        revision,
     } = &committed
     else {
         bail!("cross-Station tombstone was not accepted: {committed:?}")
@@ -235,7 +232,7 @@ async fn scope_update_contact(
     holder: &TestActorClient,
     row: &arkret::contact_operations::ContactView,
     scopes: Vec<arkret::contact_operations::ContactScope>,
-) -> Result<arkret::contact_operations::ContactAcceptedResponseBody> {
+) -> Result<arkret::contact_operations::ContactScopeUpdateResponseBody> {
     use arkret::contact_operations::*;
     let next = row
         .next_prepare_input
@@ -249,14 +246,14 @@ async fn scope_update_contact(
     let outcome = holder.sdk().contacts_scope_update(&frozen).await?;
     let replay = holder.sdk().contacts_scope_update(&frozen).await?;
     ensure!(
-        matches!(&outcome,ContactOperationResponseBody::Accepted{outcome:ContactAcceptedResponseBody::ScopeUpdate{head_event_id,revision}} if head_event_id==&event_id && *revision==next.revision),
+        matches!(&outcome,ContactScopeUpdateResponseBody::Accepted {head_event_id,revision} if head_event_id==&event_id && *revision==next.revision),
         "scope update changed the signed direction head"
     );
     ensure!(
         serde_json::to_value(&outcome)? == serde_json::to_value(&replay)?,
         "scope commit retry changed its frozen source result"
     );
-    let ContactOperationResponseBody::Accepted { outcome } = outcome else {
+    let ContactScopeUpdateResponseBody::Accepted { .. } = outcome else {
         bail!("scope update did not commit: {outcome:?}");
     };
     Ok(outcome)
@@ -341,7 +338,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
         .clone();
     let row = wait_contact(bob, alice_actor, ContactState::Accepted).await?;
     let removed = scope_update_contact(bob, &row, vec![]).await?;
-    let ContactAcceptedResponseBody::ScopeUpdate {
+    let ContactScopeUpdateResponseBody::Accepted {
         head_event_id: removed_head,
         revision: removed_revision,
     } = &removed
@@ -424,7 +421,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
     );
     let row = wait_contact(bob, alice_actor, ContactState::Accepted).await?;
     let added = scope_update_contact(bob, &row, vec![ContactScope::DirectMessage]).await?;
-    let ContactAcceptedResponseBody::ScopeUpdate {
+    let ContactScopeUpdateResponseBody::Accepted {
         head_event_id: added_head,
         revision: added_revision,
     } = added
@@ -1205,7 +1202,7 @@ pub async fn current_recovery_and_long_history(cross_station: bool) -> Result<()
     // tombstone. Retrying must never reselect mutable Contact state.
     let mut frozen_request: Option<(
         arkret::contact_operations::ContactOperationRequestBody,
-        arkret::contact_operations::ContactOperationResponseBody,
+        arkret::contact_operations::ContactRequestResponseBody,
     )> = None;
     let mut initial_identity = None;
     let mut previous_revisions = std::collections::BTreeMap::new();
@@ -1281,9 +1278,7 @@ pub async fn current_recovery_and_long_history(cross_station: bool) -> Result<()
             ensure!(
                 matches!(
                     accepted,
-                    arkret::contact_operations::ContactOperationResponseBody::Accepted {
-                        outcome: arkret::contact_operations::ContactAcceptedResponseBody::Request { .. }
-                    }
+                    arkret::contact_operations::ContactRequestResponseBody::Accepted { .. }
                 ),
                 "initial request was not accepted"
             );

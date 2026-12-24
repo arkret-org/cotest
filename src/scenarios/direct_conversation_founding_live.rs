@@ -2428,9 +2428,8 @@ async fn run(
             ensure!(
                 matches!(
                     &tombstoned,
-                    arkret::contact_operations::ContactOperationResponseBody::Accepted {
-                        outcome:
-                            arkret::contact_operations::ContactAcceptedResponseBody::Tombstone { .. }
+                    arkret::contact_operations::ContactCommandResult::Accepted {
+                        outcome: arkret::contact_operations::ContactAcceptedProjection::Tombstone { .. }
                     }
                 ),
                 "case5 Contact tombstone did not commit: {tombstoned:?}"

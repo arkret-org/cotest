@@ -152,9 +152,7 @@ pub async fn seal_device_message(
         .active_policy
         .context("accepted content recovery policy absent")?;
     let recovery_recipient = super::recovery_policy::recovery_recipient_refs(account, &policy)?;
-    let policy_body = policy
-        .policy
-        .context("accepted content recovery policy original absent")?;
+    let policy_body = policy.policy;
     let recipient = policy_body
         .methods
         .iter()

@@ -130,7 +130,7 @@ async fn accept(
     let request = verify_contact(ContactAcceptRequestBody { signed_event }, agent)?;
     let outcome = runtime.sdk().contacts_respond(&request).await?;
     ensure!(
-        matches!(&outcome, ContactOperationResponseBody::Accepted{outcome:ContactAcceptedResponseBody::Response{head_event_id,revision,..}} if head_event_id==&id && *revision==payload.revision),
+        matches!(&outcome, ContactRespondResponseBody::Accepted {head_event_id,revision,..} if head_event_id==&id && *revision==payload.revision),
         "Agent response was not accepted: {outcome:?}"
     );
     Ok(())
@@ -608,9 +608,7 @@ pub async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
     )?;
     ensure!(matches!(
         agent.runtime.sdk().contacts_request(&request).await?,
-        ContactOperationResponseBody::Accepted {
-            outcome: ContactAcceptedResponseBody::Request { .. }
-        }
+        ContactRequestResponseBody::Accepted { .. }
     ));
     let pending = contact(
         &foreign.controller,

@@ -33,7 +33,7 @@ import {
 import type { JointUser } from "./users";
 import { replaceConsentScopeApi } from "./consent-api";
 import type {
-  ContactPeer, ContactView, ContactOperationResponseBody,
+  ContactPeer, ContactView, ContactRequestResponseBody, ContactRespondResponseBody, ContactRejectResponseBody, ContactTombstoneResponseBody,
   ContactRequestBody, ContactPrestateResponseBody,
 } from "./generated/spec-wire-objects";
 
@@ -198,8 +198,8 @@ export async function requestContactArkret(
     ...(opts.message !== undefined ? {message:opts.message} : {}),
   }});
   const response = await submitContactCommit(request,token,url,{signed_event,introduction_evidence},opts.idempotencyKey);
-  const accepted = await expectJsonOk<ContactOperationResponseBody>(response, "contact request");
-  if(accepted.status!=="accepted" || accepted.operation_kind!=="request") throw new Error("Contact request not accepted");
+  const accepted = await expectJsonOk<ContactRequestResponseBody>(response, "contact request");
+  if(accepted.status!=="accepted" || "operation_kind" in accepted) throw new Error("Contact request not accepted");
   expect(accepted.acceptance_receipt_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
   const outcome:ContactRequestSummary = {request_event_id:signed_event.event_id,acceptance_receipt_digest:accepted.acceptance_receipt_digest,state:"pending_outgoing"};
   return { outcome, response };
@@ -303,10 +303,11 @@ export async function respondContactArkret(
       granted_to_peer_scopes:contactScopes(opts.grantedScopes ?? [])
     }:{})}});
   const response=await submitContactCommit(request,token,url,{signed_event});
-  const accepted=await expectJsonOk<ContactOperationResponseBody>(response,"contact response");
-  if(accepted.status!=="accepted" || (accepted.operation_kind!=="response" && accepted.operation_kind!=="reject") ||
-     (accepted.operation_kind==="response")!==accepting) throw new Error("wrong Contact response branch");
-  if(accepted.operation_kind==="response"){
+  const accepted=await expectJsonOk<ContactRespondResponseBody | ContactRejectResponseBody>(response,"contact response");
+  if (accepted.status !== "accepted" || "operation_kind" in accepted ||
+      ("head_event_id" in accepted) !== accepting || ("revision" in accepted) !== accepting)
+    throw new Error("wrong Contact response branch");
+  if ("head_event_id" in accepted) {
     expect(accepted.head_event_id).toBe(signed_event.event_id);
     expect(accepted.revision).toBe(payload.revision);
   }
@@ -384,8 +385,8 @@ export async function tombstoneContactArkret(
     ...payload,contact_round_id:state.active_relationship.current_round_id,
   }});
   const response=await submitContactCommit(request,token,`${colandBaseUrl(opts.server)}/_arkret/self/contacts/tombstone`,{signed_event});
-  const accepted=await expectJsonOk<ContactOperationResponseBody>(response,"tombstone Contact");
-  if(accepted.status!=="accepted" || accepted.operation_kind!=="tombstone")throw new Error("Contact tombstone not accepted");
+  const accepted=await expectJsonOk<ContactTombstoneResponseBody>(response,"tombstone Contact");
+  if(accepted.status!=="accepted" || "operation_kind" in accepted)throw new Error("Contact tombstone not accepted");
   expect(accepted.head_event_id).toBe(signed_event.event_id);
   expect(accepted.revision).toBe(payload.revision);
   return {tombstone_event_ref:accepted.head_event_id,state:"tombstoned"};

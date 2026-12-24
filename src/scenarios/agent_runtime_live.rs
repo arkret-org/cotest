@@ -1060,9 +1060,7 @@ async fn approved_recipient(
             == *recovery_recipient,
         "controller recovery policy changed during Agent approval"
     );
-    let original = summary
-        .policy
-        .context("approved controller policy original absent")?;
+    let original = summary.policy;
     let public = original
         .methods
         .iter()

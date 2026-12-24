@@ -175,7 +175,7 @@ pub(super) async fn successor_republication() -> Result<()> {
         "founding anchor must disclose no device directory or delegations"
     );
     let initial = status.active_policy.context("initial accepted policy")?;
-    let original = initial.policy.as_ref().context("initial policy original")?;
+    let original = &initial.policy;
     let material = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
         &deployment.controller_recovery_words,
         "",
@@ -352,13 +352,31 @@ pub(super) async fn successor_republication() -> Result<()> {
     let revoke_commit = http.submit_recovery_policy(&revoke).await?;
     let revoked_status: RecoveryPolicyStatusView =
         http.get("/_arkret/self/recovery-policy").await?;
+    revoked_status.validate_shape()?;
     ensure!(
-        revoked_status
-            .active_policy
-            .as_ref()
-            .and_then(|p| p.policy.as_ref())
-            == Some(&revoked)
+        revoked_status.publication_authority_context.is_none()
+            && revoked_status
+                .publication_authority_context_digest
+                .is_none()
+            && revoked_status
+                .active_policy
+                .as_ref()
+                .is_some_and(|s| s.policy.revokes_recovery())
     );
+    let mut absent_original = serde_json::to_value(&revoked_status)?;
+    absent_original["active_policy"]
+        .as_object_mut()
+        .context("revocation summary")?
+        .remove("policy");
+    ensure!(serde_json::from_value::<RecoveryPolicyStatusView>(absent_original).is_err());
+    let mut mixed = revoked_status.clone();
+    mixed
+        .active_policy
+        .as_mut()
+        .context("revocation summary")?
+        .methods = original.methods.clone();
+    ensure!(mixed.validate_shape().is_err());
+    ensure!(revoked_status.active_policy.as_ref().map(|p| &p.policy) == Some(&revoked));
     let restored = sign_policy(&revoked, original.methods.clone())?;
     let without_device = certificate(&revoke_cert.policy, &restored, false)?;
     let rejected = verify(
@@ -387,7 +405,8 @@ pub(super) async fn successor_republication() -> Result<()> {
         "exact retry changed accepted Commit"
     );
     let after: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
-    ensure!(after.active_policy.as_ref().and_then(|p| p.policy.as_ref()) == Some(&restored));
+    after.validate_shape()?;
+    ensure!(after.active_policy.as_ref().map(|p| &p.policy) == Some(&restored));
     let verified = author
         .verified_mls_device(
             account,

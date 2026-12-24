@@ -1,8 +1,8 @@
 use anyhow::{Context, Result, anyhow};
 use arkret::ContactIntroductionEvidence;
 use arkret::contact_operations::{
-    ContactAcceptRequestBody, ContactAcceptedResponseBody, ContactOperationRequestBody,
-    ContactOperationResponseBody, ContactPeer, ContactPrestateRequestBody,
+    ContactAcceptRequestBody, ContactRespondResponseBody, ContactOperationRequestBody,
+    ContactRequestResponseBody, ContactPeer, ContactPrestateRequestBody,
     ContactPrestateResponseBody, ContactRound, ContactScope, ContactView,
 };
 use arkret_http_client::Client as SdkClient;
@@ -292,12 +292,9 @@ impl TestActorClient {
             "frozen Contact retry returned another outcome"
         );
         match accepted {
-            ContactOperationResponseBody::Accepted {
-                outcome:
-                    ContactAcceptedResponseBody::Request {
+            ContactRequestResponseBody::Accepted {
                         acceptance_receipt_digest,
-                    },
-            } => Ok((signed_event, acceptance_receipt_digest)),
+                    } => Ok((signed_event, acceptance_receipt_digest)),
             other => Err(anyhow!("Contact request was not accepted: {other:?}")),
         }
     }
@@ -366,7 +363,7 @@ impl TestActorClient {
             .contacts_respond(&self.verify_publication(ContactAcceptRequestBody { signed_event })?)
             .await?;
         anyhow::ensure!(
-            matches!(&response,ContactOperationResponseBody::Accepted {outcome:ContactAcceptedResponseBody::Response{acceptance_receipt_digest,head_event_id,revision}} if head_event_id==&event_id && *revision==payload.revision && acceptance_receipt_digest!=&payload.request_acceptance_receipt_digest),
+            matches!(&response,ContactRespondResponseBody::Accepted {acceptance_receipt_digest,head_event_id,revision} if head_event_id==&event_id && *revision==payload.revision && acceptance_receipt_digest!=&payload.request_acceptance_receipt_digest),
             "Contact response changed its signed direction: {response:?}"
         );
         Ok(())

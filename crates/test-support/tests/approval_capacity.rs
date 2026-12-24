@@ -182,6 +182,24 @@ fn management_review_union_on_create_and_replace() -> Result<()> {
             assert!(!valid(&payload)?);
             payload["value"]["rules"][1]["review_requirement"] = roster(0);
             assert!(valid(&payload)?);
+            for non_account in [
+                json!({"kind":"service","service_id":"ak:did_core:web:p0.example"}),
+                json!({"kind":"realm","realm_actor_id":{"realm_id":realm,"bot_id":"ak:bot:AQ4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4O"}}),
+                json!({"kind":"ghost","realm_ghost_id":{"realm_id":realm,"ghost_id":"ak:ghost:AQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"}}),
+            ] {
+                for ids in [json!([non_account]), json!([actor(1), non_account])] {
+                    for pointer in [
+                        "/value/rules/1/review_requirement",
+                        "/value/default_review_requirement",
+                    ] {
+                        let mut invalid = payload.clone();
+                        let review = invalid.pointer_mut(pointer).unwrap();
+                        review["approver_actor_ids"] = ids.clone();
+                        review["min_approver_count"] = json!(1);
+                        assert!(!valid(&invalid)?, "{family} {pointer} {ids}");
+                    }
+                }
+            }
             payload["value"]["rules"][1]["review_requirement"]["approver_actor_ids"][0]["account_id"]
                 ["station_id"] = json!("ak:did_core:web:other.example");
             assert!(!valid(&payload)?);

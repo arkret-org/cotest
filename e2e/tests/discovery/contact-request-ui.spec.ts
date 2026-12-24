@@ -1,6 +1,6 @@
 import { expect, test, type Response } from "../../helpers/arkret-test";
 import { accountActorId, sdkEventDerivedIds } from "../../helpers/coland-api";
-import type { ContactOperationResponseBody, ContactRespondRequestBody } from "../../helpers/generated/spec-wire-objects";
+import type { ContactRespondResponseBody, ContactRespondRequestBody } from "../../helpers/generated/spec-wire-objects";
 import { openRegisteredUserPage, type JointUser } from "../../helpers/users";
 import { observeRequestCost } from "../../helpers/request-cost";
 
@@ -20,10 +20,10 @@ async function expectFrozenResponse(committed: Response, requested: Response, re
   expect(unsigned.payload).toMatchObject({peer:{kind:"human",account_id:original.actor_id.account_id},
     request_event_id:original.event_id,request_acceptance_receipt_digest:receipt.acceptance_receipt_digest});
   expect(committed.status()).toBe(200);
-  const accepted=await committed.json() as ContactOperationResponseBody;
+  const accepted=await committed.json() as ContactRespondResponseBody;
   expect(unsigned.payload.revision).toBe(1);
   expect(unsigned.payload).not.toHaveProperty("version");
-  expect(accepted).toEqual({status:"accepted",operation_kind:"response",head_event_id:event_id,
+  expect(accepted).toEqual({status:"accepted",head_event_id:event_id,
     revision:unsigned.payload.revision,acceptance_receipt_digest:expect.stringMatching(/^sha256:[0-9a-f]{64}$/)});
 }
 

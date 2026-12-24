@@ -2202,25 +2202,7 @@ export type AppletAuthorityMaterialResponseBody = {
           "review_requirement"?: {
             "approver_actor_ids": Array<{
               "kind": "account";
-              "account_id": {
-                "principal_id": string;
-                "station_id": string;
-              };
-            } | {
-              "kind": "service";
-              "service_id": string;
-            } | {
-              "kind": "realm";
-              "realm_actor_id": {
-                "realm_id": string;
-                "bot_id": string;
-              };
-            } | {
-              "kind": "ghost";
-              "realm_ghost_id": {
-                "realm_id": string;
-                "ghost_id": string;
-              };
+              [key: string]: unknown;
             }>;
             "min_approver_count": number;
             "max_age_ms": number;
@@ -2230,25 +2212,7 @@ export type AppletAuthorityMaterialResponseBody = {
         "default_review_requirement"?: {
           "approver_actor_ids": Array<{
             "kind": "account";
-            "account_id": {
-              "principal_id": string;
-              "station_id": string;
-            };
-          } | {
-            "kind": "service";
-            "service_id": string;
-          } | {
-            "kind": "realm";
-            "realm_actor_id": {
-              "realm_id": string;
-              "bot_id": string;
-            };
-          } | {
-            "kind": "ghost";
-            "realm_ghost_id": {
-              "realm_id": string;
-              "ghost_id": string;
-            };
+            [key: string]: unknown;
           }>;
           "min_approver_count": number;
           "max_age_ms": number;
@@ -5428,34 +5392,52 @@ export type ContactTombstoneRequestBody = {
   };
 };
 
-/** `contact-operations.schema.json#/$defs/contact_operation_response_body` — closed object schema. */
-export type ContactOperationResponseBody = {
+/** `contact-operations.schema.json#/$defs/contact_request_response_body` — closed object schema. */
+export type ContactRequestResponseBody = {
   "status": "accepted";
-  "operation_kind": "request";
   "acceptance_receipt_digest": string;
 } | {
+  "status": "failed";
+  "reason_code": "contact_idempotency_conflict" | "contact_round_conflict" | "contact_lineage_conflict" | "contact_terminal" | "contact_scope_stale";
+};
+
+/** `contact-operations.schema.json#/$defs/contact_respond_response_body` — closed object schema. */
+export type ContactRespondResponseBody = {
   "status": "accepted";
-  "operation_kind": "response";
   "acceptance_receipt_digest": string;
-  "head_event_id": string;
-  "revision": number;
-} | {
-  "status": "accepted";
-  "operation_kind": "reject";
-  "acceptance_receipt_digest": string;
-} | {
-  "status": "accepted";
-  "operation_kind": "scope_update";
-  "head_event_id": string;
-  "revision": number;
-} | {
-  "status": "accepted";
-  "operation_kind": "tombstone";
   "head_event_id": string;
   "revision": number;
 } | {
   "status": "failed";
-  "operation_kind": "request" | "response" | "reject" | "scope_update" | "tombstone";
+  "reason_code": "contact_idempotency_conflict" | "contact_round_conflict" | "contact_lineage_conflict" | "contact_terminal" | "contact_scope_stale";
+};
+
+/** `contact-operations.schema.json#/$defs/contact_reject_response_body` — closed object schema. */
+export type ContactRejectResponseBody = {
+  "status": "accepted";
+  "acceptance_receipt_digest": string;
+} | {
+  "status": "failed";
+  "reason_code": "contact_idempotency_conflict" | "contact_round_conflict" | "contact_lineage_conflict" | "contact_terminal" | "contact_scope_stale";
+};
+
+/** `contact-operations.schema.json#/$defs/contact_scope_update_response_body` — closed object schema. */
+export type ContactScopeUpdateResponseBody = {
+  "status": "accepted";
+  "head_event_id": string;
+  "revision": number;
+} | {
+  "status": "failed";
+  "reason_code": "contact_idempotency_conflict" | "contact_round_conflict" | "contact_lineage_conflict" | "contact_terminal" | "contact_scope_stale";
+};
+
+/** `contact-operations.schema.json#/$defs/contact_tombstone_response_body` — closed object schema. */
+export type ContactTombstoneResponseBody = {
+  "status": "accepted";
+  "head_event_id": string;
+  "revision": number;
+} | {
+  "status": "failed";
   "reason_code": "contact_idempotency_conflict" | "contact_round_conflict" | "contact_lineage_conflict" | "contact_terminal" | "contact_scope_stale";
 };
 

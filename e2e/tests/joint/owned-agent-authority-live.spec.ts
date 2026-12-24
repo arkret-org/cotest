@@ -659,7 +659,7 @@ test("administrator freezes join and publish approval requirements at a Policy r
   await rule.getByLabel("Complete Account: principal_id", { exact: true }).fill(jointRealm.bobSession.accountId.principal_id);
   await rule.getByLabel("Complete Account: station_id", { exact: true }).fill(station);
   await selectProductOptionByLabel(rule.getByLabel("Effect", { exact: true }), "require_review");
-  await rule.getByLabel("Approvers: complete SDK ActorId array", { exact: true }).fill(canonicalJson([
+  await rule.getByLabel("Approvers (array of 1–8 complete Account ActorIds)", { exact: true }).fill(canonicalJson([
     { kind: "account", account_id: jointRealm.aliceSession.accountId },
   ]));
   await rule.getByLabel("Minimum approver count", { exact: true }).fill("1");

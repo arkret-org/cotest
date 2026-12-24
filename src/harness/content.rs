@@ -88,9 +88,7 @@ pub async fn prepare_device(
             && policy.policy_revision == recovery_recipient.recovery_policy_ref.policy_revision,
         "backup policy changed"
     );
-    let body = policy
-        .policy
-        .context("accepted backup policy original absent")?;
+    let body = policy.policy;
     let recipient = body
         .methods
         .iter()

@@ -51,6 +51,21 @@ pub async fn canonical_oidc_login_chain_api_migration() -> Result<()> {
     );
     let path = "/_arkret/self/recovery-policy";
     let active: arkret_models_crypto::RecoveryPolicyStatusView = client.sdk().get(path).await?;
+    active.validate_shape()?;
+    let mut other = active
+        .account_id
+        .clone()
+        .context("missing recovery account")?;
+    other.station_id = arkret_wire::DidCoreId::new("ak:did_core:web:other-recovery.example")?;
+    let denied = crate::harness::expect_api_error(
+        client.get(path).query(&[(
+            "account_id",
+            arkret_canonical::canonical_json_string(&other)?,
+        )]),
+        StatusCode::FORBIDDEN,
+        "capability_denied",
+    )
+    .await?;
     ensure!(
         serde_json::to_value(active)?.get("active_policy").is_some(),
         "root recovery read omitted active_policy"
@@ -71,6 +86,20 @@ pub async fn canonical_oidc_login_chain_api_migration() -> Result<()> {
         problem.problem_type == "https://arkret.org/problems/unauthenticated",
         "bare grant Problem type mismatch"
     );
+    for failure in [&problem, &denied] {
+        let body = serde_json::to_string(failure)?;
+        for field in [
+            "active_policy",
+            "methods",
+            "current_endpoint_auth_bundle",
+            "policy_signer_capability_path",
+        ] {
+            ensure!(
+                !body.contains(&format!("\"{field}\"")),
+                "denied recovery read disclosed {field}"
+            );
+        }
+    }
     println!(
         "{}",
         json!({"phase":"oidc_login_chain", "describe":true, "dpop_root_read":true, "bare_standard_grant_rejected":true})

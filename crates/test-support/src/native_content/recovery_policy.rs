@@ -39,10 +39,7 @@ pub fn recovery_recipient_refs(
     summary: &RecoveryPolicySummary,
 ) -> Result<RecoveryRecipientRefs> {
     summary.validate_shape()?;
-    let policy = summary
-        .policy
-        .as_ref()
-        .context("controller policy original absent")?;
+    let policy = &summary.policy;
     policy.validate_shape()?;
     let now = arkret_canonical::Timestamp::now();
     ensure!(

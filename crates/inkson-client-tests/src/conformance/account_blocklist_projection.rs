@@ -1252,9 +1252,8 @@ pub(crate) async fn unblock_direct_peer(
 /// invitation. The holder receives its accepted row before private filtering.
 pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
     use arkret::contact_operations::{
-        ContactAcceptedResponseBody, ContactOperationResponseBody, ContactPeer,
-        ContactPrestateRequestBody, ContactPrestateResponseBody, ContactPrestateState,
-        ContactScope, ContactState,
+        ContactPeer, ContactPrestateRequestBody, ContactPrestateResponseBody, ContactPrestateState,
+        ContactRequestResponseBody, ContactScope, ContactState,
     };
 
     use crate::harness::TestServerGroup;
@@ -1416,13 +1415,10 @@ pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
         "blocked Contact commit was not accepted: {commit_status} {}",
         String::from_utf8_lossy(&commit_bytes)
     );
-    let committed: ContactOperationResponseBody = serde_json::from_slice(&commit_bytes)?;
-    let ContactOperationResponseBody::Accepted {
-        outcome:
-            ContactAcceptedResponseBody::Request {
-                acceptance_receipt_digest,
-                ..
-            },
+    let committed: ContactRequestResponseBody = serde_json::from_slice(&commit_bytes)?;
+    let ContactRequestResponseBody::Accepted {
+        acceptance_receipt_digest,
+        ..
     } = committed
     else {
         bail!("blocked Contact commit changed its closed outcome: {committed:?}");
@@ -1568,8 +1564,7 @@ pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
 /// row or target material to inspect.
 pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()> {
     use arkret::contact_operations::{
-        ContactAcceptedResponseBody, ContactOperationResponseBody, ContactPeer, ContactScope,
-        ContactState,
+        ContactPeer, ContactRequestResponseBody, ContactScope, ContactState,
     };
     use arkret_models_collaboration::governance::peer_contact::ContactIntroductionEvidence;
     use arkret_models_kernel::governance::invite_addressing::{
@@ -1718,12 +1713,9 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
     );
     let accepted: Value = serde_json::from_slice(&initial_body)?;
     ensure!(!accepted.to_string().contains("blocked_by_user"));
-    let ContactOperationResponseBody::Accepted {
-        outcome:
-            ContactAcceptedResponseBody::Request {
-                acceptance_receipt_digest,
-                ..
-            },
+    let ContactRequestResponseBody::Accepted {
+        acceptance_receipt_digest,
+        ..
     } = serde_json::from_value(accepted)?
     else {
         bail!("cross-Station first-DM Contact request did not commit");
@@ -1826,14 +1818,9 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
             "Contact peer replay changed sender-visible result at blocked={blocked}: {status} {}",
             String::from_utf8_lossy(&body)
         );
-        let outcome: ContactOperationResponseBody = serde_json::from_slice(&body)?;
+        let outcome: ContactRequestResponseBody = serde_json::from_slice(&body)?;
         ensure!(
-            matches!(
-                outcome,
-                ContactOperationResponseBody::Accepted {
-                    outcome: ContactAcceptedResponseBody::Request { .. }
-                }
-            ),
+            matches!(outcome, ContactRequestResponseBody::Accepted { .. }),
             "Contact peer exact Commit replay changed its accepted branch"
         );
         replays.push((
@@ -2540,8 +2527,7 @@ async fn native_endpoint(
             Err(garth::Error::Api {
                 status: 503, error, ..
             }) if !audit_retained_history
-                && error.error_code()
-                    == Some(arkret_wire::ErrorCode::TemporarilyUnavailable)
+                && error.error_code() == Some(arkret_wire::ErrorCode::TemporarilyUnavailable)
                 && tokio::time::Instant::now() < deadline =>
             {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;

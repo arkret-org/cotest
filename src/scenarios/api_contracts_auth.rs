@@ -330,37 +330,32 @@ pub(crate) async fn contact_command(
     path: &str,
     intent: serde_json::Value,
     kind: &str,
-) -> Result<arkret::contact_operations::ContactOperationResponseBody> {
+) -> Result<arkret::contact_operations::ContactCommandResult> {
     use arkret::contact_operations::{
         ContactRejectRequestBody, ContactScopeUpdateRequestBody, ContactTombstoneRequestBody,
     };
     use arkret_wire::event_kind_str::*;
     let signed_event = client.contact_mutation(intent, kind).await?;
     Ok(match (kind, path) {
-        (CONTACT_REJECTED, "/_arkret/self/contacts/reject") => {
-            client
-                .sdk()
-                .contacts_reject(
-                    &client.verify_publication(ContactRejectRequestBody { signed_event })?,
-                )
-                .await?
-        }
-        (CONTACT_SCOPE_UPDATE, "/_arkret/self/contacts/scope/update") => {
-            client
-                .sdk()
-                .contacts_scope_update(
-                    &client.verify_publication(ContactScopeUpdateRequestBody { signed_event })?,
-                )
-                .await?
-        }
-        (CONTACT_TOMBSTONE, "/_arkret/self/contacts/tombstone") => {
-            client
-                .sdk()
-                .contacts_tombstone(
-                    &client.verify_publication(ContactTombstoneRequestBody { signed_event })?,
-                )
-                .await?
-        }
+        (CONTACT_REJECTED, "/_arkret/self/contacts/reject") => client
+            .sdk()
+            .contacts_reject(&client.verify_publication(ContactRejectRequestBody { signed_event })?)
+            .await?
+            .into(),
+        (CONTACT_SCOPE_UPDATE, "/_arkret/self/contacts/scope/update") => client
+            .sdk()
+            .contacts_scope_update(
+                &client.verify_publication(ContactScopeUpdateRequestBody { signed_event })?,
+            )
+            .await?
+            .into(),
+        (CONTACT_TOMBSTONE, "/_arkret/self/contacts/tombstone") => client
+            .sdk()
+            .contacts_tombstone(
+                &client.verify_publication(ContactTombstoneRequestBody { signed_event })?,
+            )
+            .await?
+            .into(),
         _ => anyhow::bail!("Contact Event and endpoint mismatch"),
     })
 }
@@ -388,7 +383,7 @@ async fn contact_row(
 }
 
 pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Result<()> {
-    use arkret::contact_operations::{ContactAcceptedResponseBody, ContactOperationResponseBody};
+    use arkret::contact_operations::{ContactAcceptedProjection, ContactCommandResult};
     let station = spawn_with_standard_grant_authority("contact-successors", &[]).await?;
     let server = &station.server;
     let client = |label: &'static str, device: &'static str| {
@@ -430,8 +425,8 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
     .await?;
     assert!(matches!(
         rejected,
-        ContactOperationResponseBody::Accepted {
-            outcome: ContactAcceptedResponseBody::Reject { .. }
+        ContactCommandResult::Accepted {
+            outcome: ContactAcceptedProjection::Reject { .. }
         }
     ));
     assert_eq!(
@@ -465,8 +460,8 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
         .await?;
         assert!(matches!(
             updated,
-            ContactOperationResponseBody::Accepted {
-                outcome: ContactAcceptedResponseBody::ScopeUpdate { .. }
+            ContactCommandResult::Accepted {
+                outcome: ContactAcceptedProjection::ScopeUpdate { .. }
             }
         ));
         let row = contact_row(holder, &peer.actor).await?;
@@ -499,8 +494,8 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
     .await?;
     assert!(matches!(
         tombstoned,
-        ContactOperationResponseBody::Accepted {
-            outcome: ContactAcceptedResponseBody::Tombstone { .. }
+        ContactCommandResult::Accepted {
+            outcome: ContactAcceptedProjection::Tombstone { .. }
         }
     ));
     for (holder, peer) in [(&carol, &erin), (&erin, &carol)] {
