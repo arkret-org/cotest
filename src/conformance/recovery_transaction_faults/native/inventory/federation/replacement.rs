@@ -115,8 +115,6 @@ pub(super) async fn prepare_removal(
         .context("replacement reading the remote accepted GroupInfo and tree")?;
     let recovery = ContentRecoveryBinding {
         replacement: inventory.replacement.clone(),
-        authorization_event_ref: inventory.authorization_event_ref.clone(),
-        base_group_state_ref: original.event.event_id.clone(),
         expected_epoch: base.epoch,
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(inventory)?,
     };
@@ -178,7 +176,6 @@ pub(super) async fn prepare_removal(
     let material = group.pending_public_group_state_bytes(&removal.commit, &binding)?;
     let public = MlsGroupStateMaterial::from_bytes(&material.0, &material.1);
     let recovery = ContentRecoveryBinding {
-        base_group_state_ref: joined.event.event_id.clone(),
         expected_epoch: middle.epoch,
         ..recovery
     };

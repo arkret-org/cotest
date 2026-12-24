@@ -113,7 +113,7 @@ async fn observe_claim(
             let inventory: ContentRecoveryInventory = serde_json::from_slice(&bytes)?;
             ensure!(
                 inventory.pcr_cut == *cut
-                    && inventory.actor_id == ready.replacement.actor_id
+                    && inventory.replacement.actor_id == ready.replacement.actor_id
                     && inventory.replacement == ready.replacement
                     && inventory.entries.len() == originals.len()
                     && originals.iter().all(|original| inventory
@@ -653,7 +653,7 @@ async fn run_at_stations(
     let inv: ContentRecoveryInventory = serde_json::from_slice(&document.1)?;
     ensure!(
         inv.entries.len() == 3
-            && inv.actor_id == h.actor
+            && inv.replacement.actor_id == h.actor
             && inv.pcr_cut == *cut
             && inv.replacement == document.0.replacement
     );

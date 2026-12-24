@@ -441,7 +441,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         current_evidence
             .authenticated_signer_evidence
             .verification_method
-            == payload.verification_method
+            == payload.public_key.verification_method
     );
     current_evidence.validate_against(
         &current_evidence
@@ -454,7 +454,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     ensure!(
         dot.authorized_event_ref == winner.event_id
             && dot.key_id == payload.key_id
-            && dot.verification_method == payload.verification_method
+            && dot.verification_method == payload.public_key.verification_method
             && dot.expires_at == next.expires_at
     );
     let response = controller

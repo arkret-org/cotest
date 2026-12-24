@@ -45,16 +45,13 @@ fn device_mutations(
     missing
         .as_object_mut()
         .context("peer request")?
-        .remove("service_resolutions");
-    cases.push(("device_missing_dictionary", missing));
+        .remove("producer_service_resolution");
+    cases.push(("device_missing_resolution", missing));
     let mut mismatch = original.clone();
-    mismatch[FORWARD][EVIDENCE]["service_resolution_index"] = json!(1);
-    cases.push(("device_resolution_index_mismatch", mismatch));
+    mismatch["producer_service_resolution"]["service_id"] = json!("ak:did_core:web:wrong.example");
+    cases.push(("device_resolution_mismatch", mismatch));
     let mut extra = original.clone();
-    extra["service_resolutions"]
-        .as_array_mut()
-        .context("origin dictionary")?
-        .push(original["service_resolutions"][0].clone());
+    extra["producer_service_resolution"] = json!([original["producer_service_resolution"]]);
     cases.push(("device_extra_resolution", extra));
     let mut legacy = original.clone();
     legacy[FORWARD]
@@ -193,9 +190,7 @@ pub(crate) async fn verify_forward(
             auth["event_ids"]
                 .as_array()
                 .is_some_and(|ids| ids.len() == 5)
-                && body["service_resolutions"]
-                    .as_array()
-                    .is_some_and(|rows| rows.len() == 1)
+                && body["producer_service_resolution"].is_object()
         );
         let mut stripped = body.clone();
         stripped[FORWARD]
@@ -205,8 +200,7 @@ pub(crate) async fn verify_forward(
         let digest = canonical_sha256(&stripped)?;
         for (slot, item) in unit.events.iter().enumerate() {
             ensure!(
-                proof["service_resolution_index"] == 0
-                    && auth["event_ids"][slot] == json!(item.event.event_id)
+                    auth["event_ids"][slot] == json!(item.event.event_id)
                     && auth["verification_method"]
                         == json!(
                             item.event
@@ -242,12 +236,12 @@ pub(crate) async fn verify_forward(
     } else {
         ensure!(
             body[FORWARD]["producer_agent_evidence"].is_object()
-                && body.get("service_resolutions").is_none()
+                && body.get("producer_service_resolution").is_none()
         );
         let carrier: arkret_models_identity::AgentProducerEvidence =
             serde_json::from_value(body[FORWARD]["producer_agent_evidence"].clone())?;
         let evidence = &carrier.agent_authority_state_evidence;
-        let state = evidence.state.as_ref().context("Agent source state")?;
+        let state = &evidence.state;
         let signer = &carrier.authenticated_signer_evidence;
         let head = state.commits.last().context("Agent PCR head")?;
         ensure!(
@@ -265,7 +259,7 @@ pub(crate) async fn verify_forward(
         mixed[FORWARD]["unit"]["events"][2]["event"]["producer_proof"]["verification_method"] =
             json!("did:web:other.example#runtime");
         let mut dictionary = body.clone();
-        dictionary["service_resolutions"] = json!([]);
+        dictionary["producer_service_resolution"] = json!([]);
         vec![
             ("agent_stale_authorization_cut", stale),
             ("agent_mixed_methods", mixed),

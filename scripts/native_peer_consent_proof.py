@@ -82,7 +82,7 @@ def check(e, *, require, decode, digest):
                     "real H CLI did not retain the original G Committed result")
         require(c["admission_cli"]["report"] == c["admission_retry_cli"]["report"],
                 "exact local hosting replay changed its first original")
-        require(c["accepted"] == c["repeated"] == {"accepted_for_processing": True},
+        require(c["accepted"] == c["repeated"] == {},
                 "self Consent request changed its fixed anti-enumeration response")
         requests = [x for x in exchanges if x["operation_id"] == OPERATIONS[3] and
                     x["request_body"]["holder_account_id"] == holder]

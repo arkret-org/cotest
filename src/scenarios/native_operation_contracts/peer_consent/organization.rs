@@ -269,7 +269,7 @@ pub(super) async fn create(
     let request = PeerAuthorityForwardEventRequestBody {
         session_anchor_at: None,
         endpoint_auth_bundles: vec![],
-        service_resolutions: vec![],
+        producer_service_resolution: None,
         branch: AuthorityForwardBranch::AuthorityForward,
         event_submission: original,
         mls_group_state_material: None,

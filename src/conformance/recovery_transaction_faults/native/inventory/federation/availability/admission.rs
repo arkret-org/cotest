@@ -117,7 +117,6 @@ pub(super) fn prepare_grant(
         target: signer(target),
         issued_at: now,
         expires_at: now + lifetime,
-        post_join_claim_max_count: 1,
         signature: KeyOperationSignature {
             kid: arkret_wire::NonEmptyString::new(target.method.as_str())
                 .map_err(anyhow::Error::msg)?,
@@ -317,7 +316,8 @@ pub(super) async fn require_former_join_refused_at_origin(
     let (status, body) = lifecycle::post_claim(&owner.client, &request).await?;
     let problem: serde_json::Value = serde_json::from_slice(&body)?;
     ensure!(
-        status.is_client_error() && problem["type"] == "https://arkret.org/problems/invalid_request",
+        status.is_client_error()
+            && problem["type"] == "https://arkret.org/problems/invalid_request",
         "signed request with the former J returned {status} {problem}"
     );
     let request_id = request.claim_request_token.to_string();

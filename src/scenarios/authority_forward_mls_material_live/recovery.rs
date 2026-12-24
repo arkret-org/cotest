@@ -52,7 +52,7 @@ async fn inventory(
     )?;
     let inventory: ContentRecoveryInventory = serde_json::from_slice(&bytes)?;
     ensure!(
-        inventory.authorization_event_ref == *cut
+        inventory.replacement.authorization_event_ref == *cut
             && inventory.replacement == preparation.replacement
     );
     Ok(inventory)
@@ -160,9 +160,7 @@ pub(super) async fn execute(name: &str) -> Result<()> {
         .await?;
     let binding = ContentRecoveryBinding {
         replacement: inv.replacement.clone(),
-        authorization_event_ref: inv.authorization_event_ref.clone(),
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(&inv)?,
-        base_group_state_ref: original.event.event_id.clone(),
         expected_epoch: base.epoch,
     };
     let governance = MlsGovernanceBindingPayload::new(

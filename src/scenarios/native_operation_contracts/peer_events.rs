@@ -107,8 +107,8 @@ pub(super) async fn exercise(
         .find(|row| {
             row["evidence_json"]["evidence"]
                 == original["peer_request_json"]["producer_device_evidence"]
-                && row["evidence_json"]["service_resolutions"]
-                    == original["peer_request_json"]["service_resolutions"]
+                && row["evidence_json"]["producer_service_resolution"]
+                    == original["peer_request_json"]["producer_service_resolution"]
                 && json!([row["endpoint"]])
                     == original["peer_request_json"]["endpoint_auth_bundles"]
         })
@@ -122,7 +122,7 @@ pub(super) async fn exercise(
     arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_signer_fact(
         (
             evidence,
-            &forward.service_resolutions,
+            &forward.producer_service_resolution,
             &forward.endpoint_auth_bundles,
         ),
         &accepted.event,
@@ -225,7 +225,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
             &ed25519_dalek::VerifyingKey::from_bytes(&key.ed25519_bytes()?)?,
             at,
         )?;
-        let fact = arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_signer_fact((source, &forward.service_resolutions, &forward.endpoint_auth_bundles), &full.event, &origin, &target, &digest, suite, at)?.into_fact();
+        let fact = arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_signer_fact((source, &forward.producer_service_resolution, &forward.endpoint_auth_bundles), &full.event, &origin, &target, &digest, suite, at)?.into_fact();
         fact.validate_commit_binding(&full, suite)?;
         arkret_identity::account_device_signer_evidence::verify_historical_account_device_event_signature(&full.event, &fact, suite)?;
     }

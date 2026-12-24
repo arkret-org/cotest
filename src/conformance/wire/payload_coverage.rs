@@ -7,8 +7,8 @@ use anyhow::{Context, Result, bail};
 use crate::conformance::{load_artifact_json, schema_validation_fixture};
 
 pub fn run_event_kind_payload_coverage_fixture_suite() -> Result<()> {
-    let fixture = load_artifact_json("fixtures/event-kind-payload-coverage-fixture.json")?;
-    if fixture["runner"]["kind"] != "registry_coverage" {
+    let fixture = load_artifact_json("fixtures/event-payload-validation-fixture.json")?;
+    if fixture["runner"]["kind"] != "json_schema_validation_cases" {
         bail!("event-kind payload coverage fixture identity drifted");
     }
     let cases: schema_validation_fixture::SchemaValidationFixture =

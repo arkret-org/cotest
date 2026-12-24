@@ -300,7 +300,7 @@ pub(super) async fn unique_winner(db: &str, item: &CommittedEventFullView) -> Re
         .to_string();
     let count: i64 = query(db, move |db| Ok(db.query_one(
         "SELECT count(*) FROM stream_commits c JOIN canonical_events e ON c.event_pk=e.pk
-         WHERE c.realm_id=$1 AND e.kind='ak.mls.commit' AND e.envelope->'payload'->>'base_group_state_event_id'=$2",
+         WHERE c.realm_id=$1 AND e.kind='ak.mls.commit' AND e.envelope->'payload'->'governance_binding'->>'base_group_state_event_id'=$2",
         &[&realm,&base],
     )?.get(0))).await?;
     ensure!(

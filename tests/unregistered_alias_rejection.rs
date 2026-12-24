@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -8,7 +8,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 const OPERATION_REGISTRY: &str = "registry/operation-registry.json";
-const OPERATION_SCHEMA_INDEX: &str = "reports/operation-schema-index.json";
 
 #[derive(Debug, Deserialize)]
 struct OperationRegistry {
@@ -19,27 +18,41 @@ struct OperationRegistry {
 struct RegistryOperation {
     operation_id: String,
     success_shape_kind: String,
+    response_schema_ref: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct OperationSchemaIndex {
-    operations: Vec<SchemaIndexOperation>,
+impl RegistryOperation {
+    fn response(&self) -> Result<Option<ObjectShape>> {
+        let Some(reference) = self.response_schema_ref.as_deref() else {
+            return Ok(None);
+        };
+        let (file, pointer) = reference.split_once('#').unwrap_or((reference, ""));
+        let schema: Value = load_artifact(file)?;
+        let node = schema
+            .pointer(pointer)
+            .with_context(|| format!("missing {reference}"))?;
+        if node["type"] != "object" {
+            return Ok(None);
+        }
+        Ok(Some(ObjectShape {
+            schema_ref: reference.to_owned(),
+            required: node
+                .get("required")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()?
+                .unwrap_or_default(),
+            properties: node["properties"]
+                .as_object()
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default(),
+            closed: node["additionalProperties"] == false,
+        }))
+    }
 }
 
-#[derive(Debug, Deserialize)]
-struct SchemaIndexOperation {
-    operation_id: String,
-    success_shape_kind: String,
-    response: Option<ObjectShape>,
-}
-
-#[derive(Debug, Deserialize)]
 struct ObjectShape {
-    schema_ref: Option<String>,
-    schema_kind: Option<String>,
-    #[serde(default)]
+    schema_ref: String,
     required: Vec<String>,
-    #[serde(default)]
     properties: Vec<String>,
     closed: bool,
 }
@@ -85,36 +98,11 @@ fn resource_selector_rejects_unregistered_schema_id_fields() {
 #[test]
 fn simple_mutations_reject_unregistered_success_discriminators() -> Result<()> {
     let registry: OperationRegistry = load_artifact(OPERATION_REGISTRY)?;
-    let schema_index: OperationSchemaIndex = load_artifact(OPERATION_SCHEMA_INDEX)?;
-    let registry_by_id = registry
-        .operations
-        .into_iter()
-        .map(|operation| (operation.operation_id.clone(), operation))
-        .collect::<BTreeMap<_, _>>();
-
     let mut checked_success_objects = 0usize;
-    for operation in &schema_index.operations {
-        let Some(shape) = operation.response.as_ref() else {
+    for operation in &registry.operations {
+        let Some(ref shape) = operation.response()? else {
             continue;
         };
-        if shape.schema_kind.as_deref() != Some("object") {
-            continue;
-        }
-
-        let registry_operation = registry_by_id.get(&operation.operation_id).ok_or_else(|| {
-            anyhow!(
-                "schema index operation {} is absent from the registry",
-                operation.operation_id
-            )
-        })?;
-        if registry_operation.success_shape_kind != operation.success_shape_kind {
-            bail!(
-                "{} success_shape_kind drift: registry={}, schema_index={}",
-                operation.operation_id,
-                registry_operation.success_shape_kind,
-                operation.success_shape_kind
-            );
-        }
         assert!(
             !shape.required.iter().any(|field| field == "ok")
                 && !shape.properties.iter().any(|field| field == "ok"),
@@ -131,10 +119,7 @@ fn simple_mutations_reject_unregistered_success_discriminators() -> Result<()> {
             accepts_top_level_fields(shape, &canonical_fields),
             "{} canonical required fields must satisfy {}",
             operation.operation_id,
-            shape
-                .schema_ref
-                .as_deref()
-                .unwrap_or("inline response shape")
+            shape.schema_ref
         );
 
         if shape.closed {
@@ -163,7 +148,7 @@ fn simple_mutations_reject_unregistered_success_discriminators() -> Result<()> {
     // empty body), so the typed-response half of this contract is carried by
     // a mutation that does return business fields.
     assert_typed_business_value_allowed(
-        &schema_index,
+        &registry,
         "ak.self.keys.keypackages.command.revoke.v1",
         &json!({"revoked": [], "failures": []}),
     )?;
@@ -184,15 +169,15 @@ fn accepts_top_level_fields(shape: &ObjectShape, fields: &[&str]) -> bool {
 }
 
 fn assert_typed_business_value_allowed(
-    schema_index: &OperationSchemaIndex,
+    registry: &OperationRegistry,
     operation_id: &str,
     value: &Value,
 ) -> Result<()> {
-    let operation = schema_index
+    let operation = registry
         .operations
         .iter()
         .find(|operation| operation.operation_id == operation_id)
-        .ok_or_else(|| anyhow!("schema index missing typed operation {operation_id}"))?;
+        .ok_or_else(|| anyhow!("registry missing typed operation {operation_id}"))?;
     if operation.success_shape_kind != "typed_response" {
         bail!(
             "{operation_id} should remain typed_response, got {}",
@@ -200,15 +185,14 @@ fn assert_typed_business_value_allowed(
         );
     }
     let shape = operation
-        .response
-        .as_ref()
+        .response()?
         .ok_or_else(|| anyhow!("typed operation {operation_id} is missing a response shape"))?;
     let object = value
         .as_object()
         .ok_or_else(|| anyhow!("typed response fixture for {operation_id} must be an object"))?;
     let fields = object.keys().map(String::as_str).collect::<Vec<_>>();
     assert!(
-        accepts_top_level_fields(shape, &fields),
+        accepts_top_level_fields(&shape, &fields),
         "typed business fields for {operation_id} must remain distinct from rejected unregistered fields"
     );
     if let Some(accepted) = object.get("accepted") {

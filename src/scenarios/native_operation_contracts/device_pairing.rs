@@ -324,6 +324,7 @@ impl Pair {
         ensure!(pending.candidate == candidate && pending.candidate_pop_signature.is_none());
         let seed = self.identity.signing_key().to_bytes();
         let proof = sign_endpoint_input(&candidate_pop_signing_input(&candidate)?, &seed)?;
+        let digest = candidate_pop_digest(&pending.candidate)?;
         for confirmed in [false, true] {
             let mut nonce = [0; 32];
             getrandom::fill(&mut nonce).context("survivor exchange nonce")?;
@@ -332,7 +333,7 @@ impl Pair {
                 candidate.endpoint_subject.clone(),
                 arkret_canonical::Timestamp::now(),
                 arkret_canonical::base64url_encode(nonce),
-                confirmed.then(|| (pending.candidate_digest.clone(), proof.clone())),
+                confirmed.then(|| (digest.clone(), proof.clone())),
                 &seed,
             )?;
             let response: EndpointReconfirmationResponseBody = serde_json::from_value(

@@ -26,10 +26,6 @@ fn active_vector_with_missing_artifact_evidence_fails() -> Result<()> {
             ]
         }),
     )?;
-    write_fixture_digest_report(
-        &artifacts_root,
-        &["spec/v1/artifacts/fixtures/gate-fixture.json"],
-    )?;
     write_json(
         &registry_path,
         &json!({
@@ -115,10 +111,6 @@ fn fixture_backed_active_vector_is_certification_gate() -> Result<()> {
             ]
         }),
     )?;
-    write_fixture_digest_report(
-        &artifacts_root,
-        &["spec/v1/artifacts/fixtures/gate-fixture.json"],
-    )?;
     write_json(
         &registry_path,
         &json!({
@@ -153,7 +145,7 @@ fn fixture_backed_active_vector_is_certification_gate() -> Result<()> {
 }
 
 #[test]
-fn fixture_backed_active_vector_with_digest_drift_fails() -> Result<()> {
+fn fixture_evidence_tracks_current_bytes() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let artifacts_root = temp.path().join("spec").join("v1").join("artifacts");
     let registry_path = artifacts_root.join("registry").join("vector-registry.json");
@@ -167,17 +159,6 @@ fn fixture_backed_active_vector_with_digest_drift_fails() -> Result<()> {
                     "expected_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
                 }
             ]
-        }),
-    )?;
-    write_json(
-        &artifacts_root.join("reports").join("fixture-digests.json"),
-        &json!({
-            "hash": "sha256",
-            "fixtures_root": "spec/v1/artifacts/fixtures",
-            "files": [{
-                "path": "spec/v1/artifacts/fixtures/gate-fixture.json",
-                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
-            }]
         }),
     )?;
     write_json(
@@ -195,15 +176,21 @@ fn fixture_backed_active_vector_with_digest_drift_fails() -> Result<()> {
     )?;
 
     let report = build_vector_registry_gate_report_from_paths(&registry_path, &artifacts_root)?;
-    assert_eq!(
-        report.entries[0].gate_status,
-        VectorRegistryGateStatus::Failed
+    let path = artifacts_root.join("fixtures/gate-fixture.json");
+    let bytes = fs::read(&path)?;
+    let digest = fixture_digest_hex(&bytes);
+    assert!(
+        report.entries[0]
+            .evidence_refs
+            .iter()
+            .any(|v| v.contains(&digest))
     );
-    let error =
-        validate_vector_registry_gate_report_with_mode(&report, VectorRegistryGateMode::Lenient)
-            .expect_err("digest drift must fail even in lenient mode")
-            .to_string();
-    assert!(error.contains("fixture digest drift"));
+    fs::write(path, [bytes, b"\n".to_vec()].concat())?;
+    let changed = build_vector_registry_gate_report_from_paths(&registry_path, &artifacts_root)?;
+    assert_ne!(
+        report.entries[0].evidence_refs,
+        changed.entries[0].evidence_refs
+    );
     Ok(())
 }
 
@@ -358,9 +345,8 @@ fn current_spec_vector_registry_artifact_gate_validates() -> Result<()> {
 #[test]
 fn runner_kind_registry_is_closed_and_fully_owned() -> Result<()> {
     let artifacts = cotest::conformance::spec_artifacts_root();
-    let registry: Value = serde_json::from_slice(&fs::read(
-        artifacts.join("registry/vector-registry.json"),
-    )?)?;
+    let registry: Value =
+        serde_json::from_slice(&fs::read(artifacts.join("registry/vector-registry.json"))?)?;
     let rows = registry["runner_kinds"]
         .as_array()
         .expect("runner_kinds must be an array");
@@ -383,7 +369,6 @@ fn runner_kind_registry_is_closed_and_fully_owned() -> Result<()> {
         .collect::<std::collections::BTreeSet<_>>();
     let supported = [
         "named_suite",
-        "registry_coverage",
         "json_schema_and_semantic_cases",
         "json_schema_validation_cases",
         "did_method_adapter_cases",
@@ -426,33 +411,4 @@ fn write_json(path: &Path, value: &Value) -> Result<()> {
     }
     fs::write(path, serde_json::to_vec_pretty(value)?)?;
     Ok(())
-}
-
-fn write_fixture_digest_report(artifacts_root: &Path, fixture_refs: &[&str]) -> Result<()> {
-    let files = fixture_refs
-        .iter()
-        .map(|fixture_ref| {
-            let relative = fixture_ref
-                .strip_prefix("spec/v1/artifacts/")
-                .expect("fixture ref must be artifact-relative");
-            let path = relative
-                .split('/')
-                .fold(artifacts_root.to_owned(), |path, segment| {
-                    path.join(segment)
-                });
-            let bytes = fs::read(path)?;
-            Ok(json!({
-                "path": fixture_ref,
-                "sha256": fixture_digest_hex(&bytes),
-            }))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    write_json(
-        &artifacts_root.join("reports").join("fixture-digests.json"),
-        &json!({
-            "hash": "sha256",
-            "fixtures_root": "spec/v1/artifacts/fixtures",
-            "files": files,
-        }),
-    )
 }

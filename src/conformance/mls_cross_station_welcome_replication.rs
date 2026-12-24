@@ -373,10 +373,6 @@ impl World {
     fn commit_event_at_epoch(&self, adds: &[&str], previous_epoch: u64) -> Result<Event> {
         let base = EventId::from_digest(DigestSuite::Sha256, [0x92; 32]);
         let payload = json!({
-            "base_group_state_event_id": base,
-            "previous_epoch": (previous_epoch).to_string(),
-            "next_epoch": (previous_epoch + 1).to_string(),
-            "covered_key_access_revision": (previous_epoch).to_string(),
             "commit_base64url": arkret_canonical::base64url_encode(
                 format!("commit adding {}", adds.join(",")).as_bytes()
             ),

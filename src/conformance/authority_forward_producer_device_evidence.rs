@@ -29,7 +29,7 @@ use arkret_identity::build_authenticated_webvh_service_resolution;
 use arkret_models_collaboration::authority_commit::{
     PeerAuthoritySubmitHttpBody, PeerAuthoritySubmitRequestBody,
 };
-use arkret_models_crypto::{DeviceAuthorizationWindow, DeviceStatus};
+use arkret_models_crypto::DeviceAuthorizationWindow;
 use arkret_models_identity::service_identity::{CanonicalServiceUrl, ServiceRegistrationKey};
 use arkret_models_identity::{
     AccountDeviceEventAuthorization, AuthenticatedServiceResolution,
@@ -218,7 +218,6 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
             && required
                 == BTreeSet::from([
                     "endpoint_liveness_attestation",
-                    "service_resolution_index",
                     "event_authorization",
                 ]),
         "account-device signer evidence is no longer the closed three-member root"
@@ -286,12 +285,11 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
             ensure!(
                 !direct
                     && forbids(EVIDENCE_MEMBER)
-                    && !forbids("service_resolutions")
+                    && !forbids("producer_service_resolution")
                     && !forbids("endpoint_auth_bundles")
                     && properties.get("producer_device_evidences").is_none()
                     && properties[EVIDENCE_MEMBER]["$ref"]
                         == "#/$defs/founding_unit_device_evidence"
-                    && device["properties"]["service_resolution_index"]["const"] == 0
                     && device["properties"]["founding_unit_device_authorization"]["$ref"]
                         == "#/$defs/founding_unit_device_authorization"
                     && ids["type"] == "array"
@@ -311,7 +309,7 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
             kinds.len() == 1
                 && forwards.insert(kinds[0])
                 && !forbids(EVIDENCE_MEMBER)
-                && !forbids("service_resolutions")
+                && !forbids("producer_service_resolution")
                 && !forbids("endpoint_auth_bundles"),
             "each forward payload needs its own branch admitting Producer Device evidence and dictionaries"
         );
@@ -638,10 +636,9 @@ impl<'a> AccountStation<'a> {
             original_authorization(&self.device, event, &self.destination, body)?;
         let evidence = ForwardAccountDeviceSignerEvidence {
             endpoint_liveness_attestation: attestation,
-            service_resolution_index: 0,
             event_authorization,
         };
-        let resolutions = vec![self.keys.resolution()?];
+        let resolutions = Some(self.keys.resolution()?);
         let reference = evidence_digest(&evidence, &resolutions)?;
         verify_user_anchor(
             &evidence,
@@ -652,7 +649,7 @@ impl<'a> AccountStation<'a> {
             reference.clone(),
             coland_storage::ForwardEvidenceArchive {
                 evidence: evidence.clone(),
-                service_resolutions: resolutions,
+                producer_service_resolution: resolutions,
             },
             self.device.endpoint.clone(),
         ));
@@ -665,11 +662,11 @@ impl<'a> AccountStation<'a> {
             PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(request) => request
                 .producer_device_evidence
                 .as_ref()
-                .map(|e| evidence_digest(e, &request.service_resolutions)),
+                .map(|e| evidence_digest(e, &request.producer_service_resolution)),
             PeerAuthoritySubmitRequestBody::AuthorityForwardMls(request) => request
                 .producer_device_evidence
                 .as_ref()
-                .map(|e| evidence_digest(e, &request.service_resolutions)),
+                .map(|e| evidence_digest(e, &request.producer_service_resolution)),
             _ => bail!("the account Station only sends authority_forward"),
         }
         .transpose()?;
@@ -684,7 +681,7 @@ impl<'a> AccountStation<'a> {
             EventAdmissionSubmission::new(event),
             None,
             evidence,
-            vec![self.keys.resolution()?],
+            Some(self.keys.resolution()?),
         )?;
         request
             .endpoint_auth_bundles
@@ -707,7 +704,7 @@ impl<'a> AccountStation<'a> {
             submission,
             material,
             evidence,
-            vec![self.keys.resolution()?],
+            Some(self.keys.resolution()?),
         )?;
         request
             .endpoint_auth_bundles
@@ -839,13 +836,13 @@ impl GovernanceStation {
             PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(request) => (
                 &request.event_submission.event,
                 request.producer_device_evidence.as_ref(),
-                &request.service_resolutions,
+                &request.producer_service_resolution,
                 &request.endpoint_auth_bundles,
             ),
             PeerAuthoritySubmitRequestBody::AuthorityForwardMls(request) => (
                 &request.mls_submission.commit_event,
                 request.producer_device_evidence.as_ref(),
-                &request.service_resolutions,
+                &request.producer_service_resolution,
                 &request.endpoint_auth_bundles,
             ),
             _ => bail!("the governance model admits authority_forward only"),
@@ -892,7 +889,7 @@ impl GovernanceStation {
                 reference,
                 coland_storage::ForwardEvidenceArchive {
                     evidence: evidence.clone(),
-                    service_resolutions: resolutions.clone(),
+                    producer_service_resolution: resolutions.clone(),
                 },
                 entry.clone(),
             )),
@@ -1154,10 +1151,15 @@ impl World {
                 },
             }),
             "ak.mls.commit" => json!({
-                "base_group_state_event_id": EventId::from_digest(DigestSuite::Sha256, [0x42; 32]),
-                "previous_epoch": "1",
-                "next_epoch": "2",
-                "covered_key_access_revision": "1",
+                "governance_binding": {
+                    "effective_scope": {"kind":"realm","realm_id":self.realm_id},
+                    "base_group_state_event_id": EventId::from_digest(DigestSuite::Sha256, [0x42; 32]),
+                    "previous_epoch": "1",
+                    "next_epoch": "2",
+                    "key_access_revision": "1",
+                },
+                "group_info_ref": format!("ak:blob:sha256:{}", "3".repeat(64)),
+                "ratchet_tree_ref": format!("ak:blob:sha256:{}", "4".repeat(64)),
                 "commit_base64url": "Y29tbWl0",
             }),
             other => bail!("no fixture payload for {other}"),
@@ -1290,7 +1292,7 @@ fn event_forward_body(
         PeerAuthorityForwardEventRequestBody {
             session_anchor_at: None,
             endpoint_auth_bundles: vec![endpoint.clone()],
-            service_resolutions: vec![],
+            producer_service_resolution: None,
 
             branch: AuthorityForwardBranch::AuthorityForward,
             event_submission: EventAdmissionSubmission::new(event.clone()),
@@ -1305,11 +1307,11 @@ fn event_forward_body(
 
 fn evidence_digest(
     evidence: &ForwardAccountDeviceSignerEvidence,
-    resolutions: &[AuthenticatedServiceResolution],
+    resolutions: &Option<AuthenticatedServiceResolution>,
 ) -> Result<SignerEvidenceRef> {
     let archive = coland_storage::ForwardEvidenceArchive {
         evidence: evidence.clone(),
-        service_resolutions: resolutions.to_vec(),
+        producer_service_resolution: resolutions.clone(),
     };
     let original = arkret_canonical::canonical_json_bytes(&archive)?;
     let reference = SignerEvidenceRef::new(format!(
@@ -1489,7 +1491,7 @@ fn cross_station_accepted(world: &World, variant: &Value) -> Result<Value> {
 
     let evidence = body_evidence(&body)?;
     assert_forged_user_anchor_refused(world, &body, &evidence)?;
-    let resolutions = vec![world.station_a.resolution()?];
+    let resolutions = Some(world.station_a.resolution()?);
     let reference = evidence_digest(&evidence, &resolutions)?;
     let fresh = evidence.endpoint_liveness_attestation.attested_at == world.setup.attested_at
         && account.persisted.len() == 1
@@ -1500,7 +1502,7 @@ fn cross_station_accepted(world: &World, variant: &Value) -> Result<Value> {
             ForwardStep::Sent(Some(reference.clone())),
         ]
         && account.persisted[0].1.evidence == evidence
-        && account.persisted[0].1.service_resolutions == resolutions
+        && account.persisted[0].1.producer_service_resolution == resolutions
         && account.persisted[0].2 == world.endpoint;
     let transaction = &governance.transactions[index];
     let retained_in_acceptance = transaction.event_id == event.event_id
@@ -1509,7 +1511,7 @@ fn cross_station_accepted(world: &World, variant: &Value) -> Result<Value> {
             |(retained_ref, retained, endpoint)| {
                 retained_ref == &reference
                     && retained.evidence == evidence
-                    && retained.service_resolutions == resolutions
+                    && retained.producer_service_resolution == resolutions
                     && endpoint == &world.endpoint
             },
         );
@@ -1572,7 +1574,7 @@ fn mls_forward(world: &World) -> Result<Value> {
     };
     // The Commit Event's producer decides presence for the MLS branch too.
     let missing =
-        PeerAuthorityForwardMlsRequestBody::new(submission.clone(), material.clone(), None, vec![])
+        PeerAuthorityForwardMlsRequestBody::new(submission.clone(), material.clone(), None, None)
             .err()
             .context("an MLS forward of a human Commit Event validated without evidence")?;
     ensure!(missing.error_code() == Some(ErrorCode::SchemaViolation));
@@ -1664,8 +1666,8 @@ fn new_attempt_for_committed_event(world: &World) -> Result<Value> {
     let second_evidence = body_evidence(&second)?;
     ensure!(
         second_evidence.endpoint_liveness_attestation.attested_at == second_attempt_at
-            && evidence_digest(&second_evidence, &[world.station_a.resolution()?])?
-                != evidence_digest(&first_evidence, &[world.station_a.resolution()?])?
+            && evidence_digest(&second_evidence, &Some(world.station_a.resolution()?))?
+                != evidence_digest(&first_evidence, &Some(world.station_a.resolution()?))?
             && account.persisted.len() == 2,
         "a new forwarding attempt reused cached evidence"
     );
@@ -1956,10 +1958,9 @@ fn history_lacks_method(world: &World) -> Result<Value> {
             None,
             Some(ForwardAccountDeviceSignerEvidence {
                 endpoint_liveness_attestation: attestation,
-                service_resolution_index: 0,
                 event_authorization,
             }),
-            vec![world.station_a.resolution()?],
+            Some(world.station_a.resolution()?),
         )?;
         request.endpoint_auth_bundles.push(device.endpoint.clone());
         let body = serde_json::to_value(PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(
@@ -1991,7 +1992,7 @@ fn non_human_carries_evidence(world: &World, event: Event) -> Result<Value> {
         EventAdmissionSubmission::new(event.clone()),
         None,
         None,
-        vec![],
+        None,
     );
     if event.actual_signer().as_account_id().is_some() {
         let missing_agent = without_human
@@ -2030,7 +2031,7 @@ fn non_human_carries_evidence(world: &World, event: Event) -> Result<Value> {
            "submission_kind": "authority_forward",
            "event_submission": EventAdmissionSubmission::new(event),
            EVIDENCE_MEMBER: honest[EVIDENCE_MEMBER].clone(),
-    "service_resolutions":honest["service_resolutions"].clone(),
+    "producer_service_resolution":honest["producer_service_resolution"].clone(),
     "endpoint_auth_bundles":honest["endpoint_auth_bundles"].clone(),
        });
     judge(world, &body, &world.station_a.service_id, world.setup.now)
@@ -2044,7 +2045,7 @@ fn human_without_evidence(world: &World) -> Result<Value> {
     let body = serde_json::to_value(PeerAuthorityForwardEventRequestBody {
         session_anchor_at: None,
         endpoint_auth_bundles: vec![],
-        service_resolutions: vec![],
+        producer_service_resolution: None,
 
         branch: AuthorityForwardBranch::AuthorityForward,
         event_submission: EventAdmissionSubmission::new(event),
@@ -2098,7 +2099,6 @@ fn verify_user_anchor(
     };
     ensure!(attestation.endpoint_bundle_id == entry.endpoint_bundle_id);
     let recovered = attestation.recover_device_projection(entry)?;
-    ensure!(recovered.projection.device_status == DeviceStatus::Active);
     let subject = if let Some(leaf) = entry.bundle.capability_certificates.last() {
         leaf.endpoint_subject.clone()
     } else {

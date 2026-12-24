@@ -319,15 +319,12 @@ impl AgentRuntimeHandle {
             endpoint_capability_certificate: Some(cert),
             agent_id: agent_id.clone(),
             key_id: NonEmptyString::new("runtime-key").map_err(anyhow::Error::msg)?,
-            verification_method: verification_method.clone(),
             public_key: expected_public_key,
             accountable_principal_id: controller_account.principal_id.clone(),
             agent_key_scope: state.requested_scope.clone(),
             audience: vec![controller_account.station_id.to_string()],
             issued_at: now,
             expires_at: Some(frozen.expires_at),
-            revocation_check_ref: None,
-            runtime_attestation: None,
             expected_control_commit_id: state.control_commit_id.clone(),
         };
         let account = AccountId::new(agent_id.clone(), controller_account.station_id.clone());
@@ -357,7 +354,6 @@ impl AgentRuntimeHandle {
             account.clone(),
             controller_account.clone(),
             state.principal_control_realm_id.clone(),
-            None,
             now,
             now + jiff::SignedDuration::from_mins(5),
         )?;

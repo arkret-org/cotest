@@ -4,7 +4,7 @@ use arkret_models_collaboration::agent_interaction::AgentInteractionSetPayload;
 #[test]
 fn agent_interaction_payload_vectors_match_the_closed_sdk_type() {
     let vectors: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../arkret/spec/v1/artifacts/fixtures/event-kind-payload-coverage-fixture.json"
+        "../../../../arkret/spec/v1/artifacts/fixtures/event-payload-validation-fixture.json"
     ))
     .unwrap();
     let mut checked = 0;

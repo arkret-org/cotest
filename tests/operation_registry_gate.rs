@@ -887,25 +887,6 @@ fn write_minimal_artifacts(
             .join("openapi")
             .join("arkret-service-api.openapi.yaml"),
         &json!({"openapi": "3.1.0", "paths": Value::Object(paths)}),
-    )?;
-
-    write_json(
-        &artifacts_root
-            .join("reports")
-            .join("operation-schema-index.json"),
-        &json!({
-            "version": "test",
-            "operations": registry_operations
-                .iter()
-                .filter(|(_, _, _, request_schema_ref, response_schema_ref)| {
-                    request_schema_ref.is_some() || response_schema_ref.is_some()
-                })
-                .map(|(operation_id, _, success_shape_kind, _, _)| json!({
-                    "operation_id": operation_id,
-                    "success_shape_kind": success_shape_kind
-                }))
-                .collect::<Vec<_>>()
-        }),
     )
 }
 

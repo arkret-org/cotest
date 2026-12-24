@@ -113,7 +113,7 @@ async def run(data):
                 raise RuntimeError("actual audio/video frames did not reach the subscriber")
             print(json.dumps({"phase": "connected", "actual_audio_video_frames": True, "encrypted_publishers": 2}), flush=True)
             command = json.loads(await asyncio.to_thread(sys.stdin.readline))
-            assert command == {"phase": "consent_revoked"}
+            assert command == {"phase": "consent_revoke"}
             before = dict(frames)
             await asyncio.sleep(0.7)
             assert all(frames[kind] > before[kind] for kind in frames), "Consent revoke hung up an established media session"

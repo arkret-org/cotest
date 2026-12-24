@@ -285,8 +285,6 @@ async fn rekey_group(
     )?;
     let recovery = ContentRecoveryBinding {
         replacement: inventory.replacement.clone(),
-        authorization_event_ref: inventory.authorization_event_ref.clone(),
-        base_group_state_ref: base.event.event_id.clone(),
         expected_epoch: current.epoch,
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(inventory)?,
     };
@@ -379,7 +377,6 @@ async fn rekey_group(
     let removal =
         group.remove_members_by_leaf_indices_with_governance_binding(&remove, &binding)?;
     let recovery = ContentRecoveryBinding {
-        base_group_state_ref: event.event_id.clone(),
         expected_epoch: current.epoch + 1,
         ..recovery
     };

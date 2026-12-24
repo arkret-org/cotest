@@ -299,7 +299,7 @@ impl RecorderService {
                 arkret_wire::EventAdmissionSubmission::new(event.clone()),
                 None,
                 None,
-                vec![],
+                None,
             )?,
         );
         let bytes = arkret_canonical::canonical_json_bytes(&body)?;

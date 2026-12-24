@@ -14,7 +14,7 @@ pub(crate) async fn reconcile_participating_scope(
     let mut nonce = [0_u8; 32];
     getrandom::fill(&mut nonce).map_err(anyhow::Error::msg)?;
     let request = ContentRecoveryScopeCleanupRequestBody {
-        authorization_event_ref: inventory.authorization_event_ref.clone(),
+        authorization_event_ref: inventory.replacement.authorization_event_ref.clone(),
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(inventory)?,
         effective_scope: entry.effective_scope.clone(),
         genesis_event_ref: entry.genesis_event_ref.clone(),

@@ -398,7 +398,7 @@ async fn request_consent(
     )
     .await?;
     ensure!(
-        outcome == serde_json::json!({ "accepted_for_processing": true }),
+        outcome == serde_json::json!({}),
         "consent request returned something other than the closed opaque outcome: {outcome}"
     );
     Ok(())

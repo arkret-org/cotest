@@ -68,7 +68,7 @@ pub async fn run_agent_pcr_originals() -> Result<()> {
     ensure!(
         original.event.event_id == agent.key_authorization
             && payload.agent_id == agent.agent_account.principal_id
-            && payload.verification_method == agent.verification_method
+            && payload.public_key.verification_method == agent.verification_method
             && payload.public_key.key.as_str()
                 == arkret_canonical::base64url_encode(agent.runtime_key.verifying_key().as_bytes())
     );

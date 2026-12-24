@@ -1,9 +1,9 @@
 use arkret_canonical::{DigestSuite, canonical_json_bytes};
-use arkret_event_draft::{EventPayloadExt, TypedEventDraft, ValidatedExtensionPayload};
+use arkret_event_draft::{EventPayloadExt, TypedEventDraft};
 use arkret_models_collaboration::events_payloads::{ContentBlock, MessageCreatePayload};
 use arkret_wire::{
-    AccountId, ActorId, ConfidentialityClass, Did, DidCoreId, Event, EventKind, ExtensionManifest,
-    Hash, ManifestResourceLimits, ProtocolLayerKind, RealmId, RegistryContentRef, ScopeRef,
+    AccountId, ActorId, Did, DidCoreId, Event,
+    RealmId, ScopeRef,
     StrandId, WireError, event_spec,
 };
 
@@ -109,79 +109,4 @@ fn typed_authored_event_round_trips_at_the_wire_boundary() {
     decoded
         .verify_event_id_matches_content_with_digest_suite(DigestSuite::Sha256)
         .unwrap();
-}
-
-#[test]
-fn extension_authoring_keeps_unknown_kinds_open_but_manifest_bound() {
-    let schema_ref = RegistryContentRef {
-        registry_id: "ak.schema.example.note.v1".to_owned(),
-        digest: Hash::new(format!("sha256:{}", "b".repeat(64))).unwrap(),
-        retrieval_url: None,
-    };
-    let manifest = ExtensionManifest {
-        manifest_id: "ak.manifest.example.v1".to_owned(),
-        extension_id: "ak.extension.example.v1".to_owned(),
-        namespace: "ak.example".to_owned(),
-        protocol_layer_kind: ProtocolLayerKind::Extension,
-        manifest_digest: Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
-        publisher_id: DidCoreId::new("ak:did_core:web:publisher.example").unwrap(),
-        published_at: created_at(),
-        dependency_refs: Vec::new(),
-        payload_schema_refs: vec![schema_ref.clone()],
-        reducer_contract_refs: Vec::new(),
-        required_actions: Vec::new(),
-        confidentiality_class: ConfidentialityClass::PlaintextAllowed,
-        transport_rail_ids: Vec::new(),
-        recovery_profile_ref: None,
-        federation_profile_ref: None,
-        conformance_vector_refs: Vec::new(),
-        resource_limits: ManifestResourceLimits::default(),
-        proofs: Vec::new(),
-    };
-    let validator = |_: &RegistryContentRef, payload: &serde_json::Value| {
-        payload
-            .get("text")
-            .and_then(serde_json::Value::as_str)
-            .map(|_| ())
-            .ok_or_else(|| WireError::Protocol("example note requires text".to_owned()))
-    };
-    let validated = ValidatedExtensionPayload::validate(
-        EventKind::from_wire("ak.example.note"),
-        serde_json::json!({"text": "hello", "provider_extension": {"x": 1}}),
-        &manifest,
-        &schema_ref,
-        &validator,
-    )
-    .unwrap();
-    let event = validated
-        .author(arkret_event_draft::EventAuthoringContext {
-            scope_ref: scope(),
-            actor_id: actor(),
-            created_at: created_at(),
-            digest_suite: DigestSuite::Sha256,
-        })
-        .unwrap();
-    assert_eq!(event.kind, EventKind::Unknown("ak.example.note".to_owned()));
-    assert_eq!(event.payload["provider_extension"]["x"], 1);
-
-    assert!(
-        ValidatedExtensionPayload::validate(
-            EventKind::MessageCreate,
-            serde_json::json!({"text": "hello"}),
-            &manifest,
-            &schema_ref,
-            &validator,
-        )
-        .is_err()
-    );
-    assert!(
-        ValidatedExtensionPayload::validate(
-            EventKind::from_wire("ak.other.note"),
-            serde_json::json!({"text": "hello"}),
-            &manifest,
-            &schema_ref,
-            &validator,
-        )
-        .is_err()
-    );
 }

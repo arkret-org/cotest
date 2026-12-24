@@ -492,7 +492,6 @@ export async function registerCoauthPasswordAccount(
     !registeredPrincipalId ||
     registeredPrincipalId !== principalId ||
     !receipt ||
-    receipt.binding_state !== "bound" ||
     receipt.principal_id !== principalId ||
     receipt.did !== did ||
     pcrGenesisCommits.length !== 2 ||
@@ -512,7 +511,6 @@ export async function registerCoauthPasswordAccount(
       `canonical account binding returned an incomplete outcome: ${JSON.stringify({
         registeredPrincipalId,
         expectedPrincipalId: principalId,
-        receiptState: receipt?.binding_state,
         receiptPrincipalId: receipt?.principal_id,
         receiptDid: receipt?.did,
         expectedDid: did,

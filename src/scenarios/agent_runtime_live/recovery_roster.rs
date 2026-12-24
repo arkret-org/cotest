@@ -238,9 +238,7 @@ impl Joined {
             .context("current replacement reads the accepted public group material")?;
         let recovery = ContentRecoveryBinding {
             replacement: inventory.replacement.clone(),
-            authorization_event_ref: agent.key_authorization.clone(),
             inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(inventory)?,
-            base_group_state_ref: self.add.event.event_id.clone(),
             expected_epoch: base.epoch,
         };
         let binding = next_binding(&base)?;
@@ -322,7 +320,6 @@ impl Joined {
             &removal.commit,
             binding,
             ContentRecoveryBinding {
-                base_group_state_ref: external.event.event_id.clone(),
                 expected_epoch: middle.epoch,
                 ..recovery
             },

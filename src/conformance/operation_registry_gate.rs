@@ -18,7 +18,6 @@ use super::spec_artifacts_root;
 
 const OPERATION_REGISTRY_REF: &str = "registry/operation-registry.json";
 const OPENAPI_REF: &str = "openapi/arkret-service-api.openapi.yaml";
-const OPERATION_SCHEMA_INDEX_REF: &str = "reports/operation-schema-index.json";
 const EVENT_KIND_REGISTRY_REF: &str = "registry/event-kind-registry.json";
 const PRODUCT_PRIVATE_REF: &str = "operation-product-private-paths.json";
 
@@ -56,7 +55,6 @@ pub struct OperationRegistryGateEntry {
 pub struct OperationRegistryGateReport {
     pub registry_operation_count: usize,
     pub openapi_operation_count: usize,
-    pub schema_index_operation_count: usize,
     pub artifact_failures: Vec<String>,
     pub entries: Vec<OperationRegistryGateEntry>,
 }
@@ -125,17 +123,6 @@ struct RegistryOperation {
     request_schema_ref: Option<String>,
     response_schema_ref: Option<String>,
     durable_effect: Option<Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct OperationSchemaIndex {
-    operations: Vec<SchemaIndexOperation>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SchemaIndexOperation {
-    operation_id: String,
-    success_shape_kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -243,7 +230,6 @@ pub fn build_operation_registry_gate_report_from_paths(
 ) -> Result<OperationRegistryGateReport> {
     let registry_path = paths.artifacts_root.join(OPERATION_REGISTRY_REF);
     let openapi_path = paths.artifacts_root.join(OPENAPI_REF);
-    let schema_index_path = paths.artifacts_root.join(OPERATION_SCHEMA_INDEX_REF);
     let event_kind_registry_path = paths.artifacts_root.join(EVENT_KIND_REGISTRY_REF);
 
     let registry = load_operation_registry(&registry_path)?;
@@ -256,7 +242,6 @@ pub fn build_operation_registry_gate_report_from_paths(
         .map(|operation| (operation.operation_id.clone(), operation.clone()))
         .collect::<BTreeMap<_, _>>();
     let openapi = load_openapi_operations(&openapi_path)?;
-    let schema_index = load_schema_index(&schema_index_path)?;
     let product_private = load_product_private_index(&paths.product_private_path)?;
 
     let mut artifact_failures = Vec::new();
@@ -264,10 +249,6 @@ pub fn build_operation_registry_gate_report_from_paths(
         &registry_by_id,
         &registry_by_key,
         &openapi,
-    ));
-    artifact_failures.extend(validate_schema_index_against_registry(
-        &registry_by_id,
-        &schema_index,
     ));
     artifact_failures.extend(validate_durable_effects(
         &registry_by_id,
@@ -288,7 +269,6 @@ pub fn build_operation_registry_gate_report_from_paths(
     Ok(OperationRegistryGateReport {
         registry_operation_count: registry.len(),
         openapi_operation_count: openapi.len(),
-        schema_index_operation_count: schema_index.len(),
         artifact_failures,
         entries,
     })
@@ -783,26 +763,6 @@ fn load_openapi_operations(path: &Path) -> Result<BTreeMap<OperationKey, String>
     Ok(operations)
 }
 
-fn load_schema_index(path: &Path) -> Result<BTreeMap<String, Option<String>>> {
-    let raw = fs::read_to_string(path).map_err(|error| {
-        anyhow!(
-            "failed to read operation schema index {}: {error}",
-            path.display()
-        )
-    })?;
-    let index: OperationSchemaIndex = serde_json::from_str(&raw).map_err(|error| {
-        anyhow!(
-            "failed to parse operation schema index {}: {error}",
-            path.display()
-        )
-    })?;
-    Ok(index
-        .operations
-        .into_iter()
-        .map(|row| (row.operation_id, row.success_shape_kind))
-        .collect())
-}
-
 fn load_product_private_index(path: &Path) -> Result<ProductPrivateIndex> {
     let raw = fs::read_to_string(path).map_err(|error| {
         anyhow!(
@@ -871,41 +831,6 @@ fn endpoint_id_for_operation(operation_id: &str) -> &str {
             !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
         })
         .map_or(operation_id, |(endpoint_id, _)| endpoint_id)
-}
-
-fn validate_schema_index_against_registry(
-    registry_by_id: &BTreeMap<String, RegisteredOperation>,
-    schema_index: &BTreeMap<String, Option<String>>,
-) -> Vec<String> {
-    let mut failures = Vec::new();
-    for (operation_id, success_shape_kind) in schema_index {
-        let Some(operation) = registry_by_id.get(operation_id) else {
-            failures.push(format!(
-                "operation schema index contains unregistered {operation_id}"
-            ));
-            continue;
-        };
-        if let (Some(registry_kind), Some(index_kind)) =
-            (&operation.success_shape_kind, success_shape_kind)
-            && registry_kind != index_kind
-        {
-            failures.push(format!(
-                "operation schema index success_shape_kind drift for {operation_id}: registry {registry_kind}, index {index_kind}"
-            ));
-        }
-    }
-
-    for operation in registry_by_id.values() {
-        if (operation.request_schema_ref.is_some() || operation.response_schema_ref.is_some())
-            && !schema_index.contains_key(&operation.operation_id)
-        {
-            failures.push(format!(
-                "operation schema index missing typed schema operation {}",
-                operation.operation_id
-            ));
-        }
-    }
-    failures
 }
 
 fn validate_product_private_index(index: &ProductPrivateIndex) -> Vec<String> {

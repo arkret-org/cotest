@@ -256,8 +256,6 @@ pub async fn forwarded_recovery_post_state() -> Result<()> {
     .await?;
     let recovery = ContentRecoveryBinding {
         replacement: inventory.replacement.clone(),
-        authorization_event_ref: inventory.authorization_event_ref.clone(),
-        base_group_state_ref: base.group.current_mls_commit_event_ref.clone(),
         expected_epoch: base.group.epoch,
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(&inventory)?,
     };

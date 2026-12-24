@@ -449,7 +449,7 @@ impl MockCoauthIntrospectionServer {
             authorization.agent_id.as_str(),
             CoauthGrantHolder::AgentRuntime {
                 agent_key_authorization_ref: authorization_ref.to_string(),
-                verification_method: authorization.verification_method.to_string(),
+                verification_method: authorization.public_key.verification_method.to_string(),
                 scopes: authorization.agent_key_scope.actions.clone(),
                 scope_details,
             },

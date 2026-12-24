@@ -255,7 +255,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
         "did:key:{}",
         canonical::ed25519_pubkey_to_did_key_multibase(endpoint.verifying_key().as_bytes())
     );
-    let mut candidate = json!({
+    let candidate = json!({
         "schema":arkret::RealmActorCreatePayload::SCHEMA,
         "applet_id":preview.applet_package.applet_id,"service_id":preview.applet_package.service_id,
         "actor_role":"bot",
@@ -263,22 +263,20 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
         "registration_ref":basis["registration_event_id"],"creation_authorization_grant_id":basis["authorization_ref"],
         "expires_at":now + jiff::SignedDuration::from_hours(2),
         "expected_commit_id":null,"profile":{"display_name":input.display_name},
-        "active_endpoint_keys":[{"device_id": input.device_id,"hpke_key":hpke_key,"device_public_key_did":did}]
+        "active_endpoint_keys":[{"device_id": input.device_id,"hpke_key":hpke_key,"device_public_key_did":did,"possession_signature":""}]
     });
     if basis["request_id"] != candidate["request_id"] {
         return Ok(json!({"status":400,"error":"authoring_request_coordinate_mismatch"}));
     }
+    let mut candidate: arkret::RealmActorCreatePayload = serde_json::from_value(candidate)?;
     let bytes = arkret_identity::realm_actor_endpoint_possession_input(
         &arkret_wire::ScopeRef::RealmControl {
             realm_id: scope.require_realm_id()?.clone(),
         },
-        arkret_wire::EventKind::RealmActorCreate,
+        arkret_identity::RealmActorEndpointOperation::Create(&candidate),
         &input.device_id,
-        &candidate,
     )?;
-    candidate["active_endpoint_keys"][0]["possession_signature"] = json!(
-        canonical::base64url_encode(endpoint.sign(&bytes).to_bytes())
-    );
+    candidate.active_endpoint_keys[0].possession_signature = canonical::base64url_encode(endpoint.sign(&bytes).to_bytes());
     let signer = arkret_signatures::Ed25519PayloadSigner::new(
         service,
         Did::new(
@@ -292,7 +290,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
         preview.service_verification_method,
     );
     let event = arkret::author_realm_actor_create(
-        serde_json::from_value(candidate)?,
+        candidate,
         canonical::DigestSuite::Sha256,
         now,
         &signer,

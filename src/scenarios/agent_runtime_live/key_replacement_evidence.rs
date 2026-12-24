@@ -371,7 +371,7 @@ pub async fn run_agent_key_replacement_production()
         &coauth.pg.connect_url,
         &agent.agent_account.principal_id,
         &authorize_event_ref,
-        &payload.verification_method,
+        &payload.public_key.verification_method,
         &replacement.key,
         &runtime_operations(),
         arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {

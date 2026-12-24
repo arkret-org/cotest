@@ -9049,7 +9049,6 @@ export type EventAdmissionSubmission = {
     };
     "issued_at": string;
     "expires_at": string;
-    "post_join_claim_max_count": 1;
     "signature": {
       "verification_method": string;
       "signature": string;
@@ -9097,13 +9096,6 @@ export type EventAdmissionSubmission = {
       "kty": "OKP";
       "algorithm": "Ed25519";
       "key": string;
-    };
-    "runtime_attestation"?: {
-      "kind": "self_asserted";
-      "software"?: string;
-      "version"?: string;
-      "attestation_ref"?: string;
-      "recipient_hpke_key_base64url"?: string;
     };
     "proof_of_possession": {
       "signature_algorithm": "Ed25519";

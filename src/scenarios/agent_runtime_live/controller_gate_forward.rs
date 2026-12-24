@@ -868,7 +868,7 @@ pub async fn run_controller_gate_substituted_controller_rejected_at_origin_and_g
         PeerAuthorityForwardEventRequestBody {
             session_anchor_at: None,
             endpoint_auth_bundles: vec![seed_bundle],
-            service_resolutions: vec![],
+            producer_service_resolution: None,
             branch: AuthorityForwardBranch::AuthorityForward,
             event_submission: EventAdmissionSubmission::new(gov_neg_event.clone()),
             mls_group_state_material: None,

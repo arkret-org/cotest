@@ -367,7 +367,6 @@ pub fn run_agent_runtime_key_authorization_vector() -> Result<()> {
         &claim.controller_account_id,
         &claim.principal_control_realm_id,
         &key,
-        claim.runtime_attestation.as_ref(),
         claim.proof_of_possession.created_at,
         claim.proof_of_possession.expires_at,
     )?;
@@ -454,7 +453,6 @@ pub fn run_agent_longevity_no_expiry_vector() -> Result<()> {
     let payload = serde_json::json!({
         "agent_id": "ak:did_core:web:agent.example",
         "key_id": "runtime-key-1",
-        "verification_method": "did:web:agent.example#runtime-key-1",
         "public_key": {
             "kty": "OKP", "algorithm": "Ed25519",
             "verification_method": "did:web:agent.example#runtime-key-1",
@@ -1164,7 +1162,7 @@ fn session_content_decision(case: &Value, read_actions: &[Value]) -> &'static st
                     Some("direct") => path["kind"] == "direct_participant",
                     Some("sidecar") => {
                         yes("desired")
-&& if read {
+                            && if read {
                                 path["kind"] == "sidecar_read"
                             } else {
                                 path["kind"] == "sidecar_private_reply"

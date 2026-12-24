@@ -184,7 +184,7 @@ pub(super) async fn exercise(
     let bundle = response
         .endpoint_auth_bundles
         .iter()
-        .find(|entry| entry.endpoint_bundle_id == row.endpoint_bundle_id)
+        .find(|entry| entry.endpoint_bundle_id == row.endpoint_liveness_attestation.endpoint_bundle_id)
         .context("actual endpoint auth bundle absent")?;
     let generation = &response.device_generations[0];
     ensure!(
@@ -272,7 +272,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
             let bundle = response
                 .endpoint_auth_bundles
                 .iter()
-                .find(|entry| entry.endpoint_bundle_id == row.endpoint_bundle_id)
+                .find(|entry| entry.endpoint_bundle_id == row.endpoint_liveness_attestation.endpoint_bundle_id)
                 .context("missing peer response endpoint_auth_bundle")?;
             let recovered = row
                 .endpoint_liveness_attestation

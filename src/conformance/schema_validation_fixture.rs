@@ -39,10 +39,6 @@ pub const KEY_BACKUP_FIXTURE: &str = "key-backup-fixture.json";
 /// `event-payload.schema.json#/$defs/realm_organization_payload`).
 pub const REALM_ORGANIZATION_FIXTURE: &str = "realm-organization-fixture.json";
 
-pub const SDK_CONFORMANCE_CLAIM_FIXTURE: &str = "sdk-conformance-claim-fixture.json";
-
-pub const KEY_TRANSPARENCY_FIXTURE: &str = "key-transparency-fixture.json";
-
 pub const CALENDAR_RSVP_FIXTURE: &str = "calendar-rsvp-fixture.json";
 
 pub const CALENDAR_NOTIFICATION_FIXTURE: &str = "calendar-notification-fixture.json";
@@ -83,16 +79,6 @@ const SCHEMA_VALIDATION_FIXTURE_FILES: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         REALM_ORGANIZATION_FIXTURE,
-        "json_schema_and_semantic_cases",
-        None,
-    ),
-    (
-        SDK_CONFORMANCE_CLAIM_FIXTURE,
-        "json_schema_and_semantic_cases",
-        None,
-    ),
-    (
-        KEY_TRANSPARENCY_FIXTURE,
         "json_schema_and_semantic_cases",
         None,
     ),
@@ -307,54 +293,10 @@ pub fn run_schema_validation_fixture_file(
         validate_event_payload_value_closure_coverage(&fixture.schema_validation_cases)?;
     }
     run_cases(&fixture.schema_validation_cases)?;
-    if file_name == SDK_CONFORMANCE_CLAIM_FIXTURE {
-        run_sdk_claim_semantic_cases(&value["runner"], &fixture.schema_validation_cases)?;
-    }
-    if file_name == KEY_TRANSPARENCY_FIXTURE {
-        run_key_transparency_semantic_cases(&value, &fixture.schema_validation_cases)?;
-    }
     if file_name == EVENT_PAYLOAD_VALUE_CLOSURE_FIXTURE {
         let semantic_fixture: SchemaSemanticCasesFixture = serde_json::from_value(value)
             .with_context(|| format!("decode semantic-rule cases from {file_name}"))?;
         run_schema_semantic_cases(&semantic_fixture.semantic_cases)?;
-    }
-    Ok(())
-}
-
-fn run_key_transparency_semantic_cases(
-    fixture: &Value,
-    cases: &[SchemaValidationCase],
-) -> Result<()> {
-    use arkret_canonical::base64url_decode;
-    use arkret_models_crypto::key_transparency::KeyTransparencyEvidence;
-    use ed25519_dalek::{Signature, VerifyingKey};
-
-    for case in cases.iter().filter(|case| case.expect_valid) {
-        let evidence: KeyTransparencyEvidence = serde_json::from_value(case.instance.clone())?;
-        let transcript = evidence.log_head_signing_bytes()?;
-        for witness in &evidence.witness_signatures {
-            let public_key = fixture["witness_public_keys"][witness.witness_id.as_str()]
-                .as_str()
-                .context("missing configured witness key for the fixture")?;
-            let raw_key: [u8; 32] = base64url_decode(public_key)?
-                .try_into()
-                .map_err(|_| anyhow!("fixture contains an invalid Ed25519 public key length"))?;
-            let key = VerifyingKey::from_bytes(&raw_key)?;
-            let signature = Signature::from_slice(&base64url_decode(&witness.signature)?)?;
-            key.verify_strict(&transcript, &signature)
-                .with_context(|| format!("verify {} witness signature", case.name))?;
-        }
-
-        let inclusion = evidence.verify_inclusion(&evidence.subject, &evidence.key_material_digest);
-        match (case.semantic_outcome.as_deref(), inclusion) {
-            (Some("accept"), Ok(())) | (Some("reject"), Err(_)) => {}
-            (expected, observed) => {
-                bail!(
-                    "{} inclusion expected {expected:?}, observed {observed:?}",
-                    case.name
-                );
-            }
-        }
     }
     Ok(())
 }
@@ -554,110 +496,6 @@ fn run_schema_semantic_cases(cases: &[SchemaSemanticCase]) -> Result<()> {
                 case.semantic_outcome,
                 if accepted { "accept" } else { "reject" }
             );
-        }
-    }
-    Ok(())
-}
-
-fn run_sdk_claim_semantic_cases(runner: &Value, cases: &[SchemaValidationCase]) -> Result<()> {
-    let revision = super::required_str(runner, "specification_revision")?;
-    let artifact_digest = super::required_str(runner, "sdk_artifact_digest")?;
-    let artifacts = spec_artifacts_root();
-    let profiles: Value = serde_json::from_slice(
-        &fs::read(artifacts.join("profiles/conformance-profiles.json"))
-            .context("read SDK conformance profile contract")?,
-    )
-    .context("parse SDK conformance profile contract")?;
-    let registry: Value = serde_json::from_slice(
-        &fs::read(artifacts.join("registry/vector-registry.json"))
-            .context("read vector registry")?,
-    )
-    .context("parse vector registry")?;
-    let active_vectors = registry["vectors"]
-        .as_array()
-        .ok_or_else(|| anyhow!("vector registry missing vectors[]"))?
-        .iter()
-        .filter(|row| row["status"] == "active")
-        .map(|row| {
-            row["vector_id"]
-                .as_str()
-                .ok_or_else(|| anyhow!("active vector row missing vector_id"))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let contract = arkret_schema::sdk_conformance::SdkConformanceContract::from_value(
-        &profiles["sdk_conformance_contract"],
-        active_vectors,
-    )
-    .context("parse canonical SDK conformance contract")?;
-    if contract.digest() != super::required_str(runner, "contract_digest")? {
-        bail!("packaged SDK contract digest differs from the fixture's pinned source");
-    }
-
-    for case in cases {
-        // Schema-negative cases have already been executed by `run_cases` and
-        // intentionally cannot be decoded into the typed production model.
-        if !case.expect_valid {
-            continue;
-        }
-        let claim: arkret_schema::sdk_conformance::SdkConformanceClaim =
-            serde_json::from_value(case.instance.clone())
-                .with_context(|| format!("decode typed SDK claim case {}", case.name))?;
-        let result = claim.validate_against_contract(
-            &contract,
-            artifact_digest,
-            revision,
-            |_, proof, signing_bytes| {
-                let Some(multibase) = proof
-                    .verification_method
-                    .as_str()
-                    .split('#')
-                    .next()
-                    .and_then(|did| did.strip_prefix("did:key:"))
-                else {
-                    return false;
-                };
-                arkret_signatures::verify_detached_ed25519_signature(
-                    &arkret_signatures::PublicKeyMaterial::Ed25519Multibase {
-                        value: multibase.to_owned(),
-                    },
-                    signing_bytes,
-                    &proof.signature,
-                )
-            },
-        );
-        match case.semantic_outcome.as_deref() {
-            Some("accept_after_digest_revision_and_signature_verification") if result.is_ok() => {}
-            Some("reject")
-                if case.expected_reason_code.as_deref() == Some("signature_invalid")
-                    && matches!(
-                        result,
-                        Err(
-                            arkret_schema::sdk_conformance::SdkConformanceClaimError::SignatureInvalid
-                        )
-                    ) => {}
-            Some("reject_contract_binding")
-                if case.expected_reason_code.as_deref()
-                    == Some("governance_binding_mismatch")
-                    && matches!(
-                        result,
-                        Err(
-                            arkret_schema::sdk_conformance::SdkConformanceClaimError::BindingMismatch(ref field)
-                        ) if field == "contract_digest"
-                    ) => {}
-            Some("reject_specification_revision")
-                if case.expected_reason_code.as_deref() == Some("governance_binding_mismatch")
-                    && matches!(
-                        result,
-                        Err(
-                            arkret_schema::sdk_conformance::SdkConformanceClaimError::BindingMismatch(ref field)
-                        ) if field == "specification_revision"
-                    ) => {}
-            expected => bail!(
-                "{} semantic outcome drifted: expected {:?}/{:?}, observed {result:?}",
-                case.name,
-                expected,
-                case.expected_reason_code
-            ),
         }
     }
     Ok(())

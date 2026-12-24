@@ -10,7 +10,6 @@ use sha2::{Digest, Sha256};
 use super::{looks_like_sha256_digest, spec_artifacts_root};
 
 const VECTOR_REGISTRY_REF: &str = "registry/vector-registry.json";
-const FIXTURE_DIGESTS_REF: &str = "reports/fixture-digests.json";
 const ARTIFACT_FIXTURE_PREFIX: &str = "spec/v1/artifacts/fixtures/";
 const ARTIFACT_REF_PREFIX: &str = "spec/v1/artifacts/";
 const STRICT_GATE_ENV: &str = "COTEST_VECTOR_REGISTRY_GATE_STRICT";
@@ -114,23 +113,6 @@ struct VectorRegistryRow {
     description: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct FixtureDigestReport {
-    files: Vec<FixtureDigestEntry>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FixtureDigestEntry {
-    path: String,
-    sha256: String,
-}
-
-#[derive(Clone, Debug, Default)]
-struct FixtureDigestIndex {
-    missing_report: bool,
-    hashes: BTreeMap<String, String>,
-}
-
 pub fn build_vector_registry_gate_report() -> Result<VectorRegistryGateReport> {
     let artifacts_root = spec_artifacts_root();
     build_vector_registry_gate_report_from_paths(
@@ -211,11 +193,10 @@ pub fn build_vector_registry_gate_report_from_paths(
     artifacts_root: &Path,
 ) -> Result<VectorRegistryGateReport> {
     let registry = load_registry(registry_path)?;
-    let fixture_digests = load_fixture_digest_index(artifacts_root)?;
     let mut entries = Vec::with_capacity(registry.vectors.len());
 
     for row in registry.vectors {
-        entries.push(build_gate_entry(&row, artifacts_root, &fixture_digests)?);
+        entries.push(build_gate_entry(&row, artifacts_root)?);
     }
 
     Ok(VectorRegistryGateReport { entries })
@@ -235,7 +216,6 @@ fn load_registry(path: &Path) -> Result<VectorRegistry> {
 fn build_gate_entry(
     row: &VectorRegistryRow,
     artifacts_root: &Path,
-    fixture_digests: &FixtureDigestIndex,
 ) -> Result<VectorRegistryGateEntry> {
     let fixture_refs = row
         .source_refs
@@ -245,7 +225,7 @@ fn build_gate_entry(
         .collect::<Vec<_>>();
 
     match row.status.as_str() {
-        "active" => build_active_gate_entry(row, artifacts_root, fixture_digests, fixture_refs),
+        "active" => build_active_gate_entry(row, artifacts_root, fixture_refs),
         "reserved" => build_non_gating_entry(
             row,
             fixture_refs,
@@ -272,7 +252,6 @@ fn build_gate_entry(
 fn build_active_gate_entry(
     row: &VectorRegistryRow,
     artifacts_root: &Path,
-    fixture_digests: &FixtureDigestIndex,
     fixture_refs: Vec<String>,
 ) -> Result<VectorRegistryGateEntry> {
     if fixture_refs.is_empty() {
@@ -305,10 +284,6 @@ fn build_active_gate_entry(
                 path.display()
             )
         })?;
-        if let Err(reason) = validate_fixture_digest(fixture_digests, fixture_ref, &path)? {
-            missing_refs.push(reason);
-            continue;
-        }
         let value = serde_json::from_str::<Value>(&raw).map_err(|error| {
             anyhow!(
                 "failed to parse fixture source_ref {} at {}: {error}",
@@ -316,11 +291,13 @@ fn build_active_gate_entry(
                 path.display()
             )
         })?;
+        let start = evidence_refs.len();
         collect_vector_evidence(&value, &row.vector_id, fixture_ref, "", &mut evidence_refs);
-        if !evidence_refs
-            .iter()
-            .any(|evidence| evidence.starts_with(fixture_ref))
-        {
+        let digest = fixture_digest_hex(raw.as_bytes());
+        for reference in &mut evidence_refs[start..] {
+            reference.push_str(&format!(" fixture_sha256={digest}"));
+        }
+        if start == evidence_refs.len() {
             missing_refs.push(format!("{fixture_ref} (vector_id not found)"));
         }
     }
@@ -395,81 +372,6 @@ fn resolve_artifact_ref(artifacts_root: &Path, source_ref: &str) -> Result<PathB
         .fold(artifacts_root.to_owned(), |path, segment| {
             path.join(segment)
         }))
-}
-
-fn load_fixture_digest_index(artifacts_root: &Path) -> Result<FixtureDigestIndex> {
-    let path = artifacts_root.join(FIXTURE_DIGESTS_REF);
-    if !path.is_file() {
-        return Ok(FixtureDigestIndex {
-            missing_report: true,
-            hashes: BTreeMap::new(),
-        });
-    }
-
-    let raw = fs::read_to_string(&path).map_err(|error| {
-        anyhow!(
-            "failed to read fixture digest report {}: {error}",
-            path.display()
-        )
-    })?;
-    let report: FixtureDigestReport = serde_json::from_str(&raw).map_err(|error| {
-        anyhow!(
-            "failed to parse fixture digest report {}: {error}",
-            path.display()
-        )
-    })?;
-    let hashes = report
-        .files
-        .into_iter()
-        .map(|entry| (entry.path, entry.sha256))
-        .collect::<BTreeMap<_, _>>();
-    Ok(FixtureDigestIndex {
-        missing_report: false,
-        hashes,
-    })
-}
-
-fn validate_fixture_digest(
-    fixture_digests: &FixtureDigestIndex,
-    fixture_ref: &str,
-    path: &Path,
-) -> Result<std::result::Result<(), String>> {
-    if fixture_digests.missing_report {
-        return Ok(Err(format!(
-            "{fixture_ref} (fixture digest report {FIXTURE_DIGESTS_REF} not found)"
-        )));
-    }
-
-    let Some(expected) = fixture_digests.hashes.get(fixture_ref) else {
-        return Ok(Err(format!(
-            "{fixture_ref} (not listed in {FIXTURE_DIGESTS_REF})"
-        )));
-    };
-    if expected.len() != 64
-        || !expected
-            .chars()
-            .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
-    {
-        return Ok(Err(format!(
-            "{fixture_ref} ({FIXTURE_DIGESTS_REF} sha256 is malformed)"
-        )));
-    }
-
-    let bytes = fs::read(path).map_err(|error| {
-        anyhow!(
-            "failed to read fixture source_ref {} at {} for digest validation: {error}",
-            fixture_ref,
-            path.display()
-        )
-    })?;
-    let actual = fixture_digest_hex(&bytes);
-    if actual != *expected {
-        return Ok(Err(format!(
-            "{fixture_ref} (fixture digest drift: expected {expected}, actual {actual})"
-        )));
-    }
-
-    Ok(Ok(()))
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

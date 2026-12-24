@@ -487,13 +487,11 @@ async fn inspect_device_directory(
             "authorized_device_generation".to_owned(),
             "device_authorize_event_id".to_owned(),
             "device_signing_key_did".to_owned(),
-            "device_status".to_owned(),
             "expires_at".to_owned(),
             "hpke_key".to_owned(),
         ]),
-        "device_projection is not the closed eight-member verified projection: {projection}"
+        "device_projection is not the closed seven-member verified projection: {projection}"
     );
-    assert_eq!(projection["device_status"], "active");
     assert!(
         projection["device_signing_key_did"]
             .as_str()

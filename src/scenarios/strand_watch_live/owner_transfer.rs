@@ -265,7 +265,7 @@ async fn witness(
     let bundle = answer
         .endpoint_auth_bundles
         .iter()
-        .find(|entry| entry.endpoint_bundle_id == row.endpoint_bundle_id)
+        .find(|entry| entry.endpoint_bundle_id == row.endpoint_liveness_attestation.endpoint_bundle_id)
         .context("C's endpoint authority bundle")?;
     ensure!(
         row.is_usable_in_generation(bundle, generation),

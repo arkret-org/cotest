@@ -19,9 +19,8 @@ use super::{
     AEAD_NONCE_REPLAY_ENTRYPOINT, AGENT_MLS_KEYPACKAGE_AUTHORIZATION_ENTRYPOINT,
     BLOB_STREAM_AEAD_ENTRYPOINT, CALL_CURRENT_ENTRYPOINT, CALL_MEDIA_LIFECYCLE_ENTRYPOINT,
     CALL_STATE_CORE_ENTRYPOINT, CAPABILITY_LINEAGE_LIFETIME_ENTRYPOINT,
-    CAPABILITY_RELINQUISH_AUTHORING_ENTRYPOINT,
-    CONTENT_HISTORY_ENTRYPOINT, CRYPTO_HPKE_ENTRYPOINT, CURSOR_NEGATIVE_ENTRYPOINT,
-    CorpusExecutionResult, DETACHED_OBJECT_SIGNATURE_ENTRYPOINT,
+    CAPABILITY_RELINQUISH_AUTHORING_ENTRYPOINT, CONTENT_HISTORY_ENTRYPOINT, CRYPTO_HPKE_ENTRYPOINT,
+    CURSOR_NEGATIVE_ENTRYPOINT, CorpusExecutionResult, DETACHED_OBJECT_SIGNATURE_ENTRYPOINT,
     FINAL_CONFORMANCE_CLOSURE_ENTRYPOINT, KEY_BACKUP_HARDENING_ENTRYPOINT,
     KEYPACKAGE_LIFECYCLE_ENTRYPOINT, KEYPACKAGE_RECIPIENT_CLAIM_READ_ENTRYPOINT,
     KEYPACKAGE_WRITE_TRANSCRIPTS_ENTRYPOINT, MEDIA_BINDING_ENTRYPOINT,
@@ -38,8 +37,8 @@ use super::{
     run_auth_session_proof_suite, run_authority_commit_suite, run_blob_stream_aead_suite,
     run_call_current_suite, run_call_media_lifecycle_suite, run_call_state_core_suite,
     run_capability_lineage_lifetime_suite, run_capability_relinquish_authoring_suite,
-    run_content_history_fixture_suite, run_crypto_hpke_suite,
-    run_cursor_negative_suite, run_detached_object_signature_suite, run_encoding_fixture_suite,
+    run_content_history_fixture_suite, run_crypto_hpke_suite, run_cursor_negative_suite,
+    run_detached_object_signature_suite, run_encoding_fixture_suite,
     run_event_envelope_fixture_suite, run_fanout_route_miss_suite,
     run_file_transfer_stream_aead_fixture_suite, run_final_conformance_closure_suite,
     run_invite_new_source_quota_suite, run_key_backup_hardening_suite,
@@ -1482,22 +1481,7 @@ mod tests {
                 .ok_or_else(|| anyhow!("{name}: unknown kind {kind}"))?;
             *count += 1;
         }
-        let digests: Value = serde_json::from_slice(&fs::read(
-            spec_artifacts_root().join("reports/fixture-digests.json"),
-        )?)?;
-        let mut declared = BTreeSet::new();
-        for record in digests["files"]
-            .as_array()
-            .context("missing fixture digests")?
-        {
-            let path = record["path"]
-                .as_str()
-                .and_then(|path| path.strip_prefix("spec/v1/artifacts/"))
-                .context("invalid fixture digest path")?;
-            ensure!(declared.insert(path), "duplicate fixture digest {path}");
-        }
-        ensure!(declared == all.keys().map(String::as_str).collect());
-        ensure!(counts.len() == 9 && counts.values().all(|n| *n > 0));
+        ensure!(counts.len() == 8 && counts.values().all(|n| *n > 0));
         ensure!(counts.get("named_suite") == Some(&108));
         println!(
             "{}",

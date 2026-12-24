@@ -1227,8 +1227,7 @@ fn welcome_add_commit_and_claim_record_binding_case(case: &Value, tally: &mut Ta
     tally.check(
         expected_bool(case, "accepted_winning_add_commit_required")?
             && expected_bool(case, "all_five_bindings_resolved_against_one_claim_record")?
-            && !expected_bool(case, "station_private_slot_read_required")?
-            && expected_str(case, "reason")? == "keypackage_welcome_envelope_mismatch",
+            && !expected_bool(case, "station_private_slot_read_required")?,
         || "lineage expectations drifted".to_owned(),
     )?;
     Ok(())

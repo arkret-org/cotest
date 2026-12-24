@@ -13,7 +13,6 @@
 //! [`AgentRuntimeSession::establish`] is the reusable fixture: every later
 //! Agent scenario starts from the session it returns.
 
-use crate::harness::CanonicalJsonBody as _;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -41,7 +40,9 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use reqwest::StatusCode;
 use serde_json::json;
 
-use crate::harness::{ArkretServer, TestActorClient, TestServerGroup, expect_json};
+use crate::harness::{
+    ArkretServer, CanonicalJsonBody as _, TestActorClient, TestServerGroup, expect_json,
+};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::live_gate::skip_or_fail;
 use crate::scenarios::human_device_producer_live::{database, standard_client, station_env};
@@ -349,7 +350,7 @@ async fn certify_runtime(
         endpoint_subject: arkret_wire::EndpointSubject::OwnedAgentRuntime {
             agent_id: payload.agent_id.clone(),
             key_id: arkret_wire::AgentKeyId::new(payload.key_id.as_str())?,
-            verification_method: payload.verification_method.clone(),
+            verification_method: payload.public_key.verification_method.clone(),
             signing_key: payload.public_key.key.clone(),
             agent_key_scope_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(
                 &payload.agent_key_scope,
@@ -599,15 +600,12 @@ impl AgentRuntimeSession {
             endpoint_capability_certificate: None,
             agent_id: agent_id.clone(),
             key_id: NonEmptyString::new(RUNTIME_FRAGMENT).map_err(anyhow::Error::msg)?,
-            verification_method: verification_method.clone(),
             public_key,
             accountable_principal_id: controller_account.principal_id.clone(),
             agent_key_scope: key_scope,
             audience: vec![server.service_id().to_string()],
             issued_at: now,
             expires_at: None,
-            revocation_check_ref: None,
-            runtime_attestation: None,
             expected_control_commit_id: control_commit_id,
         };
         let endpoint_bundle = certify_runtime(
@@ -637,7 +635,6 @@ impl AgentRuntimeSession {
             bound.agent_account.clone(),
             controller_account.clone(),
             bound.agent_pcr.clone(),
-            None,
             now,
             now + jiff::SignedDuration::from_mins(5),
         )?;

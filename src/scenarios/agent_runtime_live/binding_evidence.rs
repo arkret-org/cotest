@@ -217,7 +217,7 @@ async fn build_claim_submission(
             .1,
     )
     .map_err(anyhow::Error::msg)?;
-    payload.verification_method = verification_method.clone();
+    payload.public_key.verification_method = verification_method.clone();
     payload.public_key = arkret_models_collaboration::agent_scope::AgentRuntimePublicKey {
         kty: NonEmptyString::new(claim.public_key.kty.as_str()).map_err(anyhow::Error::msg)?,
         verification_method: verification_method.clone(),

@@ -80,9 +80,7 @@ pub struct ProfileGateReport {
 const REQUIRED_VECTOR_GROUPS: &[&str] = &[
     "ak.vector_group.authority_commit.v1",
     "ak.vector_group.discovery.v1",
-    "ak.vector_group.error_code_registry_coverage.v1",
     "ak.vector_group.event_kind_payload_coverage.v1",
-    "ak.vector_group.operation_registry_coverage.v1",
     "ak.vector_group.redaction.v1",
     "ak.vector_group.security_transaction.v1",
 ];
@@ -132,7 +130,7 @@ fn suite_registry() -> BTreeMap<&'static str, RegisteredSuite> {
     map.insert(
         "event_kind_payload_coverage_fixture",
         RegisteredSuite {
-            fixture: FixtureOrigin::Spec("event-kind-payload-coverage-fixture.json"),
+            fixture: FixtureOrigin::Spec("event-payload-validation-fixture.json"),
             run: super::run_event_kind_payload_coverage_fixture_suite,
         },
     );
@@ -477,12 +475,6 @@ mod tests {
             .find(|entry| entry.profile_id == "ak.vector_group.authority_commit.v1")
             .expect("authority_commit group");
         assert_eq!(authority.status, ProfileGateStatus::Certified.as_str());
-        let coverage = report
-            .entries
-            .iter()
-            .find(|entry| entry.profile_id == "ak.vector_group.operation_registry_coverage.v1")
-            .expect("operation_registry_coverage group");
-        assert_eq!(coverage.status, ProfileGateStatus::Skipped.as_str());
         Ok(())
     }
 

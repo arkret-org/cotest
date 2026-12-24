@@ -42,7 +42,7 @@ pub(super) async fn run(
     home_db: &str,
 ) -> Result<()> {
     let request = Request {
-        authorization_event_ref: inventory.authorization_event_ref.clone(),
+        authorization_event_ref: inventory.replacement.authorization_event_ref.clone(),
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(inventory)?,
         effective_scope: entry.effective_scope.clone(),
         genesis_event_ref: entry.genesis_event_ref.clone(),
@@ -131,9 +131,9 @@ pub(super) async fn run(
     };
     ensure!(
         matches!(&retired.cleanup.retirement_proof,ContentScopeRetirementProof::Removed {
-        governance_station_id,scope_cut,group_state_ref,remaining_old_leaf_count,..}
+        governance_station_id,scope_cut,group_state_ref,..}
         if governance_station_id==governor.station.service_id() && scope_cut.commit_id==accepted.commit.commit_id
-        && group_state_ref==&event.event_id && *remaining_old_leaf_count==0 )
+        && group_state_ref==&event.event_id )
     );
     ensure!(
         observations(home_db, &nonce, "pending").await? == original_pending,

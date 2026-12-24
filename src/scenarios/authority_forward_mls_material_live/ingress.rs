@@ -21,7 +21,7 @@ impl Scene {
         let request = PeerAuthorityForwardEventRequestBody {
             session_anchor_at: None,
             endpoint_auth_bundles: vec![],
-            service_resolutions: vec![],
+            producer_service_resolution: None,
             branch: AuthorityForwardBranch::AuthorityForward,
             event_submission: EventAdmissionSubmission::new(event.clone()),
             mls_group_state_material: material,
@@ -50,7 +50,7 @@ impl Scene {
             serde_json::from_value(value["archive"]["evidence"].clone())?;
         let entry: arkret_wire::EndpointAuthBundleEntry =
             serde_json::from_value(value["endpoint"].clone())?;
-        request["service_resolutions"] = value["archive"]["service_resolutions"].clone();
+        request["producer_service_resolution"] = value["archive"]["producer_service_resolution"].clone();
         request["endpoint_auth_bundles"] = serde_json::json!([value["endpoint"]]);
         let recovered = evidence
             .endpoint_liveness_attestation

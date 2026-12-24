@@ -111,7 +111,6 @@ async fn exercise(
         )
         .await?,
     )?;
-    accepted.validate()?;
     let settled = effects::settle(
         &hosting.station,
         &governor.station,
@@ -132,7 +131,6 @@ async fn exercise(
         )
         .await?,
     )?;
-    repeated.validate()?;
     ensure!(
         accepted == repeated,
         "opaque consent request response changed on exact repetition"
@@ -290,9 +288,8 @@ fn verify_transports(
                 let request: PeerConsentRequestBody =
                     serde_json::from_value(exchange.request_body.clone())?;
                 request.request().validate()?;
-                let response: ConsentRequestResponseBody =
+                let _: ConsentRequestResponseBody =
                     serde_json::from_value(exchange.response_body.clone())?;
-                response.validate()?;
             }
             _ => {
                 let request: ConsentPrivateEffectsPublishRequestBody =
@@ -354,8 +351,7 @@ fn verify_domains(observations: &NativeOperationObservations, evidence: &Value) 
                     && exchange.request_body["command"]["body"]["request"] == case["self_request"]
                     && exchange.request_body["command"]["body"]["requester_actor_id"]
                         == case["requester"]
-                    && exchange.response_body["response_body"]["body"]["accepted_for_processing"]
-                        == true,
+                    && exchange.response_body["response_body"]["body"] == json!({}),
                 "private proxy changed the original requester, scope, or accepted response"
             );
         }

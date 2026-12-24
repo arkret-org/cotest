@@ -321,7 +321,6 @@ fn assert_replication_carrier(approved: &Value) -> Result<usize> {
 
     // Outcomes are same-order rows with no index or committed_ref echo.
     let outcome = json!({
-        "submission_kind": "committed_replication",
         "replication_outcomes": [{"status": "stored"}]
     });
     schema_valid(PEER_OUTCOME, &outcome)?;

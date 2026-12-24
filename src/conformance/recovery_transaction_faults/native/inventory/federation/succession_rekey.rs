@@ -85,10 +85,10 @@ async fn recover(
             && arkret_canonical::canonical_json_bytes(&inv)? == bytes
     );
     let member = Member::from_client(fixture.client.clone(), account.clone())?;
-    ensure!(member.authorize_event_id == inv.authorization_event_ref);
+    ensure!(member.authorize_event_id == inv.replacement.authorization_event_ref);
     eprintln!(
         "prepared auth={} position={} inventory={} entries={}",
-        inv.authorization_event_ref,
+        inv.replacement.authorization_event_ref,
         cut.stream_position,
         arkret_crypto::content_history::recovery_inventory_digest(&inv)?,
         inv.entries.len()
@@ -204,8 +204,6 @@ async fn candidate(
 ) -> Result<(MlsCommitSubmission, MlsGroupStateMaterial)> {
     let recovery = ContentRecoveryBinding {
         replacement: inventory.replacement.clone(),
-        authorization_event_ref: inventory.authorization_event_ref.clone(),
-        base_group_state_ref: original.event.event_id.clone(),
         expected_epoch: base.epoch,
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(digest)?,
     };
@@ -261,14 +259,14 @@ pub(super) async fn run(
         .await
         .context("second prepared inventory with unfinished Removes")?;
     ensure!(
-        i1.actor_id == i2.actor_id
+        i1.replacement.actor_id == i2.replacement.actor_id
             && d1.device != d2.device
-            && i1.authorization_event_ref != i2.authorization_event_ref
+            && i1.replacement.authorization_event_ref != i2.replacement.authorization_event_ref
             && i1.pcr_cut.stream_position < i2.pcr_cut.stream_position
             && i1.pcr_cut.stream_ref == i2.pcr_cut.stream_ref
     );
-    let auth = i2.authorization_event_ref.to_string();
-    let pred = i1.authorization_event_ref.to_string();
+    let auth = i2.replacement.authorization_event_ref.to_string();
+    let pred = i1.replacement.authorization_event_ref.to_string();
     let linked: bool = query(&db, move |db| {
         Ok(db.query_one(
             "SELECT EXISTS(SELECT 1 FROM content_recovery_census_sources WHERE authorization_event_ref=$1

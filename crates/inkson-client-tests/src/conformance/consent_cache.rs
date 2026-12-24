@@ -1273,9 +1273,7 @@ async fn sfu_media(
         {
             verify_token(context, refresh, &exchange(member, refresh).await?).await?;
         }
-        input
-            .write_all(b"{\"phase\":\"consent_revoked\"}\n")
-            .await?;
+        input.write_all(b"{\"phase\":\"consent_revoke\"}\n").await?;
         input.flush().await?;
         let line = tokio::time::timeout(std::time::Duration::from_secs(10), output.next_line())
             .await??

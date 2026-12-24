@@ -61,7 +61,6 @@ pub(super) fn content_refresh_request(
     Ok(
         arkret_models_kernel::session_grants::SessionGrantRefreshRequestBody::Agent(
             AgentSessionGrantRefreshRequestBody {
-                audience_id: Some(station.service_id().clone()),
                 principal_id: agent.agent_account.principal_id.clone(),
                 agent_key_authorization_ref: agent.key_authorization.clone(),
                 agent_session_refresh_proof: unsigned.attach_signature(

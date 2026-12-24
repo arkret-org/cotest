@@ -1302,7 +1302,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 arkret_wire::EventAdmissionSubmission::new(event.clone()),
                 None,
                 None,
-                vec![],
+                None,
             )?,
         );
         let bytes = arkret_canonical::canonical_json_bytes(&frame)?;

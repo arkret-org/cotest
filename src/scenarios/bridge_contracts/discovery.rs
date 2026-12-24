@@ -56,8 +56,9 @@ pub async fn principal_bridge_contracts_are_discoverable() -> Result<()> {
     }));
     assert!(integration["surfaces"].as_array().is_some_and(|surfaces| {
         surfaces.iter().any(|surface| {
-            surface["name"] == "agent_runtime_attestation"
-                && surface["path"] == "/_arkret/gate/account/agent-key-pair"
+            surface["name"] == "member_identity_update"
+                && surface["path"] == "/_arkret/self/events"
+                && surface["contract"] == arkret_wire::event_kind_str::MEMBER_IDENTITY_UPDATE
         })
     }));
     assert_eq!(

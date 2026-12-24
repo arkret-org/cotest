@@ -169,7 +169,6 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         endpoint_capability_certificate: None,
         agent_id: bound.agent_account.principal_id.clone(),
         key_id: NonEmptyString::new(RUNTIME_FRAGMENT).map_err(anyhow::Error::msg)?,
-        verification_method: verification_method.clone(),
         public_key: arkret_models_collaboration::agent_scope::AgentRuntimePublicKey {
             kty: NonEmptyString::new(claim.public_key.kty.as_str()).map_err(anyhow::Error::msg)?,
             verification_method: verification_method.clone(),
@@ -182,8 +181,6 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         audience: vec![station.service_id().to_string()],
         issued_at: now,
         expires_at: None,
-        revocation_check_ref: None,
-        runtime_attestation: None,
         expected_control_commit_id: ctrl_view.key_state.control_commit_id,
     };
     certify_runtime(controller, owner, &mut authorization, |exchange| {

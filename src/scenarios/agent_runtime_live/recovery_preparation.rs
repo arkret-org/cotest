@@ -76,9 +76,10 @@ async fn exercise(
     })
     .await
     .context("provision original Agent and authorize its first runtime in the control PCR")?;
-    let mut first =
-        crate::harness::heap_future(|| AgentRuntimeSession::issue_authorized(station, issuer, authorized))
-            .await?;
+    let mut first = crate::harness::heap_future(|| {
+        AgentRuntimeSession::issue_authorized(station, issuer, authorized)
+    })
+    .await?;
     let remote = match remote {
         Some(remote) => {
             Some(crate::harness::heap_future(|| remote.join(&deployment, &mut first, &ops)).await?)
@@ -127,6 +128,7 @@ async fn exercise(
     ensure!(commit.event_ref == event.event_id);
     let payload = AgentKeyAuthorizePayload::try_from(event)?;
     let fragment = payload
+        .public_key
         .verification_method
         .as_str()
         .split_once('#')
@@ -139,7 +141,7 @@ async fn exercise(
             &deployment.coauth.pg.connect_url,
             &first.agent_account.principal_id,
             &commit.event_ref,
-            &payload.verification_method,
+            &payload.public_key.verification_method,
             &material.key,
             operations,
             arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
@@ -230,7 +232,7 @@ async fn exercise(
                     == arkret_canonical::base64url_encode(material.key.verifying_key().to_bytes())
                 && result.replacement.endpoint
                     == (arkret_wire::EndpointId::AgentRuntime {
-                        verification_method: payload.verification_method.clone()
+                        verification_method: payload.public_key.verification_method.clone()
                     })
         );
         if result.state == ContentRecoveryPreparationState::Prepared {
@@ -255,10 +257,10 @@ async fn exercise(
     if current_endpoints_only {
         let inventory: ContentRecoveryInventory = serde_json::from_slice(&bytes)?;
         ensure!(
-            inventory.actor_id == observed.replacement.actor_id
+            inventory.replacement.actor_id == observed.replacement.actor_id
                 && inventory.replacement == observed.replacement
                 && inventory.pcr_cut == observed.pcr_cut
-                && inventory.authorization_event_ref == event.event_id
+                && inventory.replacement.authorization_event_ref == event.event_id
                 && arkret_canonical::canonical_json_bytes(&inventory)? == bytes
         );
         let controller_preparation: ContentRecoveryPreparation = serde_json::from_value(
@@ -267,7 +269,7 @@ async fn exercise(
         ensure!(controller_preparation == observed);
         let successor = AgentRuntimeSession {
             endpoint_bundle: material.endpoint_bundle.clone(),
-            verification_method: payload.verification_method,
+            verification_method: payload.public_key.verification_method,
             key_authorization: event.event_id.clone(),
             runtime: group_reader,
             runtime_key: material.key,
@@ -367,7 +369,7 @@ async fn exercise(
     ensure!(
         originals.committed_events.contains(&first_authorization)
             && prior.agent_id == first.agent_account.principal_id
-            && prior.verification_method == first.verification_method
+            && prior.public_key.verification_method == first.verification_method
             && prior.public_key.key.as_str()
                 == arkret_canonical::base64url_encode(first.runtime_key.verifying_key().as_bytes())
     );
@@ -384,10 +386,10 @@ async fn exercise(
         "a different controller could distinguish an Agent original"
     );
     ensure!(
-        inventory.actor_id == observed.replacement.actor_id
+        inventory.replacement.actor_id == observed.replacement.actor_id
             && inventory.replacement == observed.replacement
             && inventory.pcr_cut == observed.pcr_cut
-            && inventory.authorization_event_ref == event.event_id
+            && inventory.replacement.authorization_event_ref == event.event_id
             && arkret_canonical::canonical_json_bytes(&inventory)? == bytes
             && reference.as_str()
                 == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(&bytes))
@@ -420,7 +422,7 @@ async fn exercise(
     }).await??;
     let successor = AgentRuntimeSession {
         endpoint_bundle: material.endpoint_bundle.clone(),
-        verification_method: payload.verification_method,
+        verification_method: payload.public_key.verification_method,
         key_authorization: event.event_id.clone(),
         runtime: group_reader,
         runtime_key: material.key,

@@ -21,7 +21,6 @@ fn all_published_runner_kinds_and_active_vector_sources_resolve() -> Result<()> 
     let load =
         |path: &str| -> Result<Value> { Ok(serde_json::from_slice(&fs::read(root.join(path))?)?) };
     let registry = load("registry/vector-registry.json")?;
-    let manifest = load("reports/fixture-digests.json")?;
     let mut kinds = BTreeMap::new();
     for item in registry["runner_kinds"]
         .as_array()
@@ -36,12 +35,17 @@ fn all_published_runner_kinds_and_active_vector_sources_resolve() -> Result<()> 
         ensure!(kinds.insert(kind, 0usize).is_none(), "duplicate {kind}");
     }
     let mut files = BTreeSet::new();
-    for record in manifest["files"].as_array().context("fixture manifest")? {
-        let path = record["path"].as_str().context("fixture path")?;
-        let name = path
-            .strip_prefix("spec/v1/artifacts/fixtures/")
-            .context("fixture directory")?;
-        ensure!(!name.contains(['/', '\\']) && files.insert(path), "{path}");
+    for entry in fs::read_dir(root.join("fixtures"))? {
+        let entry = entry?;
+        if entry.path().extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("invalid filename"))?;
+        let path = format!("spec/v1/artifacts/fixtures/{name}");
+        ensure!(files.insert(path.clone()), "{path}");
         let fixture = load(&format!("fixtures/{name}"))?;
         let kind = fixture["runner"]["kind"]
             .as_str()
@@ -49,18 +53,6 @@ fn all_published_runner_kinds_and_active_vector_sources_resolve() -> Result<()> 
         *kinds
             .get_mut(kind)
             .with_context(|| format!("{path}: unknown {kind}"))? += 1;
-    }
-    for entry in fs::read_dir(root.join("fixtures"))? {
-        let name = entry?
-            .file_name()
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("invalid filename"))?;
-        if name.ends_with(".json") {
-            ensure!(
-                files.contains(format!("spec/v1/artifacts/fixtures/{name}").as_str()),
-                "{name}"
-            );
-        }
     }
     let mut active = BTreeSet::new();
     for row in registry["vectors"].as_array().context("vectors")? {
@@ -78,7 +70,7 @@ fn all_published_runner_kinds_and_active_vector_sources_resolve() -> Result<()> 
         }
         ensure!(matches > 0, "{id}: no fixture");
     }
-    ensure!(active.len() == 398 && kinds.len() == 9 && kinds.values().all(|n| *n > 0));
+    ensure!(active.len() == 396 && kinds.len() == 8 && kinds.values().all(|n| *n > 0));
     println!(
         "{}",
         json!({"fixtures": files.len(), "runner_kinds": kinds,

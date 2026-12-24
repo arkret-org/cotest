@@ -527,7 +527,7 @@ async fn assert_cross_station_consent_request(
     };
     let accepted = expect_json(send(&request), StatusCode::OK).await?;
     ensure!(
-        accepted == serde_json::json!({"accepted_for_processing": true}),
+        accepted == serde_json::json!({}),
         "cross-station Consent result exposed the holder disposition"
     );
     let deadline = Instant::now() + Duration::from_secs(35);

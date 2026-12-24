@@ -55,7 +55,7 @@ pub(super) async fn pending(
         replacement: inventory.replacement.clone(),
     };
     let signed = runtime_event(agent, &checkpoint)?;
-    ensure!(signed.executed_by.is_none() && signed.actor_id == inventory.actor_id);
+    ensure!(signed.executed_by.is_none() && signed.actor_id == inventory.replacement.actor_id);
     let request = arkret_wire::AuthoritySubmitRequestBody::Event(
         crate::publication::initial_submission(signed.clone(), "")?,
     );

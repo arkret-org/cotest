@@ -426,7 +426,7 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         let id=&archive.evidence.endpoint_liveness_attestation.endpoint_bundle_id;
         let entry:Value=conn.query_one("SELECT original FROM endpoint_remote_bundles WHERE bundle_id=$1",&[&id.as_str()])?.get(0);
         ensure!(entry["endpoint_bundle_id"]==json!(id),"remote endpoint bundle changed");
-        Ok((archive.evidence,archive.service_resolutions,entry))
+        Ok((archive.evidence,archive.producer_service_resolution,entry))
     }).await??;
     let mut body = json!({"event_submission":{"event":event}});
     if let Some(Value::Object(slots)) = slots {
@@ -437,7 +437,7 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
     let path = format!("/_arkret/peer/mimi/strands/{strand}/messages");
     let bundle_entry: arkret_wire::EndpointAuthBundleEntry =
         serde_json::from_value(bundle.clone())?;
-    body["service_resolutions"] = serde_json::to_value(&resolutions)?;
+    body["producer_service_resolution"] = serde_json::to_value(&resolutions)?;
     body["endpoint_auth_bundles"] = json!([bundle]);
     let method = template
         .endpoint_liveness_attestation

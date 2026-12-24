@@ -138,7 +138,7 @@ pub(super) async fn run(
         (403, "device_unauthorized") | (409, "device_revoked")
     ));
     ensure!(occurrences(governor_db, &old_message.event_id).await? == (0, 0));
-    let auth = inventory.authorization_event_ref.to_string();
+    let auth = inventory.replacement.authorization_event_ref.to_string();
     let pending: bool = query(home_db, move |db| Ok(db.query_one(
         "SELECT security_completed_at IS NULL FROM content_recovery_episodes WHERE authorization_event_ref=$1",
         &[&auth],
@@ -200,7 +200,7 @@ pub(super) async fn run(
         );
     }
     ensure!(backup_count(home_db).await? == before && root_backups(root_ref).await? == 0);
-    let auth = inventory.authorization_event_ref.to_string();
+    let auth = inventory.replacement.authorization_event_ref.to_string();
     let scope = arkret_canonical::canonical_json_string(&entry.effective_scope)?;
     let (count, isolated, private_results): (i64, Option<String>, i64) =
         query(governor_db, move |db| {

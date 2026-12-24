@@ -160,7 +160,7 @@ pub(super) async fn run(
     };
     let mut saved = stored_result(
         home_db,
-        &inventory.authorization_event_ref,
+        &inventory.replacement.authorization_event_ref,
         &entry.effective_scope,
         &packet,
     )
@@ -180,7 +180,7 @@ pub(super) async fn run(
             ensure!(
                 stored_result(
                     home_db,
-                    &inventory.authorization_event_ref,
+                    &inventory.replacement.authorization_event_ref,
                     &entry.effective_scope,
                     &packet
                 )
@@ -201,7 +201,7 @@ pub(super) async fn run(
         ensure!(
             stored_result(
                 home_db,
-                &inventory.authorization_event_ref,
+                &inventory.replacement.authorization_event_ref,
                 &entry.effective_scope,
                 &packet
             )
@@ -217,7 +217,7 @@ pub(super) async fn run(
         .await?;
         let after_read = stored_result(
             home_db,
-            &inventory.authorization_event_ref,
+            &inventory.replacement.authorization_event_ref,
             &entry.effective_scope,
             &packet,
         )
@@ -245,7 +245,7 @@ pub(super) async fn run(
     }
     for db in [governor_db, third_db] {
         let backup_id = packet.backup_id.to_string();
-        let auth = inventory.authorization_event_ref.to_string();
+        let auth = inventory.replacement.authorization_event_ref.to_string();
         let private_rows = query(db, move |db| Ok(db.query_one(
             "SELECT (SELECT count(*) FROM content_recovery_scope_results WHERE authorization_event_ref=$1)
              + (SELECT count(*) FROM key_backups WHERE payload->>'backup_id'=$2)",

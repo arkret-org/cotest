@@ -95,7 +95,6 @@ pub(super) async fn replacement_material_with_scope(
         agent.agent_account.clone(),
         account.clone(),
         agent.agent_pcr.clone(),
-        None,
         now,
         claim_expires_at,
     )?;
@@ -124,7 +123,6 @@ pub(super) async fn replacement_material_with_scope(
             .1,
     )
     .map_err(anyhow::Error::msg)?;
-    authorization.verification_method = method.clone();
     authorization.public_key = arkret_models_collaboration::agent_scope::AgentRuntimePublicKey {
         kty: NonEmptyString::new("OKP").map_err(anyhow::Error::msg)?,
         verification_method: method.clone(),
@@ -267,7 +265,6 @@ pub async fn run_agent_claim_expiry_production() -> Result<crate::conformance::S
     let mut mismatch = submission.clone();
     let mut payload: AgentKeyAuthorizePayload =
         AgentKeyAuthorizePayload::try_from(&submission.event)?;
-    payload.verification_method = controller_method.clone();
     payload.public_key.verification_method = controller_method.clone();
     let mut raw = arkret_wire::test_support::raw_event_for_actor_at(
         arkret_wire::EventKind::AgentKeyAuthorize.as_str(),

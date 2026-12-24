@@ -2135,14 +2135,13 @@ mod realm_native_fixture {
         let scope = ScopeRef::RealmControl {
             realm_id: payload.creation_scope.realm_id().unwrap().clone(),
         };
-        let body = json!(&payload);
+        let body = payload.clone();
         for (endpoint, seed) in payload.active_endpoint_keys.iter_mut().zip(seeds) {
             let key = SigningKey::from_bytes(&[*seed; 32]);
             let input = arkret_identity::realm_actor_endpoint_possession_input(
                 &scope,
-                EventKind::RealmActorCreate,
+                arkret_identity::RealmActorEndpointOperation::Create(&body),
                 &endpoint.device_id,
-                &body,
             )
             .unwrap();
             endpoint.possession_signature =
@@ -3339,9 +3338,9 @@ let entries={
         let audit_request = RealmActorMaterialRequestBody::Current {
             actor_id: candidate.actor_id.clone(),
             request_nonce: arkret_canonical::base64url_encode(rand::random::<[u8; 32]>()),
-            selectors: vec![arkret_wire::CurrentSelector::RealmActorState {
+            selector: arkret_wire::CurrentSelector::RealmActorState {
                 actor_id: candidate.actor_id.clone(),
-            }],
+            },
         };
         let (status, _) = fixture
             .admin_post_network(
@@ -3834,9 +3833,9 @@ let entries={
             RealmActorMaterialRequestBody::Current {
                 actor_id: candidate.actor_id.clone(),
                 request_nonce: arkret_canonical::base64url_encode(rand::random::<[u8; 32]>()),
-                selectors: vec![arkret_wire::CurrentSelector::RealmActorState {
+                selector: arkret_wire::CurrentSelector::RealmActorState {
                     actor_id: candidate.actor_id.clone(),
-                }],
+                },
             }
         };
         let (status, _) = account_station

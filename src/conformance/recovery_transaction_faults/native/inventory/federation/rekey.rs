@@ -253,7 +253,7 @@ pub(super) async fn run(
         arkret_identity::content_scope_cleanup::verify_mls_recovery_source(&source)?;
         sources.push(arkret_canonical::canonical_sha256(&source)?);
     }
-    let auth = inventory.authorization_event_ref.to_string();
+    let auth = inventory.replacement.authorization_event_ref.to_string();
     let scope = arkret_canonical::canonical_json_string(&entry.effective_scope)?;
     let count:i64=query(governor_db,move|db|Ok(db.query_one("SELECT count(*) FROM content_recovery_group_commits WHERE authorization_event_ref=$1 AND scope_key=$2",&[&auth,&scope])?.get(0))).await?;
     ensure!(count == 2);

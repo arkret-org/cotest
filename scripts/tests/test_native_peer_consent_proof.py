@@ -68,7 +68,7 @@ def component():
                                         "realm_stream_head": {"commit_id": "commit-" + producer, "stream_position": "0"}}}
         report = {"holder_account_id": holder, "realm_id": realm, "outcome": {"status": "committed", "commit": commit}}
         request = {"holder_account_id": holder, "consent_scope": "voice_call"}
-        accepted = {"accepted_for_processing": True}
+        accepted = {}
         state = {key: [] for key in proof.IMMUTABLE}
         state.update({"accounts": [{"principal_id": producer}], "events": [event], "commits": [commit],
                       "quarantine": [], "jobs": [], "effect_fences": [], "effect_cuts": []})

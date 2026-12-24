@@ -255,7 +255,7 @@ pub(super) async fn run(
         let envelope = PeerAuthorityForwardMlsRequestBody {
             session_anchor_at: None,
             endpoint_auth_bundles: vec![],
-            service_resolutions: vec![],
+            producer_service_resolution: None,
             branch: AuthorityForwardBranch::AuthorityForward,
             mls_submission: request.clone().for_origin_forward(source.cloned()),
             mls_group_state_material: material.clone(),

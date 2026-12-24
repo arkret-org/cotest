@@ -271,8 +271,7 @@ async fn seed_bound_account(database_url: &str, audience: &str) -> Result<String
     let receipt = &input.binding_receipt;
     receipt.validate_shape()?;
     ensure!(
-        receipt.binding_state == arkret_models_identity::AccountBindingState::Bound
-            && receipt.binding_kind == arkret_models_identity::AccountBindingKind::IdentityCreation
+        receipt.binding_kind == arkret_models_identity::AccountBindingKind::IdentityCreation
             && receipt.operation_status
                 == arkret_models_identity::IdentityCreationOperationStatus::Accepted
             && receipt.account_authority_id

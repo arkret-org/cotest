@@ -120,7 +120,7 @@ test.describe("complete peer Consent", () => {
         headers: { ...authHeaders(token, "POST", url), "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         data: canonicalJson({ holder_account_id: accountActorId(bob.id).account_id, consent_scope: scope }),
       });
-      expect(await expectJsonOk(response, "opaque concrete Consent request")).toEqual({ accepted_for_processing: true });
+      expect(await expectJsonOk(response, "opaque concrete Consent request")).toEqual({});
     }
     const invalid = await request.post(url, {
       headers: { ...authHeaders(token, "POST", url), "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
@@ -743,7 +743,7 @@ test("complete peer Consent UI clears and regrants one peer while a voice reques
       headers: { ...authHeaders(peerToken, "POST", url), "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
       data: canonicalJson({ holder_account_id: accountActorId(flow.user.id).account_id, consent_scope: "voice_call" }),
     });
-    expect(await expectJsonOk(requested, "opaque concrete voice request")).toEqual({ accepted_for_processing: true });
+    expect(await expectJsonOk(requested, "opaque concrete voice request")).toEqual({});
     const unchanged = await read();
     expect(consentExpectedCommitId(unchanged)).toEqual(regranted);
     expect(consentPermissions(unchanged)).toEqual(permissions);

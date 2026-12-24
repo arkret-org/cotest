@@ -176,7 +176,7 @@ pub(super) async fn verify(
         next.pcr_cut == *cut
             && next.replacement == current.0.replacement
             && next.replacement.endpoint != original.replacement.endpoint
-            && next.actor_id == original.actor_id
+            && next.replacement.actor_id == original.replacement.actor_id
             && next.entries.len() == original.entries.len()
             && next.entries.len() == 3
             && arkret_canonical::canonical_json_bytes(&next)? == current.1
@@ -195,7 +195,7 @@ pub(super) async fn verify(
         }
     }
     let scope = json!(remove.event.scope_ref);
-    let subject = json!(next.actor_id);
+    let subject = json!(next.replacement.actor_id);
     let id = remove.event.event_id.to_string();
     let (admission, event, commit): (CommittedEventRef, Value, Value) = query(database, move |db| {
         let row = db.query_one("SELECT h.first_source,e.envelope,c.commit_json FROM content_endpoint_admission_history h
