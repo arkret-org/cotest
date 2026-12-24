@@ -4,14 +4,10 @@ import { snapshotBody } from "./snapshot-url";
 import {
   createHash,
   createPrivateKey,
-  createPublicKey,
   hkdfSync,
   randomBytes,
   sign,
 } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   expect,
   type APIRequestContext,
@@ -26,7 +22,6 @@ import {
   colandServiceDid,
   colandServiceId,
   colandServiceResolution,
-  flagonBaseUrl,
 } from "./env";
 import { base64url } from "./encoding";
 import { sealNativeContentMessage } from "./native-content-custody";
@@ -1261,7 +1256,8 @@ export async function acceptPreparedInviteApi(
     committer?: MlsDevice;
   } = {},
 ) {
-  const account = accountActorId(actorId, opts.server).account_id;
+  // Validate the actor and station before making the request.
+  accountActorId(actorId, opts.server);
   const delivery = opts.authorityLocatorHints ? undefined
     : await readOwnInviteDeliveryApi(request, token, realmId, opts, inviteId);
   const hints = opts.authorityLocatorHints ?? delivery?.authority_locator_hints;
@@ -3170,81 +3166,6 @@ export async function scanPeerRealmStreamViewsApi(
   throw new Error(`peer scan of ${opts.realmId} did not reach the readable head`);
 }
 
-function schemaIdForEventKind(kind: string): string {
-  if (kind === "ak.message.create") {
-    return "ak.schema.message.v1";
-  }
-  if (kind === "ak.message.redact") {
-    return "ak.schema.message.v1";
-  }
-  if (kind === "ak.member.state") {
-    return "ak.schema.event_payload.v1";
-  }
-  if (kind.startsWith("ak.space.")) {
-    return "ak.schema.space.v1";
-  }
-  return "ak.schema.event.v1";
-}
-
-// helpers → e2e → cotest → arkret root → arkret/spec/v1/artifacts.
-const SPEC_ARTIFACTS_ROOT = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "..",
-  "arkret",
-  "spec",
-  "v1",
-  "artifacts",
-);
-
-let fixtureCapabilityActionCache: Map<string, string> | undefined;
-let realmRootAuthorableEventKinds: Set<string> | undefined;
-
-function fixtureCapabilityAction(eventKind: string): string {
-  if (!fixtureCapabilityActionCache) {
-    const registry = JSON.parse(
-      readFileSync(
-        join(
-          SPEC_ARTIFACTS_ROOT,
-          "registry",
-          "capability-action-registry.json",
-        ),
-        "utf8",
-      ),
-    ) as {
-      actions?: Array<{
-        action?: unknown;
-        target_event_kinds?: unknown;
-      }>;
-    };
-    fixtureCapabilityActionCache = new Map();
-    for (const row of registry.actions ?? []) {
-      if (
-        typeof row.action !== "string" ||
-        !Array.isArray(row.target_event_kinds)
-      ) {
-        continue;
-      }
-      for (const target of row.target_event_kinds) {
-        if (typeof target === "string") {
-          const previous = fixtureCapabilityActionCache.get(target);
-          if (!previous || row.action === target) {
-            fixtureCapabilityActionCache.set(target, row.action);
-          }
-        }
-      }
-    }
-  }
-  return fixtureCapabilityActionCache.get(eventKind) ?? "ak.realm.admin";
-}
-
-const E2E_FIXTURES_ROOT = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "fixtures",
-);
-
 // `authority-commit-operations.schema.json#/$defs/peer_submit_request_body`,
 // `committed_replication` branch. Routing basis, membership witnesses and
 // destination echoes are absent: the receiver derives authorization from the
@@ -3381,18 +3302,6 @@ function eventProofMode(): EventProofMode {
   return mode;
 }
 
-function developmentProtocolPrivateKey(verificationMethod: string) {
-  const seed = createHash("sha256")
-    .update("arkret-sdk:development-signing-key-v1\0")
-    .update(verificationMethod)
-    .digest();
-  const pkcs8Prefix = Buffer.from("302e020100300506032b657004220420", "hex");
-  return createPrivateKey({
-    key: Buffer.concat([pkcs8Prefix, seed]),
-    format: "der",
-    type: "pkcs8",
-  });
-}
 
 // FIXTURE ONLY: mirrors coland development_mode service HTTP signing keys.
 function serviceHttpPrivateKey(serviceId: string) {

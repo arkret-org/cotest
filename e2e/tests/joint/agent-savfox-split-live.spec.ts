@@ -18,7 +18,6 @@ import {
   expect,
   operationSelector,
   type APIRequestContext,
-  type Browser,
   type BrowserContext,
   type Locator,
   type Page,
@@ -31,12 +30,11 @@ import { readFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type {
-  ActorId,
   AccountId,
   SidecarExchangeProjection,
   SidecarView,
 } from "../../helpers/generated/spec-wire-objects";
-import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
+import { colandBaseUrl } from "../../helpers/env";
 import {
   deliverInviteWithConsentGrant,
   grantInviteConsentArkret,
@@ -53,22 +51,13 @@ import {
 import {
   assertAuthoritySubmitOutcome,
   canonicalJson,
-  expectJsonOk,
   grantCapabilityEventApi,
-  wireErrCode,
 } from "../../helpers/coland-api";
 import { readScopeMlsGroupCurrentApi } from "../../helpers/coland-api/mls";
 import {
-  serverLoginViaCoauth,
-  submitCoauthPasswordCredentials,
-} from "../../helpers/real-oidc-login";
-import {
-  approvePairingLinkOnAuthorizedDevice,
   type DpopUserSession,
   type JointUserPage,
-  openUserPage,
   selfPathHeadersForDpopSession,
-  uniqueUser,
 } from "../../helpers/users";
 
 const ORIGINAL_COMPOSER_SCOPE_LABEL = /^(?:Send to this Realm discussion; visible to authorized readers of this scope|Visible to the two participants in this direct conversation)$/;

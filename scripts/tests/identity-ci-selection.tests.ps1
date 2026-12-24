@@ -169,6 +169,17 @@ $skipFailures = @(Get-JointSelectionGateFailures `
         -JunitParseError $null)
 Assert-Contains ($skipFailures -join "`n") "selected live tests skipped: 1" "runtime skip did not fail the selection gate"
 
+$noXml = @(Get-JointSelectionGateFailures -RequiredScenarios @() -JunitByScenario @{} `
+    -Totals $zeroTotals -ForbidRuntimeSkips $false -JunitParseError 'missing')
+Assert-Contains ($noXml -join "`n") "junit evidence unavailable" "missing XML must never pass"
+
+foreach ($outcome in @('skipped', 'fixme', 'failed')) {
+    $selectedCases[0].status = $outcome
+    $noPass = @(Get-JointSelectionGateFailures -RequiredScenarios @("kanban/cross-member-encrypted") `
+        -JunitByScenario $selectedJunit -Totals $skippedTotals -ForbidRuntimeSkips $false -JunitParseError $null)
+    Assert-Contains ($noPass -join "`n") "required scenario has no passing testcase" "required scenario only $outcome"
+}
+
 $e2eRoot = Join-Path $repoRoot "e2e"
 $playwrightCli = Join-Path $e2eRoot "node_modules\playwright\cli.js"
 if (-not (Test-Path -LiteralPath $playwrightCli -PathType Leaf)) {

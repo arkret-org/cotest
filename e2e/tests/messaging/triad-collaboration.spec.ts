@@ -34,7 +34,6 @@ import {
   issueInviteLocatorToken,
   issueUserSession,
   openDpopUserPage,
-  openUserPage,
   uniqueUser,
 } from "../../helpers/users";
 
@@ -153,7 +152,7 @@ test.describe("single-server triad collaboration", () => {
       ensureRegistered(request, bob),
       ensureRegistered(request, carol),
     ]);
-    const [aliceToken, bobToken, carolToken] = await Promise.all([
+    const [aliceToken, , carolToken] = await Promise.all([
       issueUserSession(request, alice),
       issueUserSession(request, bob),
       issueUserSession(request, carol),

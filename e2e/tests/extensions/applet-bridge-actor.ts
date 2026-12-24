@@ -1,3 +1,4 @@
+import { checkGrantRevision } from "../../helpers/applet-grant-revision";
 import { requireGrantAction } from "../../helpers/generated/spec-wire-objects";
 import { uint64Value } from "../../helpers/uint64-decimal";
 import { expect, type APIRequestContext } from "../../helpers/arkret-test";
@@ -63,8 +64,8 @@ export async function grantManagedActorActions(request: APIRequestContext, token
     expect(uint64Value(current.governance_generation)).toBeGreaterThanOrEqual(0n);
     expect(current.effective_stream_head.stream_ref).toEqual(effectiveScope);
     expect(current.current_state).not.toHaveProperty("source_stream_ref");
-    expect(current.current_state.selector.kind).toBe("capability_grant");
-    expect(current.current_state.revision.stream_position).toBeLessThanOrEqual(current.effective_stream_head.stream_position);
+    checkGrantRevision(current.current_state.selector.kind, current.current_state.revision,
+      current.effective_stream_head.stream_position);
   }
   const parents = material.grant_events.map(({event,commit})=> {
     expect(event.scope_ref).toEqual(effectiveScope);

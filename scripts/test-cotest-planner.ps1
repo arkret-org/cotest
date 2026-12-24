@@ -130,7 +130,8 @@ $fast = Invoke-Planner -Arguments @("-Profile", "fast-smoke", "-PlanOnly")
 Assert-True -Condition ($fast.known_target_count -gt 0) -Message "Cargo metadata returned no integration-test targets"
 Assert-Equal -Actual $fast.invocations.Count -Expected 7 -Message "fast-smoke invocation count drifted"
 foreach ($invocation in $fast.invocations) {
-    Assert-Equal -Actual $invocation.package -Expected "cotest" -Message "fast-smoke must select the server harness"
+    $expectedPackage = if ($invocation.target -eq 'push_rule_core_consistency') { 'cotest-push-rule-core-runner' } else { 'cotest' }
+    Assert-Equal -Actual $invocation.package -Expected $expectedPackage -Message "fast-smoke must select the target owner"
     Assert-True -Condition ($invocation.cargo_args -contains "--locked" -and $invocation.cargo_args -contains "-p") -Message "planner must retain locked package coordinates"
     Assert-Equal -Actual $invocation.selection_mode -Expected "target-filter" -Message "fast-smoke must be target aware"
     Assert-True -Condition ($invocation.cargo_args -contains "--test") -Message "fast-smoke invocation is missing --test"
@@ -158,8 +159,18 @@ foreach ($target in @("registry_drift", "realm_genesis_commit_stream", "federati
 }
 Assert-Equal -Actual @($release.invocations | Select-Object -ExpandProperty target -Unique).Count -Expected 14 -Message "release-gate target count drifted"
 
+foreach ($plan in @($fast, $release)) {
+    $pure = @($plan.invocations | Where-Object target -eq 'push_rule_core_consistency')
+    Assert-Equal -Actual $pure.Count -Expected 1 -Message "Push-rule core must run exactly once"
+    Assert-Equal -Actual $pure[0].package -Expected 'cotest-push-rule-core-runner' -Message "Push-rule core must stay isolated"
+    Assert-Equal -Actual $pure[0].filter -Expected 'push_rule_core_consistency_vectors_match_all_implementations' -Message "Push-rule core filter drifted"
+    Assert-True -Condition ($pure[0].cargo_args -contains '--exact') -Message "Push-rule core must use exact matching"
+}
+$pushRulePlan = Invoke-Planner -Arguments @("-Profile", "all", "-CargoTestTarget", "push_rule_core_consistency", "-PlanOnly")
+Assert-Equal -Actual $pushRulePlan.invocations[0].package -Expected 'cotest-push-rule-core-runner' -Message "Target-only selection must resolve the leaf package"
+
 $all = Invoke-Planner -Arguments @("-Profile", "all", "-PlanOnly")
-Assert-Equal -Actual $all.invocations.Count -Expected 2 -Message "all profile must include both packages"
+Assert-Equal -Actual $all.invocations.Count -Expected 3 -Message "all profile must include all three packages"
 Assert-Equal -Actual $all.invocations[0].selection_mode -Expected "all-tests" -Message "all profile mode drifted"
 Assert-True -Condition ($all.invocations[0].cargo_args -contains "--tests") -Message "all profile must use --tests"
 
@@ -178,8 +189,8 @@ $broadScan = Invoke-Planner -Arguments @("-Profile", "all", "-CargoTestFilter", 
 Assert-Equal -Actual @($broadScan.invocations | Where-Object { $_.package -eq "cotest-inkson-client-tests" })[0].selection_mode -Expected "broad-scan" -Message "filter-only selection mode drifted"
 Assert-True -Condition ($broadScan.invocations[0].cargo_args -contains "--tests") -Message "filter-only mode must remain an explicit broad scan"
 
-Assert-Equal -Actual $broadScan.invocations.Count -Expected 2 -Message "filter-only must scan both packages"
-Assert-Equal -Actual (($all.invocations.package | Sort-Object) -join ',') -Expected 'cotest,cotest-inkson-client-tests' -Message "all must not hide the client package"
+Assert-Equal -Actual $broadScan.invocations.Count -Expected 3 -Message "filter-only must scan all three packages"
+Assert-Equal -Actual (($all.invocations.package | Sort-Object) -join ',') -Expected 'cotest,cotest-inkson-client-tests,cotest-push-rule-core-runner' -Message "all must not hide the client package"
 $client = Invoke-Planner -Arguments @("-Profile", "inkson-client-live", "-PlanOnly")
 Assert-Equal -Actual $client.invocations.Count -Expected 35 -Message "client lane must retain every moved test"
 Assert-True -Condition (@($client.invocations | Where-Object { $_.package -ne "cotest-inkson-client-tests" }).Count -eq 0) -Message "client lane coordinates must be explicit"

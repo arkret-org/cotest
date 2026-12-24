@@ -153,7 +153,6 @@ test.describe("notifications", () => {
     const bobPage = bobSession.page;
     const normalMsg = `muted normal message ${stamp}`;
     const mentionSuffix = `muted direct mention ${stamp}`;
-    const apiActorSeq = 8_000_000_100_000_000 + (stamp % 100_000);
 
     try {
       const realmId = await alicePage.createRealm({

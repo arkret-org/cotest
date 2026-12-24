@@ -27,10 +27,10 @@ $summaryWrite = @($ast.FindAll({param($node)
 if ($summaryWrite.Count -ne 1) { throw 'Expected the actual summary JSON write' }
 $defaults = @($ast.FindAll({param($node)
     $node -is [Management.Automation.Language.AssignmentStatementAst] -and
-    $node.Left.Extent.Text -in @('$flagonIdentity', '$flagonIdentityDirectory', '$previousProvisionCustodyRoot', '$previousReadonlyDatabaseControls', '$previousPythonExecutable', '$previousSdkTlsRoots', '$sourceRepositoryPaths', '$sourceFreezePaths', '$sourceFreezeBefore') -and
+    $node.Left.Extent.Text -in @('$phaseWatch', '$phaseSeconds', '$flagonIdentity', '$flagonIdentityDirectory', '$previousProvisionCustodyRoot', '$previousReadonlyDatabaseControls', '$previousPythonExecutable', '$previousSdkTlsRoots', '$sourceRepositoryPaths', '$sourceFreezePaths', '$sourceFreezeBefore') -and
     $node.Extent.EndOffset -lt $lifecycle.Extent.StartOffset
 }, $true))
-foreach ($name in @('Write-ManagedServiceFailureReport', 'Complete-JointSourceFreeze')) {
+foreach ($name in @('Write-ManagedServiceFailureReport', 'Complete-JointSourceFreeze', 'Complete-JointPhase')) {
     $function = @($ast.FindAll({param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     }, $true))
@@ -107,6 +107,9 @@ function Invoke-EarlyFailureCase([string]$Name, [bool]$OwnedFlagon, [bool]$Ident
     $summaryJson = Join-Path $jointDir 'summary.json'
     Invoke-Expression $summaryWrite[0].Extent.Text
     $written = Get-Content -LiteralPath $summaryJson -Raw | ConvertFrom-Json
+    if ($null -eq $written.phase_seconds.incomplete -or $written.phase_seconds.incomplete -lt 0) {
+        throw 'Preparation failure must retain elapsed time without crediting the browser phase'
+    }
     if ($written.exit_code -ne 1 -or $written.status -cne 'failure' -or
         $written.runner_error.message -cne 'Managed command prepare-savfox exited with code 101') {
         throw 'Preparation error or failing status was masked by finalization'

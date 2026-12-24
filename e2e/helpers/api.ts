@@ -1,13 +1,11 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { colandBaseUrl, colandServiceId, type ColandKey } from "./env";
+import { colandServiceId, type ColandKey } from "./env";
 import {
-  accountActorId,
   authHeaders,
   acceptInviteApi,
   acceptPreparedInviteApi,
   waitForInviteDeliveryApi,
   listInvitesApi,
-  canonicalJson,
   createRealmApi,
   grantCapabilityEventApi,
   resolveDefaultStrandId,

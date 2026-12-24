@@ -7,7 +7,7 @@ import {
   accountActorId, authHeaders, canonicalJson, canonicalTimestamp, expectJsonOk,
   prepareSignedEventSubmissionApi, principalControlRealmForId,
   principalControlRootAuthorizationRefForId, registeredEventSigningSeedB64url,
-  registeredEventVerificationMethod, rawSignedEventEnvelope, signedEventEnvelope, sdkMimiConsentProof,
+  registeredEventVerificationMethod, rawSignedEventEnvelope, sdkMimiConsentProof,
   sdkMimiRequestConsentProof, typedId, uuidV7,
 } from "../../helpers/coland-api";
 import {

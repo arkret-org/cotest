@@ -397,13 +397,13 @@ function Get-CargoMetadataTestTargets {
     } finally { Pop-Location }
     $metadata = ($metadataOutput -join [Environment]::NewLine) | ConvertFrom-Json
     $targets = @(
-        foreach ($package in @($metadata.packages | Where-Object { $_.name -in @("cotest", "cotest-inkson-client-tests") })) {
+        foreach ($package in @($metadata.packages | Where-Object { $_.name -in @("cotest", "cotest-inkson-client-tests", "cotest-push-rule-core-runner") })) {
             foreach ($target in @($package.targets | Where-Object { $_.kind -contains "test" })) {
                 [pscustomobject]@{ package = [string]$package.name; target = [string]$target.name }
             }
         }
     )
-    foreach ($required in @("cotest", "cotest-inkson-client-tests")) {
+    foreach ($required in @("cotest", "cotest-inkson-client-tests", "cotest-push-rule-core-runner")) {
         if (@($targets | Where-Object { $_.package -eq $required }).Count -eq 0) {
             throw "Required test package '$required' is absent or has no integration targets"
         }
@@ -517,7 +517,7 @@ function Get-CargoTestInvocations {
         [AllowNull()][string]$CargoTestTarget,
         [AllowNull()][string]$CargoTestFilter
     )
-    $packages = @("cotest", "cotest-inkson-client-tests")
+    $packages = @("cotest", "cotest-inkson-client-tests", "cotest-push-rule-core-runner")
     if ($CargoTestPackage -and $CargoTestPackage -notin $packages) { throw "Unknown cargo test package '$CargoTestPackage'" }
     if ($CargoTestTarget) {
         $matches = @($KnownTargets | Where-Object { $_.target -eq $CargoTestTarget -and (-not $CargoTestPackage -or $_.package -eq $CargoTestPackage) })
@@ -1378,7 +1378,8 @@ if ($Profile -eq "multi-server") {
     exit ([int]$multiRun.exit_code)
 }
 
-if ($Runtime -eq "docker" -and ($BuildImage -or -not (Test-DockerImagePresent -ImageTag $SutImage))) {
+$runnerOnly = $invocations.Count -gt 0 -and @($invocations | Where-Object { $_.package -ne 'cotest-push-rule-core-runner' }).Count -eq 0
+if (-not $runnerOnly -and $Runtime -eq "docker" -and ($BuildImage -or -not (Test-DockerImagePresent -ImageTag $SutImage))) {
     $buildParams = @{ ImageTag = $SutImage }
     if ($DockerCacheFrom.Count -gt 0) {
         $buildParams.CacheFrom = $DockerCacheFrom
@@ -1406,7 +1407,7 @@ if ($Runtime -eq "docker" -and ($BuildImage -or -not (Test-DockerImagePresent -I
 # any Cargo test invocation, so both sides are compiled from the same checkout.
 # An explicit COLAND_BIN remains an intentional immutable-binary override.
 $processColandBin = $null
-if ($Runtime -eq "process" -and -not $env:COLAND_BIN) {
+if (-not $runnerOnly -and $Runtime -eq "process" -and -not $env:COLAND_BIN) {
     Add-RawLogLine -Path $rawLog -Value "=== prepare process SUT ==="
     $buildOutput = @(
         # `conformance-harness` is off in coland's default (production) build;
@@ -1532,7 +1533,7 @@ try {
         }
     }
 
-    if ($Profile -in @("all", "full-nightly", "services-live", "inkson-client-live") -and -not $env:COTEST_COLAND_DATABASE_URL) {
+    if ($nativeRequirements.Services -and -not $env:COTEST_COLAND_DATABASE_URL) {
         Add-RawLogLine -Path $rawLog -Value "=== prepare conformance test PostgreSQL ==="
         if ($PostgresAdminUrl) {
             $nativeDatabase = New-NativeConformanceDatabase -AdminUrl $PostgresAdminUrl -ExpectedDataDirectory $PostgresDataDirectory -OutputDirectory $runDir -PostgresToolsDirectory $PostgresToolsDirectory
@@ -1713,13 +1714,13 @@ $specRoot = Join-Path $repoRoot ".." | Join-Path -ChildPath "arkret"
 $specSyncResult = Test-SpecArtifactSync -SpecRoot $specRoot -PythonExe $conformancePython
 $sutDescribeAlignment = [pscustomobject]@{
     status               = "skipped"
-    reason               = "no SUT base URL configured"
+    reason               = if ($runnerOnly) { "pure runner has no SUT" } else { "no SUT base URL configured" }
     server_describe      = $false
     integration_describe = $false
     drifts               = @()
 }
 # SUT describe alignment only when running against a live SUT with base URL
-if ($env:COTEST_SUT_BASE_URL) {
+if (-not $runnerOnly -and $env:COTEST_SUT_BASE_URL) {
     $sutDescribeAlignment = Get-SutDescribeAlignment -SpecArtifactsRoot $specArtifactsRoot -SutBaseUrl $env:COTEST_SUT_BASE_URL
 }
 $specSyncGate = [pscustomobject]@{
@@ -1732,7 +1733,11 @@ if ($specSyncGate.status -eq "failed") {
     $exitCode = 1
 }
 
-$sutMetadata = Get-SutMetadata -Runtime $Runtime -SutManifest $SutManifest -SutImage $SutImage
+$sutMetadata = if ($runnerOnly) {
+    [pscustomobject]@{ runtime = 'none' }
+} else {
+    Get-SutMetadata -Runtime $Runtime -SutManifest $SutManifest -SutImage $SutImage
+}
 $specMetadata = Get-SpecMetadata -RepoRoot $repoRoot
 $metadata = [pscustomobject]@{
 
@@ -1841,7 +1846,7 @@ $summary = [pscustomobject]@{
     status               = if ($exitCode -eq 0) { "success" } else { "failure" }
     profile              = $Profile
     runtime              = $Runtime
-    sut                  = if ($Runtime -eq "docker") { "image:$SutImage" } else { "manifest:$SutManifest" }
+    sut                  = if ($runnerOnly) { "none" } elseif ($Runtime -eq "docker") { "image:$SutImage" } else { "manifest:$SutManifest" }
     coverage_mode        = $CoverageMode
     e2e_coverage_status  = $e2eCoverage.status
     e2e_coverage_promised_count = $e2eCoverage.promised_count

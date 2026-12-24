@@ -32,7 +32,6 @@ import {
   ensureRegistered,
   issueUserSession,
   openDpopUserPage,
-  openUserPage,
   pairSiblingDeviceSession,
   uniqueUser,
 } from "../../helpers/users";

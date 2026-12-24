@@ -41,7 +41,6 @@ import {
   openUserPage,
   selfPathHeadersForDpopSession,
   type DpopUserSession,
-  type JointUser,
   type JointUserPage,
   uniqueUser,
 } from "../../helpers/users";
@@ -1415,17 +1414,4 @@ async function expectEncryptedKanbanSaveErrorsAbsent(page: Page) {
     ),
   ).toHaveCount(0);
   await expect(page.getByText(/MLS commit event failed/i)).toHaveCount(0);
-}
-
-function sameActorFreshDevice(user: JointUser, label: string): JointUser {
-  const suffix =
-    `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`
-      .replace(/[^a-f0-9]/g, "")
-      .slice(0, 12)
-      .padEnd(12, "0");
-  return {
-    ...user,
-    name: `${user.name}-${label}`,
-    deviceId: `ak:device:01904100-0000-7000-8000-${suffix}`,
-  };
 }

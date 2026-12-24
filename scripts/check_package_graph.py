@@ -19,7 +19,8 @@ Edge kinds: from the light-edge package itself the walk follows normal, build
 normal one. Past that package only normal and build edges are followed, which
 is what `cargo tree --edges normal,build` does and what actually gets compiled.
 
-The root harness must not reach Inkson or Dioxus through normal, build or direct dev edges. The separate client package must exist with real integration targets and reach both the harness and Inkson. A missing client package is not a successful extraction.
+Push-rule core must live in a separate runner with no harness or service implementation edges.
+The root harness must not reach Inkson, Dioxus, Glory or Sapid through normal, build or direct dev edges. The separate client package must exist with real integration targets and reach both the harness and Inkson. A missing client package is not a successful extraction.
 
 Usage:
 
@@ -51,12 +52,10 @@ ROOT_PACKAGE = "cotest"
 CLIENT_PACKAGE = "cotest-inkson-client-tests"
 CLIENT_TEST_TARGETS = ('account_blocklist_production_live', 'calendar_rsvp_convergence', 'conformance_vectors', 'invite_frozen_prestate_live', 'kanban_identity_boundary', 'productivity_contracts', 'snapshot_head_disclosure', 'websocket_live')
 
-# Exact package names the light edge must not reach.
-FORBIDDEN_EXACT = frozenset({"cotest", "inkson"})
-
-# Name prefixes the light edge must not reach: the whole Dioxus UI stack and
-# every Coland implementation crate.
-FORBIDDEN_PREFIXES = ("dioxus", "coland-")
+PUSH_RULE_PACKAGE = "cotest-push-rule-core-runner"
+PUSH_RULE_TEST = "push_rule_core_consistency"
+UI_PACKAGES = ("glory", "sapid")
+SERVICE_PACKAGES = ("coauth", "coland", "flagon", "floria")
 
 COMPILED_KINDS = frozenset({"normal", "build"})
 ROOT_KINDS = frozenset({"normal", "build", "dev"})
@@ -66,8 +65,16 @@ class GateError(RuntimeError):
     """The metadata cannot answer the question this gate asks."""
 
 
+def in_family(name: str, packages: tuple[str, ...]) -> bool:
+    return any(name == package or name.startswith(package + "-") for package in packages)
+
+
+def is_ui(name: str) -> bool:
+    return name == "inkson" or name.startswith("dioxus") or in_family(name, UI_PACKAGES)
+
+
 def is_forbidden(name: str) -> bool:
-    return name in FORBIDDEN_EXACT or name.startswith(FORBIDDEN_PREFIXES)
+    return name == ROOT_PACKAGE or is_ui(name) or in_family(name, ("coland",))
 
 
 def load_metadata(manifest_path: Path) -> dict:
@@ -164,6 +171,14 @@ def evaluate(metadata: dict) -> dict:
     light_id = package_id(packages, LIGHT_EDGE_PACKAGE)
     root_id = package_id(packages, ROOT_PACKAGE)
     client_id = package_id(packages, CLIENT_PACKAGE)
+    runner_id = package_id(packages, PUSH_RULE_PACKAGE)
+    owners = [
+        pid for pid in (runner_id, root_id, client_id)
+        for target in packages[pid].get("targets", [])
+        if target["name"] == PUSH_RULE_TEST and "test" in target.get("kind", [])
+    ]
+    if owners != [runner_id]:
+        raise GateError(f"{PUSH_RULE_TEST} must belong exclusively to {PUSH_RULE_PACKAGE}")
 
     light_targets = {
         target["name"]
@@ -188,13 +203,21 @@ def evaluate(metadata: dict) -> dict:
         key=lambda entry: entry["package"],
     )
 
-    root_forbidden = sorted(packages[pid]["name"] for pid in root_paths if packages[pid]["name"] == "inkson" or packages[pid]["name"].startswith("dioxus"))
+    runner_paths = reachable(nodes, packages, runner_id)
+    for pid, path in runner_paths.items():
+        name = packages[pid]["name"]
+        if pid != runner_id and (is_ui(name) or in_family(name, (ROOT_PACKAGE, *SERVICE_PACKAGES))):
+            violations.append({"package": name, "path": path})
+
+    root_forbidden = sorted(packages[pid]["name"] for pid in root_paths if is_ui(packages[pid]["name"]))
     client_names = {packages[pid]["name"] for pid in client_paths}
     missing_client_dependencies = sorted({"cotest", "inkson"} - client_names)
 
     return {
         "light_edge_package": LIGHT_EDGE_PACKAGE,
         "light_edge_crates": len(light_paths),
+        "runner_package": PUSH_RULE_PACKAGE,
+        "runner_crates": len(runner_paths),
         "root_package": ROOT_PACKAGE,
         "root_crates": len(root_paths),
         "violations": violations,
@@ -212,6 +235,7 @@ def render(verdict: dict) -> list[str]:
     lines = [
         f"light edge: {verdict['light_edge_package']} "
         f"({verdict['light_edge_crates']} crates)",
+        f"push-rule runner: {verdict['runner_package']} ({verdict['runner_crates']} crates)",
         f"root package: {verdict['root_package']} ({verdict['root_crates']} crates)",
     ]
     for violation in verdict["violations"]:

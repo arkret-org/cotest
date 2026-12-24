@@ -32,7 +32,6 @@ import {
   sign,
   type KeyObject,
 } from "node:crypto";
-import { type APIRequestContext } from "@playwright/test";
 import { base64url } from "./encoding";
 import { base64urlJsonRaw } from "./coland-api";
 

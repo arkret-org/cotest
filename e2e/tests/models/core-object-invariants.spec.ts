@@ -47,7 +47,6 @@ import {
   ensureRegistered,
   issueUserSession,
   openDpopUserPage,
-  openUserPage,
   selfPathHeadersForDpopSession,
   uniqueUser,
 } from "../../helpers/users";

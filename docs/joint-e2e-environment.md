@@ -12,7 +12,13 @@ New-Item -ItemType Directory -Force artifacts/full-pair | Out-Null
 python scripts/joint_full_shards.py plan --output artifacts/full-pair/plan.json --history PATH/TO/previous/junit.xml
 ```
 
-The optional history weights files by measured case durations. Without it,
+Pass `--history` repeatedly for comparable successful three-Station run
+directories. Each directory provides `phase_seconds` and the original
+`junit.xml`. The planner reserves preparation and native API time, then
+balances whole files using median passing durations. A standalone XML file
+only contributes browser timings. Regenerate plans after changes to the
+selection or runner. Compare `predicted_loads` with both machines' elapsed
+time and combined machine minutes. Without usable history,
 case counts determine the allocation. Copy the same plan to the second
 machine. On each machine run the usual three-Station joint-full command with
 all its normal service, topology and acceptance arguments. Add
@@ -22,7 +28,11 @@ Use a fresh output directory for each invocation. Both runners re-collect the
 unfiltered Chrome suite; each executes entire assigned files and the real
 Inkson build-id setup. Shard 1 also runs the full native API catalog. The
 shard owning the P0 file enforces the mandatory P0 gate. Both execute local
-service, cleanup, source and artifact checks.
+service, cleanup, source and artifact checks. Use `-ForbidSkippedTests` on
+both machines for strict acceptance. Keep the entire native-api-migrations
+directory with its per-case logs and libtest ledgers. Use `-PrebuildNativeApi`
+on both machines only for a separate timed comparison. This changes how
+test binaries are prepared and preserves the individual symbol selections.
 
 Bring both run directories together and run the coverage check.
 

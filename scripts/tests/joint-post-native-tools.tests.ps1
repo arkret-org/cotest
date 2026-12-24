@@ -22,6 +22,7 @@ $null=New-Item -ItemType Directory -Path (Join-Path $fixture 'src/bin'),(Join-Pa
 try{
  Set-Content -LiteralPath (Join-Path $fixture '.gitignore') -Value '/target/'
  Set-Content -LiteralPath (Join-Path $fixture 'Cargo.toml') -Value @'
+[workspace]
 [package]
 name = "cotest-test-support"
 version = "0.1.0"

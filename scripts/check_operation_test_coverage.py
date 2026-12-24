@@ -179,17 +179,17 @@ def read_source_text(path: Path) -> str:
     return read_source_bytes(path).decode("utf-8", errors="replace")
 
 
-def ignored_source_path(path: Path) -> bool:
-    try:
-        parts = path.absolute().relative_to(_active_root.get() or WORKSPACE_ROOT).parts
-    except ValueError:
-        # Standalone walker callers retain their original lexical filtering.
-        parts = path.parts
-    return any(part in IGNORED_DIRS for part in parts)
+def ignored_source_path(path: Path, workspace_root: Path) -> bool:
+    # Keep lexical identities for checkout junctions and file symlinks. Only
+    # directory names inside this workspace participate in source filtering.
+    relative = path.absolute().relative_to(workspace_root.absolute())
+    if ".." in relative.parts:
+        raise ValueError(f"source path contains parent traversal: {path}")
+    return any(part in IGNORED_DIRS for part in relative.parts)
 
 
-def source_file(path: Path) -> bool:
-    return path.is_file() and not ignored_source_path(path)
+def source_file(path: Path, workspace_root: Path) -> bool:
+    return path.is_file() and not ignored_source_path(path, workspace_root)
 
 
 def directory_reparse_link(path: Path) -> bool:
@@ -202,9 +202,9 @@ def directory_reparse_link(path: Path) -> bool:
         return True
 
 
-def source_paths(root: Path, suffix: str) -> Iterable[Path]:
+def source_paths(root: Path, suffix: str, workspace_root: Path) -> Iterable[Path]:
     """Walk source files while pruning the existing ignored directories."""
-    if not root.is_dir() or ignored_source_path(root):
+    if not root.is_dir() or ignored_source_path(root, workspace_root):
         return
     for directory, directories, files in os.walk(root, followlinks=False):
         parent = Path(directory)
@@ -216,7 +216,7 @@ def source_paths(root: Path, suffix: str) -> Iterable[Path]:
         for name in sorted(files):
             path = parent / name
             # is_file deliberately retains the original file-symlink behavior.
-            if path.match("*" + suffix) and source_file(path):
+            if path.match("*" + suffix) and source_file(path, workspace_root):
                 yield path
 
 
@@ -240,17 +240,16 @@ def discover_layer_sources(workspace_root: Path = WORKSPACE_ROOT) -> tuple[Layer
             coland / "crates" / "server" / "tests",
         )
         if root.is_dir()
-        for path in source_paths(root, ".rs")
-        if source_file(path)
+        for path in source_paths(root, ".rs", workspace_root)
     }
     coland_unit: set[Path] = set()
     crates = coland / "crates"
     if crates.is_dir():
-        for path in source_paths(crates, ".rs"):
-            if not source_file(path) or path in coland_http:
+        for path in source_paths(crates, ".rs", workspace_root):
+            if path in coland_http:
                 continue
             text = read_source_text(path)
-            if rust_test_like(path, text):
+            if rust_test_like(path.relative_to(workspace_root), text):
                 coland_unit.add(path)
 
     cotest_rust = {
@@ -263,27 +262,17 @@ def discover_layer_sources(workspace_root: Path = WORKSPACE_ROOT) -> tuple[Layer
             cotest / "crates" / "inkson-client-tests" / "tests",
         )
         if root.is_dir()
-        for path in source_paths(root, ".rs")
-        if source_file(path)
+        for path in source_paths(root, ".rs", workspace_root)
     }
     for inline_root in (cotest / "src", cotest / "crates", cotest / "joint"):
         if not inline_root.is_dir():
             continue
         cotest_rust.update(
-            path for path in source_paths(inline_root, ".rs")
-            if source_file(path)
-            and rust_test_like(path, read_source_text(path))
+            path for path in source_paths(inline_root, ".rs", workspace_root)
+            if rust_test_like(path.relative_to(workspace_root), read_source_text(path))
         )
-    cotest_e2e = {
-        path
-        for path in source_paths(cotest / "e2e", ".ts")
-        if source_file(path)
-    } if (cotest / "e2e").is_dir() else set()
-    inkson_e2e = {
-        path
-        for path in source_paths(inkson / "tests" / "e2e", ".ts")
-        if source_file(path)
-    } if (inkson / "tests" / "e2e").is_dir() else set()
+    cotest_e2e = set(source_paths(cotest / "e2e", ".ts", workspace_root))
+    inkson_e2e = set(source_paths(inkson / "tests" / "e2e", ".ts", workspace_root))
 
     return (
         LayerSource("coland_unit", tuple(sorted(coland_unit))),
@@ -636,18 +625,16 @@ def broader_test_sources(workspace_root: Path = WORKSPACE_ROOT) -> set[Path]:
         repo = workspace_root / repo_name
         if not repo.is_dir():
             continue
-        for path in source_paths(repo, ".rs"):
-            if not source_file(path):
-                continue
+        for path in source_paths(repo, ".rs", workspace_root):
             text = read_source_text(path)
-            if rust_test_like(path, text):
+            if rust_test_like(path.relative_to(workspace_root), text):
                 sources.add(path)
     for root in (
         workspace_root / "cotest" / "e2e",
         workspace_root / "inkson" / "tests" / "e2e",
     ):
         if root.is_dir():
-            sources.update(path for path in source_paths(root, ".ts") if source_file(path))
+            sources.update(source_paths(root, ".ts", workspace_root))
     return sources
 
 

@@ -33,7 +33,7 @@ import { downloadSnapshot, snapshotByIdUrl } from "../../helpers/snapshot-pages"
 
 import { snapshotBody } from "../../helpers/snapshot-url";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "../../helpers/arkret-test";
@@ -85,10 +85,6 @@ function listVectorFixtures(): { dir: string; exists: boolean; matches: string[]
     .filter((name) => VECTOR_PREFIXES.some((prefix) => name.startsWith(prefix)))
     .sort();
   return { dir: FIXTURES_DIR, exists: true, matches };
-}
-
-function sha256Prefixed(value: string): string {
-  return `sha256:${createHash("sha256").update(value).digest("hex")}`;
 }
 
 function expectNoResultPayload(body: unknown) {

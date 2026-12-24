@@ -41,6 +41,9 @@ function Get-JointSelectionGateFailures {
         if ($scenarioTotal -eq 0) {
             $failures.Add("required scenario selected zero testcases: $canonicalScenario") | Out-Null
         }
+        elseif (-not ($JunitByScenario[$junitScenario].cases | Where-Object { $_.status -eq 'passed' } | Select-Object -First 1)) {
+            $failures.Add("required scenario has no passing testcase: $canonicalScenario") | Out-Null
+        }
     }
 
     if ($ForbidRuntimeSkips -and $Totals.skipped -gt 0) {

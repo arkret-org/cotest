@@ -19,7 +19,6 @@ import {
   grantCapabilityEventApi,
   queryRealmEventsApi,
   rawSubmitSignedEventApi,
-  refreshEventEnvelopeProof,
   resolveDefaultStrandId,
   scanRealmStreamApi,
   sendMessageApi,

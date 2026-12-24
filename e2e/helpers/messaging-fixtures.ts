@@ -39,15 +39,14 @@ export async function createTwoUserMessagingRealm(
   ]);
 
   const owner = opts.owner ?? "alice";
-  const [ownerUser, ownerToken, memberUser, memberToken]: [
+  const [ownerUser, ownerToken, memberUser]: [
     JointUser,
     string,
     JointUser,
-    string,
   ] =
     owner === "alice"
-      ? [alice, aliceToken, bob, bobToken]
-      : [bob, bobToken, alice, aliceToken];
+      ? [alice, aliceToken, bob]
+      : [bob, bobToken, alice];
   const realmId = await createSharedRealmViaApi(
     request,
     ownerUser,

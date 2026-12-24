@@ -7,8 +7,7 @@ import { boardSwitcher, prepareBoardTitle, openNewBoard, addBoardList, submitBoa
 // Realistic story: Alex opens an escalation space for ticket #1042 and seeds
 // Sam. They walk a reply chain (summary → ask → answer → hypothesis → fix
 // → verify), and Alex patches the original summary in place with the root
-// cause. Kanban-driven status tracking is fixme'd until kanban + cross-user
-// sync are ready.
+// cause.
 
 import { expect, test } from "../../helpers/arkret-test";
 import { stepShot } from "../../helpers/screenshots";

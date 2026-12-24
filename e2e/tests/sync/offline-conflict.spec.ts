@@ -11,7 +11,6 @@ import {
 } from "../../helpers/api";
 import {
   acceptPreparedInviteApi,
-  authHeaders,
   createRealmApi,
   grantCapabilityEventApi,
   pushCommittedRowsApi,

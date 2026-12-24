@@ -3,7 +3,7 @@ import { canonicalJson, registerRequestAuth, scanRealmStreamApi, sdkEventDerived
 import { selfPathHeadersForDpopSession, type DpopUserSession } from "./users";
 import { assertAcceptedRealmScanAlignment, isCanonicalSessionGrant, orderedResponseObservation, sessionGrantRotationObservation } from "./session-transport-observation";
 
-import { coauthBaseUrl, colandBaseUrl, colandServiceId } from "./env";
+import { colandBaseUrl, colandServiceId } from "./env";
 import { uint64Decimal } from "./uint64-decimal";
 
 const hook = "__inkson_captured_transport_rotation_v1";

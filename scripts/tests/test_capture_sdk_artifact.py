@@ -26,7 +26,7 @@ class CaptureSdkArtifactTests(unittest.TestCase):
         self.messages = []
         self.packages = []
         self.nodes = []
-        for name in ("arkret", "chrono", "serde", "serde_json", "ed25519_dalek", "unrelated"):
+        for name in ("arkret", "jiff", "serde", "serde_json", "ed25519_dalek", "unrelated"):
             package_id = name + "@3.0.0"
             path = self.library / f"lib{name}-current.rlib"
             path.write_bytes(name.encode())
@@ -34,7 +34,7 @@ class CaptureSdkArtifactTests(unittest.TestCase):
             self.packages.append({"id": package_id, "name": name, "manifest_path": str(manifest)})
             self.nodes.append({"id": package_id, "deps": []})
             self.messages.append({"reason": "compiler-artifact", "package_id": package_id, "manifest_path": str(manifest), "features": ["client", "mls", "signer"] if name == "arkret" else [], "target": {"kind": ["lib"], "name": name}, "profile": self.profile.copy(), "filenames": [str(path)]})
-        self.nodes[0]["deps"] = [{"name": name, "pkg": name + "@3.0.0"} for name in ("chrono", "serde", "serde_json", "ed25519_dalek")]
+        self.nodes[0]["deps"] = [{"name": name, "pkg": name + "@3.0.0"} for name in ("jiff", "serde", "serde_json", "ed25519_dalek")]
         self.messages.append({"reason": "build-finished", "success": True})
 
     def run_capture(self):
@@ -46,7 +46,7 @@ class CaptureSdkArtifactTests(unittest.TestCase):
 
     def test_seals_real_bytes_and_excludes_an_unrelated_build_product(self):
         manifest = json.loads(self.run_capture().read_text())
-        self.assertEqual(set(manifest["externs"]), {"arkret", "chrono", "serde", "serde_json", "ed25519_dalek"})
+        self.assertEqual(set(manifest["externs"]), {"arkret", "jiff", "serde", "serde_json", "ed25519_dalek"})
         self.assertEqual(len(manifest["dependencies"]), 4)
         for item in [manifest["sdk"], *manifest["dependencies"]]:
             self.assertEqual(hashlib.sha256(Path(item["path"]).read_bytes()).hexdigest(), item["sha256"])
@@ -66,6 +66,11 @@ class CaptureSdkArtifactTests(unittest.TestCase):
     def test_rejects_a_missing_same_build_extern(self):
         self.messages = [item for item in self.messages if item.get("package_id") != "serde@3.0.0"]
         with self.assertRaisesRegex(ValueError, "same-build serde"):
+            self.run_capture()
+
+    def test_rejects_a_missing_same_build_jiff(self):
+        self.messages = [item for item in self.messages if item.get("package_id") != "jiff@3.0.0"]
+        with self.assertRaisesRegex(ValueError, "same-build jiff"):
             self.run_capture()
 
     def test_rejects_ambiguous_runtime_artifacts(self):
@@ -107,16 +112,16 @@ class CaptureSdkArtifactTests(unittest.TestCase):
         target["features"] = ["serde"]
         host = copy.deepcopy(target)
         host["features"] = ["clock"]
-        path = self.library / "libchrono-host.rlib"
-        path.write_bytes(b"host chrono")
+        path = self.library / "libjiff-host.rlib"
+        path.write_bytes(b"host jiff")
         host["filenames"] = [str(path)]
         self.messages.insert(1, host)
-        self.unit(self.messages[0], 100, [("chrono", 200)])
+        self.unit(self.messages[0], 100, [("jiff", 200)])
         self.unit(target, 200)
         self.unit(host, 300)
         result = json.loads(self.run_capture().read_text())
-        self.assertTrue(result["externs"]["chrono"].endswith("libchrono-current.rlib"))
-        self.assertEqual(result["cargo_unit_selection"]["chrono"]["dependency_fingerprint"], f"{200:016x}")
+        self.assertTrue(result["externs"]["jiff"].endswith("libjiff-current.rlib"))
+        self.assertEqual(result["cargo_unit_selection"]["jiff"]["dependency_fingerprint"], f"{200:016x}")
 
     def test_package_profile_override_does_not_select_the_host_unit(self):
         target = self.messages[2]
@@ -135,14 +140,14 @@ class CaptureSdkArtifactTests(unittest.TestCase):
     def test_rejects_units_that_do_not_match_the_sdk_fingerprint(self):
         target = self.messages[1]
         other = copy.deepcopy(target)
-        path = self.library / "libchrono-other.rlib"
-        path.write_bytes(b"other chrono")
+        path = self.library / "libjiff-other.rlib"
+        path.write_bytes(b"other jiff")
         other["filenames"] = [str(path)]
         self.messages.insert(-1, other)
-        self.unit(self.messages[0], 100, [("chrono", 999)])
+        self.unit(self.messages[0], 100, [("jiff", 999)])
         self.unit(target, 200)
         self.unit(other, 300)
-        with self.assertRaisesRegex(ValueError, "same-build chrono"):
+        with self.assertRaisesRegex(ValueError, "same-build jiff"):
             self.run_capture()
 
     def test_selects_the_sdks_actual_dalek_dependency(self):
@@ -208,20 +213,20 @@ class RealCargoUnitTests(unittest.TestCase):
             for name in ("serde", "serde_json", "ed25519-dalek"):
                 crate(name, f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"\n',
                       "pub fn id() -> u8 { 0 }\n")
-            crate("chrono", '[package]\nname="chrono"\nversion="0.1.0"\nedition="2021"\n'
+            crate("jiff", '[package]\nname="jiff"\nversion="0.1.0"\nedition="2021"\n'
                   '[features]\nruntime-role=[]\nhost-role=[]\n',
                   'pub struct Stamp { pub value: u8 }\n'
                   'pub fn stamp() -> Stamp { Stamp { value: if cfg!(feature="runtime-role") { 42 } else { 7 } } }\n')
             sdk = crate("sdk", '[package]\nname="arkret"\nversion="0.1.0"\nedition="2021"\n'
                         '[features]\nclient=[]\nmls=[]\nsigner=[]\n'
-                        '[dependencies]\nchrono={path="../chrono",features=["runtime-role"]}\n'
+                        '[dependencies]\njiff={path="../jiff",features=["runtime-role"]}\n'
                         'serde={path="../serde"}\nserde_json={path="../serde_json"}\n'
                         'ed25519-dalek={path="../ed25519-dalek"}\n'
-                        '[build-dependencies]\nchrono={path="../chrono",features=["host-role"]}\n',
-                        'pub fn stamp() -> chrono::Stamp {\n'
+                        '[build-dependencies]\njiff={path="../jiff",features=["host-role"]}\n',
+                        'pub fn stamp() -> jiff::Stamp {\n'
                         ' assert_eq!(serde::id()+serde_json::id()+ed25519_dalek::id(),0);\n'
-                        ' chrono::stamp()\n}\n',
-                        'fn main() { assert_eq!(chrono::stamp().value,7); }\n')
+                        ' jiff::stamp()\n}\n',
+                        'fn main() { assert_eq!(jiff::stamp().value,7); }\n')
             manifest = crate("consumer", '[package]\nname="consumer"\nversion="0.1.0"\nedition="2021"\n'
                              '[workspace]\nresolver="3"\n'
                              '[dependencies]\narkret={path="../sdk",features=["client","mls","signer"]}\n'
@@ -250,25 +255,25 @@ class RealCargoUnitTests(unittest.TestCase):
             messages = root / "messages.jsonl"
             messages.write_text(build.stdout, encoding="utf-8")
             units = [json.loads(line) for line in build.stdout.splitlines()]
-            chronos = [item for item in units if item.get("reason") == "compiler-artifact" and item["target"]["name"] == "chrono"]
-            self.assertEqual(len(chronos), 2)
-            self.assertEqual(chronos[0]["profile"], chronos[1]["profile"])
-            self.assertNotEqual(chronos[0]["features"], chronos[1]["features"])
+            jiff_units = [item for item in units if item.get("reason") == "compiler-artifact" and item["target"]["name"] == "jiff"]
+            self.assertEqual(len(jiff_units), 2)
+            self.assertEqual(jiff_units[0]["profile"], jiff_units[1]["profile"])
+            self.assertNotEqual(jiff_units[0]["features"], jiff_units[1]["features"])
             sealed = json.loads(capture(messages, metadata, sdk, root / "sealed").read_text(encoding="utf-8"))
-            self.assertIn("chrono", sealed["cargo_unit_selection"])
+            self.assertIn("jiff", sealed["cargo_unit_selection"])
             check_artifact(sealed)
             probe = root / "probe.rs"
-            probe.write_text('fn main() { let value: chrono::Stamp = arkret::stamp(); '
-                             'assert_eq!(value.value,42); assert_eq!(chrono::stamp().value,42); }\n', encoding="utf-8")
+            probe.write_text('fn main() { let value: jiff::Stamp = arkret::stamp(); '
+                             'assert_eq!(value.value,42); assert_eq!(jiff::stamp().value,42); }\n', encoding="utf-8")
             executable = root / ("probe.exe" if sys.platform == "win32" else "probe")
             command = ["rustc", "--edition=2021", str(probe), "-o", str(executable), "-L", f'dependency={sealed["dependency_search"][0]}']
             for name, path in sealed["externs"].items():
                 command += ["--extern", f"{name}={path}"]
             run(command)
             run([str(executable)])
-            host = next(item for item in chronos if item["features"] == ["host-role"])
+            host = next(item for item in jiff_units if item["features"] == ["host-role"])
             host_library = next(path for path in host["filenames"] if path.endswith(".rlib"))
-            wrong = [f"chrono={host_library}" if value.startswith("chrono=") else value for value in command]
+            wrong = [f"jiff={host_library}" if value.startswith("jiff=") else value for value in command]
             self.assertIn("mismatched types", run(wrong, success=False).stderr)
 
 

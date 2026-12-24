@@ -141,6 +141,18 @@ class OperationTestCoverageTests(unittest.TestCase):
                     shutil.copytree(self.root, nested)
                     self.assertEqual(inventory.generate(nested), expected)
 
+    def test_direct_discovery_ignores_only_paths_below_its_workspace(self) -> None:
+        nested = self.root / "artifacts/tests/nested-workspace"
+        self.write("artifacts/tests/nested-workspace/cotest/src/harness/helper.rs", "fn ordinary() {}")
+        self.write("artifacts/tests/nested-workspace/cotest/tests/case.rs", "#[test] fn live() {}")
+        self.write("artifacts/tests/nested-workspace/cotest/tests/artifacts/old.rs", "#[test] fn retired() {}")
+        expected = nested / "cotest/tests/case.rs"
+        layer = next(item for item in inventory.discover_layer_sources(nested) if item.name == "cotest_rust")
+        self.assertEqual(layer.files, (expected,))
+        self.assertEqual(inventory.broader_test_sources(nested), {expected})
+        self.assertFalse(inventory.source_file(expected, self.root))
+        self.assertEqual(list(inventory.source_paths(nested, ".rs", self.root)), [])
+
     def test_source_walk_prunes_ignored_and_directory_links_without_losing_sources(self) -> None:
         sources = self.root / "source-walk"
         for relative in ("nested/kept.rs", "nested/deeper/kept.ts", "plain.rs", ".rs", "not-source.txt"):
@@ -176,13 +188,13 @@ class OperationTestCoverageTests(unittest.TestCase):
                 visited.append(Path(entry[0]))
                 yield entry
         with mock.patch.object(inventory.os, "walk", side_effect=observed_walk):
-            actual = {suffix: set(inventory.source_paths(sources, suffix)) for suffix in (".rs", ".ts")}
+            actual = {suffix: set(inventory.source_paths(sources, suffix, self.root)) for suffix in (".rs", ".ts")}
         for suffix in (".rs", ".ts"):
             # Windows rglob follows junctions, so explicitly exclude that
             # external directory from the previous-walker comparison.
             previous = {
                 path for path in sources.rglob("*" + suffix)
-                if inventory.source_file(path)
+                if inventory.source_file(path, self.root)
                 and sources / "linked-directory" not in path.parents
             }
             self.assertEqual(actual[suffix], previous)
@@ -191,7 +203,7 @@ class OperationTestCoverageTests(unittest.TestCase):
         self.assertNotIn(sources / "dangling.rs", actual[".rs"])
         self.assertNotIn(sources / "linked-directory/outside.rs", actual[".rs"])
         self.assertTrue(visited)
-        self.assertTrue(all(not any(part in inventory.IGNORED_DIRS for part in path.parts) for path in visited))
+        self.assertTrue(all(not any(part in inventory.IGNORED_DIRS for part in path.relative_to(self.root).parts) for path in visited))
         self.assertNotIn(sources / "linked-directory", visited)
 
     def test_source_walk_starting_directory_link_matches_previous_rglob(self) -> None:
@@ -200,8 +212,8 @@ class OperationTestCoverageTests(unittest.TestCase):
         self.write("actual-source/target/ignored.rs", "#[test] fn excluded() {}")
         root_link = self.root / "root-source-link"
         directory_link(root_link, self.root / "actual-source")
-        expected = {path for path in root_link.rglob("*.rs") if inventory.source_file(path)}
-        actual = set(inventory.source_paths(root_link, ".rs"))
+        expected = {path for path in root_link.rglob("*.rs") if inventory.source_file(path, self.root)}
+        actual = set(inventory.source_paths(root_link, ".rs", self.root))
         self.assertEqual(actual, expected)
         self.assertIn(root_link / "nested/kept.rs", actual)
         self.assertEqual(root_link / "nested/uppercase.RS" in actual, (root_link / "nested/uppercase.RS").match("*.rs"))

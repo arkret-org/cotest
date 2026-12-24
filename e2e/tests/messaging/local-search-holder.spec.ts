@@ -1,7 +1,7 @@
 import { openManageAccounts } from "../../helpers/account-navigation";
 // Real accepted Device roots and issuer-backed holder sessions for both readers.
 import { expect, test } from "../../helpers/arkret-test";
-import type { PlaywrightTestArgs, PlaywrightWorkerArgs, TestInfo, Page } from "@playwright/test";
+import type { PlaywrightTestArgs, PlaywrightWorkerArgs, TestInfo } from "@playwright/test";
 import { enterSecretText } from "../../helpers/secret-input";
 import { createRealmViaApi, sendPlaintextMessageViaApi } from "../../helpers/api";
 import { authHeaders, resolveDefaultStrandId, typedId } from "../../helpers/coland-api";

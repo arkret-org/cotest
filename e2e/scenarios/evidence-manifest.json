@@ -919,14 +919,12 @@
       "realism_level": "fixture-only",
       "evidence_class": "fixture-only",
       "real_services": [
-        "coauth",
         "coland",
         "inkson",
         "savfox"
       ],
       "mocks": [],
       "identity_establishment": [
-        "oauth_authorization_ui",
         "session_injection"
       ],
       "protocol_object_producers": [

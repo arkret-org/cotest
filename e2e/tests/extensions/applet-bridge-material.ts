@@ -1,7 +1,7 @@
 import { createHash, randomBytes, type KeyObject } from "node:crypto";
 import { expect, test, type APIRequestContext } from "../../helpers/arkret-test";
 import { mockAppletRegistryBaseUrl, colandBaseUrl } from "../../helpers/env";
-import { canonicalEventTimestamp, canonicalTimestamp, canonicalJson, cotestWire, sdkEventEnvelopeProof, projectDidToCoreId, typedId } from "../../helpers/coland-api";
+import { canonicalEventTimestamp, canonicalJson, cotestWire, sdkEventEnvelopeProof, typedId } from "../../helpers/coland-api";
 import { submitPrincipalGenesisEntry, type BuiltWebvhGenesis } from "../../helpers/webvh-api";
 import type { ActorId, AppletInstallResponseBody } from "../../helpers/generated/spec-wire-objects";
 

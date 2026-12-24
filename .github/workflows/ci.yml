@@ -16,7 +16,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
-  SIBLING_REF: main
 
 jobs:
   native-sources:
@@ -521,6 +520,7 @@ jobs:
     secrets: inherit
 
   operation-coverage:
+    needs: native-sources
     name: operation test coverage inventory
     runs-on: ubuntu-latest
     steps:
@@ -531,19 +531,19 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['arkret'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['arkret-rust-sdk'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/coland
           path: coland
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['coland'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Complete Coland build dependency layout
         working-directory: coland
@@ -555,13 +555,13 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/inkson
           path: inkson
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['inkson'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/coauth
           path: coauth
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['coauth'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/setup-python@v5
         with:
@@ -577,6 +577,8 @@ jobs:
           python -m unittest
           scripts.tests.test_operation_test_coverage
           scripts.tests.test_api_test_selection
+          scripts.tests.test_native_api_tests
+          scripts.tests.test_joint_full_shards
           scripts.tests.test_package_graph
           scripts.tests.test_capture_sdk_artifact
           scripts.tests.test_prepare_linux_joint_e2e
@@ -594,6 +596,7 @@ jobs:
           python -B -m unittest discover -s scripts -p test_native_operation_contracts.py -v
 
   typecheck:
+    needs: native-sources
     name: typecheck (tsc --noEmit)
     runs-on: ubuntu-latest
     # Static type gate for the e2e TypeScript suite. Playwright runs specs
@@ -612,13 +615,13 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['arkret'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/inkson
           path: inkson
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['inkson'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/setup-node@v4
         with:
@@ -626,12 +629,11 @@ jobs:
       - name: Install e2e deps
         working-directory: cotest/e2e
         run: npm ci
-      - name: Install Chromium for browser helper regressions
-        working-directory: cotest/e2e
-        run: npx playwright install --with-deps chromium
       - name: typecheck
         working-directory: cotest/e2e
-        run: npm run typecheck
+        run: |
+          npm run typecheck
+          node --test scripts/applet-grant-revision.test.ts
       - name: Virtual timeline visibility regression
         working-directory: cotest/e2e
         run: |
@@ -689,6 +691,7 @@ jobs:
         run: npm run check:fixme
 
   package-graph:
+    needs: native-sources
     name: server/client/light package boundaries
     runs-on: ubuntu-latest
     # `cotest-provision` / `cotest-wire` exist so the browserless lane builds
@@ -704,49 +707,49 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['arkret'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/coauth
           path: coauth
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['coauth'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/floria
           path: floria
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['floria'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/chime
           path: chime
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['chime'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['arkret-rust-sdk'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['garth'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/inkson
           path: inkson
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['inkson'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/coland
           path: coland
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['coland'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Complete Coland build dependency layout
         working-directory: coland
@@ -763,6 +766,9 @@ jobs:
       - name: package graph gate
         working-directory: cotest
         run: python scripts/check_package_graph.py
+      - name: Check runner profiles and selection
+        working-directory: cotest
+        run: pwsh -NoProfile -File scripts/test-cotest-planner.ps1
 
   typos:
     name: typos
@@ -774,6 +780,7 @@ jobs:
           config: .typos.toml
 
   deny:
+    needs: native-sources
     name: cargo deny
     runs-on: ubuntu-latest
     steps:
@@ -784,19 +791,19 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['arkret'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/inkson
           path: inkson
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['inkson'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/coland
           path: coland
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['coland'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Complete Coland build dependency layout
         working-directory: coland
@@ -808,31 +815,31 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/coauth
           path: coauth
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['coauth'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/floria
           path: floria
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['floria'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/chime
           path: chime
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['chime'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['arkret-rust-sdk'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['garth'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: EmbarkStudios/cargo-deny-action@v2
         continue-on-error: true
@@ -842,6 +849,7 @@ jobs:
           arguments: --all-features --locked --config cotest/deny.toml
 
   audit:
+    needs: native-sources
     name: cargo audit
     runs-on: ubuntu-latest
     steps:
@@ -852,31 +860,31 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['arkret-rust-sdk'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['garth'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['arkret'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/inkson
           path: inkson
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['inkson'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/coland
           path: coland
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['coland'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Complete Coland build dependency layout
         working-directory: coland
@@ -888,19 +896,19 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/coauth
           path: coauth
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['coauth'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/floria
           path: floria
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['floria'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/chime
           path: chime
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['chime'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -922,6 +930,7 @@ jobs:
         run: python scripts/audit_compiled_dependencies.py
 
   fuzz:
+    needs: native-sources
     name: fuzz (envelope / realm snapshot, 60s each)
     runs-on: ubuntu-latest
     # P5.1 — wire-envelope fuzz harnesses get a per-target 60s libFuzzer
@@ -936,19 +945,19 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['arkret'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/inkson
           path: inkson
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['inkson'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/coland
           path: coland
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['coland'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Complete Coland build dependency layout
         working-directory: coland
@@ -960,31 +969,31 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/coauth
           path: coauth
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['coauth'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/floria
           path: floria
-          ref: ${{ env.SIBLING_REF }}
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['floria'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/chime
           path: chime
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['chime'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['arkret-rust-sdk'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: main
+          ref: ${{ fromJSON(needs.native-sources.outputs.refs)['garth'] }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@master
         with:

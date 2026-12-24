@@ -159,6 +159,32 @@ def _assign_native_targets(rows, shards):
     return assigned
 
 
+def placement_summary(rows, shards):
+    """Report allocation uncertainty independently of execution receipts."""
+    policy = _load_cost_policy()
+    weights = policy["weights"]
+    capacity = policy["provenance"]["capacity_reservation"]["identity_sha256"]
+    failed = set(policy["provenance"]["failed_observation_ids"])
+    totals = [dict(targets=0, observed_weight=0, lower_bound_weight=0,
+                   reserved_weight=0, unknown_targets=0, fallback_weight=0) for _ in range(shards)]
+    identities = set()
+    for row in rows:
+        digest = row["identity_sha256"]
+        identities.add(digest)
+        part = totals[row["assigned_shard"]]
+        part["targets"] += 1
+        if digest == capacity:
+            part["reserved_weight"] += weights[digest]
+        elif digest in failed:
+            part["lower_bound_weight"] += weights[digest]
+        elif digest not in weights:
+            part["unknown_targets"] += 1
+            part["fallback_weight"] += policy["default_unknown_weight"]
+        else:
+            part["observed_weight"] += weights[digest]
+    return dict(unmatched_policy_keys=len(set(weights) - identities), shards=totals)
+
+
 def _absolute(value):
     _require(isinstance(value, str) and value and "\x00" not in value,
              "invalid absolute path")

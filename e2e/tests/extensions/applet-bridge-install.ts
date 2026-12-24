@@ -1,4 +1,3 @@
-import { sign } from "node:crypto";
 import { expect, type APIRequestContext, type APIResponse } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
 import { sha256CanonicalJson, authHeaders, canonicalJson, wireErrCode } from "../../helpers/coland-api";

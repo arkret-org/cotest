@@ -100,11 +100,12 @@ function Assert-ConformanceDatabaseCapacity {
 
 function Get-ConformanceNativeRequirements {
     param([string]$Profile, [AllowNull()][string]$Package, [AllowNull()][string]$Target)
-    $full = $Profile -in @('all', 'full-nightly') -and -not $Target
+    $runnerOnly = $Package -eq 'cotest-push-rule-core-runner' -or $Target -eq 'push_rule_core_consistency'
+    $full = -not $runnerOnly -and $Profile -in @('all', 'full-nightly') -and -not $Target
     $client = -not $Package -or $Package -eq 'cotest-inkson-client-tests'
     $aggregate = $Target -eq 'conformance_vectors'
     return [pscustomobject]@{
-        Services = $Profile -in @('all', 'full-nightly', 'services-live', 'inkson-client-live')
+        Services = -not $runnerOnly -and $Profile -in @('all', 'full-nightly', 'services-live', 'inkson-client-live')
         Sdk = $full -or $aggregate
         Binding = $full -or $Target -in @('agent_runtime_binding_live', 'agent_vectors_production') -or ($aggregate -and $client)
         Gateway = ($full -and (-not $Package -or $Package -eq 'cotest')) -or $Target -eq 'agent_runtime_binding_live'

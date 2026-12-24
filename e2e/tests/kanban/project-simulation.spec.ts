@@ -24,7 +24,6 @@ import {
   createRealmApi,
   retypeEventDerivedId,
   sdkEventDerivedObjectId,
-  sha256CanonicalJson,
   signedEventEnvelope,
   submitSignedEventApi,
   wireErrCode,
@@ -160,7 +159,6 @@ test.describe("project simulation", () => {
       test.skip(true, "coauth DPoP session-grant login is unavailable");
       return;
     }
-    const alice = aliceFlow.user;
     const bob = bobFlow.user;
     const carol = carolFlow.user;
     const alicePage = aliceFlow.page;

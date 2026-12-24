@@ -8,7 +8,7 @@ import { acceptBoardLifecycle, openArchivedBoardItems, newBoardTrigger, openBoar
 // Realistic story: PM Pat plans their day on the kanban: four tasks in
 // Today, archives two as done, then restores one that was archived by
 // mistake. Single-user to stay on the proven kanban CRUD surface; cross-
-// user kanban sync lives in workflows/sprint-planning fixme'd cases.
+// user kanban sync is covered separately by the multi-user scenarios.
 
 import {
   expect,

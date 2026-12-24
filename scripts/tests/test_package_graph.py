@@ -7,14 +7,21 @@ siblings the real workspace resolves against.
 
 import unittest
 
-from scripts.check_package_graph import CLIENT_TEST_TARGETS, GateError, evaluate
+from scripts.check_package_graph import (
+    CLIENT_TEST_TARGETS, PUSH_RULE_PACKAGE, PUSH_RULE_TEST, GateError, evaluate,
+)
 
 
 def package(name, binaries=()):
+    tests = {
+        "cotest-inkson-client-tests": CLIENT_TEST_TARGETS,
+        PUSH_RULE_PACKAGE: (PUSH_RULE_TEST,),
+    }.get(name, ())
     return {
         "id": f"{name} 0.0.0",
         "name": name,
-        "targets": ([{"name": target, "kind": ["test"]} for target in CLIENT_TEST_TARGETS] if name == "cotest-inkson-client-tests" else [{"name": binary, "kind": ["bin"]} for binary in binaries]),
+        "targets": [{"name": target, "kind": ["test"]} for target in tests]
+        + [{"name": binary, "kind": ["bin"]} for binary in binaries],
     }
 
 
@@ -35,7 +42,7 @@ def metadata(nodes, packages=None):
     `kind` is cargo's encoding: `None` for a normal dependency.
     """
 
-    names = set(nodes)
+    names = set(nodes) | {PUSH_RULE_PACKAGE}
     for edges in nodes.values():
         names.update(target for target, _ in edges)
     declared = packages or {}
@@ -55,6 +62,7 @@ def clean_workspace(**overrides):
     """A workspace shaped like cotest's: a heavy root over a light edge."""
 
     nodes = {
+        PUSH_RULE_PACKAGE: [("arkret-push", None)],
         "cotest": [
             ("cotest-test-support", None),
             ("coland-services", None),
@@ -176,6 +184,34 @@ class PackageGraphGateTests(unittest.TestCase):
     def test_root_dev_ui_dependency_is_rejected(self):
         verdict = evaluate(clean_workspace(**{"cotest": [("cotest-test-support", None), ("inkson", "dev")]}))
         self.assertEqual(verdict["root_forbidden"], ["dioxus", "inkson"])
+
+    def test_glory_and_sapid_are_ui_dependencies(self):
+        for name in ("glory", "glory-core", "sapid", "sapid-ui"):
+            with self.subTest(name=name):
+                verdict = evaluate(clean_workspace(**{
+                    "cotest-test-support": [("adapter", "dev")],
+                    "cotest": [("adapter", "dev")],
+                    "adapter": [(name, "build")],
+                }))
+                self.assertIn(name, verdict["root_forbidden"])
+                self.assertEqual(verdict["violations"][0]["path"], ["cotest-test-support", "adapter", name])
+
+    def test_push_runner_must_not_pull_harness_service_or_ui(self):
+        for dep in ("cotest", "cotest-test-support", "coauth-backend", "glory", "sapid-ui"):
+            with self.subTest(dep=dep):
+                verdict = evaluate(clean_workspace(**{PUSH_RULE_PACKAGE: [(dep, "dev")]}))
+                self.assertIn({"package": dep, "path": [PUSH_RULE_PACKAGE, dep]}, verdict["violations"])
+
+    def test_push_target_must_belong_to_runner_alone(self):
+        for owner in ("cotest", PUSH_RULE_PACKAGE):
+            document = clean_workspace()
+            targets = next(p["targets"] for p in document["packages"] if p["name"] == owner)
+            if owner == "cotest":
+                targets.append({"kind": ["test"], "name": PUSH_RULE_TEST})
+            else:
+                targets.clear()
+            with self.assertRaises(GateError):
+                evaluate(document)
 
     def test_missing_client_package_is_rejected(self):
         document = clean_workspace()

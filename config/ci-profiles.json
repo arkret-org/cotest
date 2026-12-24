@@ -57,7 +57,7 @@
         {
           "target": "push_rule_core_consistency",
           "filter": "push_rule_core_consistency_vectors_match_all_implementations",
-          "package": "cotest"
+          "package": "cotest-push-rule-core-runner"
         }
       ],
       "excluded_quarantine_labels": [
@@ -145,7 +145,7 @@
         {
           "target": "push_rule_core_consistency",
           "filter": "push_rule_core_consistency_vectors_match_all_implementations",
-          "package": "cotest"
+          "package": "cotest-push-rule-core-runner"
         },
         {
           "target": "conformance_fixtures",

@@ -38,7 +38,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
     (loseResponse ? "; replays atomic Realm bootstrap after response loss" : ""), async ({
     browser,
     request,
-  }, testInfo) => {
+  }) => {
     test.setTimeout(240_000);
 
     const stamp = Date.now();

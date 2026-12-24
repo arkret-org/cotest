@@ -17,7 +17,6 @@ import {
   signedEventEnvelope,
   submitSignedEventApi,
   retypeEventDerivedId,
-  typedId,
   type StreamScanResponseBody,
 } from "../../helpers/coland-api";
 import {
@@ -25,7 +24,6 @@ import {
   ensureRegistered,
   issueUserSession,
   openDpopUserPage,
-  openUserPage,
   selfPathHeadersForDpopSession,
   type DpopUserSession,
   uniqueUser,

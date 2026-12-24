@@ -28,4 +28,8 @@ $storage = Get-ConformanceNativeRequirements -Profile all -Package cotest -Targe
 if (-not $storage.StorageLocks -or $storage.Media -or $storage.Binding -or $storage.Browser) { throw 'Storage target prerequisites are incorrect' }
 $fast = Get-ConformanceNativeRequirements -Profile fast-smoke -Target api_contracts_auth
 if ($fast.Services -or $fast.Sdk -or $fast.Binding -or $fast.Media -or $fast.RouteEvidence -or $fast.Browser -or $fast.StorageLocks) { throw 'Fast smoke gained unrelated live requirements' }
+foreach ($selection in @(@{ Package = 'cotest-push-rule-core-runner' }, @{ Target = 'push_rule_core_consistency' })) {
+    $runner = Get-ConformanceNativeRequirements -Profile all @selection
+    if ($runner.PSObject.Properties.Value -contains $true) { throw 'Pure runner must not require live prerequisites' }
+}
 Write-Host 'conformance-prerequisites.tests.ps1: PASS'

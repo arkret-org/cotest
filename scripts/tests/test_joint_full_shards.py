@@ -8,7 +8,8 @@ import unittest
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from joint_full_shards import P0, SETUP, merge
+from joint_full_shards import P0, SETUP, merge, allocate
+from native_api_evidence import selection, stem
 
 
 class MergeTests(unittest.TestCase):
@@ -16,10 +17,11 @@ class MergeTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
+        digest, entries = selection()
         self.plan = root / "plan.json"
         files = {P0: [f"P0 {i}" for i in range(5)], "capacity.spec.ts": ["capacity"]}
         self.plan.write_text(json.dumps({"parts": [[P0], ["capacity.spec.ts"]], "files": files,
-                                         "setup": [["../setup/build.ts", "build"]]}))
+                                         "selection_sha256": digest, "setup": [["../setup/build.ts", "build"]]}))
         self.runs = [root / "one", root / "two"]
         for index, (run, file) in enumerate(zip(self.runs, files), start=1):
             run.mkdir()
@@ -28,19 +30,34 @@ class MergeTests(unittest.TestCase):
                            server_count=3, playwright_projects="chrome", exit_code=0, status="success",
                            source_stable=True, source_coverage="complete", secret_scan_status="passed",
                            managed_service_failure_count=0, selection_gate_failures=[], network_shape="full-mesh",
+                           test_execution="executed", test_totals=dict(passed=len(files[file]), failed=0, skipped=0, fixme=0),
+                           native_api_prebuild=False, native_api_migrations_exit_code=0 if index == 1 else None,
                            shard_required_scenarios=[], forbid_skipped_tests=True)
             (run / "summary.json").write_text(json.dumps(summary))
-            (run / "source-freeze.json").write_text(json.dumps({"inputs": [
+            (run / "secret-scan.json").write_text(json.dumps(dict(
+                self_test="passed", status="passed", counts={"failing": 0},
+                store_coverage=dict(status="complete", failed_containers=[]))))
+            (run / "source-freeze.json").write_text(json.dumps({
+                "status": "passed", "source_stable": True, "source_coverage": "complete", "exit_code": 0,
+                "recorded_repositories": 1, "unknown_repositories": [], "inputs": [
                 dict(repository="cotest", head="head", source_sha256="source", dirty_sha256="dirty")]}))
-            xml = ET.Element("testsuites")
+            xml = ET.Element("testsuites", tests=str(len(files[file])+1), skipped="0", errors="0", failures="0")
             for project, title, names in [("chrome", file, files[file]), (SETUP, "../setup/build.ts", ["build"])]:
-                suite = ET.SubElement(xml, "testsuite", name=title, hostname=project)
+                suite = ET.SubElement(xml, "testsuite", name=title, hostname=project, tests=str(len(names)), skipped="0", errors="0", failures="0")
                 for name in names:
                     ET.SubElement(suite, "testcase", name=name)
             ET.ElementTree(xml).write(run / "junit.xml")
         native = self.runs[0] / "native-api-migrations"
         native.mkdir()
-        (native / "summary.json").write_text('{"passed":true,"scheduled":11,"executed":11}')
+        results = []
+        for entry in entries:
+            results.append({**entry, "passed": True, "exit_code": 0, "binary_sha256": None})
+            (native / f"{stem(entry)}.log").write_text(
+                "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s\n")
+            (native / f"{stem(entry)}.libtest").write_text(f"ok {entry['symbol']}\n")
+        self.native = native / "summary.json"
+        self.native.write_text(json.dumps(dict(prebuilt=False, passed=True, scheduled=len(entries), executed=len(entries),
+                                               selection_sha256=digest, results=results)))
 
     def verify(self, runs=None):
         merge(SimpleNamespace(plan=self.plan, runs=runs or self.runs))
@@ -75,6 +92,160 @@ class MergeTests(unittest.TestCase):
         path.write_text(path.read_text().replace('"head": "head"', '"head": "other"'))
         with self.assertRaisesRegex(ValueError, "different frozen inputs"):
             self.verify()
+
+
+    def test_skip_policy_and_counters(self):
+        part = self.runs[1]
+        tree = ET.parse(part / "junit.xml")
+        xml = tree.getroot()
+        case = xml.find(".//testcase")
+        ET.SubElement(case, "skipped")
+        for node in (xml, xml.find("testsuite")):
+            node.set("skipped", "1")
+        tree.write(part / "junit.xml")
+        path = part / "summary.json"
+        summary = json.loads(path.read_text())
+        summary["test_totals"].update(passed=0, skipped=1)
+        path.write_text(json.dumps(summary))
+        with self.assertRaisesRegex(ValueError, "strict shard skipped"):
+            self.verify()
+        ET.SubElement(ET.SubElement(case, "properties"), "property", name="fixme")
+        tree.write(part / "junit.xml")
+        with self.assertRaisesRegex(ValueError, "runner totals"):
+            self.verify()
+        summary["test_totals"].update(skipped=0, fixme=1)
+        path.write_text(json.dumps(summary))
+        self.verify()
+        case.remove(case.find("properties"))
+        tree.write(part / "junit.xml")
+        summary["test_totals"].update(skipped=1, fixme=0)
+        path.write_text(json.dumps(summary))
+        for run in self.runs:
+            path = run / "summary.json"
+            summary = json.loads(path.read_text())
+            summary["forbid_skipped_tests"] = False
+            path.write_text(json.dumps(summary))
+        self.verify()
+        for run in self.runs:
+            path = run / "summary.json"
+            summary = json.loads(path.read_text())
+            summary["shard_required_scenarios"] = ["capacity"]
+            path.write_text(json.dumps(summary))
+        with self.assertRaisesRegex(ValueError, "no passing"):
+            self.verify()
+
+    def test_inconsistent_audit(self):
+        for filename, key in (("secret-scan.json", "secret scan"), ("source-freeze.json", "source freeze")):
+            with self.subTest(filename):
+                path = self.runs[1] / filename
+                original = path.read_text()
+                path.write_text(json.dumps(dict(json.loads(original), status="failed")))
+                with self.assertRaisesRegex(ValueError, key):
+                    self.verify()
+                path.write_text(original)
+
+    def test_inconsistent_native_coverage(self):
+        original = self.native.read_text()
+        for mutation in ("empty", "failed", "duplicate", "changed", "code", "manifest", "mode",
+                         "environment", "operations", "digest", "count", "false_exit"):
+            with self.subTest(mutation):
+                data = json.loads(original)
+                if mutation == "empty":
+                    data.update(results=[], executed=1, scheduled=1)
+                elif mutation == "false_exit":
+                    data["results"][0]["exit_code"] = False
+                elif mutation == "count":
+                    data["executed"] = float(data["executed"])
+                elif mutation == "mode":
+                    data["prebuilt"] = True
+                elif mutation == "digest":
+                    data["results"][0]["binary_sha256"] = "f" * 64
+                elif mutation == "operations":
+                    data["results"][0]["operation_ids"] = []
+                elif mutation == "environment":
+                    data["results"][0]["environment"] = "unexpected"
+                elif mutation == "failed":
+                    data["results"][0]["passed"] = False
+                elif mutation == "duplicate":
+                    data["results"][1] = data["results"][0]
+                elif mutation == "changed":
+                    data["results"][0]["symbol"] = "wrong"
+                elif mutation == "code":
+                    data["results"][0]["exit_code"] = 1
+                else:
+                    data["selection_sha256"] = "different"
+                self.native.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, "native API"):
+                    self.verify()
+        self.native.write_text(original)
+        next(self.native.parent.glob("*.libtest")).write_text("ok other")
+        with self.assertRaisesRegex(ValueError, "native API"):
+            self.verify()
+
+    def test_prebuilt_requires_consistent_native_digests(self):
+        path = self.runs[0] / "summary.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), native_api_prebuild=True)))
+        data = json.loads(self.native.read_text())
+        data["prebuilt"] = True
+        for row in data["results"]:
+            row["binary_sha256"] = hashlib.sha256(row["target"].encode()).hexdigest()
+        self.native.write_text(json.dumps(data))
+        self.verify()
+        data["results"][0]["binary_sha256"] = "bad"
+        self.native.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "binary digest"):
+            self.verify()
+
+    def test_false_summary_counts(self):
+        path = self.runs[0] / "summary.json"
+        data = json.loads(path.read_text())
+        data["test_totals"]["passed"] = 0
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "runner totals"):
+            self.verify()
+
+    def test_false_xml_counts(self):
+        path = self.runs[0] / "junit.xml"
+        xml = ET.parse(path)
+        xml.getroot().set("tests", "0")
+        xml.write(path)
+        with self.assertRaisesRegex(ValueError, "JUnit counters"):
+            self.verify()
+
+
+class AllocationTests(unittest.TestCase):
+    def test_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            summary = dict(run_profile="joint-full-shard", joint_full_shard=1, status="success",
+                           exit_code=0, server_count=3, playwright_projects="chrome", network_shape="full-mesh",
+                           forbid_skipped_tests=True, native_api_prebuild=False,
+                           phase_seconds=dict(browser=90, prepare=12, topology=0, native_api=20, browser_prepare=0,
+                                              cleanup=0, audit=0, scan=0, freeze=0))
+            (run / "summary.json").write_text(json.dumps(summary))
+            files = {str(i): ["case"] for i in range(12)}
+            xml = ET.Element("testsuites")
+            for name in files:
+                suite = ET.SubElement(xml, "testsuite", name=name, hostname="chrome")
+                case = ET.SubElement(suite, "testcase", name="case", time="10")
+                if name in ("0", "1", "2"):
+                    case.set("time", "999")
+                    ET.SubElement(case, ("failure", "error", "skipped")[int(name)])
+            ET.ElementTree(xml).write(run / "junit.xml")
+            parts, estimate = allocate(files, [run])
+            self.assertEqual(list(map(len, parts)), [5, 7])
+            self.assertEqual(estimate["predicted_loads"], [82, 82])
+            self.assertEqual(estimate["matched_cases"], 9)
+            self.assertEqual(estimate["ignored_outcomes"], 3)
+            self.assertEqual(sorted(sum(parts, [])), sorted(files))
+            summary["phase_seconds"]["native_api"] = 1000
+            (run / "summary.json").write_text(json.dumps(summary))
+            self.assertTrue(all(allocate(files, [run])[0]))
+            self.assertEqual(allocate(files, [])[1]["predicted_loads"], [6, 6])
+            summary["status"] = "failure"
+            (run / "summary.json").write_text(json.dumps(summary))
+            with self.assertRaisesRegex(ValueError, "successful"):
+                allocate(files, [run])
 
 
 if __name__ == "__main__":

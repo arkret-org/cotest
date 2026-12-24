@@ -11,7 +11,7 @@ import shutil
 
 
 REQUIRED_FEATURES = {"client", "mls", "signer"}
-EXTERNS = ("chrono", "serde", "serde_json", "ed25519_dalek")
+EXTERNS = ("jiff", "serde", "serde_json", "ed25519_dalek")
 
 
 def digest(path):

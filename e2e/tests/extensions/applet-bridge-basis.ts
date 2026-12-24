@@ -1,5 +1,4 @@
 import { requireGrantAction } from "../../helpers/generated/spec-wire-objects";
-import { sign } from "node:crypto";
 import { type APIRequestContext } from "../../helpers/arkret-test";
 import { colandServiceId } from "../../helpers/env";
 import { accountActorId, canonicalTimestamp, discoverRealmAuthorityRootRef, currentActorIdApi, realmAuthorityRootRef, retypeEventDerivedId, signedEventEnvelope, serviceActorId } from "../../helpers/coland-api";

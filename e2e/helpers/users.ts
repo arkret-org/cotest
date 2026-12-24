@@ -42,7 +42,6 @@ import {
 import {
   inviteDeliveryEntries,
   authHeaders,
-  accountActorId,
   canonicalJson,
   cotestWire,
   expectJsonOk,
@@ -51,7 +50,6 @@ import {
   registerPrincipalControlRealm,
   registerPrincipalControlEvents,
   registerRequestAuth,
-  typedId,
   verifyRegisteredEventSignerDeviceApi,
 } from "./coland-api";
 import {
@@ -231,26 +229,8 @@ export async function issueInviteLocatorToken(
   return body.locator_token;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function pushDiagnosticLine(lines: SessionDiagnostics, line: string) {
   lines.push(line);
-}
-
-function objectRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object"
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function stringField(
-  record: Record<string, unknown>,
-  field: string,
-): string | undefined {
-  const value = record[field];
-  return typeof value === "string" ? value : undefined;
 }
 
 export class JointUserPage {
@@ -1543,7 +1523,7 @@ export function registeredSubjectIdentityControl(user: JointUser, server?: Colan
 }
 
 export async function ensureRegistered(
-  request: APIRequestContext,
+  _request: APIRequestContext,
   user: JointUser,
   opts: { server?: ColandKey } = {},
 ) {

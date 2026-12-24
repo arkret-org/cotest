@@ -156,6 +156,8 @@ param(
     # Collect browser and remaining native results after a native case fails.
     # The runner still exits with a failure.
     [switch]$ContinueAfterNativeFailure,
+    # Opt-in A/B experiment. Keep the exact ignored selection and isolated TLS wrapper.
+    [switch]$PrebuildNativeApi,
     [string]$NativeToolsEnvironmentFile,
     [switch]$RunnerSelfTest,
     [ValidateRange(1, 32)]
@@ -1881,21 +1883,21 @@ function Get-PythonExecutable {
     # Python runtime is installed. The runner refreshes PATH from the machine
     # and user scopes after its offline gates, so a caller's temporary PATH
     # correction cannot keep those aliases out of this later lookup.
-    foreach ($name in @('python3', 'python', 'py')) {
+    foreach ($name in @('python3', 'python', 'py', 'python3.13', 'python3.12', 'python3.11')) {
         foreach ($command in @(Get-Command $name -All -ErrorAction SilentlyContinue)) {
             $candidate = $command.Source
             if (-not $candidate -or $candidate -match '[\\/]WindowsApps[\\/]') {
                 continue
             }
-            $versionArgs = @('--version')
-            if ($name -eq 'py') { $versionArgs = @('-3', '--version') }
-            $versionOutput = & $candidate @versionArgs 2>&1
-            if ($LASTEXITCODE -eq 0 -and ($versionOutput -join ' ') -match '^Python 3\.') {
-                return $candidate
+            $probeArgs = @('-c', 'import sys; print(sys.executable if sys.version_info >= (3, 11) else str())')
+            if ($name -eq 'py') { $probeArgs = @('-3') + $probeArgs }
+            $path = & $candidate @probeArgs 2>$null
+            if ($LASTEXITCODE -eq 0 -and $path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+                return $path
             }
         }
     }
-    throw "Python 3 is required to patch generated coauth config"
+    throw "Python 3.11+ is required by the native joint test runner"
 }
 
 function Get-CargoTargetDirectory {
@@ -2955,7 +2957,8 @@ $requiresInkson = Resolve-InksonRequirement `
 
 # Validate suite selection and test evidence before starting the deployment.
 $offlineGateFailures = @()
-$apiOnlyGateOutput = & (Get-PythonExecutable) (Join-Path $PSScriptRoot "check_api_test_selection.py") 2>&1
+$jointPython = Get-PythonExecutable
+$apiOnlyGateOutput = & $jointPython (Join-Path $PSScriptRoot "check_api_test_selection.py") 2>&1
 if ($LASTEXITCODE -ne 0) {
     $offlineGateFailures += "check_api_test_selection.py: $($apiOnlyGateOutput -join ' ')"
 }
@@ -3507,6 +3510,14 @@ $previousPythonExecutable = $env:COTEST_PYTHON_EXECUTABLE
 $previousSdkTlsRoots = $env:SSL_CERT_FILE
 $previousChromiumManualProxy = $env:COTEST_CHROMIUM_MANUAL_PROXY
 $startedAt = Get-Date
+# The preparation batch may include concurrent builds. Record wall intervals
+# once, rather than summing the durations of individual tools.
+$phaseWatch = [Diagnostics.Stopwatch]::StartNew()
+$phaseSeconds = [ordered]@{}
+function Complete-JointPhase([string]$Name) {
+    $phaseSeconds[$Name] = [math]::Round($phaseWatch.Elapsed.TotalSeconds, 3)
+    $phaseWatch.Restart()
+}
 $generatedColandCommand = $false
 $generatedInksonCommand = $false
 $willStartDefaultColand = (-not $ColandCommand -and $null -ne $colandPort)
@@ -3897,6 +3908,7 @@ try {
     ConvertTo-Json -InputObject @($preparationTimings.ToArray()) -Depth 4 |
         Set-Content -Path (Join-Path $jointDir "preparation-timings.json") -Encoding UTF8
 
+    Complete-JointPhase 'prepare'
     Invoke-JointE2ePreflight `
         -RepoRoot $repoRoot `
         -WorkspaceRoot $workspaceRoot `
@@ -5258,7 +5270,7 @@ try {
     $topology | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $topologyPath -Encoding utf8NoBOM
     Remove-Item -LiteralPath $topologyCandidatePath -ErrorAction SilentlyContinue
     $env:COTEST_TOPOLOGY_PATH = $topologyPath
-    $env:COTEST_PYTHON_EXECUTABLE = Get-PythonExecutable
+    $env:COTEST_PYTHON_EXECUTABLE = $jointPython
     if ($CoauthBaseUrl) {
         Assert-CoauthDpopGrantSeamReady -BaseUrl $CoauthBaseUrl
         $env:COTEST_COAUTH_BASE_URL = $CoauthBaseUrl.TrimEnd("/")
@@ -5506,6 +5518,7 @@ try {
         }
     }
 
+    Complete-JointPhase 'topology'
     if ($runNativeApiMigrations) {
         Write-Host "=== Native API coverage (canonical deployment and isolated Stations) ==="
         $env:COLAND_BIN = Resolve-ColandBinary -ExplicitPath $ColandBin -RepositoryRoot $colandRepositoryRoot
@@ -5515,10 +5528,11 @@ try {
             Set-Item -Path "Env:$($binding.Key)" -Value $binding.Value
         }
         $nativeCoauth = Resolve-CoauthBinary -ExplicitPath $CoauthBin -WorkspaceRoot $workspaceRoot
-        $apiMigrationCommand = "`$env:COAUTH_BIN={0}; python {1} --output-dir {2}" -f `
-            (Quote-PsLiteral $nativeCoauth), `
+        $apiMigrationCommand = "`$env:COAUTH_BIN={0}; & {1} {2} --output-dir {3}" -f `
+            (Quote-PsLiteral $nativeCoauth), (Quote-PsLiteral $jointPython), `
             (Quote-PsLiteral (Join-Path $repoRoot "scripts/run-native-api-tests.py")), `
             (Quote-PsLiteral (Join-Path $jointDir "native-api-migrations"))
+        if ($PrebuildNativeApi) { $apiMigrationCommand += " --prebuild" }
         if ($ContinueAfterNativeFailure) {
             $apiMigrationCommand += " --keep-going"
         }
@@ -5534,6 +5548,7 @@ try {
         }
     }
 
+    Complete-JointPhase 'native_api'
     if ($StartCoauth) {
         Write-Host ""
         Write-Host "=== Finalize canonical tools after Rust provisioning gates ==="
@@ -5619,7 +5634,7 @@ try {
             Copy-Item -LiteralPath $JointFullShardPlan -Destination $localPlan
             $shardPlanDigest = (Get-FileHash -LiteralPath $localPlan -Algorithm SHA256).Hash.ToLowerInvariant()
             $cliPrefix = @($playwrightCli.Arguments)
-            $partition = & python (Join-Path $PSScriptRoot "joint_full_shards.py") select $localPlan $JointFullShard $playwrightCommand @cliPrefix @playwrightArgs
+            $partition = & $jointPython (Join-Path $PSScriptRoot "joint_full_shards.py") select $localPlan $JointFullShard $playwrightCommand @cliPrefix @playwrightArgs
             if ($LASTEXITCODE -ne 0) { throw "Joint-full shard plan does not match the current full collection" }
             $shardFiles = @($partition | ConvertFrom-Json)
             $shardRequiresP0 = "federation/three-server-p0.spec.ts" -in $shardFiles
@@ -5651,6 +5666,7 @@ try {
                 [System.Text.UTF8Encoding]::new($false)
             )
             $playwrightWriter.AutoFlush = $true
+            Complete-JointPhase 'browser_prepare'
             & $playwrightCommand @playwrightCommandArgs 2>&1 | ForEach-Object {
                 $line = [string]$_
                 $safeLine = [regex]::Replace(
@@ -5699,6 +5715,8 @@ catch {
     Write-Warning "Joint runner failed at line $($runnerError.line) ($($runnerError.type)): $($runnerError.message); see $runnerErrorLog"
 }
 finally {
+    if ($phaseSeconds.Contains('browser_prepare')) { Complete-JointPhase 'browser' }
+    else { Complete-JointPhase 'incomplete' }
     $controlFailures = @(Sync-JointControlledServices -TopologyPath $topologyPath -ManagedServices $managedServices)
     if ($controlFailures.Count -gt 0) {
         $exitCode = 1
@@ -5859,6 +5877,7 @@ finally {
     }
 }
 
+Complete-JointPhase 'cleanup'
 $executionFinishedAt = Get-Date
 $screenshotIndex = Join-Path $jointDir "screenshots.md"
 $screenshotFiles = @(Get-ChildItem -Path $screenshotDir -Recurse -File -ErrorAction SilentlyContinue |
@@ -5968,50 +5987,13 @@ $serviceTraceLines | Set-Content -Path $serviceTracesReport -Encoding UTF8
 # pass / fail / skipped counts so reviewers can read scenario-level health
 # without crunching the raw junit.xml.
 #
-# G0.T4 (test-gap alignment): spec layout is now `tests/<domain>/<name>.spec.ts`
-# so the old `s\d-...` regex never matched. Playwright's JUnit reporter cannot
-# distinguish `test.fixme()` from `test.skip()` (both emit a bare <skipped/>),
-# so we pre-walk the spec source to harvest fixme titles and intersect them
-# against the junit testcase names. The drift section compares junit-observed
-# totals against the static-source counts so reviewers can spot crashes that
-# truncated the junit (junit_total < static_total) or fixme-detection misses.
+# Static counts are advisory. Only explicit JUnit fixme annotations can
+# exempt a skipped case from runtime skip enforcement.
 $scenariosReport = Join-Path $jointDir "scenarios.md"
 $junitPath = Join-Path $jointDir "junit.xml"
 $gapTodosPath = Join-Path $repoRoot "_cotest_gap_todos.md"
 $fixmeChecklistPath = Join-Path $repoRoot "docs\fixme-promotion-checklist.md"
 
-# Extracts fixme test titles from a Playwright spec file. Handles both
-# `test.fixme("title", ...)` and `test.fixme('title', ...)`. Multi-line first
-# arguments (titles broken across lines for readability) are joined; trailing
-# args (the test body) are stripped. Returns @() on read failure.
-function Get-FixmeTitlesForSpec {
-    param([Parameter(Mandatory)][string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return @() }
-    $source = $null
-    try { $source = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop } catch { return @() }
-    if ([string]::IsNullOrEmpty($source)) { return @() }
-    $titles = New-Object System.Collections.Generic.List[string]
-    # Match `test.fixme(<whitespace>"...."` or `test.fixme(<whitespace>'....'`.
-    # The (?s) flag lets `.` match newlines so titles broken across source
-    # lines are captured as one. Non-greedy + escape-aware: backslash-escaped
-    # quotes inside the title are tolerated.
-    $pattern = '(?s)test\.fixme\s*\(\s*(?:(?://[^\r\n]*(?:\r?\n|\n|\r)\s*)*)(?:"((?:[^"\\]|\\.)*)"|''((?:[^''\\]|\\.)*)'')'
-    foreach ($m in [regex]::Matches($source, $pattern)) {
-        $raw = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
-        # Unescape \" and \' so the title matches what Playwright emits in junit.
-        $raw = $raw -replace '\\"', '"' -replace "\\'", "'"
-        # Collapse any internal whitespace (including embedded newlines from a
-        # multi-line title literal) so the comparison against the junit name
-        # is whitespace-insensitive.
-        $normalized = ($raw -replace '\s+', ' ').Trim()
-        if ($normalized.Length -gt 0) { $titles.Add($normalized) | Out-Null }
-    }
-    return $titles.ToArray()
-}
-
-# Walks the spec source tree once and returns a hashtable keyed by the
-# canonical scenario key (`<domain>/<name>.spec.ts`) with per-spec
-# static counts: live tests, fixme tests, and the harvested fixme title set.
 function Get-StaticSpecStats {
     param([Parameter(Mandatory)][string]$TestsRoot)
     $result = @{}
@@ -6021,7 +6003,7 @@ function Get-StaticSpecStats {
         $rel = (Get-RelativePathCompat -BasePath $TestsRoot -TargetPath $file.FullName) -replace '\\', '/'
         $source = $null
         try { $source = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop } catch { $source = "" }
-        $fixmeTitles = @(Get-FixmeTitlesForSpec -Path $file.FullName)
+        $fixmePattern = '(?s)test\.fixme\s*\(\s*(?:(?://[^\r\n]*(?:\r?\n|\n|\r)\s*)*)(?:"((?:[^"\\]|\\.)*)"|''((?:[^''\\]|\\.)*)'')'
         $ownerGapSet = @{}
         foreach ($m in [regex]::Matches($source, '@blocking-on:\s*([^\r\n]+)')) {
             $gap = $m.Groups[1].Value.Trim()
@@ -6036,8 +6018,7 @@ function Get-StaticSpecStats {
         $result[$rel] = [pscustomobject]@{
             spec        = $rel
             live        = $live
-            fixme       = $fixmeTitles.Count
-            fixmeTitles = $fixmeTitles
+            fixme       = [regex]::Matches($source, $fixmePattern).Count
             ownerGaps   = $ownerGaps
         }
     }
@@ -6134,18 +6115,11 @@ if (Test-Path $junitPath) {
                 }
             }
             $bucket = $junitByScenario[$scenarioKey]
-            # Pre-compute the fixme title set (whitespace-normalized) for this
-            # scenario so each <skipped/> case can be classified deterministically.
-            $fixmeSet = @{}
-            if ($staticStats.ContainsKey($scenarioKey)) {
-                foreach ($t in $staticStats[$scenarioKey].fixmeTitles) { $fixmeSet[$t] = $true }
-            }
             foreach ($case in @($suite.SelectNodes("testcase"))) {
                 $caseName = $case.GetAttribute("name")
                 if (-not $caseName) {
                     $caseName = "<unnamed test>"
                 }
-                $normalizedCaseName = ($caseName -replace '\s+', ' ').Trim()
                 # NB: PowerShell evaluates an empty XmlElement (e.g. <skipped/>
                 # with no text content) as $false in a boolean test, so we use
                 # $null -ne <element> to detect presence instead.
@@ -6159,31 +6133,9 @@ if (Test-Path $junitPath) {
                     $status = "failed"; $totals.failed += 1; $bucket.failed += 1
                 }
                 elseif ($hasSkipped) {
-                    # Playwright JUnit reporter emits <skipped/> with no message
-                    # for BOTH test.skip() and test.fixme(). Newer versions
-                    # ALSO emit <property name="fixme" value=""/> on fixme'd
-                    # cases - use that as the primary signal when present,
-                    # then fall back to intersecting the case name with the
-                    # per-spec fixme title set harvested from source.
-                    $isFixme = $false
-                    $propertyNodes = $case.SelectNodes("properties/property")
-                    if ($null -ne $propertyNodes) {
-                        foreach ($prop in @($propertyNodes)) {
-                            if ($prop.GetAttribute("name") -eq "fixme") { $isFixme = $true; break }
-                        }
-                    }
-                    if (-not $isFixme) {
-                        foreach ($title in $fixmeSet.Keys) {
-                            if ([string]::IsNullOrEmpty($title)) { continue }
-                            if ($normalizedCaseName -eq $title) { $isFixme = $true; break }
-                            if ($normalizedCaseName.EndsWith($title)) { $isFixme = $true; break }
-                            # Some Playwright JUnit reporters insert U+203A ">"
-                            # or plain ">" between describe and test title; an
-                            # EndsWith match against the bare title catches it,
-                            # and Contains() covers nested-describe edge cases.
-                            if ($normalizedCaseName.Contains($title)) { $isFixme = $true; break }
-                        }
-                    }
+                    # Only the actual reporter annotation can classify a fixme.
+                    # Similar source titles must not hide a runtime skip.
+                    $isFixme = $null -ne $case.SelectSingleNode("properties/property[@name='fixme']")
                     if ($isFixme) {
                         $status = "fixme"; $totals.fixme += 1; $bucket.fixme += 1
                     } else {
@@ -6359,7 +6311,7 @@ if ($RunProfile -eq "joint-smoke" -and -not $Grep) {
     ) | Sort-Object -Unique)
 }
 $selectionGateFailures = @()
-if ($requiredScenarios.Count -gt 0 -or $forbidRuntimeSkips) {
+if ($junitParseError -or $requiredScenarios.Count -gt 0 -or $forbidRuntimeSkips) {
     $selectionGateFailures = @(Get-JointSelectionGateFailures `
             -RequiredScenarios $requiredScenarios `
             -JunitByScenario $junitByScenario `
@@ -6487,12 +6439,13 @@ if ($failureFingerprintSelfTestStatus -ne "passed") {
     $exitCode = 1
 }
 
+Complete-JointPhase 'audit'
 $secretScanRoots = New-Object System.Collections.Generic.List[string]
 if (Test-Path -LiteralPath $serviceLogDir) {
     $secretScanRoots.Add($serviceLogDir)
 }
 foreach ($directory in Get-ChildItem -LiteralPath $jointDir -Directory -ErrorAction SilentlyContinue) {
-    if ($directory.Name -eq 'third-party-invites' -or $directory.Name -match '(?i)(state|objects|diagnostic|test-results|playwright-output|playwright-report|crash|checkpoint|telemetry)') {
+    if ($directory.Name -in @('third-party-invites', 'native-api-migrations') -or $directory.Name -match '(?i)(state|objects|diagnostic|test-results|playwright-output|playwright-report|crash|checkpoint|telemetry)') {
         if ($directory.Name -match '(?i)^coland(?:-[a-z0-9_-]+)?-state$') {
             # The service identity bundle is a durable restore store whose
             # signed registration receipts and WebVH operations necessarily
@@ -6636,8 +6589,10 @@ if ($secretScan.counts.findings -eq 0) {
 }
 $secretScanLines | Set-Content -LiteralPath $secretScanMd -Encoding UTF8
 
+Complete-JointPhase 'scan'
 $sourceFreezeReport = Complete-JointSourceFreeze -Before $sourceFreezeBefore `
     -RepositoryPaths $sourceFreezePaths -ArtifactDirectory $jointDir -ExitCode $exitCode
+Complete-JointPhase 'freeze'
 $exitCode = $sourceFreezeReport.exit_code
 $finishedAt = Get-Date
 
@@ -6671,6 +6626,8 @@ $summary = [pscustomobject]@{
     exit_code = $exitCode
     runner_error = $runnerError
     native_api_migrations_exit_code = $nativeApiMigrationExitCode
+    native_api_prebuild = [bool]$PrebuildNativeApi
+    phase_seconds = $phaseSeconds
     coland_runtime = $startedColandRuntime
     coland_image = if ($startedColandRuntime -eq "docker") { $ColandImage } else { $null }
     server_count = $ServerCount

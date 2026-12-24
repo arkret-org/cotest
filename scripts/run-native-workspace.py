@@ -177,6 +177,8 @@ def plan(args):
     output = Path(args.output).absolute()
     _require(not any(c in str(output) for c in "\r\n\x00"))
     _atomic_json(output, result)
+    costs = _module("native_workspace_scope").placement_summary(result["native_targets"], args.shards)
+    print("Native placement weights (not durations):", json.dumps(costs, sort_keys=True))
     if args.github_env_file:
         with Path(args.github_env_file).open("a", encoding="utf-8", newline="\n") as stream:
             stream.write("COTEST_NATIVE_WORKSPACE_PLAN=" + str(output) + "\n")

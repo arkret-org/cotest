@@ -1,4 +1,3 @@
-import { endpointInput } from "./coland-api/mls";
 import { createHash, randomUUID } from "node:crypto";
 import {
   expect,
@@ -19,17 +18,13 @@ import {
   selfInviteDispatchBody,
   expectJsonOk,
   principalControlRealmForId,
-  principalControlRootAuthorizationRefForId,
-  registeredEventSigningSeedB64url,
   retypeEventDerivedId,
   refreshEventEnvelopeProof,
   trustDomainFromServiceId,
   type SignedEvent,
   signedEventEnvelope,
-  sha256CanonicalJson,
   submitPeerInviteDeliveryApi,
   submitSignedEventApi,
-  cotestWire,
   type InviteDeliveryResponseBody,
   type InviteDeliveryRequestBody,
   uuidV7,
@@ -40,7 +35,6 @@ import { replaceConsentScopeApi } from "./consent-api";
 import type {
   ContactPeer, ContactView, ContactOperationResponseBody,
   ContactRequestBody, ContactPrestateResponseBody,
-  KeyPackagesUploadResponseBody,
 } from "./generated/spec-wire-objects";
 
 // The extra names below are harness projections, derived from formal wire DTOs.
@@ -396,30 +390,6 @@ export async function tombstoneContactArkret(
   expect(accepted.revision).toBe(payload.revision);
   return {tombstone_event_ref:accepted.head_event_id,state:"tombstoned"};
 }
-
-async function uploadDirectConversationKeyPackage(
-  request: APIRequestContext,
-  token: string,
-  user: JointUser,
-  opts: { server?: ColandKey } = {},
-): Promise<void> {
-  const { upload_request } = cotestWire<{ upload_request: Record<string, unknown> }>("mls-keypackages", {
-    endpoint: await endpointInput(request, { id:user.id, deviceId:user.deviceId, token, server:opts.server }),
-    count: 1,
-  });
-  const url = `${colandBaseUrl(opts.server)}/_arkret/self/keys/keypackages/upload`;
-  const response = await request.post(url, {
-    headers: {
-      ...authHeaders(token, "POST", url),
-      "content-type": "application/json",
-    },
-    data: canonicalJson(upload_request),
-  });
-  const body = await expectJsonOk<KeyPackagesUploadResponseBody>(response, `upload direct-conversation KeyPackage ${user.id}`);
-  expect(body.accepted_count).toBe(1);
-  expect(body.rejections ?? []).toEqual([]);
-}
-
 
 // ── Realm-pull (consent_grant evidence) invite delivery. ──
 

@@ -48,7 +48,6 @@ import {
   issueUserSession,
   openDpopUserPage,
   createDpopUserSession,
-  openUserPage,
   uniqueUser,
   type JointUserPage,
 } from "../../helpers/users";

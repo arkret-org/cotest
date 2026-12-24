@@ -2,7 +2,7 @@
 // Contract: e2e/scenarios/extensions/applet-bridge.md
 // Spec: extensions/applet-integration.md §3-§5, extensions/applet-schema.md
 
-import { randomBytes, sign, type KeyObject } from "node:crypto";
+import { randomBytes, type KeyObject } from "node:crypto";
 import { activateRealmMlsApi, addRealmMlsMemberApi } from "../../helpers/coland-api/mls";
 import { expect, test, type APIRequestContext } from "../../helpers/arkret-test";
 import { colandBaseUrl, colandServiceDid, colandServiceId } from "../../helpers/env";

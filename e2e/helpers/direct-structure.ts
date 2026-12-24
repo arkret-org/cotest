@@ -8,8 +8,6 @@ import { submitOrdinaryComposerDraft } from "./composer-handoff";
 import { openDirectChatNotification } from "./direct-notification";
 import { accountActorId } from "./coland-api";
 import { actorRow, withDiscussionUsersPanel } from "./product-locators";
-import { selectProductOptionByLabel } from "./product-select";
-import type { JointUserPage } from "./users";
 import { expect, test, operationSelector, isDirectAdmissionOutcomeReason } from "./arkret-test";
 import type { Page, Response, Request, APIRequestContext } from "@playwright/test";
 import { assertAuthoritySubmitOutcome, authHeaders, canonicalJson, readCommitStreamHeadApi, readCommitStreamCutApi, scanRealmStreamApi, sdkEventDerivedIds, sha256CanonicalJson, rawSignedEventEnvelope, wireErrCode } from "./coland-api";
@@ -17,7 +15,7 @@ import { eventIsInRealm, requireEventRealmId, decodeEventIngressBody, ingressEve
 import { readFile, writeFile, rename, rm } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { colandBaseUrl, colandServiceId, type ColandKey } from "./env";
+import { colandBaseUrl, type ColandKey } from "./env";
 import { cotestWire } from "./coland-api/wire-client";
 import { orderByCanonicalKey } from "./direct-structure-order";
 import { readCurrentSnapshot } from "./direct-current-snapshot";

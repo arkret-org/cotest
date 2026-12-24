@@ -1,6 +1,6 @@
 import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
 import { sdkEventDerivedIds, assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
-import { boardSwitcher, openNewBoard, openBoardOptions, openBoardManagementActions, addBoardList, fillCardNarrative, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
+import { boardSwitcher, openNewBoard, openBoardManagementActions, addBoardList, fillCardNarrative, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
 // Sprint planning workflow — tech lead + two engineers commit to stories
 // Contract: e2e/scenarios/workflows/sprint-planning.md
 // Spec refs:
@@ -8,15 +8,12 @@ import { boardSwitcher, openNewBoard, openBoardOptions, openBoardManagementActio
 //   - models/strand-and-message.md §8 (reply chain)
 //
 // Realistic story: Tech-lead Mei kicks off a sprint, two engineers reply
-// claiming user stories. The kanban cross-user hydration path is live;
-// multi-card promote Backlog→Todo remains fixme'd until the move UI is
-// stable enough for the full scenario.
+// claiming user stories. The workflow exercises cross-user board hydration.
 
 import {
   expect,
   test,
   type APIRequestContext,
-  type Page,
 } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
 import { grantInviteConsentArkret } from "../../helpers/contact-api";

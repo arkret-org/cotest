@@ -14,7 +14,6 @@ import { submitOrdinaryComposerDraft } from "../../helpers/composer-handoff";
 import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
 import { colandBaseUrl } from "../../helpers/env";
 import {
-  acceptInviteViaApi,
   createSharedRealmViaApi,
   listRealmEventsViaApi,
   sendPlaintextMessageViaApi,
@@ -34,9 +33,6 @@ import {
   resolveDefaultStrandId,
   scanRealmStreamApi,
   sdkEventDerivedIds,
-  rawSubmitSignedEventApi,
-  readCommitStreamHeadApi,
-  wireErrCode,
   sendMessageApi,
   signedEventEnvelope,
   submitSignedEventApi,
@@ -47,7 +43,6 @@ import {
   ensureRegistered,
   issueUserSession,
   openDpopUserPage,
-  openUserPage,
   uniqueUser,
   type JointUserPage,
 } from "../../helpers/users";
@@ -608,7 +603,7 @@ test.describe("chat advanced", () => {
     const alice = aliceFlow.user;
     const bob = uniqueUser("chat-route-bob");
     await ensureRegistered(request, bob);
-    const [aliceToken, bobToken] = await Promise.all([
+    const [aliceToken] = await Promise.all([
       issueUserSession(request, alice),
       issueUserSession(request, bob),
     ]);
@@ -820,7 +815,6 @@ test.describe("chat advanced", () => {
     const aliceToken = await issueUserSession(request, alice);
 
     const mentionSuffix = `can you review the incident note? ${stamp}`;
-    const apiActorSeq = 8_000_000_300_000_000 + (stamp % 100_000);
     let mention = "";
 
     try {

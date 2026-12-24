@@ -307,6 +307,20 @@ class CostAllocationTests(unittest.TestCase):
         self.assertEqual(scope._assign_native_targets(rows, 3), expected)
         self.assertEqual(scope._assign_native_targets(list(reversed(rows)), 3), expected)
 
+    def test_cost_summary_separates_reservation_and_fallback(self):
+        reserved = self.policy["provenance"]["capacity_reservation"]
+        failed = self.policy["provenance"]["failed_observation_ids"][0]
+        rows = [dict(self.row("unknown"), assigned_shard=0),
+                dict(identity_sha256=reserved["identity_sha256"], assigned_shard=1),
+                dict(identity_sha256=failed, assigned_shard=0)]
+        report = scope.placement_summary(rows, 2)
+        self.assertEqual(report["unmatched_policy_keys"], len(self.policy["weights"]) - 2)
+        a, b = report["shards"]
+        self.assertEqual(a["unknown_targets"], 1)
+        self.assertEqual(a["lower_bound_weight"], self.policy["weights"][failed])
+        self.assertEqual(b["reserved_weight"], reserved["weight"])
+        self.assertEqual(b["observed_weight"], 0)
+
     def test_cost_descending_places_larger_work_first(self):
         rows = [self.row(name) for name in ("large", "medium", "small")]
         policy = copy.deepcopy(self.policy)

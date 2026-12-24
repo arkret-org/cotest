@@ -27,12 +27,10 @@ import {
   canonicalJson,
   canonicalTimestamp,
   createRealmApi,
-  rawSubmitSignedEventApi,
   scanRealmStreamApi,
   sdkEventDerivedObjectId,
   signedEventEnvelope,
   submitSignedEventApi,
-  typedId,
   wireErrCode,
 } from "../../helpers/coland-api";
 import { relationCreatePayload } from "../../helpers/relation-api";
@@ -41,7 +39,6 @@ import {
   ensureRegistered,
   issueUserSession,
   openDpopUserPage,
-  openUserPage,
   selfPathHeadersForDpopSession,
   uniqueUser,
 } from "../../helpers/users";

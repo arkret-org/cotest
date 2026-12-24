@@ -19,11 +19,20 @@ foreach ($name in @("Get-ProfileCargoTests", "Get-CiProfile", "Get-ActiveQuarant
 }
 $configText = Get-Content (Join-Path $RepoRoot "config/ci-profiles.json") -Raw
 $known = @(
-    Get-ChildItem (Join-Path $SourceRoot 'tests') -Filter '*.rs' -File | ForEach-Object {
-        [pscustomobject]@{ package = 'cotest'; target = $_.BaseName }
-    }
-    Get-ChildItem (Join-Path $SourceRoot 'crates/inkson-client-tests/tests') -Filter '*.rs' -File | ForEach-Object {
-        [pscustomobject]@{ package = 'cotest-inkson-client-tests'; target = $_.BaseName }
+    foreach ($entry in @(
+        @{ package = 'cotest'; tests = 'tests' }
+        @{ package = 'cotest-inkson-client-tests'; tests = 'crates/inkson-client-tests/tests' }
+        @{ package = 'cotest-push-rule-core-runner'; tests = 'crates/push-rule-core-runner/tests' }
+    )) {
+        foreach ($item in Get-ChildItem -LiteralPath (Join-Path $SourceRoot $entry.tests)) {
+            if ($item.PSIsContainer) {
+                if (-not (Test-Path -LiteralPath (Join-Path $item.FullName 'main.rs') -PathType Leaf)) { continue }
+                $name = $item.Name
+            } elseif ($item.Extension -eq '.rs') {
+                $name = $item.BaseName
+            } else { continue }
+            [pscustomobject]@{ package = $entry.package; target = $name }
+        }
     }
 )
 function Jobs($config) {
