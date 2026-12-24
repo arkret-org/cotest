@@ -365,6 +365,7 @@ async fn run_core_recovery_case(migration_first: bool) -> Result<()> {
         &recovery_grant,
         other.principal.core_id.as_str(),
         other.principal.device_id.as_str(),
+        &other.principal.pcr_realm_id,
         &other.principal.device_signing_key.verifying_key(),
     )?;
     let recovery_client = live

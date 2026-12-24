@@ -20,6 +20,8 @@ pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
     let mut executed = Vec::with_capacity(fixture.cases.len());
 
     assert_closed_projection_matrix()?;
+    verify_maximum_stub_round_trip()?;
+    verify_scan_handoff()?;
     let target = sample_event();
     let empty = redact_event(&target, "fixture", &[])?;
     for path in [
@@ -969,4 +971,161 @@ impl RedactionTracker {
             Ok(target.clone())
         }
     }
+}
+
+fn verify_maximum_stub_round_trip() -> Result<()> {
+    use arkret_models_applet::exact_current_state::ExactCurrentState;
+    let fixtures = load_artifact_json("fixtures/exact-current-state-read-fixture.json")?;
+    let cases = fixtures["schema_validation_cases"]
+        .as_array()
+        .ok_or_else(|| anyhow!("missing exact cases"))?;
+    let core = |s: &str| format!("{s}{}", "x".repeat(512 - s.len()));
+    let actor = json!({"kind":"account","account_id":{"principal_id":core("ak:did_core:web:alice.example:"),"station_id":core("ak:did_core:web:station.example:")}});
+    for (family, key, size) in [
+        ("message", "redacted_message", 2776),
+        ("event", "redacted_event_stub", 1581),
+    ] {
+        let name = format!("redaction_{family}_present");
+        let mut row = cases
+            .iter()
+            .find(|c| c["case_id"] == name)
+            .ok_or_else(|| anyhow!("missing {name}"))?["instance"]["current_state"]
+            .clone();
+        row["revision"]["stream_position"] = json!(9007199254740991u64);
+        let revision = row["revision"].clone();
+        let value = &mut row["value"];
+        let original = value["assertions"][0].clone();
+        value["assertions"] = json!([value["assertions"][1]]);
+        if family == "message" {
+            value["assertions"][0]["value"]["preserve"] =
+                json!(["created_at", "created_by", "updated_at", "updated_by"]);
+            value[key]["created_by"] = actor.clone();
+            value[key]["updated_by"] = actor.clone();
+            value[key]["updated_at"] = value[key]["created_at"].clone();
+        } else {
+            let parent = value[key]["scope_ref"].clone();
+            value[key]["scope_ref"] = json!({"kind":"call","parent_scope":parent,
+                "call_id":parent["realm_id"].as_str().unwrap().replace(":realm:",":call:")});
+            value[key]["redaction_revision"] = revision;
+            value[key]["actor_id"] = actor.clone();
+            value[key]["kind"] = json!("ak.realm.governance_station.change");
+        }
+        anyhow::ensure!(arkret_canonical::canonical_json_bytes(&value[key])?.len() == size);
+        for tightened in [false, true] {
+            if tightened {
+                let ExactCurrentState::ObjectRedaction(mut entry) =
+                    serde_json::from_value(row.clone())?
+                else {
+                    bail!("missing projection")
+                };
+                entry
+                    .value
+                    .tighten(serde_json::from_value(original.clone())?)?;
+                row["value"] = serde_json::to_value(entry.value)?;
+                for k in ["created_by", "updated_by", "updated_at", "actor_id"] {
+                    anyhow::ensure!(row["value"][key].get(k).is_none());
+                }
+            }
+            let exact: ExactCurrentState = serde_json::from_value(row.clone())?;
+            let ExactCurrentState::ObjectRedaction(entry) = &exact else {
+                bail!("wrong exact family")
+            };
+            entry.value.validate_at_revision(
+                row["selector"]["target_ref"].as_str().unwrap(),
+                &entry.revision,
+            )?;
+            let snapshot: arkret_wire::CurrentState = serde_json::from_value(row.clone())?;
+            let stored = arkret_canonical::canonical_json_bytes(&row)?;
+            anyhow::ensure!(
+                arkret_canonical::canonical_json_bytes(&serde_json::to_value(&snapshot)?)?
+                    == stored
+            );
+            anyhow::ensure!(
+                arkret_canonical::canonical_json_bytes(&serde_json::to_value(&exact)?)? == stored
+            );
+        }
+    }
+    Ok(())
+}
+
+// The exact gate consumes a commit already verified by the history layer.
+// Reuse a wire envelope here and vary only the replay inputs to that gate.
+fn verify_scan_handoff() -> Result<()> {
+    use arkret_models_applet::exact_current_state::{
+        ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
+    };
+    let vectors = load_artifact_json("fixtures/redaction-fixture.json")?;
+    let vectors = vectors["scan_handoff_vectors"]
+        .as_array()
+        .ok_or_else(|| anyhow!("missing scan handoff cases"))?;
+    anyhow::ensure!(vectors.len() == 4);
+    let exact = load_artifact_json("fixtures/exact-current-state-read-fixture.json")?;
+    let mut answer = exact["schema_validation_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["case_id"] == "redaction_message_present")
+        .ok_or_else(|| anyhow!("missing tightened message"))?["instance"]
+        .clone();
+    let request = ExactCurrentStateReadRequestBody {
+        stream_ref: serde_json::from_value(answer["effective_stream_head"]["stream_ref"].clone())?,
+        selector: serde_json::from_value(answer["current_state"]["selector"].clone())?,
+    };
+    let envelope = load_artifact_json("fixtures/applet-management-source-fixture.json")?;
+    let envelope = &envelope["governance_delivery_kats"]["source_rows"][0];
+    let mut event = envelope["event"].clone();
+    let initial = &answer["current_state"]["value"]["assertions"][1];
+    event["kind"] = json!("ak.message.redact");
+    event["payload"] = initial["value"].clone();
+    event["event_id"] = json!(
+        initial["tag_id"]
+            .as_str()
+            .unwrap()
+            .strip_suffix(":0")
+            .unwrap()
+    );
+    event["scope_ref"] = json!(request.stream_ref);
+    let event: arkret_wire::Event = serde_json::from_value(event)?;
+    let mut commit: arkret_wire::StreamCommit = serde_json::from_value(envelope["commit"].clone())?;
+    commit.event_ref = event.event_id.clone();
+    commit.stream_ref = request.stream_ref.clone();
+    commit.stream_position = 10;
+    for case in vectors {
+        let generation = case["authority_generation"].as_u64().unwrap();
+        commit.governance_generation = case["commit_generation"].as_u64().unwrap();
+        answer["governance_generation"] =
+            json!(case["response_generation"].as_u64().unwrap().to_string());
+        let response: ExactCurrentStateReadResponseBody = serde_json::from_value(answer.clone())?;
+        let accepted = response
+            .validate_scan_redaction(&request, generation, &commit, &event)
+            .is_ok();
+        anyhow::ensure!(accepted == (case["expected"] != "revision_unavailable"));
+        let result = if !accepted || case["source"] != format!("G{generation}") {
+            "revision_unavailable"
+        } else if case["observed_generation"]
+            .as_u64()
+            .is_some_and(|current| current != generation)
+        {
+            "relocate"
+        } else {
+            anyhow::ensure!(
+                answer["current_state"]["value"]["redacted_message"]
+                    .get("created_by")
+                    .is_none()
+            );
+            "install_tightened_stub"
+        };
+        anyhow::ensure!(case["expected"] == result);
+        if result != "install_tightened_stub" {
+            anyhow::ensure!(case["writes"] == 0);
+        }
+        let mut wrong = commit.clone();
+        wrong.stream_position = 12;
+        anyhow::ensure!(
+            response
+                .validate_scan_redaction(&request, generation, &wrong, &event)
+                .is_err()
+        );
+    }
+    Ok(())
 }

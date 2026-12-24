@@ -2005,6 +2005,7 @@ pub async fn key_backup_unlock_rejects_published_test_signing_material_live() ->
         &recovery_grant,
         signer.principal.core_id.as_str(),
         signer.principal.device_id.as_str(),
+        &signer.principal.pcr_realm_id,
         &signer.principal.device_signing_key.verifying_key(),
     )?;
     let recovery_client =
@@ -2103,6 +2104,7 @@ pub async fn key_backup_recovery_unlock_delete_binds_online_proof_without_sessio
         &recovery_grant,
         signer.principal.core_id.as_str(),
         signer.principal.device_id.as_str(),
+        &signer.principal.pcr_realm_id,
         &signer.principal.device_signing_key.verifying_key(),
     )?;
     let recovery_client =

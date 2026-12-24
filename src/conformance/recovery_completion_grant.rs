@@ -86,6 +86,11 @@ fn completion_vector() -> Result<CompletionVector> {
         account_handoff_grant: "g".repeat(43),
         expires_at: at + SignedDuration::from_mins(5),
         binding: AccountHandoffBinding::Bound {
+            principal_control_realm_id: completed.recovery_receipt.recovery_unit.events[0]
+                .event
+                .realm_id()
+                .context("fixture recovery receipt has no Account PCR")?
+                .clone(),
             principal_id: request
                 .accepted_device_possession_proof
                 .account_id

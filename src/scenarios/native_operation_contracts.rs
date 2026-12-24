@@ -899,7 +899,7 @@ pub async fn account_identity_creation() -> Result<()> {
     let onboarding: arkret_models_identity::AccountOnboardingState =
         serde_json::from_value(onboarding?)?;
     onboarding.validate()?;
-    let arkret_models_identity::AccountHandoffBinding::Bound { principal_id, did } =
+    let arkret_models_identity::AccountHandoffBinding::Bound { principal_id, did, .. } =
         &onboarding.binding
     else {
         anyhow::bail!("native onboarding did not observe the completed identity binding");

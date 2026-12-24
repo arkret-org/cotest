@@ -2095,7 +2095,7 @@ export async function pairSiblingDeviceSession(
         password: foundingSession.account.password,
       },
     });
-    expectBoundHandoff(pendingHandoff.binding, founding);
+    expectBoundHandoff(pendingHandoff.binding, founding, foundingSession.principalControlRealmId);
     const authorizedDeviceGeneration = await currentDeviceGeneration(
       request,
       foundingSession,
@@ -2209,7 +2209,7 @@ export async function pairSiblingDeviceSession(
       deviceId,
       deviceKey: holderKey,
     });
-    expectBoundHandoff(returningHandoff.binding, founding);
+    expectBoundHandoff(returningHandoff.binding, founding, foundingSession.principalControlRealmId);
     const grantUrl = `${coauth}/_arkret/gate/account/session-grants`;
     const grant = await expectJsonOk<{
       session_grant?: string;
@@ -2310,9 +2310,11 @@ export async function pairSiblingDeviceSession(
 function expectBoundHandoff(
   binding: Record<string, unknown>,
   principal: JointUser,
+  principalControlRealmId: string,
 ): void {
   expect(binding, "pairing handoff must be bound to the founding principal").toEqual({
     state: "bound",
+    principal_control_realm_id: principalControlRealmId,
     principal_id: principal.id,
     did: principal.did,
   });

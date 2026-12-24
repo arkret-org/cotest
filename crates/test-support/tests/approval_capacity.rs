@@ -118,3 +118,57 @@ fn independent_wip_and_management_layers_fit_the_event_carrier() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn management_review_union_on_create_and_replace() -> Result<()> {
+    use arkret_models_kernel::governance::operation_wire::PolicySetStatePayload;
+    let realm = RealmId::from_event_id(&EventId::from_digest(
+        arkret_canonical::DigestSuite::Sha256,
+        [1; 32],
+    ));
+    let actor = |i| json!({"kind":"account","account_id":{"principal_id":format!("ak:did_core:web:p{i}.example"),"station_id":"ak:did_core:web:station.example"}});
+    let roster = |start| json!({"approver_actor_ids":(start..start+8).map(actor).collect::<Vec<_>>(),"min_approver_count":8,"max_age_ms":1000});
+    let id = "ak:policy:0198ff00-0000-7000-8000-000000000001";
+    for family in ["agent", "applet"] {
+        let ops = format!("{family}_operations");
+        let target = format!("{family}_target");
+        let rule = |name, start| {
+            json!({"rule_id":name,"effect":"require_review","kind":family,
+            (ops.clone()):["join"],(target.clone()):{"kind":"all"},"review_requirement":roster(start)})
+        };
+        for expected in [
+            None,
+            Some(StreamCommitId::from_digest(arkret_canonical::sha256_bytes(
+                [42; 32],
+            ))),
+        ] {
+            let mut payload = json!({"policy_id":id,"expected_commit_id":expected,
+                "value":{"id":id,"schema":"ak.schema.policy.v1","realm_id":realm,"policy_kind":family,
+                "rules":[rule("first",0),rule("second",8)],"default_effect":"require_review",
+                "default_operations":["join"],"default_review_requirement":roster(16),
+                "created_by":actor(25),"created_at":"2026-12-24T08:00:00.000Z"}});
+            let valid = |value: &serde_json::Value| -> Result<bool> {
+                Ok(
+                    serde_json::from_value::<PolicySetStatePayload>(value.clone())?
+                        .validate()
+                        .is_ok(),
+                )
+            };
+            payload["value"]["rules"][1]["priority"] = json!(0);
+            assert!(!valid(&payload)?);
+            payload["value"]["rules"][1]["priority"] = json!(1);
+            assert!(valid(&payload)?);
+            payload["value"]["rules"][1]["priority"] = json!(0);
+            payload["value"]["rules"][1][&ops] = json!(["publish"]);
+            assert!(valid(&payload)?);
+            payload["value"]["rules"][1][&ops] = json!(["publish", "join"]);
+            assert!(!valid(&payload)?);
+            payload["value"]["rules"][1]["review_requirement"] = roster(0);
+            assert!(valid(&payload)?);
+            payload["value"]["rules"][1]["review_requirement"]["approver_actor_ids"][0]["account_id"]
+                ["station_id"] = json!("ak:did_core:web:other.example");
+            assert!(!valid(&payload)?);
+        }
+    }
+    Ok(())
+}

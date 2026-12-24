@@ -266,7 +266,7 @@ pub async fn create_returning_account_handoff(
     let binding: arkret_models_identity::account::AccountHandoffBinding =
         serde_json::from_value(handoff.binding.clone())?;
     ensure!(
-        matches!(binding, arkret_models_identity::account::AccountHandoffBinding::Bound { principal_id, did } if &principal_id == expected_principal && &did == expected_did),
+        matches!(binding, arkret_models_identity::account::AccountHandoffBinding::Bound { principal_id, did, .. } if &principal_id == expected_principal && &did == expected_did),
         "returning handoff is not bound to the accepted principal"
     );
     Ok(handoff)

@@ -63,6 +63,7 @@ enum CoauthGrantHolder {
         scope_details: serde_json::Map<String, Value>,
     },
     RecoveryCandidateDevice {
+        principal_control_realm_id: arkret_wire::RealmId,
         device_id: String,
     },
 }
@@ -464,12 +465,14 @@ impl MockCoauthIntrospectionServer {
         session_grant: &str,
         subject: &str,
         device_id: &str,
+        principal_control_realm_id: &arkret_wire::RealmId,
         holder_key: &ed25519_dalek::VerifyingKey,
     ) -> Result<()> {
         self.record(
             session_grant,
             subject,
             CoauthGrantHolder::RecoveryCandidateDevice {
+                principal_control_realm_id: principal_control_realm_id.clone(),
                 device_id: device_id.to_owned(),
             },
             holder_key,
@@ -515,7 +518,7 @@ impl MockCoauthIntrospectionServer {
             "mock issuer principal differs from its reserved coordinates"
         );
         if let CoauthGrantHolder::HumanDevice { device_id, .. }
-        | CoauthGrantHolder::RecoveryCandidateDevice { device_id } = &holder
+        | CoauthGrantHolder::RecoveryCandidateDevice { device_id, .. } = &holder
         {
             anyhow::ensure!(
                 coordinates
@@ -1236,7 +1239,7 @@ fn fixture_grant_metadata(
                     scope_details,
                 ))?),
             ),
-            CoauthGrantHolder::RecoveryCandidateDevice { device_id } => {
+            CoauthGrantHolder::RecoveryCandidateDevice { device_id, .. } => {
                 let device_id = DeviceId::new(device_id)?;
                 (
                     Some(device_id.clone()),
@@ -1255,6 +1258,13 @@ fn fixture_grant_metadata(
     scopes.dedup();
 
     let metadata = SessionGrantMetadata {
+        principal_control_realm_id: match holder {
+            CoauthGrantHolder::RecoveryCandidateDevice {
+                principal_control_realm_id,
+                ..
+            } => Some(principal_control_realm_id.clone()),
+            _ => None,
+        },
         id: coordinates.grant_ref.id.clone(),
         issuer_id: coordinates.grant_ref.issuer_id.clone(),
         account_id: coordinates.account_id.clone(),

@@ -131,6 +131,7 @@ impl Fixture {
         assert_eq!(session_public_key.thumbprint_sha256().unwrap(), jkt);
         let grant = arkret_models_kernel::session_grants::SessionGrantValidationMetadata {
             metadata: arkret_models_identity::SessionGrantMetadata {
+            principal_control_realm_id: None,
             id: arkret_identifiers::SessionGrantId::new(format!("ak:session_grant:{}",uuid::Uuid::now_v7())).unwrap(),
             issuer_id: state.service_core_id(),
             account_id: pcr.history.account.clone(),
