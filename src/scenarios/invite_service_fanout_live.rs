@@ -16,6 +16,7 @@
 //! keeps an account-subscribe long poll open before dispatch and proves that the
 //! durable fanout wakes it with the invite-delivery update.
 
+use crate::harness::CanonicalJsonBody as _;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -340,7 +341,7 @@ async fn receive_verified_fanout_batch(
     let ack_raw = expect_json(
         holder
             .post("/_arkret/self/device-messages/ack")
-            .json(&ack_request),
+            .canonical_json(&ack_request)?,
         StatusCode::OK,
     )
     .await?;
@@ -355,7 +356,7 @@ async fn receive_verified_fanout_batch(
             expect_json(
                 holder
                     .post("/_arkret/self/device-messages/ack")
-                    .json(&ack_request),
+                    .canonical_json(&ack_request)?,
                 StatusCode::OK,
             )
             .await?,

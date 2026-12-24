@@ -1,5 +1,6 @@
 //! A real runtime leaf admitted into an accepted Realm or native Sidecar group.
 
+use crate::harness::CanonicalJsonBody as _;
 use anyhow::{Context, Result, ensure};
 use arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody;
 use arkret_wire::ScopeRef;
@@ -591,10 +592,10 @@ async fn admit_and_consume(
         agent
             .runtime
             .post("/_arkret/self/device-messages/ack")
-            .json(&DeviceMessagesAcknowledgementRequestBody {
+            .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
                 acknowledged_indices: vec![0],
                 acknowledgement_token,
-            })
+            })?
             .send()
             .await?
             .error_for_status()?;

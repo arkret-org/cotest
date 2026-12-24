@@ -1,4 +1,5 @@
 //! Actual invitation delivery is proved by the recipient, never by Deferred.
+use crate::harness::CanonicalJsonBody as _;
 use arkret::ArkretMlsGroup;
 use arkret_models_collaboration::call_invitation::*;
 use arkret_models_collaboration::call_signal::*;
@@ -135,12 +136,12 @@ impl MlsPairOriginals {
         holder
             .client
             .post("/_arkret/self/device-messages/ack")
-            .json(
+            .canonical_json(
                 &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
                     acknowledged_indices: vec![0],
                     acknowledgement_token,
                 },
-            )
+            )?
             .send()
             .await?
             .error_for_status()?;

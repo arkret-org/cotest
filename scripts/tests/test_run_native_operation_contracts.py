@@ -213,6 +213,15 @@ class FrozenProductTests(unittest.TestCase):
         self.assertEqual(runner.native_service_names(["account_device_pairing"]), ("coland", "coauth"))
         self.assertEqual(runner.native_service_names(["account_device_pairing", "push_gateway"]), ("coland", "coauth", "floria"))
 
+    def test_scenario_parallelism_is_explicit_and_does_not_select_cases(self):
+        args = ["--output", "artifacts/example"]
+        self.assertEqual(runner.parse_arguments(args).test_threads, 1)
+        parallel = runner.parse_arguments(args + ["--test-threads", "3"])
+        self.assertEqual(parallel.test_threads, 3)
+        self.assertIsNone(parallel.case)
+        with patch.object(sys, "stderr"), self.assertRaises(SystemExit):
+            runner.parse_arguments(args + ["--test-threads", "0"])
+
     def test_failure_diagnostics_are_separate_and_do_not_bypass_the_native_gate(self):
         output = self.root / "artifacts/new-run"
         document = runner.gate.declarations()

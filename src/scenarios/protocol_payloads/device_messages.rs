@@ -1,5 +1,6 @@
 //! Phase 2 — `/_arkret/self/device-messages` send / duplicate / list / describe.
 
+use crate::harness::CanonicalJsonBody as _;
 use anyhow::{Context, Result};
 use reqwest::StatusCode;
 
@@ -161,12 +162,12 @@ async fn list_delivered_keeps_ciphertext_only(
                 .http()
                 .post(server.url("/_arkret/self/device-messages/ack"))
                 .bearer_auth(token)
-                .json(
+                .canonical_json(
                     &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
                         acknowledged_indices: vec![0],
                         acknowledgement_token,
                     },
-                ),
+                )?,
             StatusCode::OK,
         )
         .await?,
@@ -389,12 +390,12 @@ async fn exact_retry_after_expiry_returns_original_result(
             .http()
             .post(server.url("/_arkret/self/device-messages/ack"))
             .bearer_auth(token)
-            .json(
+            .canonical_json(
                 &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
                     acknowledged_indices: vec![0],
                     acknowledgement_token,
                 },
-            ),
+            )?,
         StatusCode::OK,
     )
     .await?;

@@ -49,8 +49,7 @@ async fn account_policy_recovery_retains_accepted_unit_and_issuer_originals() ->
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn account_device_revoke_retains_original() -> anyhow::Result<()>
-{
+async fn account_device_revoke_retains_original() -> anyhow::Result<()> {
     cotest::scenarios::native_operation_contracts::account_device_revoke().await
 }
 
@@ -146,11 +145,34 @@ async fn peer_consent_retains_real_hosting_current_request_and_worker_effects() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn agent_action_requests_retain_authenticated_home_and_governor_terminals() -> anyhow::Result<()> {
+async fn agent_action_requests_retain_authenticated_home_and_governor_terminals()
+-> anyhow::Result<()> {
     cotest::scenarios::native_operation_contracts::agent_action_requests().await
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn recovery_handoff_preserves_retirement_across_three_native_stations() -> anyhow::Result<()> {
-    cotest::scenarios::native_operation_contracts::recovery_handoff().await
+#[tokio::test(flavor = "current_thread")]
+async fn recovery_handoff_preserves_retirement_across_three_native_stations() -> anyhow::Result<()>
+{
+    // Three live MLS deployments are polled across nested recovery and
+    // handoff futures. Keep this extra stack local to the test, never the SUT.
+    let stack = std::env::var("RUST_MIN_STACK")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or_default()
+        .max(32 * 1024 * 1024);
+    std::thread::Builder::new()
+        .name("recovery-handoff".into())
+        .stack_size(stack)
+        .spawn(move || -> anyhow::Result<()> {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_stack_size(stack)
+                .enable_all()
+                .build()?;
+            runtime.block_on(async {
+                cotest::scenarios::native_operation_contracts::recovery_handoff().await
+            })
+        })?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }

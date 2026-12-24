@@ -1,4 +1,5 @@
 //! Native KeyPackage lifecycle with real issued members and a restored durable MLS snapshot.
+use crate::harness::CanonicalJsonBody as _;
 use anyhow::Result;
 use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
 use arkret_models_crypto::*;
@@ -219,7 +220,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         let mut restored=ArkretMlsGroup::restore_from_state_record(&restored_record)?;
         crate::scenarios::message_mls_cross_station_live::install_bindings(&mut restored,&[&alice,&bob]).await?;
         ensure!(restored.epoch()==1 && restored.group_id()==group_id,"recipient durable snapshot did not restore the accepted group");
-        bob.client.post("/_arkret/self/device-messages/ack").json(&DeviceMessagesAcknowledgementRequestBody { acknowledged_indices: vec![0], acknowledgement_token:ack }).send().await?.error_for_status()?;
+        bob.client.post("/_arkret/self/device-messages/ack").canonical_json(&DeviceMessagesAcknowledgementRequestBody { acknowledged_indices: vec![0], acknowledgement_token:ack })?.send().await?.error_for_status()?;
         phase.mark("keypackage_consume", line!());
         let receipt=RecipientMlsDurableReceipt {
             claim_id: claim.claim_id.clone().parse()?,
@@ -400,7 +401,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         "value":value
     });
     ensure!(
-        assembled.current_state_entries.iter().any(|entry| json!(entry) == expected),
+        assembled.compact_pages()?.iter().flatten().any(|entry| json!(entry) == expected),
         "peer bootstrap omitted or changed its accepted MIMI binding Current"
     );
     phase.mark("verify_mimi_message", line!());

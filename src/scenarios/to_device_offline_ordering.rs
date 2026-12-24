@@ -28,6 +28,7 @@
 //! Additional probes cover read-only pagination, partial and cross-bound
 //! acknowledgements, concurrent retry and logical message target conflicts.
 
+use crate::harness::CanonicalJsonBody as _;
 use anyhow::{Result, anyhow, bail};
 use arkret_models_kernel::device_messages::{
     DeviceMessagesAcknowledgementRequestBody, DeviceMessagesSendRequestBody,
@@ -253,12 +254,12 @@ async fn ack_to_device(
             .http()
             .post(server.url("/_arkret/self/device-messages/ack"))
             .bearer_auth(recipient_token)
-            .json(
+            .canonical_json(
                 &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
                     acknowledged_indices: vec![0, 1, 2],
                     acknowledgement_token: acknowledgement_token.to_owned(),
                 },
-            ),
+            )?,
         StatusCode::OK,
     )
     .await?)?;
@@ -434,12 +435,12 @@ pub async fn device_ack_rejects_cross_binding_without_pruning(same_account: bool
     assert_eq!(queue_ids(&other_page)?, vec![other_id]);
     let first_ack = delivery_token(&first_page)?;
     let denied = expect_json(
-        other.post("/_arkret/self/device-messages/ack").json(
+        other.post("/_arkret/self/device-messages/ack").canonical_json(
             &DeviceMessagesAcknowledgementRequestBody {
                 acknowledged_indices: vec![0],
                 acknowledgement_token: first_ack.clone(),
             },
-        ),
+        )?,
         StatusCode::BAD_REQUEST,
     )
     .await?;
@@ -781,12 +782,12 @@ async fn ack_count(client: &crate::harness::TestActorClient, token: &str) -> Res
 
 async fn ack_indices(client: &crate::harness::TestActorClient, token: &str, acknowledged_indices: Vec<u8>) -> Result<u64> {
     let outcome = expect_json(
-        client.post("/_arkret/self/device-messages/ack").json(
+        client.post("/_arkret/self/device-messages/ack").canonical_json(
             &DeviceMessagesAcknowledgementRequestBody {
                 acknowledged_indices,
                 acknowledgement_token: token.to_owned(),
             },
-        ),
+        )?,
         StatusCode::OK,
     )
     .await?;

@@ -21,6 +21,7 @@
 //!    identity is `duplicate_conflict` at both Stations, Y's privacy failures share one opaque
 //!    `claim_failed` view, and X closes a relayed failure as `claim_failed`.
 
+use crate::harness::CanonicalJsonBody as _;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -1041,10 +1042,10 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
     carol
         .client
         .post("/_arkret/self/device-messages/ack")
-        .json(&DeviceMessagesAcknowledgementRequestBody {
+        .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
             acknowledged_indices: vec![0],
             acknowledgement_token,
-        })
+        })?
         .send()
         .await?
         .error_for_status()?;

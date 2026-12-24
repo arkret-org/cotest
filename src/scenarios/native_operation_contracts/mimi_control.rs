@@ -291,12 +291,7 @@ pub(super) async fn exercise(
         Hash::new(arkret_canonical::canonical_sha256(&unsigned_body)?)?,
         server.trust_domain().as_str(),
     );
-    let mut bytes = format!(
-        "{}\n",
-        arkret_wire::ProofContextId::MIMI_UPDATE_CONSENT_REQUEST_PROOF_V1
-    )
-    .into_bytes();
-    bytes.extend(arkret_wire::service_operation_proof_binding_bytes(
+    let bytes = arkret_wire::service_operation_proof_binding_bytes(
         arkret_wire::ProofContextId::MIMI_UPDATE_CONSENT_REQUEST_PROOF_V1,
         arkret_wire::ServiceOperationId::PEER_MIMI_CONSENT_COMMAND_UPDATE_V1,
         Some(json!(alice.actor)),
@@ -306,7 +301,7 @@ pub(super) async fn exercise(
         ],
         &proof.payload_digest,
         &proof,
-    )?);
+    )?;
     let mut value = unsigned_body;
     value["signature"] = serde_json::to_value(sign(alice, proof, &bytes)?)?;
     let update: MimiUpdateConsentRequestBody = serde_json::from_value(value)?;

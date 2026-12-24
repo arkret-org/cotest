@@ -136,12 +136,18 @@ def build_cadra_peer(output, environment):
     return product
 
 
-def main():
+def parse_arguments(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="A new directory inside Cotest artifacts.")
     parser.add_argument("--case", choices=sorted(gate.declarations()["cases"]), action="append",
                         help="Development execution only; a selected case never certifies full acceptance.")
-    args = parser.parse_args()
+    parser.add_argument("--test-threads", type=int, default=1, choices=(1, 2, 3),
+                        help="Concurrent isolated scenarios. Provision sufficient PostgreSQL connections before increasing the default.")
+    return parser.parse_args(arguments)
+
+
+def main():
+    args = parse_arguments()
     output = args.output.resolve()
     gate.require(output.is_relative_to((gate.REPO / "artifacts").resolve()), "native evidence must stay in owning ignored artifacts")
     output.mkdir(parents=True, exist_ok=False)
@@ -179,7 +185,7 @@ def main():
     environment["COTEST_NATIVE_FAILURE_DIAGNOSTICS_DIR"] = str(diagnostics)
     document = gate.declarations()
     command = [sys.executable, "-B", str(gate.REPO / "scripts/run-native-rust-tests.py"), "--",
-               "cargo", "test", "--locked", "--test", "native_operation_contracts", "--", "--nocapture", "--test-threads=1"]
+               "cargo", "test", "--locked", "--test", "native_operation_contracts", "--", "--nocapture", f"--test-threads={args.test_threads}"]
     if args.case:
         for identifier, case in document["cases"].items():
             if identifier not in args.case:

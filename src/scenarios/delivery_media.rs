@@ -1,3 +1,4 @@
+use crate::harness::CanonicalJsonBody as _;
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, anyhow};
@@ -45,12 +46,12 @@ pub async fn to_device_messages_are_idempotent_opaque_and_drained_once() -> Resu
     let bootstrap = expect_json(alice.get("/_arkret/self/device-messages"), StatusCode::OK).await?;
     if let Some(acknowledgement_token) = bootstrap["acknowledgement_token"].as_str() {
         expect_json(
-            alice.post("/_arkret/self/device-messages/ack").json(
+            alice.post("/_arkret/self/device-messages/ack").canonical_json(
                 &DeviceMessagesAcknowledgementRequestBody {
                     acknowledged_indices: vec![0],
                     acknowledgement_token: acknowledgement_token.to_owned(),
                 },
-            ),
+            )?,
             StatusCode::OK,
         )
         .await?;
@@ -151,13 +152,13 @@ pub async fn to_device_messages_are_idempotent_opaque_and_drained_once() -> Resu
                     .http()
                     .post(server.url("/_arkret/self/device-messages/ack"))
                     .bearer_auth(&token)
-                    .json(&DeviceMessagesAcknowledgementRequestBody {
+                    .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
                         acknowledged_indices: vec![0],
                         acknowledgement_token: delivered["acknowledgement_token"]
                             .as_str()
                             .unwrap()
                             .to_owned(),
-                    }),
+                    })?,
                 StatusCode::OK,
             )
             .await?,

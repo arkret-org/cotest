@@ -27,6 +27,7 @@
 //!
 //! Cross-Station Welcome delivery needs a second Station and is not exercised here.
 
+use crate::harness::CanonicalJsonBody as _;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -959,10 +960,10 @@ async fn run_lifecycle(
 
     bob.client
         .post("/_arkret/self/device-messages/ack")
-        .json(&DeviceMessagesAcknowledgementRequestBody {
+        .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
             acknowledged_indices: vec![0],
             acknowledgement_token,
-        })
+        })?
         .send()
         .await?
         .error_for_status()?;

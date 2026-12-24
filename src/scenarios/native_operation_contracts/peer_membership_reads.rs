@@ -116,8 +116,32 @@ pub(super) async fn exercise(
         &bootstrap_request,
     )
     .await?;
+    let first: PeerBootstrapFirst = serde_json::from_value(bootstrap)?;
+    ensure!(first.request_id == bootstrap_request.request_id && &first.snapshot.manifest.realm_id == realm,
+        "bootstrap manifest did not bind the original request");
+    let generation = first.snapshot.manifest.governance_generation;
+    let mut assembly = first.snapshot.start()?;
+    while let Some((id, token)) = assembly.continuation()? {
+        let mut next = bootstrap_request.clone();
+        next.snapshot_id = Some(id.clone());
+        next.cursor = Some(token.to_owned());
+        next.governance_generation = Some(generation);
+        next.validate_selectors()?;
+        let page: PeerBootstrapPage = serde_json::from_value(
+            peer(station, "/_arkret/peer/realm-joins/bootstrap", &next).await?,
+        )?;
+        ensure!(page.request_id == bootstrap_request.request_id, "unbound bootstrap page");
+        assembly.push(page.snapshot_page)?;
+    }
     let bootstrap_received_at = arkret_canonical::Timestamp::now();
-    let answer: PeerRealmJoinBootstrapResponseBody = serde_json::from_value(bootstrap.clone())?;
+    let answer = PeerRealmJoinBootstrapResponseBody {
+        request_id: first.request_id,
+        authority_bundle: first.authority_bundle,
+        producer_signer_fact: first.producer_signer_fact,
+        snapshot: assembly.finish()?,
+    };
+    answer.validate_genesis_producer_fact()?;
+    let bootstrap = serde_json::to_value(&answer)?;
     ensure!(
         answer.request_id == bootstrap_request.request_id
             && &answer.snapshot.realm_id == realm

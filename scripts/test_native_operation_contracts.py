@@ -352,6 +352,27 @@ class NativeOperationContractGates(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exact accepted Realm"):
             gate.native_genesis_realm(original)
 
+    def test_mimi_claim_uses_both_signed_sources_and_the_local_ledger(self):
+        request = {"claim_request_token": "token", "target_keypackage_ref": "pkg", "mls_group_id": "group"}
+        identity = {"claim_request_token": "token", "request_digest": "sha256:" + gate.canonical_digest(request)}
+        material = {"keypackage_ref": "pkg", "keypackage": "bytes"}
+        claim = dict(material, capabilities=["mimi.content.v1"], claim_attestation=dict(identity))
+        outcome = {"claim_receipt": dict(identity), "claims": [claim]}
+        response = {"state": "claimed", "claim_request_token": "token", "claim_outcome": outcome}
+        ledger = dict(identity, state="claimed", outcome=outcome, key_package_use="single_use")
+        evidence = {"request": request, "accepted": response, "replay": response, "material": material,
+                    "originals": {"ledger": ledger, "package": dict(material, claimed_by_mls_group_id="group")}}
+        gate.mimi_claim(evidence)
+        for source in (claim["claim_attestation"], outcome["claim_receipt"], ledger):
+            for key, value in identity.items():
+                source[key] = "different"
+                with self.assertRaises(ValueError):
+                    gate.mimi_claim(evidence)
+                source[key] = value
+        outcome["claim_request_token"] = "token"
+        with self.assertRaises(ValueError):
+            gate.mimi_claim(evidence)
+
     def test_authenticated_snapshot_pages_cannot_be_lost_or_reordered(self):
         pages = [[{"key": 1}], [{"key": 2}]]
         manifest = {"page_digests": ["sha256:" + gate.canonical_digest(p) for p in pages],
@@ -361,6 +382,29 @@ class NativeOperationContractGates(unittest.TestCase):
         for altered in (pages[:1], pages[::-1], [pages[0], pages[0]]):
             with self.assertRaises(ValueError):
                 gate.snapshot_pages(dict(stored, pages=altered))
+
+    def test_peer_bootstrap_requires_each_original_continuation(self):
+        request = {"request_id": "r", "member_account_id": "member"}
+        manifest = {"snapshot_id": "s", "governance_generation": "0"}
+        response = {"request_id": "r", "snapshot": {"manifest": manifest, "pages": [[1], [2]]}}
+        def exchange(body, result):
+            return {"operation_id": "ak.peer.realm_join.read.bootstrap.v1",
+                    "request_body": body, "response_body": dict(result, request_id="r")}
+        rows = [
+            exchange(request, {"snapshot": {"manifest": manifest, "next_cursor": "first"}}),
+            exchange(dict(request, **manifest, cursor="first"), {"snapshot_page": {
+                "snapshot_id": "s", "page_index": 0, "entries": [1], "next_cursor": "second"}}),
+            exchange(dict(request, **manifest, cursor="second"), {"snapshot_page": {
+                "snapshot_id": "s", "page_index": 1, "entries": [2]}}),
+        ]
+        gate.verify_bootstrap_pages(request, response, rows)
+        for invalid in (rows[:-1], rows[:1] + rows[:0:-1], rows + rows[-1:]):
+            with self.assertRaises(ValueError):
+                gate.verify_bootstrap_pages(request, response, invalid)
+        for field in ("cursor", "member_account_id", "governance_generation", "snapshot_id"):
+            changed = dict(rows[-1], request_body={**rows[-1]["request_body"], field: "other"})
+            with self.assertRaises(ValueError):
+                gate.verify_bootstrap_pages(request, response, rows[:-1] + [changed])
 
     def test_snapshot_receive_cut_cannot_be_an_earlier_remote_signature_or_expired_time(self):
         evidence = {"bootstrap": {"authority_bundle": {"current_assertion": {
@@ -706,6 +750,7 @@ class AppletInstallationProofGates(unittest.TestCase):
     def test_applet_source_instance_original_current_and_replay_mutations_refuse(self):
         evidence=self.component()
         changes=[
+            lambda x:x["observations"]["exchanges"][0]["response_body"]["plan"].update(package_digest="other-package"),
             lambda x:x["snapshots"]["installed"]["sources"][0].update(install_id="other-instance"),
             lambda x:x["snapshots"]["revoked"]["grants"][0].update(status="active"),
             lambda x:x["snapshots"]["after_replays"]["events"].append({"unexpected":"queued"}),

@@ -54,7 +54,8 @@ def check(e, *, require, digest, decode):
             'Applet management changed its accepted installation originals')
     quota = [c for c in grant['event']['payload']['grant']['constraints'] if c['constraint_kind'] == 'quota']
     require(len(quota) == 1 and quota[0]['max_operation_count'] == 3 and
-            quota[0]['period'] == 'P1D' and quota[0]['constraint_scope'] == 'per_realm',
+            quota[0]['constraint_subkind'] == 'rate' and quota[0]['effect'] == 'allow' and
+            quota[0]['period_ms'] == 86_400_000 and quota[0]['constraint_scope'] == 'per_realm',
             'Applet management lacks a real finite creation quota')
     configuration = e['configuration_request']
     configure = configuration | {'command': 'configure'}

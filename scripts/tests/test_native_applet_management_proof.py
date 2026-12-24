@@ -48,7 +48,7 @@ def fixture():
     install = {'applet_id': applet, 'service_id': service, 'registration_epoch': 'epoch',
                'effective_status': 'installed', 'rejections': [], 'registration_event_id': 'registration',
                'capability_grant_ids': ['grant']}
-    quota = {'constraint_kind': 'quota', 'max_operation_count': 3, 'period': 'P1D', 'constraint_scope': 'per_realm'}
+    quota = {'constraint_kind': 'quota', 'max_operation_count': 3, 'constraint_subkind': 'rate', 'effect': 'allow', 'period_ms': 86_400_000, 'constraint_scope': 'per_realm'}
     registration = {'event': {'event_id': 'registration', 'scope_ref': scope}, 'commit': {'commit_id': 'registration-commit'}}
     grant = {'event': {'event_id': 'grant', 'payload': {'grant': {'subject': actor,
              'actions': package['requested_scopes'], 'constraints': [quota]}}}, 'commit': {'commit_id': 'grant-commit'}}
@@ -127,6 +127,8 @@ class NativeAppletManagementProofTests(unittest.TestCase):
     def test_orthogonal_link_and_effect_corruptions_are_rejected(self):
         changes = [
             lambda e: e['scope'].pop(),
+            lambda e: e['grant']['event']['payload']['grant']['constraints'][0].update(period_ms=86_400),
+            lambda e: e['grant']['event']['payload']['grant']['constraints'][0].update(effect='deny'),
             lambda e: e['bot_committed']['event']['payload']['active_endpoint_keys'][0].update(possession_signature=''),
             lambda e: e['snapshots']['after_conflict']['actors'][0]['actor_id']['realm_actor_id'].update(bot_id='ak:bot:forged'),
             lambda e: e.update(governor=e['account_station']),

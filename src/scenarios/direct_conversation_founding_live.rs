@@ -27,6 +27,7 @@
 //! `failed_precondition`, including while the peer's claim is pending and its
 //! Station is offline. Neither refusal leaves a committed Event.
 
+use crate::harness::CanonicalJsonBody as _;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -2133,10 +2134,10 @@ async fn run(
     }
     bob.client
         .post("/_arkret/self/device-messages/ack")
-        .json(&DeviceMessagesAcknowledgementRequestBody {
+        .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
             acknowledged_indices: vec![0],
             acknowledgement_token,
-        })
+        })?
         .send()
         .await?
         .error_for_status()?;

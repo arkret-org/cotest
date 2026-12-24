@@ -599,7 +599,9 @@ def account_policy_recovery(evidence):
             metadata["device_binding"]["authorization_event_id"] == completion["device_authorization_event_ref"]["event_id"] and
             metadata["device_binding"]["device_generation"] == completion["new_device_generation"] and
             proof["purpose"] == "recovery_completion_grant_issue" and proof["account_id"] == account and
-            proof["session_intent_digest"] == "sha256:" + canonical_digest({"receipt_digest": completion["terminal_receipt_digest"], "initial_session": initial}),
+            proof["session_intent_digest"] == "sha256:" + canonical_digest({
+                "transaction_id": receipt["transaction_id"], "receipt_digest": completion["terminal_receipt_digest"],
+                "initial_session": initial}),
             "completion metadata or fresh accepted-device PoP changed its actual native authority")
     ledger = originals["issuance"]
     require(ledger["issuer_id"] == issuer and ledger["principal_id"] == account["principal_id"] and
@@ -940,6 +942,28 @@ def snapshot_pages(stored):
     return manifest, [entry for page in pages for entry in page]
 
 
+def verify_bootstrap_pages(request, response, exchanges):
+    manifest, pages = response["snapshot"]["manifest"], response["snapshot"]["pages"]
+    rows = [row for row in exchanges if row["operation_id"] == "ak.peer.realm_join.read.bootstrap.v1"]
+    require(len(rows) == 1 + len(pages) and rows[0]["request_body"] == request,
+            "bootstrap manifest or continuations missing")
+    first = rows[0]["response_body"]
+    cursor = first["snapshot"].get("next_cursor")
+    require(first == {**response, "snapshot": {"manifest": manifest, "next_cursor": cursor}},
+            "assembled bootstrap changed the original manifest")
+    for index, (page, row) in enumerate(zip(pages, rows[1:])):
+        require(cursor and row["request_body"] == {
+            **request, "cursor": cursor, "snapshot_id": manifest["snapshot_id"],
+            "governance_generation": manifest["governance_generation"]},
+            "bootstrap continuation changed its member, cursor or authority")
+        expected = {"snapshot_id": manifest["snapshot_id"], "page_index": index, "entries": page}
+        cursor = row["response_body"]["snapshot_page"].get("next_cursor")
+        if index + 1 < len(pages):
+            expected["next_cursor"] = cursor
+        require(row["response_body"] == {"request_id": request["request_id"], "snapshot_page": expected},
+                "bootstrap page differs from its authenticated HTTP exchange")
+
+
 def native_snapshot_receive_cut(evidence):
     response = evidence["bootstrap"]
     assertion = response["authority_bundle"]["current_assertion"]
@@ -992,9 +1016,9 @@ def peer_membership_reads(evidence, genesis, observations):
             int(bundle["generation_entries"][-1]["certificate"]["device_generation"])==int(keys["device_generations"][0]["generation_state"]["current_device_generation"]) and
             bool(attestation.get("signature")),
             "peer device attestation substituted the original accepted key or generation")
+    verify_bootstrap_pages(request, response, observations["exchanges"])
     by_id={row["operation_id"]:row for row in observations["exchanges"]}
     for operation, request_member, response_member in [
-        ("ak.peer.realm_join.read.bootstrap.v1","bootstrap_request","bootstrap"),
         ("ak.peer.realm_join.read.preview.v1","preview_request","preview"),
         ("ak.peer.keys.read.lookup.v1","keys_request","keys")]:
         require(by_id[operation]["request_body"]==evidence[request_member] and by_id[operation]["response_body"]==evidence[response_member],
@@ -1286,7 +1310,7 @@ def capture_blob(evidence):
             == ready["capture_metadata"]["artifact"]
             and parts[1].get_payload(decode=True).decode() == body["stopped_state_commit_id"]
             == stored["stopped_state_commit_id"] == stop["commit"]["commit_id"]
-            and stop["commit"]["previous_commit_ref"] == start["commit"]["commit_id"] == ready["expected_commit_id"]
+            and stop["commit"]["previous_commit_id"] == start["commit"]["commit_id"] == ready["expected_commit_id"]
             and stored["start_event_id"] == start["event"]["event_id"]
             and stop["event"]["payload"]["recording_transition"]["to"] == "stopped"
             and ready["to"] == "ready" and evidence["pending_read"] == 404
@@ -1696,7 +1720,7 @@ def mimi_claim(evidence):
     request=evidence["request"]
     accepted=evidence["accepted"]
     require(accepted==evidence["replay"] and
-            accepted["state"]=="claimed" and accepted["claim_request_id"]==request["claim_request_id"],
+            accepted["state"]=="claimed" and accepted["claim_request_token"]==request["claim_request_token"],
             "MIMI did not preserve its actual local accepted original")
     outcome=accepted["claim_outcome"]
     ledger=evidence["originals"]["ledger"]
@@ -1706,6 +1730,12 @@ def mimi_claim(evidence):
             ledger["request_digest"]=="sha256:"+canonical_digest(request) and len(outcome["claims"])==1,
             "MIMI lacks its exact real single-use claim CAS and digest")
     claim=outcome["claims"][0]
+    receipt, attestation = outcome["claim_receipt"], claim["claim_attestation"]
+    require("claim_request_token" not in outcome and
+            all(source["claim_request_token"] == request["claim_request_token"] and
+                source["request_digest"] == ledger["request_digest"]
+                for source in (ledger, receipt, attestation)),
+            "MIMI claim token or digest differs from its signed originals")
     require(claim["keypackage_ref"]==material["keypackage_ref"]==package["keypackage_ref"]==request["target_keypackage_ref"] and
             claim["keypackage"]==material["keypackage"] and "mimi.content.v1" in claim["capabilities"] and
             package["claimed_by_mls_group_id"]==request["mls_group_id"],
@@ -1793,11 +1823,13 @@ def mimi_message(evidence):
             "MIMI lost the participant-signed original or substituted its encrypted slot")
     transcript = {key: value for key, value in receipt.items() if key != "proof"}
     transcript["context"] = "ak.mimi_content_mapping_receipt_proof.v1"
+    signing_bytes = (transcript["context"] + "\n" + json.dumps(
+        transcript, ensure_ascii=False, sort_keys=True, separators=(",", ":"))).encode()
     require("context" not in receipt and receipt == evidence["response"]["content_mapping_receipt"] and
             receipt["mapped_event_id"] == event["event_id"] == evidence["response"]["event_id"] and
             receipt["original_envelope_digest"] == "sha256:" + canonical_digest(request) and
             receipt["mimi_room_uri"] == binding["mimi_room_uri"] and
-            receipt["proof"]["payload_digest"] == "sha256:" + canonical_digest(transcript) and
+            receipt["proof"]["payload_digest"] == "sha256:" + hashlib.sha256(signing_bytes).hexdigest() and
             bool(receipt["proof"].get("signature")) and "jws" not in receipt["proof"],
             "MIMI receipt did not bind its admitted original and room")
 
