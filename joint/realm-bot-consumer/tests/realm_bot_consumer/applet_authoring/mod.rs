@@ -4441,6 +4441,13 @@ let entries={
                 description: None,
                 extra: Default::default(),
             });
+        // Registration is the scope ceiling for this endpoint. Include the
+        // actual blob operations before signing its registration epoch.
+        native.package.requested_scopes.extend([
+            "ak.self.blob.resource.get.v1".to_owned(),
+            "ak.self.blob.command.presign.v1".to_owned(),
+            "ak.self.blob.command.upload.v1".to_owned(),
+        ]);
         realm_actor_mls_fixture::enable(&mut native.package);
         factory
             .packages
