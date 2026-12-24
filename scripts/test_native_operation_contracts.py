@@ -705,12 +705,13 @@ class AppletInstallationProofGates(unittest.TestCase):
         def material(active):
             return {"applet_id":"component-applet","service_id":"component-service","effective_scope":scope,"registration":reg,"grant_events":[grant],
                     "current_binding":({"status":"active","registration_ref":registration_ref,"registration_epoch":"component-epoch","service_id":"component-service"} if active else {"status":"inactive"})}
-        plan = {"capability_revocations":[{"grant_id":"component-grant","expected_commit_id":grant["commit"]["commit_id"]}],"membership_removals":[],"widget_token_refs":[]}
+        fences = [f"ak:applet_fence:{reg['event']['event_id']}:runtime"]
+        plan = {"registration_event_id":reg["event"]["event_id"],"planned_fence_refs":fences,"capability_revocations":[{"grant_id":"component-grant","expected_commit_id":grant["commit"]["commit_id"]}],"membership_removals":[],"widget_token_refs":[]}
         revoke_request = {"revoke_plan_digest":"sha256:"+gate.canonical_digest(plan),"capability_revoke_events":[{"event":revoke["event"]}],"membership_state_events":[]}
         head = {"commit_id":revoke["commit"]["commit_id"],"stream_ref":scope,"stream_position":2}
         outcome = {"revoke_plan_digest":revoke_request["revoke_plan_digest"],"effective_stream_head":head,
                    "capability_revoke_commit_refs":[dict(head, event_id=revoke["event"]["event_id"])],
-                   "membership_state_commit_refs":[], "local_effect_refs":["component-applet"]}
+                   "membership_state_commit_refs":[], "local_effect_refs":fences}
         evidence = {"realm_id":"component-realm","station_id":"component-station","actor_id":actor,"package":package,
                     "service_resolution":{"service_id":"component-service","service_kind":"applet_service","method_history_evidence":{"component_only":True}},
                     "install_request":request,"installed":install,"install_replay":install,"old_install_replay":install,"install_key":"component-install-key",

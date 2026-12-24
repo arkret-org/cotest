@@ -1,7 +1,7 @@
 import { expect, type APIRequestContext, type APIResponse } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
 import { authHeaders, canonicalJson, createRealmApi, prepareSignedEventBatchSubmissionsApi, signedEventEnvelope, sha256CanonicalJson } from "../../helpers/coland-api";
-import type { ActorId } from "../../helpers/generated/spec-wire-objects";
+import type { AppletRevokePlan, AppletRevokeResponseBody } from "../../helpers/generated/spec-wire-objects";
 
 
 export async function createAppletInstallRealm(
@@ -47,22 +47,9 @@ export async function revokeAppletRuntime(
   // Every capability intent's `expected_commit_id` is copied byte-for-byte into
   // the caller-signed `CapabilityRevokePayload`, and every managed membership
   // intent gets one caller-signed `ak.member.state` removal.
-  const plan = JSON.parse(previewText) as {
-    revoke_plan: {
-      registration_epoch: string;
-      reason_code: string;
-      capability_revocations: Array<{
-        grant_id: string;
-        expected_commit_id: string;
-        reason_code: string;
-      }>;
-      membership_removals: Array<{
-        member_actor_id: ActorId;
-        membership: "leave" | "remove";
-        reason_code: string;
-      }>;
-    };
-  };
+  const plan = JSON.parse(previewText) as { revoke_plan: AppletRevokePlan };
+  const fences = [`ak:applet_fence:${plan.revoke_plan.registration_event_id}:runtime`];
+  expect(plan.revoke_plan.planned_fence_refs).toEqual(fences);
   expect(plan).not.toHaveProperty("revoke_plan_digest");
   const revokePlanDigest = `sha256:${sha256CanonicalJson(plan.revoke_plan)}`;
   // The Realm controller's own authority comes from the committed genesis
@@ -125,15 +112,15 @@ export async function revokeAppletRuntime(
     });
     const responseText = await response.text();
     expect(response.status(), responseText).toBe(200);
-    const outcome = JSON.parse(responseText) as Record<string, unknown>;
+    const outcome = JSON.parse(responseText) as AppletRevokeResponseBody;
     expect(outcome.revoke_plan_digest).toBe(revokePlanDigest);
     expect(outcome).not.toHaveProperty("steps");
     expect(outcome).not.toHaveProperty("status");
-    const grants = outcome.capability_revoke_commit_refs as Record<string, unknown>[];
-    const members = outcome.membership_state_commit_refs as Record<string, unknown>[];
+    const grants = outcome.capability_revoke_commit_refs;
+    const members = outcome.membership_state_commit_refs;
     expect(grants.map(ref => ref.event_id)).toEqual(revokeEvents.map(event => event.event_id));
     expect(members.map(ref => ref.event_id)).toEqual(membershipEvents.map(event => event.event_id));
-    expect(outcome.local_effect_refs).toEqual([appletId]);
+    expect(outcome.local_effect_refs).toEqual(fences);
     const refs = [...grants, ...members];
     expect(outcome.effective_stream_head).toMatchObject({ stream_ref: effectiveScope });
     const last = refs[refs.length - 1];

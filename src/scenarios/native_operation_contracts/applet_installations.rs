@@ -330,7 +330,8 @@ async fn scenario() -> Result<Value> {
         .await?,
     )?;
     ensure!(
-        preview.revoke_plan.capability_revocations.len() == 1
+        preview.revoke_plan.registration_event_id == registration.event.event_id
+            && preview.revoke_plan.capability_revocations.len() == 1
             && preview.revoke_plan.membership_removals.is_empty()
             && preview.revoke_plan.widget_token_refs.is_empty(),
         "revoke preview did not select exactly the accepted Service parent"
@@ -381,7 +382,7 @@ async fn scenario() -> Result<Value> {
     let revoked = expect_json(send_revoke(), reqwest::StatusCode::OK).await?;
     let outcome: AppletRevokeResponseBody = serde_json::from_value(revoked.clone())?;
     let revoke = accepted_full_view(&member.client, &revoke_event.event_id).await?;
-    outcome.validate_for_request(&revoke_request)?;
+    outcome.validate_for_plan(&preview.revoke_plan, &revoke_request)?;
     ensure!(
         outcome.revoke_plan_digest == revoke_request.revoke_plan_digest
             && revoke.event == revoke_event
@@ -439,13 +440,21 @@ async fn scenario() -> Result<Value> {
     )?;
     let revoke_replay = expect_json(send_revoke(), reqwest::StatusCode::OK).await?;
     let mut changed = revoke_request.clone();
-    changed.revoke_plan_digest = arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&"different plan")?)?;
+    changed.revoke_plan_digest =
+        arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&"different plan")?)?;
     let conflict = expect_json(
-        member.client.post(&revoke_path).header("idempotency-key", &revoke_key).json(&changed),
+        member
+            .client
+            .post(&revoke_path)
+            .header("idempotency-key", &revoke_key)
+            .json(&changed),
         reqwest::StatusCode::CONFLICT,
-    ).await?;
-    ensure!(conflict["type"] == "https://arkret.org/problems/duplicate_conflict",
-        "changed Applet revoke plan must fail against the original key before reevaluation");
+    )
+    .await?;
+    ensure!(
+        conflict["type"] == "https://arkret.org/problems/duplicate_conflict",
+        "changed Applet revoke plan must fail against the original key before reevaluation"
+    );
     let old_install_replay = expect_json(send_install(), reqwest::StatusCode::OK).await?;
     let after_replays = originals(database, &realm, &install.applet_id).await?;
     ensure!(

@@ -21,7 +21,6 @@ use arkret_models_kernel::events_payloads::device_identity::{
 use arkret_models_kernel::events_payloads::key_backup::{
     ControllerBackupTrustAnchor, UnsignedKeyBackupActiveSeries,
 };
-use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, BackupId,
     BackupSeriesId, Base64UrlString, DeviceId, DidCoreId, DidUrl, Event, EventId, Hash,
@@ -849,22 +848,86 @@ pub async fn erase_requires_successful_series_switch() -> Result<()> {
     let pointer = f.signer.pointer(
         &series,
         2,
-        vec![old],
+        vec![old.clone()],
         Some(&current_commit_id),
         &revoked.commit_id,
     )?;
+    let submitted = crate::publication::initial_submission(pointer, "")?;
     let accepted = expect_json(
-        canonical_post(
-            &f.events_a,
-            "/_arkret/self/events",
-            &crate::publication::initial_submission(pointer, "")?,
-        )?,
+        canonical_post(&f.events_a, "/_arkret/self/events", &submitted)?,
         StatusCode::OK,
     )
     .await?;
     ensure!(accepted["status"] == "committed");
+    let before_erase = listing(&f.client_b).await?.active_series;
+    let BackupActiveSeriesPointer::Active {
+        retained_superseded_series_ids,
+        superseded_retention_revision: 1,
+        current_commit_id: switch_commit,
+        ..
+    } = &before_erase.secret_storage
+    else {
+        anyhow::bail!("missing supersession cut")
+    };
+    ensure!(retained_superseded_series_ids == std::slice::from_ref(&old));
+    let third = BackupSeriesId::new("ak:backup_series:01904100-0000-7000-8000-0000000000e6")?;
+    let packet = f.signer.backup(
+        "ak:backup:01904100-0000-7000-8000-0000000000e7",
+        &third,
+        b"third",
+        f.seed_a,
+    )?;
+    expect_json(
+        client
+            .put(&format!(
+                "/_arkret/self/keys/backups/{}",
+                packet.backup_id.as_str()
+            ))
+            .header("Idempotency-Key", "third-series")
+            .json(&packet.upload_for_path(&packet.backup_id)?),
+        StatusCode::OK,
+    )
+    .await?;
+    let next_submission = |ids| -> Result<_> {
+        let event = f.signer.pointer(
+            &third,
+            3,
+            ids,
+            Some(switch_commit),
+            &before_erase.authority_commit_id,
+        )?;
+        Ok(crate::publication::initial_submission(event, "")?)
+    };
+    let omitted = next_submission(vec![series.clone()])?;
+    let stale = next_submission(vec![old.clone(), series.clone()])?;
+    let refused = expect_json(
+        canonical_post(&f.events_a, "/_arkret/self/events", &omitted)?,
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    ensure!(refused["reason_code"] == "backup_revision_stale");
+    ensure!(listing(client).await?.active_series == before_erase);
     client.sdk().erase_key_backup(&erase).await?;
     client.sdk().erase_key_backup(&erase).await?;
+    let after_erase = listing(client).await?.active_series;
+    ensure!(
+        matches!(&after_erase.secret_storage,BackupActiveSeriesPointer::Active {
+        retained_superseded_series_ids,superseded_retention_revision:2,current_commit_id,..}
+        if retained_superseded_series_ids.is_empty() && current_commit_id == switch_commit)
+    );
+    let replay = expect_json(
+        canonical_post(&f.events_a, "/_arkret/self/events", &submitted)?,
+        StatusCode::OK,
+    )
+    .await?;
+    ensure!(replay["status"] == "duplicate" && replay["commit"] == accepted["commit"]);
+    let refused = expect_json(
+        canonical_post(&f.events_a, "/_arkret/self/events", &stale)?,
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    ensure!(refused["reason_code"] == "backup_revision_stale");
+    ensure!(listing(client).await?.active_series == after_erase);
     let request_id = arkret_identifiers::new_prefixed_uuid7("ak:request:");
     let response = unlock(
         client,
@@ -883,6 +946,23 @@ pub async fn erase_requires_successful_series_switch() -> Result<()> {
         pointer_is(&current, INACTIVE_SERIES, 2)
             && !lists(&current, OLD_BACKUP)
             && lists(&current, INACTIVE_BACKUP)
+    );
+    let corrected = next_submission(
+        after_erase
+            .secret_storage
+            .previous_series_for(&third)
+            .context("cannot sign inventory")?,
+    )?;
+    let winner = expect_json(
+        canonical_post(&f.events_a, "/_arkret/self/events", &corrected)?,
+        StatusCode::OK,
+    )
+    .await?;
+    ensure!(winner["status"] == "committed");
+    ensure!(
+        matches!(&listing(client).await?.active_series.secret_storage,BackupActiveSeriesPointer::Active {
+        active_series_id,retained_superseded_series_ids,superseded_retention_revision:3,..}
+        if active_series_id==&third && retained_superseded_series_ids == std::slice::from_ref(&series))
     );
     Ok(())
 }
@@ -1131,9 +1211,7 @@ fn device_authorization(
         expires_at: Some(proposal.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
         authorized_device_generation: 1,
-        device_signature: Some(SignatureMaterial::NonEmptyString(
-            NonEmptyString::new("unsigned").map_err(anyhow::Error::msg)?,
-        )),
+        device_signature: Some(arkret_wire::Ed25519Signature::new("A".repeat(86))?),
         recovery_session_id: None,
         pairing_proof_context: Some(arkret_models_kernel::device_pairing::PairingProofContext {
             gate_audience_uri: "https://account.example".into(),
@@ -1145,12 +1223,9 @@ fn device_authorization(
         pairing_challenge_transcript_digest: Some(hash("pairing")?),
     };
     let bytes = payload.device_possession_signature_input(account)?;
-    payload.device_signature = Some(SignatureMaterial::NonEmptyString(
-        NonEmptyString::new(arkret_canonical::base64url_encode(
-            key.sign(&bytes).to_bytes(),
-        ))
-        .map_err(anyhow::Error::msg)?,
-    ));
+    payload.device_signature = Some(arkret_wire::Ed25519Signature::new(
+        arkret_canonical::base64url_encode(key.sign(&bytes).to_bytes()),
+    )?);
     Ok(payload)
 }
 

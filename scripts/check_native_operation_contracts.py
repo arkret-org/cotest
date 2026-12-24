@@ -2232,7 +2232,9 @@ def applet_installations(evidence):
             "Applet audit current revived a fenced instance or changed its original cut")
     preview = evidence["revoke_preview"]["revoke_plan"]
     revoke_request = evidence["revoke_request"]
-    require(len(preview["capability_revocations"]) == 1 and preview["membership_removals"] == preview["widget_token_refs"] == [] and
+    fences = [f"ak:applet_fence:{registration['event']['event_id']}:runtime"]
+    require(preview["registration_event_id"] == registration["event"]["event_id"] and
+            preview["planned_fence_refs"] == fences and len(preview["capability_revocations"]) == 1 and preview["membership_removals"] == preview["widget_token_refs"] == [] and
             preview["capability_revocations"][0]["grant_id"] == current["grant_id"] and
             preview["capability_revocations"][0]["expected_commit_id"] == grant["commit"]["commit_id"] and
             revoke_request["revoke_plan_digest"] == "sha256:" + canonical_digest(preview) and
@@ -2247,7 +2249,7 @@ def applet_installations(evidence):
     require(outcome == {"revoke_plan_digest": revoke_request["revoke_plan_digest"],
                         "effective_stream_head": {key: reference[key] for key in ("stream_ref", "stream_position", "commit_id")},
                         "capability_revoke_commit_refs": [reference], "membership_state_commit_refs": [],
-                        "local_effect_refs": [applet]}, "Applet revoke did not return the exact atomic receipt")
+                        "local_effect_refs": fences}, "Applet revoke did not return the exact atomic receipt")
     denied = evidence["invalid_material_signature"]
     require(denied["status"] == denied["problem"]["status"] == 401 and
             denied["problem"]["type"] == "https://arkret.org/problems/signature_invalid" and

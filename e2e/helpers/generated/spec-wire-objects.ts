@@ -542,6 +542,122 @@ export type AppletInstallResponseBody = {
   "effective_status": "installed";
 };
 
+/** `applet-install-operations.schema.json#/$defs/applet_revoke_plan` — closed object schema. */
+export type AppletRevokePlan = {
+  "applet_id": string;
+  "service_id": string;
+  "effective_scope": {
+    "kind": "realm";
+    "realm_id": string;
+  };
+  "registration_epoch": string;
+  "reason_code": string;
+  "revoke_mode": "revoke_all" | "revoke_runtime_only" | "revoke_widget_only";
+  "capability_revocations": Array<{
+    "event_kind": "ak.capability.revoke";
+    "grant_id": string;
+    "expected_commit_id": string;
+    "registration_epoch": string;
+    "reason_code": string;
+  }>;
+  "membership_removals": Array<{
+    "event_kind": "ak.member.state";
+    "member_actor_id": {
+      "kind": "account";
+      "account_id": {
+        "principal_id": string;
+        "station_id": string;
+      };
+    } | {
+      "kind": "service";
+      "service_id": string;
+    } | {
+      "kind": "realm";
+      "realm_actor_id": {
+        "realm_id": string;
+        "bot_id": string;
+      };
+    } | {
+      "kind": "ghost";
+      "realm_ghost_id": {
+        "realm_id": string;
+        "ghost_id": string;
+      };
+    };
+    "membership": "leave";
+    "reason_code": string;
+  }>;
+  "widget_token_refs": string[];
+  "registration_event_id": string;
+  "planned_fence_refs": string[];
+};
+
+/** `applet-install-operations.schema.json#/$defs/applet_revoke_response_body` — closed object schema. */
+export type AppletRevokeResponseBody = {
+  "revoke_plan_digest": string;
+  "effective_stream_head": {
+    "stream_ref": {
+      "kind": "realm";
+      "realm_id": string;
+    } | {
+      "kind": "realm_control";
+      "realm_id": string;
+    };
+    "stream_position": number;
+    "commit_id": string;
+  };
+  "capability_revoke_commit_refs": Array<{
+    "event_id": string;
+    "commit_id": string;
+    "stream_ref": {
+      "kind": "realm";
+      "realm_id": string;
+    } | {
+      "kind": "realm_control";
+      "realm_id": string;
+    };
+    "stream_position": number;
+  }>;
+  "membership_state_commit_refs": Array<{
+    "event_id": string;
+    "commit_id": string;
+    "stream_ref": {
+      "kind": "realm";
+      "realm_id": string;
+    } | {
+      "kind": "realm_control";
+      "realm_id": string;
+    };
+    "stream_position": number;
+  }>;
+  "local_effect_refs": string[];
+};
+
+/** `event-payload.schema.json#/$defs/mimi_room_binding_payload` — closed object schema. */
+export type MimiRoomBindingPayload = {
+  "profile": "ak.profile.mimi_interop.v1";
+  "mimi_room_uri": string;
+  "binding_scope": {
+    "realm_id": string;
+    "strand_id": string;
+  };
+  "hub_provider_id": string;
+  "local_provider_role": "hub" | "follower" | "observer";
+  "follower_provider_ids"?: string[];
+  "mls_group_id"?: string;
+  "content_profile"?: "application/mimi-content" | "text/plain;charset=utf-8" | "text/markdown;variant=GFM-MIMI" | "application/vnd.arkret.content+json";
+  "policy_revision"?: number;
+  "status": "proposed" | "accepted" | "revoked" | "migrating";
+  "migration_outcome"?: "completed" | "rolled_back";
+  "migration_proof"?: {
+    "previous_accepted_event_id": string;
+    "previous_accepted_commit_id": string;
+    "migrating_event_id": string;
+    "migrating_commit_id": string;
+  };
+  "created_at"?: string;
+};
+
 /** `applet-configuration-operations.schema.json#/$defs/applet_configuration_execution_request_body` — closed object schema. */
 export type AppletConfigurationExecutionRequestBody = {
   "command": "configure" | "cancel" | "recover";
@@ -1515,101 +1631,9 @@ export type AppletAuthorityMaterialResponseBody = {
         "commit_id": string;
         "stream_position": number;
       };
-      "value": {
-        "id"?: string;
-        "effective_scope"?: {
-          "kind": "realm";
-          "realm_id": string;
-        };
-        "to_ref": string | {
-          "kind": "account";
-          "account_id": {
-            "principal_id": string;
-            "station_id": string;
-          };
-        } | {
-          "kind": "service";
-          "service_id": string;
-        } | {
-          "kind": "realm";
-          "realm_actor_id": {
-            "realm_id": string;
-            "bot_id": string;
-          };
-        } | {
-          "kind": "ghost";
-          "realm_ghost_id": {
-            "realm_id": string;
-            "ghost_id": string;
-          };
-        };
-        "rank"?: string;
-        "fields"?: Record<string, unknown>;
-        "encrypted_fields"?: {
-          "version": "1.0";
-          "content_type": string;
-          "encryption_profile": "ak.encryption.epoch_content_aead.v1";
-          "encryption_context": {
-            "epoch": string;
-            "group_state_event_id": string;
-            "routing_context"?: {
-              "target_ref": string;
-              "routing_tag": string;
-            };
-            "content_key_salt": string;
-            "root_ref": string;
-            "key_commitment": string;
-          };
-          "ciphertext": string;
-        };
-        "state"?: "active" | "tombstoned";
-        "state_changed_at"?: string;
-        "created_by": {
-          "kind": "account";
-          "account_id": {
-            "principal_id": string;
-            "station_id": string;
-          };
-        } | {
-          "kind": "service";
-          "service_id": string;
-        } | {
-          "kind": "realm";
-          "realm_actor_id": {
-            "realm_id": string;
-            "bot_id": string;
-          };
-        } | {
-          "kind": "ghost";
-          "realm_ghost_id": {
-            "realm_id": string;
-            "ghost_id": string;
-          };
-        };
-        "created_at": string;
-        "updated_by"?: {
-          "kind": "account";
-          "account_id": {
-            "principal_id": string;
-            "station_id": string;
-          };
-        } | {
-          "kind": "service";
-          "service_id": string;
-        } | {
-          "kind": "realm";
-          "realm_actor_id": {
-            "realm_id": string;
-            "bot_id": string;
-          };
-        } | {
-          "kind": "ghost";
-          "realm_ghost_id": {
-            "realm_id": string;
-            "ghost_id": string;
-          };
-        };
-        "updated_at"?: string;
+      "value": unknown | {
+        "state": "tombstoned";
+        [key: string]: unknown;
       };
     } | {
       "selector": {
@@ -6807,88 +6831,12 @@ export type RealmGenesisObject = {
 };
 
 /** `space.schema.json` — closed object schema. */
-export type SpaceObject = {
-  "id"?: string;
-  "schema": "ak.schema.space.v1";
-  "realm_id": string;
-  "parent_space_id"?: string;
-  "kind": string;
-  "rank"?: string;
-  "schema_refs"?: string[];
-  "title"?: string;
-  "summary"?: string;
-  "labels"?: string[];
-  "fields"?: {
-    "max_active_strand_count"?: number;
-    "active_strand_count_enforcement"?: "warn" | "reject" | "require_review";
-    [key: string]: unknown;
-  };
-  "avatar_blob_ref"?: string;
-  "encrypted_metadata"?: {
-    "version": "1.0";
-    "content_type": string;
-    "encryption_profile": "ak.encryption.epoch_content_aead.v1";
-    "encryption_context": {
-      "epoch": string;
-      "group_state_event_id": string;
-      "routing_context"?: {
-        "target_ref": string;
-        "routing_tag": string;
-      };
-      "content_key_salt": string;
-      "root_ref": string;
-      "key_commitment": string;
-    };
-    "ciphertext": string;
-  };
-  "state"?: "active" | "archived" | "tombstoned";
-  "state_changed_at"?: string;
-  "created_by": {
-    "kind": "account";
-    "account_id": {
-      "principal_id": string;
-      "station_id": string;
-    };
-  } | {
-    "kind": "service";
-    "service_id": string;
-  } | {
-    "kind": "realm";
-    "realm_actor_id": {
-      "realm_id": string;
-      "bot_id": string;
-    };
-  } | {
-    "kind": "ghost";
-    "realm_ghost_id": {
-      "realm_id": string;
-      "ghost_id": string;
-    };
-  };
-  "created_at": string;
-  "updated_by"?: {
-    "kind": "account";
-    "account_id": {
-      "principal_id": string;
-      "station_id": string;
-    };
-  } | {
-    "kind": "service";
-    "service_id": string;
-  } | {
-    "kind": "realm";
-    "realm_actor_id": {
-      "realm_id": string;
-      "bot_id": string;
-    };
-  } | {
-    "kind": "ghost";
-    "realm_ghost_id": {
-      "realm_id": string;
-      "ghost_id": string;
-    };
-  };
-  "updated_at"?: string;
+export type SpaceObject = unknown | {
+  "fields"?: Record<string, unknown>;
+  [key: string]: unknown;
+} | {
+  "state": "tombstoned";
+  [key: string]: unknown;
 };
 
 /** `capability-grant.schema.json` — closed object schema. */

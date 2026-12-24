@@ -1846,7 +1846,6 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
     use arkret_models_kernel::events_payloads::device_identity::{
         DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
     };
-    use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
     use arkret_signatures::device_pairing as pairing;
     use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
 
@@ -1874,13 +1873,6 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
     ensure!(
         input.authorized_device_generation >= 1,
         "authorized_device_generation must be the current positive PCR generation"
-    );
-    ensure!(
-        matches!(
-            input.target_proof.device_signature,
-            SignatureMaterial::NonEmptyString(_)
-        ),
-        "accepted-device target proof must carry a base64url signature string"
     );
     let created_at = canonical::normalize_timestamp_canonical(now);
     let not_before = input.candidate_pop.candidate_issued_at.min(created_at);

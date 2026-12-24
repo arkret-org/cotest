@@ -21,7 +21,6 @@ use arkret_models_kernel::events_payloads::realm::{
     FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm,
     FoundingDeviceKeyPurpose,
 };
-use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_signatures::webvh::{
     PreparedPrincipalInception, PrincipalInceptionInput, prepare_principal_inception,
     sign_identity_creation_control_proof, sign_registration_did_evidence_draft,
@@ -602,18 +601,13 @@ async fn authorize_additional_principal_device(
         expires_at: Some(frozen.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
         authorized_device_generation: generation.current_device_generation,
-        device_signature: Some(SignatureMaterial::NonEmptyString(
-            NonEmptyString::new("unsigned").map_err(anyhow::Error::msg)?,
-        )),
+        device_signature: Some(arkret_wire::Ed25519Signature::new("A".repeat(86))?),
         recovery_session_id: None,
     };
     let possession = payload.device_possession_signature_input(&account)?;
-    payload.device_signature = Some(SignatureMaterial::NonEmptyString(
-        NonEmptyString::new(arkret_canonical::base64url_encode(
-            device_signing_key.sign(&possession).to_bytes(),
-        ))
-        .map_err(anyhow::Error::msg)?,
-    ));
+    payload.device_signature = Some(arkret_wire::Ed25519Signature::new(
+        arkret_canonical::base64url_encode(device_signing_key.sign(&possession).to_bytes()),
+    )?);
     let founding_method = crate::fixture_did_url(format!("{actor}#{}", founding.device_id));
     let event = crate::harness::event_envelope_with_signing_identity(
         actor,

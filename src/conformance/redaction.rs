@@ -19,7 +19,54 @@ pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
     let fixture = load_fixture::<RedactionFixture>("redaction-fixture.json")?;
     let mut executed = Vec::with_capacity(fixture.cases.len());
 
+    assert_closed_projection_matrix()?;
     let target = sample_event();
+    let empty = redact_event(&target, "fixture", &[])?;
+    for path in [
+        "actor_id",
+        "created_at",
+        "payload",
+        "producer_proof",
+        "content",
+    ] {
+        if empty.get(path).is_some() {
+            bail!("redaction exposed an unpreserved field: {path}");
+        }
+    }
+    for forbidden in [
+        "event_id",
+        "kind",
+        "content",
+        "producer_proof",
+        "payload",
+        "unknown",
+    ] {
+        if redact_event(&target, "fixture", &[forbidden.into()]).is_ok() {
+            bail!("redaction allowed forbidden path {forbidden}");
+        }
+    }
+    let env = SchemaEnv::load()?;
+    let stub = env.compile("schemas/current-state.schema.json#/$defs/redacted_event_stub_view")?;
+    if !stub.is_valid(&empty) {
+        bail!("closed redacted Event stub failed schema validation: {empty}");
+    }
+    for key in [
+        "payload",
+        "producer_proof",
+        "redacted_because",
+        "redaction_target",
+    ] {
+        let mut forbidden = empty.clone();
+        forbidden[key] = json!({});
+        if stub.is_valid(&forbidden) {
+            bail!("redacted Event stub admitted {key}");
+        }
+    }
+    for path in ["event_id", "kind", "scope_ref"] {
+        if empty[path] != target[path] || empty.get(path).is_none() {
+            bail!("redaction dropped its mandatory skeleton: {path}");
+        }
+    }
 
     for case in fixture.cases {
         let case_id = case.name.clone();
@@ -28,6 +75,7 @@ pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
                 let redacted = redact_event(
                     &target,
                     "ak:event:AVT646YSuJEmqd74GGTJeNPstd7RiLkX4UvuFWM_F23V",
+                    case.preserve.as_deref().unwrap_or_default(),
                 )?;
                 let preserve = case.preserve.clone().unwrap_or_default();
                 for field in &preserve {
@@ -79,8 +127,8 @@ pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
                         case.name
                     );
                 }
-                if materialized["redacted_because"]
-                    != "ak:event:AVT646YSuJEmqd74GGTJeNPstd7RiLkX4UvuFWM_F23V"
+                if !stub.is_valid(&materialized)
+                    || materialized["redaction_revision"] != fixture_revision()
                 {
                     bail!("redaction fixture {} lost redaction reference", case.name);
                 }
@@ -92,11 +140,11 @@ pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
                     }),
                     &json!({
                         "content_present": false,
-                        "redacted_because": "ak:event:AVT646YSuJEmqd74GGTJeNPstd7RiLkX4UvuFWM_F23V",
+                        "redaction_revision": fixture_revision(),
                     }),
                     &json!({
                         "materialized": materialized.clone(),
-                        "redacted_because": materialized["redacted_because"].clone(),
+                        "redaction_revision": materialized["redaction_revision"].clone(),
                     }),
                 );
             }
@@ -104,6 +152,7 @@ pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
                 let redacted = redact_event(
                     &target,
                     "ak:event:AVT646YSuJEmqd74GGTJeNPstd7RiLkX4UvuFWM_F23V",
+                    case.preserve.as_deref().unwrap_or_default(),
                 )?;
                 let audit = audit_tombstone(&redacted)?;
                 if audit.get("content").is_some() {
@@ -112,7 +161,7 @@ pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
                         case.name
                     );
                 }
-                if audit["redaction_target"] != target["event_id"] {
+                if audit["event_id"] != target["event_id"] {
                     bail!("redaction fixture {} lost target reference", case.name);
                 }
                 record_vector_event(
@@ -124,7 +173,7 @@ pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
                     }),
                     &json!({
                         "audit": audit.clone(),
-                        "redaction_target": audit["redaction_target"].clone(),
+                        "redaction_target": audit["event_id"].clone(),
                     }),
                 );
             }
@@ -132,6 +181,7 @@ pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
                 let redacted = redact_event(
                     &target,
                     "ak:event:AVT646YSuJEmqd74GGTJeNPstd7RiLkX4UvuFWM_F23V",
+                    case.preserve.as_deref().unwrap_or_default(),
                 )?;
                 // After redaction, snapshot should retain verification stub
                 if redacted.get("content").is_some() {
@@ -146,7 +196,7 @@ pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
                         case.name
                     );
                 }
-                if redacted["redaction_target"] != target["event_id"] {
+                if redacted["event_id"] != target["event_id"] {
                     bail!("redaction fixture {} lost redaction reference", case.name);
                 }
                 record_vector_event(
@@ -161,7 +211,7 @@ pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
                         "redacted": redacted.clone(),
                         "content_present": redacted.get("content").is_some(),
                         "proofs_present": redacted.get("proofs").is_some(),
-                        "redaction_target": redacted["redaction_target"].clone(),
+                        "redaction_target": redacted["event_id"].clone(),
                     }),
                 );
             }
@@ -365,7 +415,7 @@ fn assert_event_target_does_not_drive_object_state() -> Result<()> {
     for accepted in [
         json!({
             "target_ref": format!("ak:event:{token}"),
-            "preserve": ["created_at", "actor_id"],
+            "preserve": ["actor_id", "created_at"],
             "reason": "privacy_cleanup",
         }),
         json!({
@@ -438,6 +488,7 @@ fn assert_policy_scope_projection() -> Result<PolicyScopeOutcome> {
     let timeline = json!([
         {
             "event_id": message_event_id,
+            "scope_ref":sample_event()["scope_ref"],
             "kind": "ak.message.create",
             "content": {"kind": "ak.content.text", "body": "bad link: spam.example/phish"},
         },
@@ -479,7 +530,7 @@ fn assert_policy_scope_projection() -> Result<PolicyScopeOutcome> {
     if message.get("content").is_some() {
         bail!("policy_scope: redacted content is still visible in the projection");
     }
-    if message["redaction_target"] != json!(message_id) {
+    if message["redaction_revision"] != fixture_revision() || message.get("payload").is_some() {
         bail!("policy_scope: stripped audit evidence (redaction target) missing");
     }
 
@@ -503,7 +554,7 @@ fn assert_policy_scope_projection() -> Result<PolicyScopeOutcome> {
         actual: json!({
             "timeline_len": entries.len(),
             "redacted_content_present": message.get("content").is_some(),
-            "redaction_target": message["redaction_target"].clone(),
+            "redaction_target": policy["payload"]["target_ref"].clone(),
             "quarantine_decision": policy["payload"]["decision"].clone(),
             "quarantine_target_ref": policy["payload"]["target_ref"].clone(),
         }),
@@ -544,13 +595,9 @@ fn project_policy_scope_timeline(timeline: &Value) -> Result<Value> {
             .as_str()
             .ok_or_else(|| anyhow!("timeline event missing event_id"))?;
         match redactions.get(event_id) {
-            Some((target, redaction_event_id)) if entry["kind"] != json!("ak.message.redact") => {
-                projected.push(json!({
-                    "event_id": event_id,
-                    "kind": entry["kind"].clone(),
-                    "redaction_target": target,
-                    "redacted_because": redaction_event_id,
-                }));
+            Some((_, redaction_event_id)) if entry["kind"] != json!("ak.message.redact") => {
+                // UI-only summary. The committed stream carries a withheld view.
+                projected.push(redact_event(entry, redaction_event_id, &[])?);
             }
             _ => projected.push(entry.clone()),
         }
@@ -709,18 +756,103 @@ fn sample_event() -> Value {
     sample_event_with_id("ak:event:AagGd6PB1SqZp__DzubMh3BTpUU-oWosY3NoR_k38pxq")
 }
 
+fn assert_closed_projection_matrix() -> Result<()> {
+    let env = SchemaEnv::load()?;
+    let fixtures = load_artifact_json("fixtures/redaction-fixture.json")?;
+    let sample = &fixtures["schema_validation_cases"][0]["instance"];
+    let realm = sample["realm_id"]
+        .as_str()
+        .ok_or_else(|| anyhow!("missing realm"))?;
+    let strand = sample["id"]
+        .as_str()
+        .ok_or_else(|| anyhow!("missing strand"))?;
+    let event = strand.replace(":strand:", ":event:");
+    let scope = json!({"kind":"realm","realm_id":realm});
+    for (family, mut original) in [
+        (
+            "event",
+            json!({"event_id":event,"scope_ref":scope,"kind":"ak.strand.create"}),
+        ),
+        (
+            "message",
+            json!({"effective_scope":scope,"strand_id":strand}),
+        ),
+        (
+            "strand",
+            json!({"realm_id":realm,"tracks":sample["tracks"]}),
+        ),
+        ("space", json!({"realm_id":realm,"kind":"space"})),
+        (
+            "relation",
+            json!({"realm_id":realm,"relation_kind":"references","from_ref":strand,"to_ref":realm.replace(":realm:",":strand:")}),
+        ),
+        ("actor_profile", json!({"actor_kind":"bot"})),
+    ] {
+        let target = strand.replace(":strand:", &format!(":{family}:"));
+        let schema = if family == "event" {
+            "schemas/current-state.schema.json#/$defs/redacted_event_stub_view".to_owned()
+        } else {
+            original["id"] = json!(target);
+            original["schema"] = json!(format!("ak.schema.{family}.v1"));
+            format!("schemas/{}.schema.json", family.replace('_', "-"))
+        };
+        let validator = env.compile(&schema)?;
+        for key in [
+            "content",
+            "display_name",
+            "updated_at",
+            "updated_by",
+            "producer_proof",
+            "payload",
+            "encrypted_content",
+        ] {
+            original[key] = json!("private");
+        }
+        original["created_at"] = sample["created_at"].clone();
+        let project = |mut row: Value, paths: Option<Vec<String>>| -> Result<Value> {
+            let keep = paths.unwrap_or_default();
+            arkret_models_collaboration::events_payloads::redaction::project_redacted_object(
+                &mut row,
+                &target,
+                &keep,
+                "2026-04-26T00:05:00.000Z",
+                &event,
+            );
+            if family == "event" {
+                row["redaction_revision"] = fixture_revision();
+            }
+            if !validator.is_valid(&row)
+                || row.get("created_at").is_some() != !keep.is_empty()
+                || row.to_string().contains("private")
+            {
+                bail!("invalid {family} erasure projection {row}");
+            }
+            Ok(row)
+        };
+        let default = project(original.clone(), None)?;
+        let empty = project(original.clone(), Some(vec![]))?;
+        let partial = project(original, Some(vec!["created_at".to_owned()]))?;
+        let tightened = project(partial, Some(vec![]))?;
+        if default != empty || tightened != empty {
+            bail!("divergent {family} erasure projections");
+        }
+    }
+    Ok(())
+}
+
 fn sample_event_with_id(event_id: &str) -> Value {
     json!({
         "event_id": event_id,
+        "scope_ref":{"kind":"realm","realm_id":"ak:realm:AZpEa1TBWdyQensfzl-MJg8_sdcSNKSeAKHbyCN5ZXjb"},
         "created_at": "2026-04-29T00:00:00.000Z",
-        "actor_id": "ak:did_core:web:alice.example",
+        "actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:alice.example","station_id":"ak:did_core:web:station.example"}},
         "kind": "ak.message.create",
         "content": {"kind": "ak.content.text", "body": "secret"},
         "producer_proof": {"fixture_marker": "not_covered"}
     })
 }
 
-fn redact_event(target: &Value, redaction_event_id: &str) -> Result<Value> {
+fn redact_event(target: &Value, redaction_event_id: &str, preserve: &[String]) -> Result<Value> {
     let target = target
         .as_object()
         .ok_or_else(|| anyhow!("target event must be an object"))?;
@@ -728,39 +860,38 @@ fn redact_event(target: &Value, redaction_event_id: &str) -> Result<Value> {
         .get("event_id")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("target event missing event_id"))?;
-    let created_at = target
-        .get("created_at")
-        .cloned()
-        .ok_or_else(|| anyhow!("target event missing created_at"))?;
-    let actor_id = target
-        .get("actor_id")
-        .cloned()
-        .ok_or_else(|| anyhow!("target event missing actor_id"))?;
-    let kind = target
-        .get("kind")
-        .cloned()
-        .ok_or_else(|| anyhow!("target event missing kind"))?;
-    Ok(json!({
-        "event_id": event_id,
-        "created_at": created_at,
-        "actor_id": actor_id,
-        "kind": kind,
-        "redaction_target": event_id,
-        "redacted_because": redaction_event_id
-    }))
+    let allowed =
+        arkret_models_collaboration::events_payloads::redaction::caller_preservable_paths(event_id);
+    if preserve.windows(2).any(|pair| pair[0] >= pair[1])
+        || preserve
+            .iter()
+            .any(|path| !allowed.contains(&path.as_str()))
+    {
+        bail!("redaction_preserve_invalid_path");
+    }
+    let mut view = Value::Object(target.clone());
+    arkret_models_collaboration::events_payloads::redaction::project_redacted_object(
+        &mut view,
+        event_id,
+        preserve,
+        "2026-04-29T00:00:00.000Z",
+        redaction_event_id,
+    );
+    view["redaction_revision"] = fixture_revision();
+    Ok(view)
+}
+
+fn fixture_revision() -> Value {
+    json!({"commit_id":arkret_wire::StreamCommitId::from_digest([91;32]),"stream_position":2})
 }
 
 fn audit_tombstone(redacted: &Value) -> Result<Value> {
-    let object = redacted
-        .as_object()
-        .ok_or_else(|| anyhow!("redacted event must be an object"))?;
-    Ok(json!({
-        "event_id": object["event_id"],
-        "actor_id": object["actor_id"],
-        "created_at": object["created_at"],
-        "redaction_target": object["redaction_target"],
-        "redaction": true
-    }))
+    let env = SchemaEnv::load()?;
+    let stub = env.compile("schemas/current-state.schema.json#/$defs/redacted_event_stub_view")?;
+    if !stub.is_valid(redacted) {
+        bail!("invalid audit stub");
+    }
+    Ok(redacted.clone())
 }
 
 #[derive(Default)]
@@ -789,7 +920,7 @@ impl RedactionTracker {
             .as_str()
             .ok_or_else(|| anyhow!("target event missing event_id"))?;
         if let Some(redaction_event_id) = self.pending.remove(target_id) {
-            redact_event(target, &redaction_event_id)
+            redact_event(target, &redaction_event_id, &[])
         } else {
             Ok(target.clone())
         }

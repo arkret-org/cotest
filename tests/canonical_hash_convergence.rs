@@ -168,81 +168,22 @@ fn canonical_bytes_are_stable_across_key_permutations() {
     }
 }
 
-// ─── R3.2 (arkret @ b56cab1) — MemberIdentity / roster digests ──────
-//
-// VECT-COT-5: the R3.2 wire-breaking rename split the single
-// `identity_state_digest` into three distinct digests with distinct
-// formulas. This baseline pins each helper's `sha256:<hex>` output over a
-// fully-pinned fixture so a future formula drift in the SDK surfaces here
-// first (instead of as a cross-service cache mismatch).
-//
-
-fn pinned_r3_2_inputs() -> (
-    arkret_identifiers::RealmId,
-    arkret_wire::ActorId,
-    Vec<arkret_models_identity::EffectiveIdentityEntry>,
-    Vec<arkret_models_identity::RosterHandleClaimDigestEntry>,
-) {
-    use arkret_identifiers::{DidCoreId, EventId, Hash, RealmId};
-    use arkret_models_identity::{
-        EffectiveIdentityEntry, HandleClaimStatus, MemberIdentitySegment,
-        RosterHandleClaimDigestEntry,
-    };
-
-    let realm = RealmId::new("ak:realm:Abeq9pC3fxOERl1X0ivHa5cJCBy41KfYu5LKvGfPFq5K").unwrap();
-    let actor = arkret_wire::ActorId::account(arkret_wire::AccountId::new(
-        DidCoreId::new("ak:did_core:web:alice.acme.example".to_owned()).unwrap(),
-        DidCoreId::new("ak:did_core:web:station.acme.example".to_owned()).unwrap(),
-    ));
-    let events = vec![
-        EffectiveIdentityEntry {
-            event_id: EventId::new("ak:event:AaaV5G8rACWz0A_AfDNtAvW_ConNcll4oFZ_LaD4uJgJ")
-                .unwrap(),
-            segment: MemberIdentitySegment::MemberIdentity,
-            payload_digest: Hash::new(
-                "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-            )
-            .unwrap(),
-        },
-        EffectiveIdentityEntry {
-            event_id: EventId::new("ak:event:AVSR9-fIfK6zH9lp2bY3NSMx92UnNqdqIre2mtDySANm")
-                .unwrap(),
-            segment: MemberIdentitySegment::MemberIdentity,
-            payload_digest: Hash::new(
-                "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-            )
-            .unwrap(),
-        },
-    ];
-    let claims = vec![RosterHandleClaimDigestEntry {
-        claim_digest: Hash::new(
-            "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-        )
-        .unwrap(),
-        status: HandleClaimStatus::Verified,
-        revocation_digest: None,
-        cache_expires_at: arkret_canonical::Timestamp::from_utc_calendar(2026, 6, 20, 0, 0, 0)
-            .unwrap(),
-    }];
-    (realm, actor, events, claims)
-}
-
+/// VECT-COT-5: pin the JCS preimage independently of SDK construction.
 #[test]
 fn r3_2_identity_digests_match_pinned_baseline() {
-    use arkret_models_identity::{
-        member_display_state_digest,
-    };
-    let (realm, actor, events, claims) = pinned_r3_2_inputs();
+    use arkret_identifiers::{EventId, Hash};
+    use arkret_models_identity::member_display_state_digest;
 
-    // Roster projection binds the complete tagged Account actor and canonical
-    // UTC milliseconds. Pin the JCS digest of that exact current projection.
+    let current = EventId::new("ak:event:AVSR9-fIfK6zH9lp2bY3NSMx92UnNqdqIre2mtDySANm").unwrap();
+    let claim =
+        Hash::new("sha256:3333333333333333333333333333333333333333333333333333333333333333")
+            .unwrap();
     let display_state =
-        member_display_state_digest(&realm, &actor, &events, &claims).expect("display digest");
+        member_display_state_digest(Some(&current), &[claim.clone(), claim]).unwrap();
     assert_eq!(
-        display_state, "sha256:21f43db8df102ff41543c13ebe686d025700e6e998d06c3ea25cc0aa6e39990a",
-        "member_display_state_digest baseline drifted (R3.2 VECT-COT-5)"
+        display_state,
+        "sha256:a787c01e177309afa2b9938dcf5a96d3369f4952aa8ece3b1a47109f3537fc5b"
     );
-
 }
 
 /// Walk a JSON value and reverse the key order of every object. Used

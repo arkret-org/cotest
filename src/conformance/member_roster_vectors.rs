@@ -25,10 +25,7 @@ use arkret_identifiers::{DidCoreId, EventId, Hash, RealmId};
 use arkret_models_collaboration::account_subscribe_projections::{
     MemberRosterEntry, MemberRosterMembership,
 };
-use arkret_models_identity::{
-    EffectiveIdentityEntry, HandleClaim, HandleClaimStatus, MemberIdentitySegment,
-    RosterHandleClaimDigestEntry, member_display_state_digest,
-};
+use arkret_models_identity::{HandleClaim, member_display_state_digest};
 use arkret_wire::{AccountId, ActorId};
 use serde_json::{Value, json};
 
@@ -122,8 +119,8 @@ pub fn run_member_roster_shape_vector() -> Result<()> {
     let entry = MemberRosterEntry {
         actor_id: alice()?,
         membership: MemberRosterMembership::Join,
-        subject_account_id: None,
-        identity_event_ids: vec![fake_event(0xe01)?, fake_event(0xe02)?].into(),
+        subject_account_id: alice()?.as_account_id().cloned(),
+        identity_event_ids: vec![fake_event(0xe01)?].into(),
         member_display_state_digest: Some(pinned_state_digest()?),
         identity_events: None,
         handle_claim_digests: None,
@@ -191,7 +188,8 @@ pub fn run_member_roster_limited_vector() -> Result<()> {
         "realm_id": "ak:realm:Abeq9pC3fxOERl1X0ivHa5cJCBy41KfYu5LKvGfPFq5K",
         "member_roster_entries": [
             {
-                "actor_id": "ak:did_core:web:alice.acme.example",
+                "actor_id": alice()?,
+                "subject_account_id": alice()?.as_account_id(),
                 "membership": "join",
                 "identity_event_ids": [
                     "ak:event:AaeZ8deENFbCUflsuaJ26bhcritF3A0DEiAgV3VXl2oZ"
@@ -267,8 +265,8 @@ pub fn run_member_roster_subject_undisclosed_omits_gated_fields_vector() -> Resu
         actor_id: alice()?,
         membership: MemberRosterMembership::Join,
         subject_account_id: None,
-        identity_event_ids: vec![fake_event(0xf01)?].into(),
-        member_display_state_digest: Some(pinned_state_digest()?),
+        identity_event_ids: Default::default(),
+        member_display_state_digest: None,
         identity_events: None,
         handle_claim_digests: None,
         handle_claims: None,
@@ -365,56 +363,15 @@ pub fn run_member_roster_handle_claims_subject_alignment_vector() -> Result<()> 
 
 // ── VECT-COT-4c ─────────────────────────────────────────────────────────────
 
-/// VECT-COT-4c — `member_display_state_digest` is stable under issuer
-/// proof packing. Re-packing the same claim with different proof bytes MUST
-/// leave the digest unchanged, because the digest folds only
-/// `{claim_digest, status, revocation_digest, cache_expires_at}`.
+/// VECT-COT-4c — only the current event ID and sorted unique claim digests contribute.
 pub fn run_member_roster_display_state_digest_stable_under_freshness_hints_vector() -> Result<()> {
-    let realm = fake_realm()?;
-    let actor = alice()?;
-    let events = [EffectiveIdentityEntry {
-        event_id: fake_event(0xf21)?,
-        segment: MemberIdentitySegment::MemberIdentity,
-        payload_digest: pinned_state_digest()?,
-    }];
-
-    let expires = arkret_canonical::Timestamp::from_utc_calendar(2026, 6, 20, 0, 0, 0)
-        .expect("pinned expires_at");
-    let claim_a = RosterHandleClaimDigestEntry {
-        claim_digest: pinned_claim_digest("33")?,
-        status: HandleClaimStatus::Verified,
-        revocation_digest: None,
-        cache_expires_at: expires,
-    };
-    // Same canonical inputs — a "refreshed" claim with the identical
-    // claim_digest / status / revocation_digest / cache_expires_at. Proof bytes
-    // are not part of this projection digest.
-    let claim_b = claim_a.clone();
-
-    let digest_a = member_display_state_digest(&realm, &actor, &events, &[claim_a])
-        .map_err(|e| anyhow!("member_display_state_digest a: {e}"))?;
-    let digest_b = member_display_state_digest(&realm, &actor, &events, &[claim_b])
-        .map_err(|e| anyhow!("member_display_state_digest b: {e}"))?;
-    if digest_a != digest_b {
-        bail!(
-            "VECT-COT-4c: member_display_state_digest MUST be stable under \
-             verified_at / proof-repacking freshness hints; got {digest_a} vs {digest_b}"
-        );
-    }
-    if !digest_a.starts_with("sha256:") {
-        bail!("VECT-COT-4c: member_display_state_digest must be sha256:<hex>");
-    }
-
-    // Sanity: a *semantic* change (new expiry → new claim_digest input)
-    // MUST move the digest, proving the helper is not a no-op.
-    let changed = RosterHandleClaimDigestEntry {
-        claim_digest: pinned_claim_digest("44")?,
-        status: HandleClaimStatus::Verified,
-        revocation_digest: None,
-        cache_expires_at: expires,
-    };
-    let digest_changed = member_display_state_digest(&realm, &actor, &events, &[changed])
-        .map_err(|e| anyhow!("member_display_state_digest changed: {e}"))?;
+    let event = fake_event(0xf21)?;
+    let a = pinned_claim_digest("33")?;
+    let b = pinned_claim_digest("44")?;
+    let digest_a = member_display_state_digest(Some(&event), &[a.clone(), b.clone()])?;
+    let digest_b = member_display_state_digest(Some(&event), &[b.clone(), a.clone(), b])?;
+    anyhow::ensure!(digest_a == digest_b && digest_a.starts_with("sha256:"));
+    let digest_changed = member_display_state_digest(Some(&event), &[a])?;
     if digest_changed == digest_a {
         bail!(
             "VECT-COT-4c: a different claim_digest MUST change \

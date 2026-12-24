@@ -18,7 +18,6 @@ use arkret_models_kernel::events_payloads::realm::{
     FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm,
     FoundingDeviceKeyPurpose,
 };
-use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_wire::{
     AccountId, Audience, AuthoredEvent, DidUrl, Discoverability, Event, HistoryAccess, JoinRule,
     NonEmptyString, RecoverySessionId,
@@ -534,7 +533,7 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
 
     let mut tampered: DeviceAuthorizePayload =
         authorize.typed_payload::<arkret_wire::event_spec::DeviceAuthorize>()?;
-    tampered.device_signature = Some(SignatureMaterial::NonEmptyString(non_empty("AA")?));
+    tampered.device_signature = Some(arkret_wire::Ed25519Signature::new("A".repeat(86))?);
     if arkret_signatures::verify_device_authorize_possession(&tampered, &subject_account_id).is_ok()
     {
         bail!("PCR genesis accepted a mutated founding-device possession proof");

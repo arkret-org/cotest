@@ -196,6 +196,8 @@ pub async fn key_backup_active_pointer_is_committed_and_listed_at_its_pcr_cut() 
                 active_series_id: series.clone(),
                 series_pointer_revision: 1,
                 series_tail_mutation_revision: 0,
+                retained_superseded_series_ids: vec![],
+                superseded_retention_revision: 0,
             }
     );
 

@@ -337,6 +337,45 @@ pub(super) async fn run_widget_inventory() {
             .await
             .unwrap()
             .unwrap();
+        if mode == arkret_wire::AppletRevokeMode::RevokeAll {
+            let fresh = || {
+                let mut next = record.clone();
+                next.token_ref = format!("ak:widget_token:{}", uuid::Uuid::now_v7());
+                next.token_digest = Hash::new(arkret_canonical::sha256_digest(
+                    uuid::Uuid::now_v7().as_bytes(),
+                ))
+                .unwrap();
+                next
+            };
+            let mut spare = fresh();
+            for _ in 1..256 {
+                spare = fresh();
+                assert!(store.issue_widget_token(spare.clone()).await.unwrap());
+            }
+            assert!(!store.issue_widget_token(record.clone()).await.unwrap());
+            let full = store.widget_tokens(&selector, at).await.unwrap();
+            assert_eq!(full.len(), 256);
+            let extra = fresh();
+            let error = store.issue_widget_token(extra.clone()).await.unwrap_err();
+            assert!(error.to_string().contains("limit_exceeded"), "{error}");
+            assert_eq!(store.widget_tokens(&selector, at).await.unwrap(), full);
+            assert!(
+                store
+                    .widget_tokens(&selector, token_scope.expires_at)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            store
+                .invalidate_widget_token(
+                    &selector,
+                    &spare.token_ref,
+                    arkret_canonical::Timestamp::now(),
+                )
+                .await
+                .unwrap();
+            assert!(store.issue_widget_token(extra).await.unwrap());
+        }
         let outcome = fixture.revoke_with_mode(&install, mode).await;
         let widget_steps = outcome
             .local_effect_refs
@@ -345,7 +384,11 @@ pub(super) async fn run_widget_inventory() {
             .count();
         assert_eq!(
             widget_steps,
-            usize::from(mode != arkret_wire::AppletRevokeMode::RevokeRuntimeOnly)
+            match mode {
+                arkret_wire::AppletRevokeMode::RevokeWidgetOnly => 1,
+                arkret_wire::AppletRevokeMode::RevokeRuntimeOnly => 0,
+                arkret_wire::AppletRevokeMode::RevokeAll => 256,
+            }
         );
         assert_eq!(
             store
@@ -384,6 +427,9 @@ pub(super) async fn run_widget_inventory() {
             );
         }
         if mode == arkret_wire::AppletRevokeMode::RevokeWidgetOnly {
+            let repeated = fixture.revoke_with_mode(&install, mode).await;
+            assert!(repeated.local_effect_refs.is_empty());
+            assert_ne!(repeated.revoke_plan_digest, outcome.revoke_plan_digest);
             let after = widget_authority_snapshot(&fixture.pool).await;
             for key in [
                 "events",
@@ -453,6 +499,11 @@ impl Fixture {
             assert_eq!(status, StatusCode::OK, "revoke preview: {preview}");
 
             let preview: AppletRevokePreviewResponseBody = serde_json::from_value(preview).unwrap();
+            assert_eq!(
+                preview.revoke_plan.registration_event_id,
+                install.outcome.registration_event_ref
+            );
+            let local = preview.revoke_plan.local_effects().unwrap();
             let revoke_plan_digest =
                 Hash::new(arkret_canonical::canonical_sha256(&preview.revoke_plan).unwrap())
                     .unwrap();
@@ -496,6 +547,44 @@ impl Fixture {
             .unwrap();
             let path = format!("/_arkret/self/applets/{}/revoke", install.package.applet_id);
 
+            // Keep the plan digest and every preceding signed intent unchanged.
+            // Re-sign the last CAS operand so that only the current revision fails.
+            let mut stale = body.clone();
+            if let Some(last) = stale["capability_revoke_events"]
+                .as_array_mut()
+                .and_then(|events| events.last_mut())
+            {
+                let mut payload = last["event"]["payload"].clone();
+                payload["expected_commit_id"] =
+                    json!("ak:stream_commit:AREaBDbJko7c4mpKo9l3Q9YXZ2_T4flvDvMo7ROBNykI");
+                last["event"] = serde_json::to_value(self.admin_event(
+                    EventKind::CapabilityRevoke,
+                    ScopeRef::Realm {
+                        realm_id: self.realm.clone(),
+                    },
+                    payload,
+                ))
+                .unwrap();
+                let before = widget_authority_snapshot(&self.pool).await;
+                let (status, rejection) = self
+                    .admin_post(
+                        &path,
+                        arkret_wire::ServiceOperationId::SELF_APPLET_COMMAND_REVOKE_V1,
+                        &stale,
+                        Some(&format!("stale-revoke-{}", uuid::Uuid::now_v7())),
+                    )
+                    .await;
+                assert_eq!(
+                    status,
+                    StatusCode::CONFLICT,
+                    "stale last revoke: {rejection}"
+                );
+                assert_eq!(
+                    widget_authority_snapshot(&self.pool).await,
+                    before,
+                    "last CAS failure must not leak any write"
+                );
+            }
             let (status, outcome) = self
                 .admin_post(
                     &path,
@@ -506,7 +595,7 @@ impl Fixture {
                 .await;
             assert_eq!(status, StatusCode::OK, "accepted Applet revoke: {outcome}");
             let outcome: AppletRevokeResponseBody = serde_json::from_value(outcome).unwrap();
-            assert!(!outcome.local_effect_refs.is_empty());
+            assert_eq!(outcome.local_effect_refs, local);
             outcome
         })
     }
