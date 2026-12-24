@@ -48,7 +48,7 @@ fn independent_wip_and_management_layers_fit_the_event_carrier() -> Result<()> {
         let signer = arkret_signatures::Ed25519PayloadSigner::new(
             SigningKey::from_bytes(&[101u8; 32]),
             "did:web:owner.example".parse()?,
-            "did:web:owner.example#device".parse()?,
+            arkret_wire::DidUrl::new("did:web:owner.example#device").unwrap(),
         );
         arkret_signatures::sign_event(
             &mut authored,
@@ -108,6 +108,7 @@ fn independent_wip_and_management_layers_fit_the_event_carrier() -> Result<()> {
             assert!(decoded.is_err());
         } else {
             let accepted = decoded?;
+            accepted.validate_initial_admission()?;
             assert_eq!(
                 accepted.approval_signatures.unwrap().len(),
                 usize::from(count)
