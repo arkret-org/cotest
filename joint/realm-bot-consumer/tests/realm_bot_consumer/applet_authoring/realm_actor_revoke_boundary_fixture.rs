@@ -78,7 +78,7 @@ pub(super) async fn run_active_revoke(
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(installation["status"], "partially_installed");
+    assert_eq!(installation["status"], "installed");
     assert!(
         !installation["capabilities"]
             .as_array()
@@ -318,12 +318,7 @@ pub(super) async fn run_active_revoke(
         "actual active runtime revoke: {response}"
     );
     let outcome: AppletRevokeResponseBody = serde_json::from_value(response).unwrap();
-    assert_eq!(
-        outcome.status,
-        AppletRevokeSagaStatus::Complete,
-        "{outcome:?}"
-    );
-    assert!(outcome.rejections.is_empty());
+    assert!(!outcome.local_effect_refs.is_empty());
     let fenced = store
         .get(
             package.applet_id.as_str(),

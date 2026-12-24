@@ -65,18 +65,26 @@ pub(super) async fn send_human_signal(
     let history = &fixture.pcr.history;
     let sent = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let actor = arkret_wire::ActorId::account(history.account.clone());
-    let mut envelope: arkret_wire::SignalEnvelope = serde_json::from_value(json!({
-        "scope_ref": scope, "sender_actor_id": actor,
-        "sender_device_id": history.founding_device_id, "authority_commit_id": before.commit_id,
-        "signal_class": "session", "sent_at": arkret_canonical::format_timestamp_canonical(sent),
-        "expires_at": arkret_canonical::format_timestamp_canonical(sent + jiff::SignedDuration::from_secs(25)),
-        "encrypted_payload": {
+    let mut envelope = arkret_wire::SignalEnvelope {
+        scope_ref: scope.clone(),
+        sender_actor_id: actor.clone(),
+        sender_device_id: Some(history.founding_device_id.clone()),
+        authority_commit_id: before.commit_id.clone(),
+        signal_class: arkret_wire::SignalClass::Session,
+        sent_at: sent,
+        expires_at: sent + jiff::SignedDuration::from_secs(25),
+        encrypted_payload: serde_json::from_value(serde_json::json!({
             "encryption_profile": "ak.signal_exporter_aead.v1", "key_ref": {"group_state_ref": current.current_mls_commit_event_ref},
             "purpose": "ak.signal.v1", "aead_profile": group.group_ciphersuite_canonical_id().unwrap(),
             "epoch": group.epoch().to_string(), "nonce": "", "ciphertext": ""
+        })).unwrap(),
+        proof: arkret_wire::SignalProof {
+            verification_method: history.device_verification_method.clone(),
+            domain: None,
+            audience: None,
+            signature: None,
         },
-        "proof": {"verification_method":history.device_verification_method}
-    })).unwrap();
+    };
     let plaintext = arkret_canonical::canonical_json_bytes(&json!({
         "kind":"ak.typing", "target_ref":{"kind":"strand","strand_id":strand}, "typing":true, "payload_sequence":"1", "ttl_ms":25000
     })).unwrap();
@@ -128,9 +136,9 @@ pub(super) async fn send_human_signal(
             envelope_digest,
             ..
         },
-    ] = batch.results.as_slice()
+    ] = batch.outcomes.as_slice()
     else {
-        panic!("expected one accepted Signal: {:?}", batch.results);
+        panic!("expected one accepted Signal: {:?}", batch.outcomes);
     };
     assert!(*accepted);
     assert_eq!(scope_ref, scope);

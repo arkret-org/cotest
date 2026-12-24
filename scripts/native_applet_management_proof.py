@@ -18,7 +18,7 @@ def check(e, *, require, digest, decode):
     control_scope = {'kind': 'realm_control', 'realm_id': realm}
     service_actor = {'kind': 'service', 'service_id': service}
     require(governor != account_station and governor != service and account_station != service and
-            install['effective_status'] == 'installed' and not install['rejections'] and
+            install['effective_status'] == 'installed' and 'rejections' not in install and
             e['registration']['event']['scope_ref'] == effective_scope and
             package['service_id'] == service and package['applet_id'] == applet and
             package['registration_epoch'] == install['registration_epoch'] and

@@ -16,12 +16,6 @@ fn admission_upload(
     let mut unsigned = identity
         .signed_key_packages_upload_request(&[record], method.as_str())
         .unwrap();
-    unsigned.mls_group_id = Some(
-        authority.scopes.entries()[0]
-            .effective_scope
-            .canonical_mls_group_id()
-            .unwrap(),
-    );
     unsigned.keypackages[0].last_resort = last_resort.then_some(true);
     unsigned.validate_shape().unwrap();
     unsigned
@@ -1050,14 +1044,14 @@ pub(super) async fn keypackage_before_genesis(
         store.current(&scope).await.unwrap().is_none(),
         "valid scoped publication is not an implicit Genesis"
     );
-    let mut wrong = admission_upload(&identity, authority, &[79; 32], false);
+    let mut wrong = json!(admission_upload(&identity, authority, &[79; 32], false));
     let foreign = ScopeRef::Realm {
         realm_id: arkret_wire::RealmId::from_event_id(&arkret_wire::EventId::from_digest(
             arkret_canonical::DigestSuite::Sha256,
             [0x46; 32],
         )),
     };
-    wrong.mls_group_id = Some(foreign.canonical_mls_group_id().unwrap());
+    wrong["mls_group_id"] = json!(foreign.canonical_mls_group_id().unwrap());
     let before = boxed_step(|| obligation_mls_footprint(fixture)).await;
     let (status, problem) = boxed_step(|| {
         device_post(
@@ -1071,12 +1065,12 @@ pub(super) async fn keypackage_before_genesis(
     .await;
     assert_eq!(
         status,
-        StatusCode::FORBIDDEN,
-        "valid signed foreign group target cannot escape its exact scope: {problem}"
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "uploads reject the removed group selector: {problem}"
     );
     assert_eq!(
         problem["type"],
-        "https://arkret.org/problems/capability_denied"
+        "https://arkret.org/problems/schema_violation"
     );
     assert_eq!(
         boxed_step(|| obligation_mls_footprint(fixture)).await,

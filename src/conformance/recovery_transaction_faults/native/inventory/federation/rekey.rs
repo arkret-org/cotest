@@ -126,9 +126,6 @@ pub(super) async fn run(
             size_limited,
         } = check
         {
-            if size_limited {
-                super::roster::pages::grow_issuer_history(home, 440_000).await?;
-            }
             crate::harness::heap_future(|| {
                 super::roster::pages::run(
                     &newcomers,

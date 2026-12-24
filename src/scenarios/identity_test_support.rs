@@ -602,20 +602,18 @@ async fn authorize_additional_principal_device(
         expires_at: Some(frozen.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
         authorized_device_generation: generation.current_device_generation,
-        device_signature: SignatureMaterial::NonEmptyString(
+        device_signature: Some(SignatureMaterial::NonEmptyString(
             NonEmptyString::new("unsigned").map_err(anyhow::Error::msg)?,
-        ),
+        )),
         recovery_session_id: None,
-        // `accepted_device` is one of the three branches that MUST NOT carry an
-        // install fence (`device-lifecycle.md` section 5.2.3).
     };
     let possession = payload.device_possession_signature_input(&account)?;
-    payload.device_signature = SignatureMaterial::NonEmptyString(
+    payload.device_signature = Some(SignatureMaterial::NonEmptyString(
         NonEmptyString::new(arkret_canonical::base64url_encode(
             device_signing_key.sign(&possession).to_bytes(),
         ))
         .map_err(anyhow::Error::msg)?,
-    );
+    ));
     let founding_method = crate::fixture_did_url(format!("{actor}#{}", founding.device_id));
     let event = crate::harness::event_envelope_with_signing_identity(
         actor,
@@ -790,7 +788,7 @@ async fn bootstrap_test_device_authorization(
         .iter()
         .map(|a| arkret_wire::NonEmptyString::new(a).map_err(anyhow::Error::msg))
         .collect::<Result<Vec<_>>>()?;
-    let mut payload = DeviceAuthorizePayload {
+    let payload = DeviceAuthorizePayload {
         account_generation_certificate: Some(cert),
         endpoint_capability_certificate: None,
         pairing_proof_context: None,
@@ -806,28 +804,9 @@ async fn bootstrap_test_device_authorization(
         expires_at: None,
         authorization_binding_kind: DeviceAuthorizationBindingKind::RegistrationAnchor,
         authorized_device_generation: 1,
-        device_signature: SignatureMaterial::NonEmptyString(
-            NonEmptyString::new("pending").map_err(anyhow::Error::msg)?,
-        ),
+        device_signature: None,
         recovery_session_id: None,
-        // `registration_anchor` is one of the three branches that MUST NOT
-        // carry an install fence (`device-lifecycle.md` section 5.2.3).
     };
-    payload.device_signature = SignatureMaterial::NonEmptyString(
-        NonEmptyString::new(
-            URL_SAFE_NO_PAD.encode(
-                device_signing_key
-                    .sign(
-                        &payload.device_possession_signature_input(&arkret::AccountId::new(
-                            principal_actor_id.clone(),
-                            server.service_id().clone(),
-                        ))?,
-                    )
-                    .to_bytes(),
-            ),
-        )
-        .map_err(anyhow::Error::msg)?,
-    );
     let payload_value = serde_json::to_value(&payload)?;
     let descriptor = FoundingDeviceDescriptor {
         descriptor_version: 1,

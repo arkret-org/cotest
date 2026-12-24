@@ -465,7 +465,7 @@ pub(crate) async fn run_with_deployments(
         "three_station_offline_roster_and_welcome" => Some(offline_roster::Case::ConsumeFirst),
         "three_station_offline_roster_ack_first" => Some(offline_roster::Case::AckFirst),
         "three_station_mls_approval_supplement" => Some(offline_roster::Case::Approval),
-        "three_station_oversized_roster_add" => Some(offline_roster::Case::OversizedAdd),
+        "three_station_large_roster_add" => Some(offline_roster::Case::LargeAdd),
         _ => None,
     };
     if let Some(case) = roster_case {

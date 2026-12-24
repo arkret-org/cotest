@@ -109,22 +109,26 @@ fn verify_receipt(receipt: &Value, source: &Value) -> Result<(), String> {
                 binding[field] = value.clone();
             }
         }
-        signature(&key, &[b"ak.event_proof.v1\n".as_slice(), &bytes(&binding)?].concat(), text(proof, "signature")?)?;
+        signature(
+            &key,
+            &[b"ak.event_proof.v1\n".as_slice(), &bytes(&binding)?].concat(),
+            text(proof, "signature")?,
+        )?;
     }
     let payload = &slots[1]["event"]["payload"];
-    let mut possession = unsigned(
-        payload,
-        &["device_signature", "account_generation_certificate"],
+    let cert = &payload["account_generation_certificate"];
+    check(
+        payload.get("device_signature").is_none() && cert["account_id"] == receipt["account_id"],
+        "recovery generation anchor mismatch",
     )?;
-    possession["account_id"] = receipt["account_id"].clone();
-    for field in ["expires_at", "scopes"] {
-        if possession.get(field).is_none() {
-            possession[field] = Value::Null;
-        }
-    }
-    let mut transcript = b"ak.device_authorize_recovery_possession_proof.v1\n".to_vec();
+    let possession = unsigned(cert, &["anchor_device_pop_signature", "authority_proof"])?;
+    let mut transcript = b"ak.endpoint_auth.generation_anchor_pop.v1\n".to_vec();
     transcript.extend(bytes(&possession)?);
-    signature(&key, &transcript, text(payload, "device_signature")?)?;
+    signature(
+        &key,
+        &transcript,
+        text(cert, "anchor_device_pop_signature")?,
+    )?;
     check(
         payload["device_id"] == receipt["new_device_id"]
             && payload["device_public_key_did"] == source["candidate_key_did"]

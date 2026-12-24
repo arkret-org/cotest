@@ -1169,10 +1169,9 @@ async fn realm_device_owned_query_prepared_guard_crosses_deadline(
     )
     .unwrap();
     let record = native_identity.key_package_record().unwrap();
-    let mut upload = native_identity
+    let upload = native_identity
         .signed_key_packages_upload_request(&[record], &method)
         .unwrap();
-    upload.mls_group_id = Some(scope.canonical_mls_group_id().unwrap());
     let (status, value) = boxed_step(|| {
         device_post(
             fixture,

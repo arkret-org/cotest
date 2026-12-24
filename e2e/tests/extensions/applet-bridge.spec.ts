@@ -92,15 +92,15 @@ test.describe("applet bridge", () => {
       expect(installResponse.status(), await installResponse.text()).toBe(200);
       const installed = await installResponse.json();
       expect(installed).toEqual(acceptedInstallOriginal);
-      expect(installed.widget_policy_event_id).toBeNull();
-      expect(installed.effective_status).toBe("partially_installed");
+      expect(installed).not.toHaveProperty("widget_policy_event_id");
+      expect(installed.effective_status).toBe("installed");
       expect(installed.capability_grant_ids).toHaveLength(1);
       await expect(panel.locator(".applet-audit-resume")).toHaveCount(0);
       await panel.locator(".applet-audit-refresh").click();
       await expect(panel.locator(".applet-audit-record")).toContainText(installed.registration_event_id, { timeout: 60_000 });
       for (const grant of installed.capability_grant_ids) await expect(panel.locator(".applet-audit-record")).toContainText(grant);
       await expect(panel.locator(".applet-audit-record")).toContainText("ak.applet.bot.provision");
-      await expect(panel.locator(".applet-audit-record")).toContainText("partially_installed");
+      await expect(panel.locator(".applet-audit-record")).toContainText("installed");
       await expect(panel.locator(".applet-audit-record")).toContainText("active", { timeout: 60_000 });
       await expect(panel.locator(".applet-audit-line").filter({ hasText: /Bot \/ Ghost manager binding|Bot／Ghost 管理绑定/ })).toContainText(/Unconfirmed|不可确认/);
       await client.gotoTimelineRealm(otherRealm);
@@ -124,7 +124,7 @@ test.describe("applet bridge", () => {
         const accepted = await route.fetch();
         expect(accepted.status(), await accepted.text()).toBe(200);
         acceptedRevokeOriginal = await accepted.json();
-        expect((acceptedRevokeOriginal as Record<string, unknown>).status).toBe("complete");
+        expect(acceptedRevokeOriginal).toHaveProperty("effective_stream_head");
         await route.abort("connectionfailed");
         revokeReceiptLost = true;
       }, { times: 1 });
@@ -142,12 +142,12 @@ test.describe("applet bridge", () => {
       expect(revokeResponse.status(), await revokeResponse.text()).toBe(200);
       const revoked = await revokeResponse.json();
       expect(revoked).toEqual(acceptedRevokeOriginal);
-      expect(revoked.status).toBe("complete");
+      expect(revoked).toHaveProperty("effective_stream_head");
       await expect(panel.locator(".applet-audit-resume")).toHaveCount(0);
       await panel.locator(".applet-audit-refresh").first().click();
       await expect(panel.locator(".applet-audit-record").first()).toContainText("revoked", { timeout: 60_000 });
       await client.page.screenshot({ path: testInfo.outputPath("applet-audit-recovered.png"), fullPage: true });
-      await testInfo.attach("exact-request-recovery", { body: JSON.stringify({ realm, otherRealm, applet_id: installed.applet_id, service_id: installed.service_id, requested_scopes: signed.applet_package.requested_scopes, approved_actions: ["ak.applet.bridge_error"], registration_event_id: installed.registration_event_id, capability_grant_ids: installed.capability_grant_ids, operation_id: revoked.operation_id, revoke_key: revokeKey, revoked_refs: revoked.revoked_refs }, null, 2), contentType: "application/json" });
+      await testInfo.attach("exact-request-recovery", { body: JSON.stringify({ realm, otherRealm, applet_id: installed.applet_id, service_id: installed.service_id, requested_scopes: signed.applet_package.requested_scopes, approved_actions: ["ak.applet.bridge_error"], registration_event_id: installed.registration_event_id, capability_grant_ids: installed.capability_grant_ids, revoke_key: revokeKey, receipt: revoked }, null, 2), contentType: "application/json" });
 
       const actorRealm = await client.createRealm({ title: `AC actors ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
       const actorSigned = await signPackage(request, requireMockAppletRegistry(), {
@@ -665,8 +665,8 @@ test.describe("applet bridge", () => {
         realmId,
         `revoke-${stamp}`,
       );
-      expect(revoke.status).toBe("complete");
-      expect(revoke.revoked_refs).not.toContain(registration.bot_actor_id.realm_actor_id.bot_id);
+      expect(revoke).toHaveProperty("effective_stream_head");
+      expect(revoke.local_effect_refs).not.toContain(registration.bot_actor_id.realm_actor_id.bot_id);
       // The authenticated delivery names a previously accepted install. Its revoke fence blocks new Events.
       const directAfterRevoke = await rawDeliverAppletEvents(
         request,
@@ -780,8 +780,8 @@ test.describe("applet bridge", () => {
       realmId,
       `revoke-bot-${stamp}`,
     );
-    expect(revoke.status).toBe("complete");
-    expect(revoke.revoked_refs).not.toContain(registration.bot_actor_id.realm_actor_id.bot_id);
+    expect(revoke).toHaveProperty("effective_stream_head");
+    expect(revoke.local_effect_refs).not.toContain(registration.bot_actor_id.realm_actor_id.bot_id);
 
     const history = await queryRealmEventsApi(request, aliceToken, realmId);
     expect(JSON.stringify(history)).toContain("ak.applet.registration");
@@ -1582,7 +1582,7 @@ test.describe("applet inbound transaction push — per-delivery source signature
       racingDelivery = deliver({ ...body, events: [next] }, `inbound-revoke-race-${stamp}`);
       return racingDelivery;
     }), { box: true });
-    expect(revoked.status).toBe("complete");
+    expect(revoked).toHaveProperty("effective_stream_head");
     expect(racingDelivery).toBeDefined();
     const raceResponse = await test.step("inbound preparation: raceResponse", () => racingDelivery!, { box: true });
     const raceText = await test.step("inbound preparation: raceText", () => raceResponse.text(), { box: true });

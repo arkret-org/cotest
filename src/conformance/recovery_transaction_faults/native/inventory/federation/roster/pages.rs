@@ -25,7 +25,7 @@ pub(in super::super) async fn grow_issuer_history(
     let mut position = -1_i64;
     let mut log_bytes = 2_usize;
     let mut versions = 0_usize;
-    while log_bytes < minimum_bytes {
+    while versions == 0 || log_bytes < minimum_bytes {
         for target in [&alternate, &original] {
             let report = station
                 .migrate_public_base_with_hosting(target, false, true)
@@ -78,7 +78,7 @@ pub(in super::super) async fn run(
     newcomers: &[Member],
     size_limited: bool,
     governor: &ArkretServer,
-    home: &ArkretServer,
+    home: &mut ArkretServer,
     owner: &Member,
     replacement: &Member,
     owner_group: &mut ArkretMlsGroup,
@@ -90,6 +90,11 @@ pub(in super::super) async fn run(
     let mut expected: Vec<_> = first.into_iter().cloned().collect();
     let mut members = vec![owner, replacement];
     for (ordinal, member) in newcomers.iter().enumerate() {
+        if size_limited {
+            // Each Add must pin a different signed resolution. Reusing one
+            // issuer history now counts only once in the peer dictionary.
+            grow_issuer_history(home, if ordinal == 0 { 730_000 } else { 0 }).await?;
+        }
         members.push(member);
         let base = availability::current(owner, &head.event.require_realm_id()?).await?;
         ensure!(base.current_mls_commit_event_ref == head.event.event_id);
@@ -123,6 +128,7 @@ pub(in super::super) async fn run(
         "governor retained all {} Add proofs through epoch {}",
         expected_adds, selector.target_epoch
     );
+    let mut peer_pages = Vec::new();
     let mut self_request = selector.clone();
     let mut peer_request = selector.with_accepted_genesis(expected[0].clone());
     let mut pages = Vec::new();
@@ -166,7 +172,7 @@ pub(in super::super) async fn run(
                 && peer.manifest.total_record_count == 9
                 && (1..=256).contains(&count)
                 && peer.manifest.page_count == page.roster.manifest.page_count
-                && bytes.len() <= 2_097_152
+                && bytes.len() <= arkret::MLS_ROSTER_PEER_BYTES
                 && self_size <= 2_097_152
                 && self_size == arkret::mls_self_roster_authority_page_encoded_size(&page.roster)?
                 && arkret_canonical::canonical_json_bytes(&peer.records)?
@@ -217,7 +223,8 @@ pub(in super::super) async fn run(
             ensure!(
                 status == reqwest::StatusCode::BAD_REQUEST
                     && problem.status == 400
-                    && problem.diagnostic_code() == arkret_wire::ReasonCode::CURSOR_INTEGRITY_INVALID,
+                    && problem.diagnostic_code()
+                        == arkret_wire::ReasonCode::CURSOR_INTEGRITY_INVALID,
                 "governor accepted or misclassified an Account Station cursor: {status} {problem:?}"
             );
         }
@@ -251,7 +258,9 @@ pub(in super::super) async fn run(
             });
         }
         self_request.cursor = page.roster.next_cursor.clone();
-        peer_request.cursor = peer.next_cursor;
+        peer_request.cursor = peer.next_cursor.clone();
+        peer.resolution_index()?;
+        peer_pages.push(peer);
         ensure!(self_request.cursor.is_some() == peer_request.cursor.is_some());
         eprintln!(
             "mixed roster page {index}: records={count} peer_bytes={} self_bytes={self_size}",
@@ -273,22 +282,59 @@ pub(in super::super) async fn run(
             }
             let mut extended = pair[0].roster.clone();
             extended.records.push(pair[1].roster.records[0].clone());
-            // All offsets and page numbers here have a single decimal digit.
-            // Only the terminal prefix saves the encoded continuation.
-            if index + 2 == counts.len() && counts[index + 1] == 1 {
-                extended.next_cursor = None;
+            let mut originals = peer_pages[index].service_resolutions.clone();
+            if let Some(digest) = pair[1].roster.records[0].resolution_digest() {
+                if !peer_pages[index]
+                    .resolution_index()?
+                    .contains_key(digest.as_str())
+                {
+                    originals
+                        .push(peer_pages[index + 1].resolution_index()?[digest.as_str()].clone());
+                }
             }
-            let self_bytes = arkret::mls_self_roster_authority_page_encoded_size(&extended)?;
-            let peer_bytes = arkret_canonical::canonical_json_bytes(&extended)?.len();
+            let id = match &pair[1].roster.records[0] {
+                MlsRosterRecord::Add {
+                    claim_attestation, ..
+                } => claim_attestation.endpoint_bundle_id.as_ref(),
+                MlsRosterRecord::Recovery {
+                    producer_signer_fact,
+                    ..
+                } => producer_signer_fact
+                    .as_account_device()
+                    .map(|f| &f.endpoint_bundle_id),
+                _ => None,
+            };
+            if let Some(id) = id
+                && !extended
+                    .endpoint_auth_bundles
+                    .iter()
+                    .any(|e| &e.endpoint_bundle_id == id)
+            {
+                extended.endpoint_auth_bundles.push(
+                    pair[1]
+                        .roster
+                        .endpoint_auth_bundles
+                        .iter()
+                        .find(|e| &e.endpoint_bundle_id == id)
+                        .context("missing next roster bundle")?
+                        .clone(),
+                );
+            }
+            let (peer_bytes, self_bytes) = arkret::roster_page_bounds(
+                &extended.records,
+                &extended.endpoint_auth_bundles,
+                &originals,
+            )?;
             ensure!(
-                self_bytes > 2_097_152 || peer_bytes > 2_097_152,
+                self_bytes > arkret::MLS_ROSTER_SELF_BYTES
+                    || peer_bytes > arkret::MLS_ROSTER_PEER_BYTES,
                 "one more entire record fits page {index} ({peer_bytes} peer, {self_bytes} self)"
             );
             limited = true;
         }
         ensure!(
             limited,
-            "signed originals did not exercise the 2 MiB limit: {counts:?}"
+            "signed originals did not exercise either roster page limit: {counts:?}"
         );
     } else {
         ensure!(counts == [9]);

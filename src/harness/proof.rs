@@ -127,17 +127,6 @@ pub fn attach_signal_proof(
     envelope.proof.signature = Some(signer.sign_raw_base64url(&binding_bytes));
 }
 
-/// [`attach_signal_proof`] for callers holding a raw JSON envelope: the value
-/// is round-tripped through the typed [`arkret_wire::SignalEnvelope`] (so a
-/// malformed envelope fails loudly here, not at the server) and re-serialized
-/// with the attached proof.
-pub fn attach_signal_proof_value(envelope: &mut Value, signing_key: &ed25519_dalek::SigningKey) {
-    let mut typed: arkret_wire::SignalEnvelope =
-        serde_json::from_value(envelope.clone()).expect("value is a well-formed signal envelope");
-    attach_signal_proof(&mut typed, signing_key);
-    *envelope = serde_json::to_value(&typed).expect("signal envelope serializes");
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -217,9 +206,30 @@ mod tests {
             }
         });
 
-        super::attach_signal_proof_value(&mut envelope, &signing_key);
-
-        let typed: arkret_wire::SignalEnvelope = serde_json::from_value(envelope).unwrap();
+        let mut typed = arkret_wire::SignalEnvelope {
+            scope_ref: serde_json::from_value(envelope["scope_ref"].take()).unwrap(),
+            sender_actor_id: serde_json::from_value(envelope["sender_actor_id"].take()).unwrap(),
+            sender_device_id: serde_json::from_value(envelope["sender_device_id"].take()).unwrap(),
+            authority_commit_id: serde_json::from_value(envelope["authority_commit_id"].take())
+                .unwrap(),
+            signal_class: serde_json::from_value(envelope["signal_class"].take()).unwrap(),
+            sent_at: envelope["sent_at"].as_str().unwrap().parse().unwrap(),
+            expires_at: envelope["expires_at"].as_str().unwrap().parse().unwrap(),
+            encrypted_payload: serde_json::from_value(envelope["encrypted_payload"].take())
+                .unwrap(),
+            proof: arkret_wire::SignalProof {
+                verification_method: serde_json::from_value(
+                    envelope["proof"]["verification_method"].take(),
+                )
+                .unwrap(),
+                domain: None,
+                audience: None,
+                signature: None,
+            },
+        };
+        super::attach_signal_proof(&mut typed, &signing_key);
+        let typed: arkret_wire::SignalEnvelope =
+            serde_json::from_value(serde_json::to_value(&typed).unwrap()).unwrap();
         typed.validate_structural().unwrap();
         arkret_signatures::proof::verify_ed25519_signal_proof(
             &typed,

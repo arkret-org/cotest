@@ -153,7 +153,7 @@ impl Realm {
         .context("home member verifies the governing MLS Genesis before receiving its Welcome")?;
         let add_result =
             crate::scenarios::sidecar_authority_live::private_reply::join_agent_and_consume(
-                &member, agent, &mut group, &genesis, None, false,false
+                &member, agent, &mut group, &genesis, None, false, false,
             )
             .await;
         if let Some(output) = std::env::var_os("COTEST_ROSTER_POSITION_RECEIPT") {
@@ -386,7 +386,11 @@ impl Joined {
                     && key.public_key_base64url.as_str() == fact.public_key_base64url
                     && key.record_digest.as_str() == arkret_canonical::canonical_sha256(record)?
                     && recovery_source.attestation.replacement == inventory.replacement
-                    && recovery_source.origin_resolution.service_id
+                    && commit_event
+                        .actual_signer()
+                        .as_account_id()
+                        .context("expected account")?
+                        .station_id
                         == agent.agent_account.station_id
             );
             let peer = arkret::verify_mls_member_roster_authority_pages(

@@ -338,16 +338,21 @@ pub(super) async fn run_widget_inventory() {
             .unwrap()
             .unwrap();
         let outcome = fixture.revoke_with_mode(&install, mode).await;
-        let widget_steps=outcome.steps.iter().filter(|step|matches!(step,AppletRevokeStep::LocalEffect(local) if local.effect_kind==AppletRevokeLocalEffectKind::WidgetTokenInvalidation)).count();
+        let widget_steps = outcome
+            .local_effect_refs
+            .iter()
+            .filter(|reference| reference.as_str().starts_with("ak:widget_token:"))
+            .count();
         assert_eq!(
             widget_steps,
             usize::from(mode != arkret_wire::AppletRevokeMode::RevokeRuntimeOnly)
         );
-        assert!(
+        assert_eq!(
             store
                 .check_widget_token(&gate, arkret_canonical::Timestamp::now())
                 .await
-                .is_err()
+                .is_ok(),
+            mode == arkret_wire::AppletRevokeMode::RevokeRuntimeOnly
         );
         if mode == arkret_wire::AppletRevokeMode::RevokeRuntimeOnly {
             assert_eq!(
@@ -501,11 +506,7 @@ impl Fixture {
                 .await;
             assert_eq!(status, StatusCode::OK, "accepted Applet revoke: {outcome}");
             let outcome: AppletRevokeResponseBody = serde_json::from_value(outcome).unwrap();
-            assert_eq!(
-                outcome.status,
-                AppletRevokeSagaStatus::Complete,
-                "revoke outcome: {outcome:?}"
-            );
+            assert!(!outcome.local_effect_refs.is_empty());
             outcome
         })
     }

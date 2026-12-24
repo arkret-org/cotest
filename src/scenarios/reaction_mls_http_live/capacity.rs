@@ -71,6 +71,7 @@ fn batch(events: Vec<EventCommitRequest>) -> EventBatchCommitRequest {
         event_approvals: None,
         mimi_mapping: None,
         applet_authoring_preview: None,
+        applet_revoke: None,
         agent_membership_cascade: None,
     }
 }

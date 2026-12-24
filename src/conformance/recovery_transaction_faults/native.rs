@@ -464,7 +464,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
             | "three_station_pending_leaf_after_history_floor"
             | "three_station_offline_roster_and_welcome"
             | "three_station_offline_roster_ack_first"
-            | "three_station_oversized_roster_add"
+            | "three_station_large_roster_add"
             | "three_station_mls_approval_supplement"
     ) {
         return crate::harness::heap_future(|| inventory::federation::availability::run(case))

@@ -46,7 +46,7 @@ def fixture():
     package = {'applet_id': applet, 'service_id': service, 'registration_epoch': 'epoch',
                'package_digest': 'package-digest', 'requested_scopes': ['bot']}
     install = {'applet_id': applet, 'service_id': service, 'registration_epoch': 'epoch',
-               'effective_status': 'installed', 'rejections': [], 'registration_event_id': 'registration',
+               'effective_status': 'installed', 'registration_event_id': 'registration',
                'capability_grant_ids': ['grant']}
     quota = {'constraint_kind': 'quota', 'max_operation_count': 3, 'constraint_subkind': 'rate', 'effect': 'allow', 'period_ms': 86_400_000, 'constraint_scope': 'per_realm'}
     registration = {'event': {'event_id': 'registration', 'scope_ref': scope}, 'commit': {'commit_id': 'registration-commit'}}

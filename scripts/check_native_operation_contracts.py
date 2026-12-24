@@ -2150,7 +2150,7 @@ def applet_installations(evidence):
             grant["event"]["kind"] == "ak.capability.grant" and
             revoke["event"]["kind"] == "ak.capability.revoke" and
             install["registration_event_id"] == registration["event"]["event_id"] and
-            install["registration_epoch"] == package["registration_epoch"] and not install["rejections"],
+            install["registration_epoch"] == package["registration_epoch"] and install["effective_status"] == "installed" and "rejections" not in install,
             "Applet installation changed its exact producer originals")
     body = grant["event"]["payload"]["grant"]
     require(len(install["capability_grant_ids"]) == 1 and body["issuer_actor_id"] == actor and
@@ -2244,9 +2244,10 @@ def applet_installations(evidence):
     outcome = evidence["revoked"]
     reference = {"event_id":revoke["event"]["event_id"],"commit_id":revoke["commit"]["commit_id"],
                  "stream_ref":scope,"stream_position":revoke["commit"]["stream_position"]}
-    require(outcome["status"] == "complete" and not outcome.get("rejections", []) and
-            outcome["revoke_plan_digest"] == revoke_request["revoke_plan_digest"] and reference in outcome["revoked_refs"],
-            "Applet revoke returned no exact completed effect")
+    require(outcome == {"revoke_plan_digest": revoke_request["revoke_plan_digest"],
+                        "effective_stream_head": {key: reference[key] for key in ("stream_ref", "stream_position", "commit_id")},
+                        "capability_revoke_commit_refs": [reference], "membership_state_commit_refs": [],
+                        "local_effect_refs": [applet]}, "Applet revoke did not return the exact atomic receipt")
     denied = evidence["invalid_material_signature"]
     require(denied["status"] == denied["problem"]["status"] == 401 and
             denied["problem"]["type"] == "https://arkret.org/problems/signature_invalid" and
@@ -2285,9 +2286,15 @@ def applet_installations(evidence):
     require(len(revoke_previews) == 1 and revoke_previews[0]["request_body"] == evidence["revoke_preview_request"] and
             revoke_previews[0]["response_body"] == evidence["revoke_preview"], "Applet revoke preview is not an actual response")
     revokes = actual("ak.self.applet.command.revoke.v1")
-    require(len(revokes) == 2 and all(x["request_body"] == revoke_request and x["response_body"] == outcome and
-            x["explicit_request_headers"]["idempotency-key"] == evidence["revoke_key"] for x in revokes),
+    require(len(revokes) == 3 and all(x["response_status"] == 200 and x["request_body"] == revoke_request and x["response_body"] == outcome and
+            x["explicit_request_headers"]["idempotency-key"] == evidence["revoke_key"] for x in revokes[:2]),
             "Applet revoke exact replay changed its actual body, identity or outcome")
+    conflict = revokes[2]
+    require(conflict["response_status"] == 409 and
+            conflict["explicit_request_headers"]["idempotency-key"] == evidence["revoke_key"] and
+            conflict["request_body"] == dict(revoke_request, revoke_plan_digest="sha256:" + canonical_digest("different plan")) and
+            conflict["response_body"]["type"] == "https://arkret.org/problems/duplicate_conflict",
+            "Applet revoke allowed another plan under the accepted key")
 
 
 

@@ -67,7 +67,7 @@ async fn offline_bindings(
 pub(super) enum Case {
     ConsumeFirst,
     AckFirst,
-    OversizedAdd,
+    LargeAdd,
     Approval,
 }
 
@@ -77,9 +77,9 @@ pub(super) async fn run(
     c: &mut ActualAgentDeployment,
     case: Case,
 ) -> Result<()> {
-    if case == Case::OversizedAdd {
+    if case == Case::LargeAdd {
         // The method history and signed Event must each fit their independent
-        // 1 MiB limits. Only their combined roster page exceeds its budget.
+        // 1 MiB limits. Together they now fit the 4 MiB peer budget.
         super::super::roster::pages::grow_issuer_history(&mut h.station, 1_025_000).await?;
         let resolution = h
             .controller
@@ -91,7 +91,7 @@ pub(super) async fn run(
             (1_025_000..=1_048_576).contains(&history_bytes),
             "the complete, independently retrievable issuer resolution must fit 1 MiB: {history_bytes}"
         );
-        eprintln!("Oversize fixture: authenticated H resolution {history_bytes} bytes");
+        eprintln!("Large Add fixture: authenticated H resolution {history_bytes} bytes");
     }
     let approval_relay = if case == Case::Approval {
         Some(g.station.install_scan_gap_relay().await?)
@@ -153,7 +153,7 @@ pub(super) async fn run(
         let package = identity.key_package_record_expiring_at(leaf_expiry)?;
         welcome::publish_package(&target, &identity, package).await?;
         identity
-    } else if case == Case::OversizedAdd {
+    } else if case == Case::LargeAdd {
         let identity = target.mls_identity().await?;
         let package = identity.key_package_record_with_private_extension(vec![0x51; 770_000])?;
         welcome::publish_package(&target, &identity, package).await?;
@@ -182,62 +182,13 @@ pub(super) async fn run(
         };
         return super::approval::run(g, h, c, candidate, relay.control()).await;
     }
-    if case == Case::OversizedAdd {
+    if case == Case::LargeAdd {
         let signed_size = arkret_canonical::canonical_json_bytes(&event)?.len();
         ensure!(
             signed_size <= arkret_wire::MAX_EVENT_ENVELOPE_BYTES,
             "the signed Commit must fit the Event budget before testing the roster budget: {signed_size}"
         );
-        eprintln!("Oversize fixture: complete signed Add Event {signed_size} bytes");
-        let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
-            mls_group_state_material: Some(material.clone()),
-            approval_signatures: None,
-            recovery_source: None,
-            commit_event: event.clone(),
-            welcomes: vec![delivery.clone()],
-            idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
-        });
-        let (status, problem) = mls::post_self_submission(&committer.client, &submission).await?;
-        ensure!(
-            status == reqwest::StatusCode::CONFLICT
-                && problem["type"] == "https://arkret.org/problems/failed_precondition",
-            "oversized singleton Add returned {status} {problem}"
-        );
-        let detail = problem["detail"].as_str().unwrap_or_default();
-        ensure!(
-            detail.contains("a singleton Add exceeds the roster page budget"),
-            "G refused the singleton for another reason: {detail}"
-        );
-        ensure!(
-            arkret_canonical::Timestamp::now() < entry.claim_attestation.expires_at,
-            "claim expired during the budget test"
-        );
-        let database = g.station.owned_database_url().context("G database")?;
-        no_governing_event(database, &event.event_id).await?;
-        ensure!(occurrences(database, &event.event_id).await? == (0, 0));
-        ensure!(current(&owner, &realm).await? == base);
-        let claim_id = entry.claim_id.clone();
-        let frozen: i64 = query(database, move |db| {
-            Ok(db
-                .query_one(
-                    "SELECT count(*) FROM mls_roster_add_claims WHERE claim_id=$1",
-                    &[&claim_id],
-                )?
-                .get(0))
-        })
-        .await?;
-        ensure!(frozen == 0);
-        ensure!(
-            !mls::recipient_welcomes(&target.client)
-                .await?
-                .0
-                .contains(&delivery)
-        );
-        eprintln!(
-            "Singleton refusal before expiry: {}; no Event, Commit, frozen claim or delivered Welcome",
-            problem["detail"].as_str().unwrap_or("no problem detail")
-        );
-        return Ok(());
+        eprintln!("Large Add fixture: complete signed Add Event {signed_size} bytes");
     }
     h.station.stop_external_process().await?;
     let winner = welcome::submit_mls_commit(
@@ -257,6 +208,11 @@ pub(super) async fn run(
     let cut = current(&owner, &realm).await?;
     offline_bindings(&owner, &mut gs, &cut, entry).await?;
     offline_bindings(&committer, &mut cs, &cut, entry).await?;
+    if case == Case::LargeAdd {
+        // A valid large Add can now be read while its issuer is offline.
+        h.station.start_external_process().await?;
+        return Ok(());
+    }
     submit_and_open(
         &owner,
         &committer,

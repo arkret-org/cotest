@@ -1519,13 +1519,15 @@ async fn roster_authority_http_round_trip(
     let (_, governance_seed) = test_service_signing_key(&format!("{GROUP}-0"));
     let governance_key = ed25519_dalek::SigningKey::from_bytes(&governance_seed);
     let method = format!("{}#station-signing", governance.service_did());
-    for page in [&self_page, &peer_page] {
-        page.manifest.validate_for_request(&peer_request)?;
+    peer_page.validate_selection(&peer_request)?;
+    ensure!(peer_page.service_resolutions.len() == 1);
+    for manifest in [&self_page.manifest, &peer_page.manifest] {
+        manifest.validate_for_request(&peer_request)?;
         arkret_signatures::keypackages::verify_keypackage_signing_input(
             &governance_key.verifying_key().to_bytes(),
             &method,
-            &page.manifest.signing_bytes()?,
-            &page.manifest.signature,
+            &manifest.signing_bytes()?,
+            &manifest.signature,
         )?;
     }
     ensure!(

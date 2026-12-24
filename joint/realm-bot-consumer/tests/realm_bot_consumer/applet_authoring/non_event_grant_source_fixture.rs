@@ -211,8 +211,7 @@ async fn non_event_grant_revoke_installation(fixture: &Fixture, unit: &AppletFor
     .await;
     assert_eq!(status, StatusCode::OK, "real installation revoke: {value}");
     let outcome: AppletRevokeResponseBody = serde_json::from_value(value).unwrap();
-    assert_eq!(outcome.status, AppletRevokeSagaStatus::Complete);
-    assert!(outcome.rejections.is_empty());
+    assert!(!outcome.local_effect_refs.is_empty());
     let record = fixture
         .state
         .test_persistence()

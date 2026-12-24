@@ -60,7 +60,7 @@ pub(crate) use event_builder::{
 pub use invite_delivery::dispatch_accepted_invite_and_await_delivery;
 pub use principal::ProvisionedTestPrincipal;
 pub use proof::{
-    attach_signal_proof, attach_signal_proof_value, refresh_typed_event_proof,
+    attach_signal_proof, refresh_typed_event_proof,
     refresh_typed_event_proof_with_signing_seed,
 };
 pub use server::{

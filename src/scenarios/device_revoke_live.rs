@@ -1131,9 +1131,9 @@ fn device_authorization(
         expires_at: Some(proposal.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
         authorized_device_generation: 1,
-        device_signature: SignatureMaterial::NonEmptyString(
+        device_signature: Some(SignatureMaterial::NonEmptyString(
             NonEmptyString::new("unsigned").map_err(anyhow::Error::msg)?,
-        ),
+        )),
         recovery_session_id: None,
         pairing_proof_context: Some(arkret_models_kernel::device_pairing::PairingProofContext {
             gate_audience_uri: "https://account.example".into(),
@@ -1145,12 +1145,12 @@ fn device_authorization(
         pairing_challenge_transcript_digest: Some(hash("pairing")?),
     };
     let bytes = payload.device_possession_signature_input(account)?;
-    payload.device_signature = SignatureMaterial::NonEmptyString(
+    payload.device_signature = Some(SignatureMaterial::NonEmptyString(
         NonEmptyString::new(arkret_canonical::base64url_encode(
             key.sign(&bytes).to_bytes(),
         ))
         .map_err(anyhow::Error::msg)?,
-    );
+    ));
     Ok(payload)
 }
 
@@ -2182,5 +2182,5 @@ pub async fn key_backup_recovery_unlock_delete_binds_online_proof_without_sessio
 }
 
 mod core_key_recovery;
-pub(crate) use core_key_recovery::core_packet;
 pub use core_key_recovery::account_core_recovery_two_devices_concurrent;
+pub(crate) use core_key_recovery::core_packet;

@@ -4,9 +4,8 @@ use arkret_models_applet::applet_installation_authority::{
     AppletInstallationCurrentBinding,
 };
 use arkret_models_applet::{
-    AppletInstallResponseBody, AppletRevokeEffectRef, AppletRevokePreviewRequestBody,
-    AppletRevokePreviewResponseBody, AppletRevokeRequestBody, AppletRevokeResponseBody,
-    AppletRevokeSagaStatus,
+    AppletInstallResponseBody, AppletRevokePreviewRequestBody, AppletRevokePreviewResponseBody,
+    AppletRevokeRequestBody, AppletRevokeResponseBody,
 };
 use arkret_models_kernel::events_payloads::capability::CapabilityRevokePayload;
 use arkret_wire::{
@@ -209,8 +208,7 @@ async fn scenario() -> Result<Value> {
             && install.registration_event_ref == registration.event.event_id
             && install.registration_epoch == service.package.registration_epoch
             && install.capability_grant_refs
-                == vec![arkret_wire::GrantId::from_event_id(&grant.event.event_id)]
-            && install.rejections.is_empty(),
+                == vec![arkret_wire::GrantId::from_event_id(&grant.event.event_id)],
         "install changed its submitted originals or exact source"
     );
     crate::scenarios::call_recording_live::verify_owned_originals(
@@ -383,13 +381,19 @@ async fn scenario() -> Result<Value> {
     let revoked = expect_json(send_revoke(), reqwest::StatusCode::OK).await?;
     let outcome: AppletRevokeResponseBody = serde_json::from_value(revoked.clone())?;
     let revoke = accepted_full_view(&member.client, &revoke_event.event_id).await?;
-    ensure!(outcome.status == AppletRevokeSagaStatus::Complete && outcome.rejections.is_empty()
-        && outcome.revoke_plan_digest == revoke_request.revoke_plan_digest
-        && revoke.event == revoke_event
-        && outcome.revoked_refs.iter().any(|r| matches!(r,AppletRevokeEffectRef::CommittedEvent(c)
-            if c.event_id==revoke.event.event_id && c.commit_id==revoke.commit.commit_id
-                && c.stream_ref==revoke.commit.stream_ref && c.stream_position==revoke.commit.stream_position)),
-        "revoke did not bind its unique real accepted Event/Commit");
+    outcome.validate_for_request(&revoke_request)?;
+    ensure!(
+        outcome.revoke_plan_digest == revoke_request.revoke_plan_digest
+            && revoke.event == revoke_event
+            && outcome
+                .capability_revoke_commit_refs
+                .iter()
+                .any(|c| c.event_id == revoke.event.event_id
+                    && c.commit_id == revoke.commit.commit_id
+                    && c.stream_ref == revoke.commit.stream_ref
+                    && c.stream_position == revoke.commit.stream_position),
+        "revoke did not bind its unique real accepted Event/Commit"
+    );
     crate::scenarios::call_recording_live::verify_owned_originals(&member, &[&revoke]).await?;
     let revoked_rows = originals(database, &realm, &install.applet_id).await?;
     for original in [&registration, &grant, &revoke] {
@@ -434,6 +438,14 @@ async fn scenario() -> Result<Value> {
         false,
     )?;
     let revoke_replay = expect_json(send_revoke(), reqwest::StatusCode::OK).await?;
+    let mut changed = revoke_request.clone();
+    changed.revoke_plan_digest = arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&"different plan")?)?;
+    let conflict = expect_json(
+        member.client.post(&revoke_path).header("idempotency-key", &revoke_key).json(&changed),
+        reqwest::StatusCode::CONFLICT,
+    ).await?;
+    ensure!(conflict["type"] == "https://arkret.org/problems/duplicate_conflict",
+        "changed Applet revoke plan must fail against the original key before reevaluation");
     let old_install_replay = expect_json(send_install(), reqwest::StatusCode::OK).await?;
     let after_replays = originals(database, &realm, &install.applet_id).await?;
     ensure!(

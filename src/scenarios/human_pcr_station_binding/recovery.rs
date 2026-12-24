@@ -5,7 +5,6 @@ use arkret_models_kernel::events_payloads::device_identity::{
     DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
     DeviceReanchorPayload, device_authorize_payload_digest,
 };
-use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_wire::*;
 use ed25519_dalek::Signer as _;
 
@@ -143,7 +142,7 @@ pub(crate) async fn prepare_native(
         |bytes| Ok(custody.device_signing_key.sign(bytes).to_bytes().to_vec()),
     )?;
     ensure!(cert.device_generation == next && cert.account_id == session.account_id);
-    let mut authorize = DeviceAuthorizePayload {
+    let authorize = DeviceAuthorizePayload {
         account_generation_certificate: Some(cert.clone()),
         endpoint_capability_certificate: None,
         device_id: custody.device_id.clone(),
@@ -166,18 +165,11 @@ pub(crate) async fn prepare_native(
         expires_at: None,
         authorization_binding_kind: DeviceAuthorizationBindingKind::PcrRecovery,
         authorized_device_generation: next,
-        device_signature: SignatureMaterial::NonEmptyString(nonempty("AA")?),
+        device_signature: None,
         recovery_session_id: Some(session.recovery_session_id.clone()),
         pairing_proof_context: None,
         pairing_challenge_transcript_digest: None,
     };
-    authorize.device_signature = SignatureMaterial::NonEmptyString(nonempty(
-        sign(
-            &custody.device_signing_key,
-            &authorize.device_possession_signature_input(&session.account_id)?,
-        )?
-        .as_str(),
-    )?);
     let reanchor = DeviceReanchorPayload {
         account_generation_certificate: Some(cert),
         recovery_authority_kind: RecoveryAuthorityKind::PcrPolicy,
@@ -333,10 +325,16 @@ impl PreparedCandidate {
             .await?,
         )?;
         let replay = expect_json(
-            candidate.post("/_arkret/self/security-transactions").canonical_json(&body)?,
+            candidate
+                .post("/_arkret/self/security-transactions")
+                .canonical_json(&body)?,
             reqwest::StatusCode::OK,
-        ).await?;
-        ensure!(replay == serde_json::to_value(&projected)?, "Recovery create replay differed");
+        )
+        .await?;
+        ensure!(
+            replay == serde_json::to_value(&projected)?,
+            "Recovery create replay differed"
+        );
         let completion = completion_from_create_response(projected, create)?;
         self.finish(completion)
     }

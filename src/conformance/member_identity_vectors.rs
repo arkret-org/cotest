@@ -13,24 +13,12 @@
 //!   * The carrier cache digest is locally derived with [`IdentityPayloadCarrier::carrier_sha256`]
 //!     and is not echoed on wire.
 //!   * The guard binds the current revision even after clearing the value.
-//!
-//! Each vector pins one wire-level invariant of the
-//! `MemberIdentityUpdatePayload` reducer model. The vectors are
-//! SDK-pure — they exercise the canonical-bytes helpers
-//! ([`IdentityPayloadCarrier::carrier_sha256`],
-//! [`arkret_models_identity::effective_identity_events`],
-//! [`MemberIdentity::canonical_payload_sha256`]) plus the
-//! `member_identity_*` error-code constants exported from
-//! [`arkret_wire::error_codes`]. Live integration is layered on top in
-//! `tests/conformance_vectors.rs` under `#[ignore]` gates.
-
 use anyhow::{Result, anyhow, bail};
 use arkret_canonical::Timestamp;
-use arkret_identifiers::{DidCoreId, EventId, Hash, RealmId};
+use arkret_identifiers::{DidCoreId, Hash, RealmId};
 use arkret_models_identity::{
     DisplayProfile, IdentityPayloadCarrier, MemberIdentity, MemberIdentityProof,
-    MemberIdentityReplacementRef, MemberIdentitySegment, MemberIdentityUpdatePayload,
-    effective_identity_events,
+    MemberIdentitySegment, MemberIdentityUpdatePayload,
 };
 use arkret_wire::{AccountId, ActorId};
 use serde_json::{Value, json};
@@ -38,15 +26,14 @@ use serde_json::{Value, json};
 pub const VECTOR_ID_MID_UPDATE_INITIAL: &str = "ak.cotest_vector.member_identity.update_initial.v1";
 pub const VECTOR_ID_MID_UPDATE_REPLACEMENT: &str =
     "ak.cotest_vector.member_identity.update_replacement.v1";
-pub const VECTOR_ID_MID_REPLACEMENT_DIGEST_MISMATCH: &str =
-    "ak.cotest_vector.member_identity.replacement_digest_mismatch.v1";
+pub const VECTOR_ID_MID_RETIRED_FIELDS: &str = "ak.cotest_vector.member_identity.retired_fields.v1";
 pub const VECTOR_ID_MID_EXPECTED_COMMIT_ID_MISMATCH: &str =
     "ak.cotest_vector.member_identity.expected_commit_id_mismatch.v1";
 pub const VECTOR_ID_MID_PROOF_INVALID: &str = "ak.cotest_vector.member_identity.proof_invalid.v1";
 pub const VECTOR_ID_MID_UNKNOWN_SEGMENT_REJECTED: &str =
     "ak.cotest_vector.member_identity.unknown_segment_rejected.v1";
-pub const VECTOR_ID_MID_CROSS_SUBJECT_REPLACEMENT_IGNORED: &str =
-    "ak.cotest_vector.member_identity.cross_subject_replacement_ignored.v1";
+pub const VECTOR_ID_MID_CROSS_SUBJECT_REJECTED: &str =
+    "ak.cotest_vector.member_identity.cross_subject_rejected.v1";
 /// VECT-COT-8 — MemberIdentity payload carrying retired handle fields.
 pub const VECTOR_ID_MID_HANDLE_FIELD_FORBIDDEN: &str =
     "ak.cotest_vector.member_identity.handle_field_forbidden.v1";
@@ -58,11 +45,11 @@ const REASON_MEMBER_IDENTITY_HANDLE_FIELD_FORBIDDEN: &str =
 pub const ALL_MEMBER_IDENTITY_VECTOR_IDS: &[&str] = &[
     VECTOR_ID_MID_UPDATE_INITIAL,
     VECTOR_ID_MID_UPDATE_REPLACEMENT,
-    VECTOR_ID_MID_REPLACEMENT_DIGEST_MISMATCH,
+    VECTOR_ID_MID_RETIRED_FIELDS,
     VECTOR_ID_MID_EXPECTED_COMMIT_ID_MISMATCH,
     VECTOR_ID_MID_PROOF_INVALID,
     VECTOR_ID_MID_UNKNOWN_SEGMENT_REJECTED,
-    VECTOR_ID_MID_CROSS_SUBJECT_REPLACEMENT_IGNORED,
+    VECTOR_ID_MID_CROSS_SUBJECT_REJECTED,
     VECTOR_ID_MID_HANDLE_FIELD_FORBIDDEN,
 ];
 
@@ -90,12 +77,6 @@ fn fake_actor() -> Result<ActorId> {
 
 fn fake_subject() -> Result<ActorId> {
     account_actor(ALICE_SUBJECT_DID)
-}
-
-fn fake_event(suffix: u32) -> Result<EventId> {
-    Ok(crate::fixture_event_id(format!(
-        "member-identity-vector:{suffix}"
-    )))
 }
 
 /// Pinned `asserted_at` so vector digests are stable across runs.
@@ -148,30 +129,15 @@ pub fn run_member_identity_update_initial_vector() -> Result<()> {
     let payload = MemberIdentityUpdatePayload {
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
-        replaces: Default::default(),
         identity_payload: carrier,
         expected_commit_id: None,
     };
 
-    if !payload.replaces.is_empty() {
-        bail!("VECT-MID-1: initial update MUST carry empty replaces[]");
-    }
-
-    // Effective set after applying the single event MUST contain the
-    // event itself.
-    let event_a = fake_event(0xa01)?;
-    let effective = effective_identity_events([(&event_a, &payload)])
-        .map_err(|e| anyhow!("effective_identity_events: {e}"))?;
-    if effective.len() != 1 {
-        bail!(
-            "VECT-MID-1: initial event MUST be the only effective entry, got {}",
-            effective.len()
-        );
-    }
-    if effective[0].0.as_str() != event_a.as_str() {
-        bail!("VECT-MID-1: effective entry event_id drifted");
-    }
-
+    payload.validate_for_tuple(
+        &fake_realm()?,
+        &fake_actor()?,
+        MemberIdentitySegment::MemberIdentity,
+    )?;
     if !carrier_digest.starts_with("sha256:") {
         bail!("VECT-MID-1: carrier digest must be sha256-prefixed");
     }
@@ -180,130 +146,34 @@ pub fn run_member_identity_update_initial_vector() -> Result<()> {
 
 // ── VECT-MID-2 ──────────────────────────────────────────────────────────────
 
-/// VECT-MID-2 — second event with `replaces[]` pointing at the first;
-/// `payload_digest` matches replaced event's carrier digest; only the
-/// second event remains in the effective set.
+fn current_payload() -> Result<MemberIdentityUpdatePayload> {
+    Ok(MemberIdentityUpdatePayload {
+        member_id: fake_actor()?,
+        segment: MemberIdentitySegment::MemberIdentity,
+        identity_payload: IdentityPayloadCarrier::MemberIdentity {
+            member_identity: build_member_identity("Current", "AAAA")?,
+        },
+        expected_commit_id: Some(arkret_wire::StreamCommitId::from_digest([1; 32])),
+    })
+}
+
 pub fn run_member_identity_update_replacement_vector() -> Result<()> {
-    let identity_v1 = build_member_identity("Alice v1", "AAAA")?;
-    let identity_v2 = build_member_identity("Alice v2", "BBBB")?;
-    let event_a = fake_event(0xb01)?;
-    let event_b = fake_event(0xb02)?;
+    let payload = current_payload()?;
+    let wire = serde_json::to_value(&payload)?;
+    anyhow::ensure!(wire.get("assertions").is_none() && wire.get("replaces").is_none());
+    anyhow::ensure!(serde_json::from_value::<MemberIdentityUpdatePayload>(wire)? == payload);
+    Ok(())
+}
 
-    let carrier_a = IdentityPayloadCarrier::MemberIdentity {
-        member_identity: identity_v1,
-    };
-    let carrier_b = IdentityPayloadCarrier::MemberIdentity {
-        member_identity: identity_v2,
-    };
-
-    let digest_a = Hash::new(
-        carrier_a
-            .carrier_sha256()
-            .map_err(|e| anyhow!("carrier_sha256: {e}"))?,
-    )
-    .map_err(|e| anyhow!("carrier digest as Hash: {e}"))?;
-
-    let payload_a = MemberIdentityUpdatePayload {
-        member_id: fake_actor()?,
-        segment: MemberIdentitySegment::MemberIdentity,
-        replaces: Default::default(),
-        identity_payload: carrier_a,
-        expected_commit_id: None,
-    };
-    let payload_b = MemberIdentityUpdatePayload {
-        member_id: fake_actor()?,
-        segment: MemberIdentitySegment::MemberIdentity,
-        replaces: vec![MemberIdentityReplacementRef {
-            event_id: event_a.clone(),
-            payload_digest: digest_a,
-        }]
-        .into(),
-        identity_payload: carrier_b,
-        expected_commit_id: None,
-    };
-
-    let effective = effective_identity_events([(&event_a, &payload_a), (&event_b, &payload_b)])
-        .map_err(|e| anyhow!("effective_identity_events: {e}"))?;
-    if effective.len() != 1 {
-        bail!(
-            "VECT-MID-2: only the second event MUST remain after replacement, \
-             got {} effective entries",
-            effective.len()
-        );
-    }
-    if effective[0].0.as_str() != event_b.as_str() {
-        bail!(
-            "VECT-MID-2: effective entry MUST be the replacing event; got {}",
-            effective[0].0.as_str()
-        );
+pub fn run_member_identity_retired_fields_vector() -> Result<()> {
+    for field in ["replaces", "assertions"] {
+        let mut wire = serde_json::to_value(current_payload()?)?;
+        wire[field] = json!([]);
+        anyhow::ensure!(serde_json::from_value::<MemberIdentityUpdatePayload>(wire).is_err());
     }
     Ok(())
 }
 
-// ── VECT-MID-3 ──────────────────────────────────────────────────────────────
-
-/// VECT-MID-3 — replacement with wrong `payload_digest`; replaced event
-/// remains in the effective set (the replacement edge is invalid, NOT an
-/// outright rejection of the new event).
-pub fn run_member_identity_replacement_digest_mismatch_vector() -> Result<()> {
-    let identity_v1 = build_member_identity("Alice v1", "AAAA")?;
-    let identity_v2 = build_member_identity("Alice v2", "BBBB")?;
-    let event_a = fake_event(0xc01)?;
-    let event_b = fake_event(0xc02)?;
-    let wrong_digest =
-        Hash::new("sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
-            .map_err(|e| anyhow!("wrong digest as Hash: {e}"))?;
-
-    let payload_a = MemberIdentityUpdatePayload {
-        member_id: fake_actor()?,
-        segment: MemberIdentitySegment::MemberIdentity,
-        replaces: Default::default(),
-        identity_payload: IdentityPayloadCarrier::MemberIdentity {
-            member_identity: identity_v1,
-        },
-        expected_commit_id: None,
-    };
-    let payload_b = MemberIdentityUpdatePayload {
-        member_id: fake_actor()?,
-        segment: MemberIdentitySegment::MemberIdentity,
-        replaces: vec![MemberIdentityReplacementRef {
-            event_id: event_a.clone(),
-            payload_digest: wrong_digest,
-        }]
-        .into(),
-        identity_payload: IdentityPayloadCarrier::MemberIdentity {
-            member_identity: identity_v2,
-        },
-        expected_commit_id: None,
-    };
-
-    let effective = effective_identity_events([(&event_a, &payload_a), (&event_b, &payload_b)])
-        .map_err(|e| anyhow!("effective_identity_events: {e}"))?;
-    if effective.len() != 2 {
-        bail!(
-            "VECT-MID-3: a replacement edge with the wrong digest MUST be \
-             ignored; both events remain in the effective set. got {} entries",
-            effective.len()
-        );
-    }
-    // Wire-level error code that the reducer MUST surface for a fully
-    // invalid replacement-event rejection (not the silent-edge case we
-    // model here) — assert the constant exists so a rename in the SDK
-    // breaks this vector first.
-    if arkret_wire::ReasonCode::MEMBER_IDENTITY_REPLACEMENT_DIGEST_MISMATCH
-        != "member_identity_replacement_digest_mismatch"
-    {
-        bail!(
-            "VECT-MID-3: error-code constant drifted from spec value; got \
-             `member_identity_replacement_digest_mismatch`"
-        );
-    }
-    Ok(())
-}
-
-// ── VECT-MID-4 ──────────────────────────────────────────────────────────────
-
-/// VECT-MID-4 — the signed guard binds the precise commit.
 pub fn run_member_identity_expected_commit_id_mismatch_vector() -> Result<()> {
     let identity = build_member_identity("Alice Concurrent", "AAAA")?;
     let carrier = IdentityPayloadCarrier::MemberIdentity {
@@ -313,7 +183,6 @@ pub fn run_member_identity_expected_commit_id_mismatch_vector() -> Result<()> {
     let payload = MemberIdentityUpdatePayload {
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
-        replaces: Default::default(),
         identity_payload: carrier,
         expected_commit_id: Some(stale.clone()),
     };
@@ -382,7 +251,6 @@ pub fn run_member_identity_unknown_segment_rejected_vector() -> Result<()> {
     let payload = MemberIdentityUpdatePayload {
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
-        replaces: Default::default(),
         identity_payload: carrier,
         expected_commit_id: None,
     };
@@ -419,60 +287,20 @@ pub fn run_member_identity_unknown_segment_rejected_vector() -> Result<()> {
 
 // ── VECT-MID-7 ──────────────────────────────────────────────────────────────
 
-/// VECT-MID-7 — replacement event referencing an event from a different
-/// `(realm_id, actor_id, segment)`; the edge is treated as a no-op
-/// because the candidate set is keyed by `(realm_id, actor_id, segment)`.
-pub fn run_member_identity_cross_subject_replacement_ignored_vector() -> Result<()> {
-    // Build a payload for actor B in realm R, with a `replaces[]` pointing
-    // at actor A's event — the edge MUST not collapse actor B's row because
-    // actor A's event isn't in the candidate set passed to the helper.
-    let identity_b = build_member_identity("Bob v1", "BBBB")?;
-    let event_b = fake_event(0xe01)?;
-    let cross_subject_event = fake_event(0xe02)?;
-
-    let bogus_digest =
-        Hash::new("sha256:badf000000000000000000000000000000000000000000000000000000000000")
-            .map_err(|e| anyhow!("bogus digest as Hash: {e}"))?;
-    let payload_b = MemberIdentityUpdatePayload {
-        member_id: account_actor("ak:did_core:web:bob.acme.example")?,
-        segment: MemberIdentitySegment::MemberIdentity,
-        replaces: vec![MemberIdentityReplacementRef {
-            event_id: cross_subject_event,
-            payload_digest: bogus_digest,
-        }]
-        .into(),
-        identity_payload: IdentityPayloadCarrier::MemberIdentity {
-            member_identity: identity_b,
-        },
-        expected_commit_id: None,
-    };
-    let effective = effective_identity_events([(&event_b, &payload_b)])
-        .map_err(|e| anyhow!("effective_identity_events: {e}"))?;
-    if effective.len() != 1 {
-        bail!(
-            "VECT-MID-7: cross-subject replacement edge MUST be a no-op; \
-             actor B's event must remain in the effective set. got {} entries",
-            effective.len()
-        );
-    }
-    if effective[0].0.as_str() != event_b.as_str() {
-        bail!("VECT-MID-7: surviving effective entry MUST be actor B's event");
-    }
+pub fn run_member_identity_cross_subject_rejected_vector() -> Result<()> {
+    let payload = current_payload()?;
+    anyhow::ensure!(
+        payload
+            .validate_for_tuple(
+                &fake_realm()?,
+                &fake_subject()?,
+                MemberIdentitySegment::MemberIdentity
+            )
+            .is_err()
+    );
     Ok(())
 }
 
-// ── VECT-COT-8 ──────────────────────────────────────────────────────────────
-
-/// VECT-COT-8 — `ak.cotest_vector.member_identity.handle_field_forbidden.v1`.
-///
-/// R3.2 removed `primary_handle` / `handles[]` from `MemberIdentity`.
-/// A payload that re-introduces either field MUST schema-reject. We pin
-/// the rejection at two layers:
-///   1. The typed SDK struct (`#[serde(deny_unknown_fields)]`).
-///   2. The artifact JSON Schema (`additionalProperties: false`), exercised by the
-///      schema-validation suite over `member-identity.schema.json`.
-///
-/// The wire reason code is `member_identity_handle_field_forbidden`.
 pub fn run_member_identity_handle_field_forbidden_vector() -> Result<()> {
     // Start from a valid R3.2 MemberIdentity, then inject the retired
     // fields back onto the wire object.
@@ -542,11 +370,11 @@ pub fn run_member_identity_vector_suite() -> Result<()> {
     }
     run_member_identity_update_initial_vector()?;
     run_member_identity_update_replacement_vector()?;
-    run_member_identity_replacement_digest_mismatch_vector()?;
+    run_member_identity_retired_fields_vector()?;
     run_member_identity_expected_commit_id_mismatch_vector()?;
     run_member_identity_proof_invalid_vector()?;
     run_member_identity_unknown_segment_rejected_vector()?;
-    run_member_identity_cross_subject_replacement_ignored_vector()?;
+    run_member_identity_cross_subject_rejected_vector()?;
     run_member_identity_handle_field_forbidden_vector()?;
     Ok(())
 }

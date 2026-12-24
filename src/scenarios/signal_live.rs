@@ -248,11 +248,11 @@ pub(crate) async fn expect_signal_rejection(
             error_code,
             ..
         },
-    ] = response.results.as_slice()
+    ] = response.outcomes.as_slice()
     else {
         anyhow::bail!(
             "expected one rejected Signal outcome: {:?}",
-            response.results
+            response.outcomes
         );
     };
     ensure!(

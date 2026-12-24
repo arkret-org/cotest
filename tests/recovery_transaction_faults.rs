@@ -139,12 +139,12 @@ async fn three_station_mls_approval_supplement() -> Result<()> {
     .await
 }
 
-/// One honest signed Add record above the canonical page budget must leave no winner.
+/// A large signed Add and its issuer history fit the peer budget and verify offline.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires three native Stations and a large signed WebVH history"]
-async fn three_station_oversized_roster_add() -> Result<()> {
+async fn three_station_large_roster_add() -> Result<()> {
     cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
-        "three_station_oversized_roster_add",
+        "three_station_large_roster_add",
     )
     .await
 }

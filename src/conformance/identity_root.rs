@@ -252,19 +252,9 @@ pub fn run_pcr_genesis_fixture_suite() -> Result<()> {
         required_str(authorize_section, "payload_digest")?,
     )?;
 
-    // 2. Device possession signature transcript + Ed25519 verification + negative tampering.
-    let possession = fixture
-        .get("device_possession")
-        .ok_or_else(|| anyhow!("{PCR_GENESIS_FIXTURE} missing device_possession"))?;
-    let possession_obj = possession
-        .get("canonical_object")
-        .ok_or_else(|| anyhow!("device_possession missing canonical_object"))?;
-    let subject_account_id: AccountId = serde_json::from_value(
-        possession_obj
-            .get("account_id")
-            .cloned()
-            .ok_or_else(|| anyhow!("device_possession.canonical_object missing account_id"))?,
-    )?;
+    let possession = &fixture["generation_anchor_pop"];
+    let subject_account_id: AccountId =
+        serde_json::from_value(fixture["initial_recovery_policy"]["account_id"].clone())?;
     let signing_input = authorize_payload.device_possession_signature_input(&subject_account_id)?;
     let expected_signing_prefix = format!("{}\n", required_str(possession, "domain")?);
     let actual_possession_json = std::str::from_utf8(
@@ -277,24 +267,6 @@ pub fn run_pcr_genesis_fixture_suite() -> Result<()> {
         "canonical_json",
         actual_possession_json,
         required_str(possession, "canonical_json")?,
-    )?;
-    let possession_digest =
-        arkret_canonical::canonical_sha256(possession_obj).map_err(|e| anyhow!("{e}"))?;
-    compare_text(
-        "device_possession",
-        "canonical_json_sha256",
-        &possession_digest,
-        required_str(possession, "canonical_json_sha256")?,
-    )?;
-    let device_signature_val = serde_json::to_value(&authorize_payload.device_signature)?;
-    let device_signature_str = device_signature_val
-        .as_str()
-        .ok_or_else(|| anyhow!("device_possession device_signature must be a string"))?;
-    compare_text(
-        "device_possession",
-        "device_signature",
-        device_signature_str,
-        required_str(possession, "device_signature")?,
     )?;
     arkret_signatures::verify_device_authorize_possession(&authorize_payload, &subject_account_id)
         .map_err(|err| anyhow!("pcr_genesis device_possession verification failed: {err}"))?;
@@ -468,7 +440,7 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
         .iter()
         .map(|a| arkret_wire::NonEmptyString::new(a).map_err(anyhow::Error::msg))
         .collect::<Result<Vec<_>>>()?;
-    let mut authorize_payload = DeviceAuthorizePayload {
+    let authorize_payload = DeviceAuthorizePayload {
         account_generation_certificate: Some(cert),
         endpoint_capability_certificate: None,
         pairing_proof_context: None,
@@ -484,7 +456,7 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
         expires_at: None,
         authorization_binding_kind: DeviceAuthorizationBindingKind::RegistrationAnchor,
         authorized_device_generation: 1,
-        device_signature: SignatureMaterial::NonEmptyString(non_empty("pending")?),
+        device_signature: None,
         recovery_session_id: None,
         // `registration_anchor` is one of the three branches that MUST NOT
         // carry an install fence (`device-lifecycle.md` section 5.2.3).
@@ -493,11 +465,6 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
         principal.clone(),
         DidCoreId::new("ak:did_core:web:principal.example")?,
     );
-    let signature =
-        device_key.sign(&authorize_payload.device_possession_signature_input(&subject_account_id)?);
-    authorize_payload.device_signature = SignatureMaterial::NonEmptyString(non_empty(
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(signature.to_bytes()),
-    )?);
     arkret_signatures::verify_device_authorize_possession(&authorize_payload, &subject_account_id)
         .map_err(|error| anyhow!(error.to_string()))?;
     let authorize_value = serde_json::to_value(&authorize_payload)?;
@@ -567,7 +534,7 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
 
     let mut tampered: DeviceAuthorizePayload =
         authorize.typed_payload::<arkret_wire::event_spec::DeviceAuthorize>()?;
-    tampered.device_signature = SignatureMaterial::NonEmptyString(non_empty("AA")?);
+    tampered.device_signature = Some(SignatureMaterial::NonEmptyString(non_empty("AA")?));
     if arkret_signatures::verify_device_authorize_possession(&tampered, &subject_account_id).is_ok()
     {
         bail!("PCR genesis accepted a mutated founding-device possession proof");
@@ -746,7 +713,7 @@ fn validate_recovery_candidate_key_from_frozen_unit() -> Result<()> {
         &root_seed,
         |bytes| Ok(replacement_key.sign(bytes).to_bytes().to_vec()),
     )?;
-    let mut replacement_authorize = DeviceAuthorizePayload {
+    let replacement_authorize = DeviceAuthorizePayload {
         account_generation_certificate: Some(cert),
         endpoint_capability_certificate: None,
         device_id: device_id.clone(),
@@ -760,18 +727,13 @@ fn validate_recovery_candidate_key_from_frozen_unit() -> Result<()> {
         expires_at: None,
         authorization_binding_kind: DeviceAuthorizationBindingKind::PcrRecovery,
         authorized_device_generation: 2,
-        device_signature: SignatureMaterial::NonEmptyString(non_empty("pending")?),
+        device_signature: None,
         recovery_session_id: Some(RecoverySessionId::new(
             "ak:recovery_session:01904100-0000-7000-8000-000000000002",
         )?),
         pairing_proof_context: None,
         pairing_challenge_transcript_digest: None,
     };
-    let signature = replacement_key
-        .sign(&replacement_authorize.device_possession_signature_input(&subject_account_id)?);
-    replacement_authorize.device_signature = SignatureMaterial::NonEmptyString(non_empty(
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(signature.to_bytes()),
-    )?);
     arkret_signatures::verify_device_authorize_possession(
         &replacement_authorize,
         &subject_account_id,

@@ -1378,7 +1378,7 @@ fn build_pcr_genesis_unit(
         &generation_certificate_input(&certificate)?,
         root_seed,
     )?];
-    let mut authorize_payload =
+    let authorize_payload =
         arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload {
             account_generation_certificate:Some(certificate),endpoint_capability_certificate:None,
             pairing_proof_context: None,
@@ -1399,25 +1399,9 @@ fn build_pcr_genesis_unit(
             not_before: created_at,
             expires_at: None,
             authorization_binding_kind: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizationBindingKind::RegistrationAnchor,
-            device_signature: arkret_models_kernel::events_payloads::signature::SignatureMaterial::NonEmptyString(
-                non_empty("pending")?,
-            ),
+        device_signature: None,
             recovery_session_id: None,
-            // `registration_anchor` is one of the three branches that MUST NOT
-            // carry an install fence (`device-lifecycle.md` section 5.2.3).
         };
-    authorize_payload.device_signature =
-        arkret_models_kernel::events_payloads::signature::SignatureMaterial::NonEmptyString(
-            non_empty(
-                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-                    device_key
-                        .sign(&authorize_payload.device_possession_signature_input(
-                            &arkret::AccountId::new(principal_id.clone(), station_id.clone()),
-                        )?)
-                        .to_bytes(),
-                ),
-            )?,
-        );
     let authorize_payload_value = serde_json::to_value(&authorize_payload)?;
     let descriptor = arkret_models_kernel::events_payloads::realm::FoundingDeviceDescriptor {
         descriptor_version: 1,
@@ -1941,7 +1925,7 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
         expires_at: Some(frozen.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
         authorized_device_generation: input.authorized_device_generation,
-        device_signature: input.target_proof.device_signature.clone(),
+        device_signature: Some(input.target_proof.device_signature.clone()),
         recovery_session_id: None,
         pairing_proof_context: Some(input.target_proof.context()),
         pairing_challenge_transcript_digest: Some(
@@ -2530,19 +2514,19 @@ mod tests {
         let actor = DidCoreId::new("ak:did_core:web:reader.example")?;
         let station = DidCoreId::new("ak:did_core:web:station.example")?;
         let first = arkret_test_kit::raw_event_at(
-"ak.realm.lifecycle.set",
+            "ak.realm.lifecycle.set",
             scope.clone(),
             actor.clone(),
             station.clone(),
-json!({"expected_commit_id":null,"archived":false,"frozen":true}),
+            json!({"expected_commit_id":null,"archived":false,"frozen":true}),
             at,
         )?;
         let second = arkret_test_kit::raw_event_at(
-"ak.realm.lifecycle.set",
+            "ak.realm.lifecycle.set",
             scope,
             actor,
             station,
-json!({"expected_commit_id":arkret_wire::StreamCommitId::from_digest([64;32]),"archived":false,"frozen":false}),
+            json!({"expected_commit_id":arkret_wire::StreamCommitId::from_digest([64;32]),"archived":false,"frozen":false}),
             at + jiff::SignedDuration::from_secs(1),
         )?;
         let key = SigningKey::from_bytes(&[62; 32]);

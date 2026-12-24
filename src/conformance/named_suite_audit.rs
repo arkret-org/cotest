@@ -174,10 +174,10 @@ fn managed_actor_contract() -> Result<SuiteExecutionResult> {
     run_reference_contract(MANAGED_ACTOR_AUTHORITY, "applet-managed-actor-fixture.json")
 }
 
-const REVOKE_SAGA: &str = "ak.suite.applet.revoke_saga.v1";
+const REVOKE_ATOMIC: &str = "ak.suite.applet.revoke_atomic.v1";
 
 fn revoke_contract() -> Result<SuiteExecutionResult> {
-    run_reference_contract(REVOKE_SAGA, "applet-revoke-saga-fixture.json")
+    run_reference_contract(REVOKE_ATOMIC, "applet-revoke-atomic-fixture.json")
 }
 
 const LIGHTWEIGHT_GHOST: &str = "ak.suite.bridge.lightweight_ghost.v1";
@@ -334,7 +334,7 @@ const RUNNERS: &[(&str, Runner)] = &[
     (EVENT_ACCEPTANCE, Runner::CasesAcross { run: event_acceptance_contract, pointers: EVENT_SECTIONS }),
     (APPLET_MANAGEMENT, Runner::Cases(applet_management_contract)),
     (MANAGED_ACTOR_AUTHORITY, Runner::Cases(managed_actor_contract)),
-    (REVOKE_SAGA, Runner::Cases(revoke_contract)),
+    (REVOKE_ATOMIC, Runner::Cases(revoke_contract)),
     (LIGHTWEIGHT_GHOST, Runner::Cases(lightweight_ghost_contract)),
     (BLOB_QUOTA, Runner::Cases(blob_quota_contract)),
     (DIRECT_STRUCTURE, Runner::Cases(direct_structure_contract)),

@@ -245,87 +245,15 @@ pub fn run_member_roster_limited_vector() -> Result<()> {
 
 // ── VECT-ROST-3 ─────────────────────────────────────────────────────────────
 
-/// VECT-ROST-3 — `identity_events[]` inlined and matches the events
-/// referenced by `identity_event_ids`. In R3.2 the inline events are
-/// disclosure-gated and require `subject_id`.
+/// A full inline current identity discloses the original without duplicate IDs.
 pub fn run_member_roster_with_inline_identity_events_vector() -> Result<()> {
-    let inline = json!({
-        "actor_id": "ak:did_core:web:alice.acme.example",
-        "membership": "join",
-        "subject_id": "ak:did_core:web:alice.principal.example",
-        "identity_event_ids": [
-            "ak:event:AaeZ8deENFbCUflsuaJ26bhcritF3A0DEiAgV3VXl2oZ",
-            "ak:event:AY2Hn6IY76TnIeYqiTmQfD0I9bOBlvFOr6qVQbYcUaIz"
-        ],
-        "member_display_state_digest":
-            "sha256:abababababababababababababababababababababababababababababababab",
-        "identity_events": [
-            {
-                "event_id": "ak:event:AaeZ8deENFbCUflsuaJ26bhcritF3A0DEiAgV3VXl2oZ",
-                "kind": "ak.member.identity.update",
-                "realm_id": "ak:realm:Abeq9pC3fxOERl1X0ivHa5cJCBy41KfYu5LKvGfPFq5K",
-                "actor_id": "ak:did_core:web:alice.acme.example",
-                "payload": {
-                    "realm_id": "ak:realm:Abeq9pC3fxOERl1X0ivHa5cJCBy41KfYu5LKvGfPFq5K",
-                    "actor_id": "ak:did_core:web:alice.acme.example",
-                    "segment": "member_identity",
-                    "identity_payload": {"member_identity": {"placeholder": "v1"}}
-                }
-            },
-            {
-                "event_id": "ak:event:AY2Hn6IY76TnIeYqiTmQfD0I9bOBlvFOr6qVQbYcUaIz",
-                "kind": "ak.member.identity.update",
-                "realm_id": "ak:realm:Abeq9pC3fxOERl1X0ivHa5cJCBy41KfYu5LKvGfPFq5K",
-                "actor_id": "ak:did_core:web:alice.acme.example",
-                "payload": {
-                    "realm_id": "ak:realm:Abeq9pC3fxOERl1X0ivHa5cJCBy41KfYu5LKvGfPFq5K",
-                    "actor_id": "ak:did_core:web:alice.acme.example",
-                    "segment": "member_identity",
-                    "replaces": [{
-                        "event_id": "ak:event:AaeZ8deENFbCUflsuaJ26bhcritF3A0DEiAgV3VXl2oZ",
-                        "payload_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-                    }],
-                    "identity_payload": {"member_identity": {"placeholder": "v2"}}
-                }
-            }
-        ]
-    });
-
-    // R3.2: inline identity_events require subject_id disclosure.
-    if inline.get("subject_id").is_none() {
-        bail!("VECT-ROST-3: inline identity_events[] MUST be accompanied by subject_id (R3.2)");
-    }
-
-    let ids: Vec<&str> = inline["identity_event_ids"]
-        .as_array()
-        .ok_or_else(|| anyhow!("identity_event_ids must be an array"))?
-        .iter()
-        .map(|v| v.as_str().unwrap_or_default())
-        .collect();
-    let events_array = inline["identity_events"]
-        .as_array()
-        .ok_or_else(|| anyhow!("identity_events must be an array"))?;
-    let event_ids: Vec<&str> = events_array
-        .iter()
-        .map(|e| e["event_id"].as_str().unwrap_or_default())
-        .collect();
-    if ids != event_ids {
-        bail!(
-            "VECT-ROST-3: identity_events[].event_id MUST match identity_event_ids[] \
-             one-for-one in order; got ids={:?}, events={:?}",
-            ids,
-            event_ids
-        );
-    }
-    for event in events_array {
-        let kind = event["kind"].as_str().unwrap_or_default();
-        if kind != "ak.member.identity.update" {
-            bail!(
-                "VECT-ROST-3: identity_events[] MUST carry only \
-                 `ak.member.identity.update` events; got kind=`{kind}`"
-            );
-        }
-    }
+    let identity = super::member_identity_vectors::sample_member_identity_value("Current")?;
+    let payload = json!({"member_actor_id":identity["actor_id"],"segment":"member_identity","identity_payload":{"member_identity":identity},"expected_commit_id":null});
+    let inline = json!({"identity_events":[{"event_id":fake_event(1)?,"kind":"ak.member.identity.update","payload":payload}]});
+    anyhow::ensure!(inline.get("identity_event_ids").is_none());
+    let decoded: arkret_models_identity::MemberIdentityUpdatePayload =
+        serde_json::from_value(inline["identity_events"][0]["payload"].clone())?;
+    anyhow::ensure!(serde_json::to_value(decoded)? == payload);
     Ok(())
 }
 

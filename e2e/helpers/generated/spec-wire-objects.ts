@@ -539,13 +539,7 @@ export type AppletInstallResponseBody = {
   "registration_event_id": string;
   "registration_epoch": string;
   "capability_grant_ids": string[];
-  "e2ee_authorization_event_ids": string[];
-  "widget_policy_event_id": string | null;
-  "effective_status": "installed" | "partially_installed";
-  "rejections": Array<{
-    "requested_scope"?: string;
-    "reason_code": string;
-  }>;
+  "effective_status": "installed";
 };
 
 /** `applet-configuration-operations.schema.json#/$defs/applet_configuration_execution_request_body` — closed object schema. */
@@ -1627,37 +1621,14 @@ export type AppletAuthorityMaterialResponseBody = {
         "stream_position": number;
       };
       "value": {
-        "assertions": Array<{
-          "tag_id": string;
-          "value": {
-            "target_ref": string;
-            "decision": "hard_deny" | "quarantine" | "require_review";
-            "issuer_id": string;
-            "request_canonical_digest": string;
-            "action"?: "deny_join" | "deny_restricted_join" | "deny_invite" | "deny_write" | "deny_federation" | "quarantine_message" | "require_review" | "redact_on_accept" | "shadow_collapse";
-            "reason_code"?: string;
-            "reason"?: string;
-            "effective_at"?: string;
-            "expires_at"?: string;
-          } | {
-            "target_ref": string;
-            "decision_event_id": string;
-            "expected_commit_id": string;
-            "reason_code"?: string;
-            "reason"?: string;
-            "effective_at"?: string;
-          } | {
-            "target_ref": string;
-            "issuer_id": string;
-            "request_canonical_digest": string;
-            "action"?: "deny_join" | "deny_restricted_join" | "deny_invite" | "deny_write" | "deny_federation" | "quarantine_message" | "require_review" | "redact_on_accept" | "shadow_collapse";
-            "reason_code"?: string;
-            "reason"?: string;
-            "expires_at"?: string;
-            "expected_commit_id": string;
-            "decision_event_ids": string[];
-            "resolution": "allow" | "quarantine" | "hard_deny";
-          };
+        "active_decisions": Array<{
+          "decision_event_id": string;
+          "issuer_id": string;
+          "decision": "hard_deny" | "quarantine" | "require_review";
+          "action"?: "deny_join" | "deny_restricted_join" | "deny_invite" | "deny_write" | "deny_federation" | "quarantine_message" | "require_review" | "redact_on_accept" | "shadow_collapse";
+          "reason_code"?: string;
+          "request_canonical_digest": string;
+          "expires_at"?: string;
         }>;
       };
     } | {
@@ -2575,14 +2546,22 @@ export type AppletAuthorityMaterialResponseBody = {
         "stream_position": number;
       };
       "value": {
-        "assertions": Array<{
-          "tag_id": string;
-          "value": {
-            "actor_profile_id": string;
-            "patch": Record<string, unknown>;
-            "expected_commit_id": string | null;
+        "display_name"?: string;
+        "handle"?: string;
+        "agent_slug"?: string;
+        "avatar_blob_ref"?: string;
+        "accountable_principal_ids"?: string[];
+        "profile_fields"?: {
+          "biography"?: string;
+          "status_message"?: string;
+          "applet_interaction"?: {
+            "effective_scope": {
+              "kind": "realm";
+              "realm_id": string;
+            };
+            "interaction_visibility": "private" | "public";
           };
-        }>;
+        };
       };
     } | {
       "selector": {

@@ -126,44 +126,29 @@ export async function revokeAppletRuntime(
     const responseText = await response.text();
     expect(response.status(), responseText).toBe(200);
     const outcome = JSON.parse(responseText) as Record<string, unknown>;
-    if (outcome.status === "complete") {
-      const refs = outcome.revoked_refs as Array<Record<string, unknown> | string>;
-      for (const event of [...revokeEvents, ...membershipEvents]) {
-        expect(refs).toEqual(expect.arrayContaining([expect.objectContaining({event_id:event.event_id})]));
-      }
-      expect(refs.some(ref => typeof ref === "string" && ref.startsWith("ak:"))).toBe(true);
+    expect(outcome.revoke_plan_digest).toBe(revokePlanDigest);
+    expect(outcome).not.toHaveProperty("steps");
+    expect(outcome).not.toHaveProperty("status");
+    const grants = outcome.capability_revoke_commit_refs as Record<string, unknown>[];
+    const members = outcome.membership_state_commit_refs as Record<string, unknown>[];
+    expect(grants.map(ref => ref.event_id)).toEqual(revokeEvents.map(event => event.event_id));
+    expect(members.map(ref => ref.event_id)).toEqual(membershipEvents.map(event => event.event_id));
+    expect(outcome.local_effect_refs).toEqual([appletId]);
+    const refs = [...grants, ...members];
+    expect(outcome.effective_stream_head).toMatchObject({ stream_ref: effectiveScope });
+    const last = refs[refs.length - 1];
+    if (last) {
+      expect(outcome.effective_stream_head).toEqual({
+        stream_ref: effectiveScope,
+        stream_position: last.stream_position,
+        commit_id: last.commit_id,
+      });
     }
     return outcome;
   };
   const concurrentDelivery = onCommit?.();
   const outcome = await submit();
-  if (!concurrentDelivery || outcome.status !== "partially_completed") return outcome;
-
-  // A competing stream Commit can make the candidate unavailable. Resume the
-  // durable saga with the exact request after the competing delivery settles.
-  const rejections = outcome.rejections as Array<{ reason_code: string }>;
-  expect(rejections.length).toBeGreaterThan(0);
-  for (const rejection of rejections) {
-    expect(rejection.reason_code).toBe("temporarily_unavailable");
-  }
   await concurrentDelivery;
-  const resumed = await submit();
-  expect(resumed.operation_id).toBe(outcome.operation_id);
-  expect(resumed.revoke_plan_digest).toBe(outcome.revoke_plan_digest);
-  const previousSteps = outcome.steps as Array<Record<string, unknown>>;
-  const resumedSteps = resumed.steps as Array<Record<string, unknown>>;
-  expect(resumedSteps).toHaveLength(previousSteps.length);
-  for (const [index, previous] of previousSteps.entries()) {
-    if (previous.submitted_event_id !== undefined) {
-      expect(previous).not.toHaveProperty("committed_event_ref");
-      expect(resumedSteps[index].committed_event_ref).toMatchObject({
-        event_id: previous.submitted_event_id,
-      });
-    } else if (previous.committed_event_ref !== undefined) {
-      expect(resumedSteps[index].committed_event_ref).toEqual(previous.committed_event_ref);
-    } else {
-      expect(resumedSteps[index].effect_ref).toBe(previous.effect_ref);
-    }
-  }
-  return resumed;
+  expect(await submit()).toEqual(outcome);
+  return outcome;
 }

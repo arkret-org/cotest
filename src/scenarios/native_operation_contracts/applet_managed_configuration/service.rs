@@ -289,8 +289,8 @@ impl ManagedService {
         )?;
         response.validate()?;
         ensure!(
-            response.rejections.is_empty() && response.service_id == self.package.service_id,
-            "native management installation was partially admitted or retargeted"
+            response.service_id == self.package.service_id,
+            "native management installation was retargeted"
         );
         Ok((response, registration, grant))
     }

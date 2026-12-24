@@ -1966,12 +1966,7 @@ impl AppletFormalCommitFactory for AppletAuthoringFactory {
                     registration_event_ref: accepted_ref(refs, registration)?.event_id,
                     registration_epoch: package.registration_epoch.clone(),
                     capability_grant_refs: grant_refs.clone(),
-                    e2ee_authorization_refs: body
-                        .e2ee_join_authorization_refs()
-                        .map_err(|error| PersistenceError::Conflict(error.to_string()))?,
-                    widget_policy_ref: None,
                     effective_status: AppletInstallEffectiveStatus::Installed,
-                    rejections: vec![],
                 };
                 let identity = expected_identity.clone().unwrap_or_else(|| json!({
                 "applet_id":package.applet_id,"registry_id":package.controller_principal_id,"target_station_id":body.authoring_request_basis.target_station_id,
@@ -1996,7 +1991,7 @@ impl AppletFormalCommitFactory for AppletAuthoringFactory {
                     "registration_event":registration,"capability_grant_events":grants,
                     "install_execution":{"idempotency_key":frozen.idempotency_key,"body_hash":frozen.canonical_request_hash,"submitted_plan_digest":body.plan_digest,
                         "produced_event_refs":produced.iter().map(|event|&event.event_id).collect::<Vec<_>>(),"steps":steps},
-                    "revoke_execution":null,
+                    "widget_fenced":false,
                 });
                 Ok(finalized(
                     &frozen,

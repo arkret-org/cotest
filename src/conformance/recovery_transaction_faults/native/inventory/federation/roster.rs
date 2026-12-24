@@ -174,7 +174,12 @@ pub(super) async fn run(
     ensure!(
         fact.key.authorization_ref == inventory.pcr_cut
             && fact.device_id == member.device
-            && recovery_source.origin_resolution.service_id == *home.service_id()
+            && commit_event
+                .actual_signer()
+                .as_account_id()
+                .context("expected account")?
+                .station_id
+                == *home.service_id()
             && recovery_source.attestation.replacement == inventory.replacement
     );
     let keys = page
@@ -236,6 +241,11 @@ pub(super) async fn run(
         );
         let original: arkret::MlsRosterAuthorityReadResponseBody = serde_json::from_slice(&bytes)?;
         ensure!(arkret_canonical::canonical_json_bytes(&original.records)? == records_wire);
+        ensure!(
+            original.resolution_index()?[recovery_source.origin_resolution_digest.as_str()]
+                .service_id
+                == *home.service_id()
+        );
         refused(member, &h).await
     }
     .await;
@@ -344,7 +354,9 @@ pub(super) async fn run(
     else {
         anyhow::bail!("missing original recovery record");
     };
-    *recovery_source = remove_source;
+    recovery_source.origin_resolution_digest =
+        arkret::resolution_digest(&remove_source.origin_resolution)?;
+    recovery_source.attestation = remove_source.attestation;
     ensure!(
         install(observer_group, &wrong_source, &g, &client_material).is_err()
             && observer_group.retained_verified_leaf_bindings()? == before

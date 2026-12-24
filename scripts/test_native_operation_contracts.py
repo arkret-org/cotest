@@ -689,7 +689,7 @@ class AppletInstallationProofGates(unittest.TestCase):
         request = {"applet_package":package,"authoring_request_basis":basis,"plan_digest":"sha256:"+gate.canonical_digest(install_plan)}
         install = {"install_id":"component-install","applet_id":"component-applet","service_id":"component-service",
                    "registration_event_id":reg["event"]["event_id"],"registration_epoch":"component-epoch",
-                   "capability_grant_ids":["component-grant"],"rejections":[]}
+                   "capability_grant_ids":["component-grant"],"effective_status":"installed"}
         def snap(status, committed):
             grant_status = "active" if status=="installed" else "revoked"
             return {"installations":[{"record":{"install_id":"component-install","status":status,"effective_scope":scope,"owner_actor_id":actor,
@@ -707,7 +707,10 @@ class AppletInstallationProofGates(unittest.TestCase):
                     "current_binding":({"status":"active","registration_ref":registration_ref,"registration_epoch":"component-epoch","service_id":"component-service"} if active else {"status":"inactive"})}
         plan = {"capability_revocations":[{"grant_id":"component-grant","expected_commit_id":grant["commit"]["commit_id"]}],"membership_removals":[],"widget_token_refs":[]}
         revoke_request = {"revoke_plan_digest":"sha256:"+gate.canonical_digest(plan),"capability_revoke_events":[{"event":revoke["event"]}],"membership_state_events":[]}
-        outcome = {"status":"complete","revoke_plan_digest":revoke_request["revoke_plan_digest"],"revoked_refs":[{"event_id":revoke["event"]["event_id"],"commit_id":revoke["commit"]["commit_id"],"stream_ref":scope,"stream_position":2}]}
+        head = {"commit_id":revoke["commit"]["commit_id"],"stream_ref":scope,"stream_position":2}
+        outcome = {"revoke_plan_digest":revoke_request["revoke_plan_digest"],"effective_stream_head":head,
+                   "capability_revoke_commit_refs":[dict(head, event_id=revoke["event"]["event_id"])],
+                   "membership_state_commit_refs":[], "local_effect_refs":["component-applet"]}
         evidence = {"realm_id":"component-realm","station_id":"component-station","actor_id":actor,"package":package,
                     "service_resolution":{"service_id":"component-service","service_kind":"applet_service","method_history_evidence":{"component_only":True}},
                     "install_request":request,"installed":install,"install_replay":install,"old_install_replay":install,"install_key":"component-install-key",
@@ -732,6 +735,8 @@ class AppletInstallationProofGates(unittest.TestCase):
         for name in ["active","inactive","still_inactive"]:exchange("ak.edge.applet.authority_material.read.resolve.v1",evidence["material_request"],evidence[name])
         exchange("ak.self.applet.revoke.read.preview.v1",evidence["revoke_preview_request"],evidence["revoke_preview"])
         for _ in range(2):exchange("ak.self.applet.command.revoke.v1",revoke_request,outcome,headers={"idempotency-key":"component-revoke-key"})
+        exchange("ak.self.applet.command.revoke.v1", dict(revoke_request, revoke_plan_digest="sha256:" + gate.canonical_digest("different plan")),
+                 {"type":"https://arkret.org/problems/duplicate_conflict"}, 409, {"idempotency-key":"component-revoke-key"})
         evidence["observations"]={"exchanges":exchanges}
         # Keep each snapshot/response independent so a single mutation cannot
         # accidentally repair the linked value it is meant to falsify.
