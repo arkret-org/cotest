@@ -1090,6 +1090,52 @@ fn verify_scan_handoff() -> Result<()> {
     commit.event_ref = event.event_id.clone();
     commit.stream_ref = request.stream_ref.clone();
     commit.stream_position = 10;
+    let matrix = load_artifact_json("fixtures/redaction-fixture.json")?;
+    let cases = matrix["exact_response_provenance_vectors"]
+        .as_array()
+        .ok_or_else(|| anyhow!("missing peer exact response provenance cases"))?;
+    anyhow::ensure!(cases.len() == 10);
+    commit.governance_generation = 0;
+    for case in cases {
+        let governor = serde_json::from_value(case["governor"].clone())?;
+        let endpoint = serde_json::from_value(case["authenticated_endpoint"].clone())?;
+        let mut fields: Vec<String> = serde_json::from_value(case["response_source_fields"].clone())?;
+        if case["combine_with_comma"] == true {
+            fields = vec![fields.join(", ")];
+        }
+        let stage = if arkret_models_applet::exact_current_state::validate_peer_exact_source(
+            &governor,
+            &endpoint,
+            fields.iter().map(|field| field.as_bytes()),
+        )
+        .is_err()
+        {
+            "channel"
+        } else {
+            answer["governance_generation"] =
+                json!(case["response_generation"].as_u64().unwrap().to_string());
+            let response: ExactCurrentStateReadResponseBody =
+                serde_json::from_value(answer.clone())?;
+            if response
+                .validate_scan_redaction(
+                    &request,
+                    case["authority_generation"].as_u64().unwrap(),
+                    &commit,
+                    &event,
+                )
+                .is_ok()
+            {
+                "accept"
+            } else {
+                "body"
+            }
+        };
+        anyhow::ensure!(
+            case["expected_stage"] == stage,
+            "peer exact validation failed for {}",
+            case["case_id"]
+        );
+    }
     for case in vectors {
         let generation = case["authority_generation"].as_u64().unwrap();
         commit.governance_generation = case["commit_generation"].as_u64().unwrap();

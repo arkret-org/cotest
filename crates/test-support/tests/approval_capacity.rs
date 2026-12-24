@@ -71,7 +71,9 @@ fn independent_wip_and_management_layers_fit_the_event_carrier() -> Result<()> {
                     json!({"context_kind":"management","management_operation":"join","effective_scope":scope,"expected_commit_id":commit(i/8),"issued_at":"2026-12-24T08:00:00.000Z","expires_at":"2026-12-24T08:10:00.000Z"})
                 }
             };
-            let did = format!("did:web:admin{i}.example");
+            // Same DID signs two independently bound management votes.
+            let signer_id = if count == 64 && i == 24 { 16 } else { i };
+            let did = format!("did:web:admin{signer_id}.example");
             let mut vote: ApprovalSignature = serde_json::from_value(json!({
                 "input":{"approval_context":context,"approval_target":{"target_kind":"event","event_id":event.event_id},
                     "request_canonical_digest":digest,"operation":"ak.self.events.command.submit.v1",
@@ -79,13 +81,28 @@ fn independent_wip_and_management_layers_fit_the_event_carrier() -> Result<()> {
                     "approved_at":"2026-12-24T08:01:00.000Z","nonce":format!("{count:02}{i:032}")},
                 "proof":{"verification_method":format!("{did}#key"),"signature":"A".repeat(86)}
             }))?;
-            let key = SigningKey::from_bytes(&[i + 1; 32]);
+            let key = SigningKey::from_bytes(&[signer_id + 1; 32]);
             let bytes = approval_signature_signing_bytes(&vote)?;
             let signature = key.sign(&bytes);
             vote.proof.signature = arkret_canonical::base64url_encode(signature.to_bytes());
             vote.validate()?;
             key.verifying_key()
                 .verify_strict(&approval_signature_signing_bytes(&vote)?, &signature)?;
+            if count == 64 && i == 24 {
+                let mut swapped = vote.clone();
+                let arkret_wire::ApprovalContext::Management {
+                    expected_commit_id, ..
+                } = &mut swapped.input.approval_context
+                else {
+                    unreachable!()
+                };
+                *expected_commit_id = commit(2);
+                assert!(
+                    key.verifying_key()
+                        .verify_strict(&approval_signature_signing_bytes(&swapped)?, &signature)
+                        .is_err()
+                );
+            }
             if count == 17 && i == 16 {
                 vote.input.validate_list_wip_binding(
                     &event,
@@ -170,5 +187,103 @@ fn management_review_union_on_create_and_replace() -> Result<()> {
             assert!(!valid(&payload)?);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn independent_management_policy_account_selection() -> Result<()> {
+    use arkret_models_kernel::governance::operation_wire::ManagementReviewRequirement;
+    let principal = "ak:did_core:web:reviewer.example".parse()?;
+    let rule = |station: &str| -> Result<ManagementReviewRequirement> {
+        Ok(serde_json::from_value(json!({
+            "approver_actor_ids":[{"kind":"account","account_id":{"principal_id":principal,
+                "station_id":format!("ak:did_core:web:{station}.example")}}],
+            "min_approver_count":1,"max_age_ms":1000
+        }))?)
+    };
+    let first = rule("first")?;
+    let second = rule("second")?;
+    for policy in [&first, &second] {
+        let selected = ManagementReviewRequirement::selected_approver([policy], &principal)?;
+        assert_eq!(selected, &policy.approver_actor_ids[0]);
+    }
+    assert!(ManagementReviewRequirement::selected_approver([&first, &second], &principal).is_err());
+    assert!(ManagementReviewRequirement::selected_approver([&first, &first], &principal).is_ok());
+    Ok(())
+}
+
+// This isolates the private replay/current bijection after signer and chain verification.
+#[test]
+fn private_management_history_requires_all_terminal_rows() -> Result<()> {
+    use arkret_models_kernel::authority_commit::validate_management_policy_cut;
+    use arkret_wire::{
+        CommittedEventFullView, CurrentRevision, CurrentSelector, CurrentState, StreamCommit,
+    };
+    let genesis = EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [26; 32]);
+    let realm = RealmId::from_event_id(&genesis);
+    let mut originals: Vec<CommittedEventFullView> = Vec::new();
+    let mut rows = Vec::new();
+    let at: arkret_canonical::Timestamp = "2026-12-24T08:00:00.000Z".parse()?;
+    for n in 1..=12u8 {
+        let id = (n - 1) % 6 + 1;
+        let policy_id =
+            arkret_wire::PolicyId::new(format!("ak:policy:0198ff00-0000-7000-8000-{id:012}"))?;
+        let value = json!({"schema":"ak.schema.policy.v1","id":policy_id,"realm_id":realm,"policy_kind":"applet",
+            "rules":[{"rule_id":"apply","kind":"applet","effect":if n<=6 {"deny"} else {"allow"},
+                "applet_target":{"kind":"all"},"applet_operations":["join"]}],
+            "default_effect":"allow","created_by":{"kind":"account","account_id":{
+                "principal_id":"ak:did_core:web:owner.example","station_id":"ak:did_core:web:station.example"}},
+            "created_at":"2026-12-24T08:00:00.000Z"});
+        let previous = (n > 6).then(|| originals[usize::from(id - 1)].commit.commit_id.clone());
+        let event = arkret_wire::test_support::raw_event_at(
+            "ak.policy.set",
+            ScopeRef::realm(realm.clone()),
+            "ak:did_core:web:owner.example".parse()?,
+            "ak:did_core:web:station.example".parse()?,
+            json!({"policy_id":policy_id,"expected_commit_id":previous,"value":value}),
+            at,
+        )?;
+        let commit_id = StreamCommitId::from_digest([n; 32]);
+        let stream_position = u64::from(n);
+        let commit = StreamCommit {
+            event_ref: event.event_id.clone(),
+            commit_id: commit_id.clone(),
+            stream_ref: event.stream_ref()?,
+            stream_position,
+            previous_commit_ref: originals.last().map(|x| x.commit.commit_id.clone()),
+            governance_generation: 0,
+            authority_ref: arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
+                genesis.clone(),
+            ),
+            committed_at: at,
+            producer_signer_fact_digest: None,
+            signature: arkret_wire::DetachedObjectSignature {
+                verification_method: arkret_wire::DidUrl::new("did:web:station.example#authority")
+                    .unwrap(),
+                created_at: at,
+                signature: arkret_wire::Base64UrlString::new("c2lnbmF0dXJl").unwrap(),
+            },
+        };
+        originals.push(CommittedEventFullView { event, commit });
+        let row = CurrentState::Value {
+            selector: CurrentSelector::Policy { policy_id },
+            revision: CurrentRevision {
+                commit_id,
+                stream_position,
+            },
+            value,
+        };
+        if n <= 6 {
+            rows.push(row);
+        } else {
+            rows[usize::from(id - 1)] = row;
+        }
+        validate_management_policy_cut(&realm, &originals, &rows)?;
+    }
+    assert!(validate_management_policy_cut(&realm, &originals, &rows[..5]).is_err());
+    assert!(validate_management_policy_cut(&realm, &originals[..11], &rows).is_err());
+    assert!(validate_management_policy_cut(&realm, &originals, &[]).is_err());
+    rows.push(rows[0].clone());
+    assert!(validate_management_policy_cut(&realm, &originals, &rows).is_err());
     Ok(())
 }

@@ -322,5 +322,48 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
         committed_stream(&member, &realm_id).await? == after,
         "a refused revise must append no StreamCommit"
     );
+    for explicit in [false, true] {
+        let sent = author
+            .send_message(&realm_id, &strand_id, "terminal preserve")
+            .await?;
+        let id = submitted_event_id(&sent)?;
+        let omitted = message_redact_payload(id.as_str(), Some("terminal"))?;
+        let mut empty = omitted.clone();
+        empty["preserve"] = serde_json::json!([]);
+        let signed = if explicit { &empty } else { &omitted };
+        author
+            .submit_event(&realm_id, "ak.message.redact", signed.clone())
+            .await?;
+        let query = serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id},
+            "selector":{"kind":"object_redaction","target_ref":signed["message_id"]}});
+        let read = || {
+            member
+                .post("/_arkret/self/current-state/exact")
+                .json(&query)
+        };
+        let before = expect_json(read(), StatusCode::OK).await?;
+        ensure!(&before["current_state"]["value"]["assertions"][0]["value"] == signed);
+        let baseline = committed_stream(&member, &realm_id).await?;
+        let mut nonempty = omitted.clone();
+        nonempty["preserve"] = serde_json::json!(["created_at"]);
+        for mut retry in [omitted, empty, nonempty] {
+            // A new signed assertion, never the idempotent replay of the terminal event.
+            retry["reason"] = serde_json::json!("retry");
+            let event = author
+                .author_event(&realm_id, "ak.message.redact", retry)
+                .await?;
+            let (status, error) = submit(&author, event).await?;
+            ensure!(
+                status == StatusCode::CONFLICT
+                    && problem_code(&error) == "failed_precondition"
+                    && error["reason_code"] == "redaction_preserve_not_strict_subset",
+                "unexpected terminal redaction response {status} {error}"
+            );
+        }
+        ensure!(
+            expect_json(read(), StatusCode::OK).await?["current_state"] == before["current_state"]
+        );
+        ensure!(committed_stream(&member, &realm_id).await? == baseline);
+    }
     Ok(())
 }

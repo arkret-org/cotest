@@ -161,6 +161,19 @@ pub(super) async fn successor_republication() -> Result<()> {
     let method = arkret_wire::DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
     let status: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
+    status.validate_shape()?;
+    let evidence = status
+        .current_endpoint_auth_bundle
+        .as_ref()
+        .context("missing PCR evidence")?;
+    ensure!(&evidence.account_id == account && evidence.capability_certificates.is_empty());
+    ensure!(
+        status
+            .policy_signer_capability_path
+            .as_ref()
+            .is_some_and(Vec::is_empty),
+        "founding anchor must disclose no device directory or delegations"
+    );
     let initial = status.active_policy.context("initial accepted policy")?;
     let original = initial.policy.as_ref().context("initial policy original")?;
     let material = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(

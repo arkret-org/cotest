@@ -30,6 +30,23 @@ pub(super) async fn exercise(
         .context("retain signed peer Watch read")?;
     let response = governor.http().execute(signed).await?;
     let status = response.status();
+    ensure!(
+        response.url() == original.url()
+            && response.url().scheme() == "https"
+            && response.url().origin() == governor.base_url().origin(),
+        "peer Watch response left its pinned station endpoint"
+    );
+    if status == reqwest::StatusCode::OK {
+        arkret_models_applet::exact_current_state::validate_peer_exact_source(
+            governor.service_id(),
+            governor.service_id(),
+            response
+                .headers()
+                .get_all("source-service-id")
+                .iter()
+                .map(|v| v.as_bytes()),
+        )?;
+    }
     let body = response.bytes().await?;
     cotest_test_support::operation_observation::record_response(
         Some(&original),
