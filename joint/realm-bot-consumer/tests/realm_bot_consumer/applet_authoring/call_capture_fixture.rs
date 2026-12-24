@@ -517,7 +517,7 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
                 arkret_wire::EventAdmissionSubmission::new(event),
                 None,
                 None,
-                Vec::new(),
+                None,
             )
             .unwrap(),
         ))
@@ -772,7 +772,7 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
             arkret_wire::EventAdmissionSubmission::new(ready.clone()),
             None,
             None,
-            Vec::new(),
+            None,
         )
         .unwrap(),
     );

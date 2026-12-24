@@ -3633,7 +3633,9 @@ let entries={
         let bundle = outcome
             .endpoint_auth_bundles
             .iter()
-            .find(|entry| entry.endpoint_bundle_id == row.endpoint_bundle_id)
+            .find(|entry| {
+                entry.endpoint_bundle_id == row.endpoint_liveness_attestation.endpoint_bundle_id
+            })
             .unwrap();
         arkret_signatures::device_projection::verify_and_recover_endpoint_liveness_projection(
             &row.endpoint_liveness_attestation,
