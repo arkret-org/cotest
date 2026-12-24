@@ -615,6 +615,7 @@ pub async fn prepare_join(
         | RealmJoinIntent::Knock => None,
     };
     let body = SelfRealmJoinPrepareRequestBody {
+        link_proof: None,
         request_id: RequestId::new(request_id.to_owned())?,
         target: RealmJoinTarget {
             realm_id: RealmId::new(realm_id.to_owned())?,

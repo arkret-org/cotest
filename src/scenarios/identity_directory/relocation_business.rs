@@ -95,6 +95,7 @@ fn resolution_submission(
         serde_json::to_value(payload)?,
     );
     Ok(EventAdmissionSubmission {
+ authority_locator_hints: None,
  device_revoke_approval:None,
         request_attestation: None,
         request_descriptor: None,
@@ -369,6 +370,7 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
         other
             .post("/_arkret/self/events")
             .canonical_json(&EventAdmissionSubmission {
+ authority_locator_hints: None,
  device_revoke_approval:None,
                 request_attestation: None,
                 request_descriptor: None,
@@ -389,6 +391,7 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
         other
             .post("/_arkret/self/events")
             .canonical_json(&EventAdmissionSubmission {
+ authority_locator_hints: None,
  device_revoke_approval:None,
                 request_attestation: None,
                 request_descriptor: None,

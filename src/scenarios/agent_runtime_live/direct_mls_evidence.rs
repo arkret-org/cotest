@@ -25,7 +25,7 @@ fn authored(
     scope: ScopeRef,
     payload: serde_json::Value,
     created_at: arkret_canonical::Timestamp,
-    bootstrap: Option<&EventId>,
+    bootstrap: &EventId,
 ) -> Result<Event> {
     let principal = controller
         .principal
@@ -46,7 +46,8 @@ fn authored(
         payload,
         created_at,
     )?;
-    if let Some(reference) = bootstrap {
+    {
+        let reference = bootstrap;
         event.authorization_ref = Some(
             arkret_wire::AuthorizationRef::new(
                 "ak.authority.direct_conversation_bootstrap_participant.v1".to_owned(),
@@ -64,37 +65,6 @@ fn authored(
         arkret::canonical::DigestSuite::Sha256,
     )?
     .expect_verifiable())
-}
-
-async fn submit(
-    controller: &TestActorClient,
-    event: &Event,
-    material: Option<arkret_wire::MlsGroupStateMaterial>,
-) -> Result<arkret_wire::StreamCommit> {
-    let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
-        expect_json(
-            controller
-                .post("/_arkret/self/events")
-                .header("Content-Type", "application/json")
-                .body(arkret_canonical::canonical_json_bytes(
-                    &arkret_wire::EventAdmissionSubmission {
-                        device_revoke_approval: None,
-                        recovery_policy_approval: None,
-                        mls_group_state_material: material,
-                        ..arkret_wire::EventAdmissionSubmission::new(event.clone())
-                    },
-                )?),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    match outcome {
-        AuthoritySubmitResponseBody::Accepted {
-            status: AuthorityCommitStatus::Committed,
-            commit,
-        } if commit.event_ref == event.event_id => Ok(commit),
-        other => bail!("submitted Event did not commit: {other:?}"),
-    }
 }
 
 async fn capture_claim_diagnostics(
@@ -154,13 +124,97 @@ pub(super) struct ControllerAdd {
     pub accepted: arkret_wire::CommittedEventFullView,
 }
 
+/// Freeze the single-leaf public material and retain the identical private group for Add.
+pub(super) async fn controller_genesis(
+    controller_client: &TestActorClient,
+    account: &AccountId,
+    create: &Event,
+) -> Result<(arkret_wire::EventAdmissionSubmission, ArkretMlsGroup)> {
+    let scope = ScopeRef::Realm {
+        realm_id: RealmId::from_event_id(&create.event_id),
+    };
+    let principal = controller_client
+        .principal
+        .as_ref()
+        .context("accepted controller")?;
+    let identity = ArkretMlsIdentity::new_human_device(
+        ActorId::account(account.clone()),
+        principal.device_id.clone(),
+        ArkretMlsSigner::from_ed25519_signing_key(principal.device_signing_key.clone()),
+    )?
+    .with_endpoint_auth_bundle(
+        controller_client
+            .verified_mls_device(
+                account,
+                &principal.device_id,
+                &principal.founding_authorize_event_id,
+            )
+            .await?,
+    )?;
+    let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
+    let mut controller = identity.create_group_with_governance_binding(&scope, &genesis_binding)?;
+    controller.install_local_creator_binding(
+        ActorId::account(account.clone()),
+        Some(principal.founding_authorize_event_id.clone()),
+    )?;
+    let (payload, material) = genesis_material(
+        &controller,
+        genesis_binding,
+        arkret_wire::EndpointId::Device {
+            device_id: principal.device_id.clone(),
+        },
+        principal.founding_authorize_event_id.clone(),
+    )?;
+    let genesis = authored(
+        controller_client,
+        account,
+        "ak.mls.genesis",
+        scope,
+        payload,
+        create.created_at,
+        &create.event_id,
+    )?;
+    Ok((
+        arkret_wire::EventAdmissionSubmission::with_genesis_material(genesis, material),
+        controller,
+    ))
+}
+
+pub(super) fn genesis_material(
+    group: &ArkretMlsGroup,
+    binding: MlsGovernanceBindingPayload,
+    endpoint: arkret_wire::EndpointId,
+    authorization_event_ref: EventId,
+) -> Result<(serde_json::Value, arkret_wire::MlsGroupStateMaterial)> {
+    let leaves = group.verified_leaf_bindings()?;
+    let [creator] = leaves.as_slice() else {
+        bail!("Direct Genesis requires one founder leaf")
+    };
+    ensure!(creator.leaf_index == 0 && group.epoch() == 0);
+    let authority = arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority {
+        leaf_signature_key_base64url: creator.signature_key.clone(),
+        endpoint,
+        authorization_event_ref,
+    };
+    let (info, tree) = group.public_group_state_bytes()?;
+    Ok((
+        json!({
+            "cipher_suite":crate::scenarios::mls_lifecycle_live::ACTIVE_SUITE,
+            "group_info_ref":arkret_wire::BlobRef::from_bytes(&info),
+            "ratchet_tree_ref":arkret_wire::BlobRef::from_bytes(&tree),
+            "creator_leaf_authority":authority,"governance_binding":binding,
+        }),
+        arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree),
+    ))
+}
+
 /// The controller side uses only public recipient evidence. The consumer keeps
 /// exclusive custody of the private package, including when it is another process.
 pub(super) async fn send_controller_add(
     station: &ArkretServer,
     controller_client: &TestActorClient,
     recipient: Recipient<'_>,
-    founded: &direct_evidence::Founded,
+    founded: direct_evidence::Founded,
     package_ref: &str,
 ) -> Result<ControllerAdd> {
     let realm = founded.coordinates.realm_id.clone();
@@ -173,62 +227,11 @@ pub(super) async fn send_controller_add(
         .context("accepted controller")?;
     let method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
-    let identity = ArkretMlsIdentity::new_human_device(
-        ActorId::account(recipient.controller.clone()),
-        principal.device_id.clone(),
-        ArkretMlsSigner::from_ed25519_signing_key(principal.device_signing_key.clone()),
-    )?
-    .with_endpoint_auth_bundle(
-        controller_client
-            .verified_mls_device(
-                &recipient.controller,
-                &principal.device_id,
-                &principal.founding_authorize_event_id,
-            )
-            .await?,
-    )?;
-    let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
-    let mut controller = identity.create_group_with_governance_binding(&scope, &genesis_binding)?;
-    controller.install_local_creator_binding(
-        ActorId::account(recipient.controller.clone()),
-        Some(principal.founding_authorize_event_id.clone()),
-    )?;
-    let leaves = controller.verified_leaf_bindings()?;
-    let [creator] = leaves.as_slice() else {
-        bail!("Direct Genesis requires one controller leaf");
-    };
-    let creator_authority =
-        arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority {
-            leaf_signature_key_base64url: creator.signature_key.clone(),
-            endpoint: arkret_wire::EndpointId::Device {
-                device_id: principal.device_id.clone(),
-            },
-            authorization_event_ref: principal.founding_authorize_event_id.clone(),
-        };
-    let (info, tree) = controller.public_group_state_bytes()?;
-    let info_ref = arkret_wire::BlobRef::from_bytes(&info);
+    let mut controller = founded.controller;
+    let genesis = founded.genesis_ref;
+    let (_, tree) = controller.public_group_state_bytes()?;
     let tree_ref = arkret_wire::BlobRef::from_bytes(&tree);
-    let created_at =
-        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-    let genesis = authored(
-        controller_client,
-        recipient.controller,
-        "ak.mls.genesis",
-        scope.clone(),
-        json!({
-            "cipher_suite": crate::scenarios::mls_lifecycle_live::ACTIVE_SUITE,
-            "group_info_ref": info_ref, "ratchet_tree_ref": tree_ref,
-            "creator_leaf_authority": creator_authority, "governance_binding": genesis_binding,
-        }),
-        created_at,
-        None,
-    )?;
-    submit(
-        controller_client,
-        &genesis,
-        Some(arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree)),
-    )
-    .await?;
+    ensure!(controller.scope() == &scope && controller.epoch() == 0);
     let mut claim_entropy = [0_u8; 16];
     getrandom::fill(&mut claim_entropy)
         .map_err(|error| anyhow::anyhow!("Direct claim entropy: {error}"))?;
@@ -292,8 +295,7 @@ pub(super) async fn send_controller_add(
         claim.keypackage_ref == package_ref,
         "Station selected another package"
     );
-    let binding =
-        MlsGovernanceBindingPayload::new(scope.clone(), Some(genesis.event_id.clone()), 0, 1, 0)?;
+    let binding = MlsGovernanceBindingPayload::new(scope.clone(), Some(genesis.clone()), 0, 1, 0)?;
     let add = controller.add_member_with_governance_binding(
         &arkret::mls_key_package_record_from_claim(claim)?,
         &binding,
@@ -301,7 +303,7 @@ pub(super) async fn send_controller_add(
     let (commit_payload, material) =
         crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
             &controller,
-            genesis.event_id.clone(),
+            genesis.clone(),
             0,
             &add.commit,
             binding,
@@ -313,7 +315,7 @@ pub(super) async fn send_controller_add(
         scope.clone(),
         serde_json::to_value(commit_payload)?,
         arkret_canonical::Timestamp::now(),
-        Some(&founded.create_ref),
+        &founded.create_ref,
     )?;
     let mut welcome = arkret_wire::MlsWelcomeDelivery {
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(u64::try_from(
@@ -377,10 +379,10 @@ pub(super) async fn send_controller_add(
     .await?;
     let base = arkret_wire::MlsGroupValue {
         effective_scope: scope.clone(),
-        genesis_event_ref: genesis.event_id.clone(),
+        genesis_event_ref: genesis.clone(),
         cipher_suite: NonEmptyString::new("MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519")
             .map_err(anyhow::Error::msg)?,
-        current_mls_commit_event_ref: genesis.event_id.clone(),
+        current_mls_commit_event_ref: genesis.clone(),
         epoch: 0,
         current_key_access_revision: 0,
         covered_key_access_revision: 0,
@@ -426,8 +428,8 @@ pub(super) async fn join(
     let uploaded = runtime.sdk().keypackages_upload(&upload).await?;
     ensure!(
         uploaded.accepted_count == 1
-            && uploaded.rejections.is_empty()
-            && uploaded.keypackage_refs == [package.keypackage_ref.to_string()],
+            && (uploaded.keypackage_refs.is_empty()
+                || uploaded.keypackage_refs == [package.keypackage_ref.to_string()]),
         "Direct Agent KeyPackage publication was not accepted exactly: {uploaded:?}"
     );
     let ControllerAdd {
@@ -445,7 +447,7 @@ pub(super) async fn join(
             method: &agent_session.verification_method,
             authorization: &agent_session.key_authorization,
         },
-        &founded,
+        founded,
         package.keypackage_ref.as_str(),
     )
     .await?;

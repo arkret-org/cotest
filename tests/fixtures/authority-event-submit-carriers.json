@@ -16,7 +16,7 @@
     "approval_signature_sidecar_reuse",
     "replication_exact_source_event_and_commit",
     "replication_bound_1_through_100",
-    "direct_conversation_four_event_order",
+    "direct_conversation_five_event_order",
     "direct_conversation_commits_and_authority_evidence",
     "typed_dependency_missing_problem"
   ],

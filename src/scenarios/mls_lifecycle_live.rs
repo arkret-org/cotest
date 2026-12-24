@@ -660,7 +660,6 @@ async fn run_lifecycle(
         uploaded.accepted_count == 2,
         "the two active-suite KeyPackages were not both published: {uploaded:?}"
     );
-    ensure!(uploaded.rejections.is_empty(), "valid batch: {uploaded:?}");
     let published = [
         first.keypackage_ref.to_string(),
         second.keypackage_ref.to_string(),

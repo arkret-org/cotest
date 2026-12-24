@@ -134,7 +134,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         let spare=bob_identity.key_package_record()?;
         let upload=bob_identity.signed_key_packages_upload_request(&[first.clone(),spare.clone()],bob.method.as_str())?;
         let uploaded:KeyPackagesUploadResponseBody=serde_json::from_value(expect_json(bob.client.post("/_arkret/self/keys/keypackages/upload").json(&upload),reqwest::StatusCode::OK).await?)?;
-        ensure!(uploaded.accepted_count==2 && uploaded.rejections.is_empty(),"native KeyPackages were not accepted");
+        ensure!(uploaded.accepted_count==2,"native KeyPackages were not accepted");
         let scope=ScopeRef::Realm { realm_id:realm.clone() };
         let group_id=scope.canonical_mls_group_id()?;
         phase.mark("mls_genesis", line!());

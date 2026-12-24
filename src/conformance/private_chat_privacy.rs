@@ -29,7 +29,7 @@ struct PrivateChatPrivacyFixture {
 
 #[derive(Debug, Deserialize)]
 struct FoundingTranscriptVector {
-    event_ids: [String; 4],
+    event_ids: [String; 5],
     expected_founding_unit_digest: String,
     expected_realm_id: String,
     expected_main_strand_id: String,
@@ -135,14 +135,14 @@ fn validate_founding_transcript_vector(vector: &FoundingTranscriptVector) -> Res
         bail!("Cotest founding-unit transcript digest drifted");
     }
 
-    let event_ids: [EventId; 4] = vector
+    let event_ids: [EventId; 5] = vector
         .event_ids
         .clone()
         .map(EventId::new)
         .into_iter()
         .collect::<std::result::Result<Vec<_>, _>>()?
         .try_into()
-        .map_err(|_| anyhow!("founding vector must contain four Event IDs"))?;
+        .map_err(|_| anyhow!("founding vector must contain five Event IDs"))?;
     let derived_realm_id = RealmId::from_event_id(&event_ids[0]);
     let derived_main_strand_id = StrandId::from_event_id(&event_ids[3]);
     if derived_realm_id.as_str() != vector.expected_realm_id {

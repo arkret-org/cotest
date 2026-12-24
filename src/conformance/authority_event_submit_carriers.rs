@@ -127,16 +127,16 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
         .context("missing Direct variant list")?;
     let forwards = [
         (
-            "direct_forward_device_one_proof_four_ordered_ids",
-            "four_consecutive_commits_without_second_finality",
+            "direct_forward_device_one_proof_five_ordered_ids",
+            "five_consecutive_commits_without_second_finality",
         ),
         (
-            "direct_forward_agent_same_method_four_originals",
-            "four_consecutive_commits_without_second_finality",
+            "direct_forward_agent_same_method_five_originals",
+            "five_consecutive_commits_without_second_finality",
         ),
         (
             "direct_forward_exact_retry",
-            "same_four_commits_and_fourth_timestamp",
+            "same_five_commits_and_fifth_timestamp",
         ),
         (
             "direct_forward_key_reuse_changed_body",
@@ -160,7 +160,7 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
         ),
         ("direct_forward_device_ids_swapped", "rejected_zero_writes"),
         (
-            "direct_forward_device_missing_fourth",
+            "direct_forward_device_missing_fifth",
             "schema_rejected_zero_writes",
         ),
         ("direct_forward_agent_mixed_methods", "rejected_zero_writes"),
@@ -189,7 +189,7 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
         ("direct_forward_device_expired", "rejected_zero_writes"),
         (
             "direct_forward_device_expired_retry",
-            "same_four_commits_and_fourth_timestamp",
+            "same_five_commits_and_fifth_timestamp",
         ),
     ];
     ensure!(
@@ -210,8 +210,8 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
     for required_variant in [
         "bounded_source_event_and_commit_stored",
         "one_item_rejected_other_item_stored",
-        "self_four_ordered_events_atomic_commit",
-        "peer_four_source_commits_atomic_materialization",
+        "self_five_ordered_events_atomic_commit",
+        "peer_five_source_commits_atomic_materialization",
         "dependency_missing_closed_details",
         "cross_station_forward_with_fresh_evidence_accepted",
         "human_producer_without_evidence",
@@ -278,7 +278,7 @@ pub(super) fn committed_replication_request_baseline() -> Result<Value> {
 /// A complete Direct founding replica for cross-branch mutation tests.
 pub(super) fn registered_atomic_unit_request_baseline() -> Result<Value> {
     let approved = &approved_event_submission()?;
-    let committed_events = direct_conversation_events(approved)
+    let committed_events = direct_conversation_events(approved)?
         .into_iter()
         .enumerate()
         .map(|(index, submission)| {
@@ -333,7 +333,10 @@ fn assert_replication_carrier(approved: &Value) -> Result<usize> {
 }
 
 fn assert_direct_conversation_carriers(approved: &Value) -> Result<usize> {
-    let events = direct_conversation_events(approved);
+    let mut events = direct_conversation_events(approved)?;
+    events[4]["mls_group_state_material"] = json!(arkret_wire::MlsGroupStateMaterial::from_bytes(
+        b"group", b"tree"
+    ));
     let self_request = json!({
         "unit_kind": "direct_conversation_founding",
         "events": events
@@ -364,7 +367,7 @@ fn assert_direct_conversation_carriers(approved: &Value) -> Result<usize> {
     echoed_evidence["founding_authority_evidence"] = founding_evidence();
     schema_invalid(SELF_REQUEST, &echoed_evidence)?;
 
-    let committed_events = direct_conversation_events(approved)
+    let committed_events = direct_conversation_events(approved)?
         .into_iter()
         .enumerate()
         .map(|(index, submission)| {
@@ -393,7 +396,6 @@ fn assert_direct_conversation_carriers(approved: &Value) -> Result<usize> {
     schema_invalid(PEER_REQUEST, &missing_evidence)?;
     Ok(11)
 }
-
 
 fn assert_dependency_problem() -> Result<usize> {
     let problem = json!({
@@ -452,12 +454,20 @@ fn replication_item(submission: Value) -> Value {
     })
 }
 
-fn direct_conversation_events(approved: &Value) -> Vec<Value> {
-    [
+fn direct_conversation_events(approved: &Value) -> Result<Vec<Value>> {
+    let ledger = load_artifact_json("fixtures/event-acceptance-fixture.json")?;
+    let genesis = ledger["event_cases"]
+        .as_array()
+        .context("event cases")?
+        .iter()
+        .find(|case| case["case_id"] == "mls_genesis")
+        .context("MLS Genesis case")?;
+    let events=[
         "ak.realm.create",
         "ak.member.state",
         "ak.member.state",
         "ak.strand.create",
+        "ak.mls.genesis",
     ]
     .into_iter()
     .map(|kind| {
@@ -499,6 +509,20 @@ fn direct_conversation_events(approved: &Value) -> Vec<Value> {
                     "membership": "join"
                 });
             }
+            "ak.mls.genesis" => {
+                submission["event"]["authorization_ref"] = json!(
+                    arkret_wire::AuthoritySourceId::DIRECT_CONVERSATION_BOOTSTRAP_PARTICIPANT_V1
+                );
+                submission["event"]["semantic_refs"] = json!([{
+                    "id": approved["event"]["event_id"],
+                    "role": "direct_conversation_founding_unit",
+                    "critical": true
+                }]);
+                submission["event"]["payload"]=genesis["input"]["payload"].clone();
+                submission["event"]["payload"]["governance_binding"]["effective_scope"]["realm_id"]=json!(REALM_ID);
+                submission["event"]["payload"]["group_info_ref"]=json!(arkret_wire::BlobRef::from_bytes(b"group"));
+                submission["event"]["payload"]["ratchet_tree_ref"]=json!(arkret_wire::BlobRef::from_bytes(b"tree"));
+            }
             _ => {}
         }
         submission
@@ -507,7 +531,8 @@ fn direct_conversation_events(approved: &Value) -> Vec<Value> {
             .remove("approval_signatures");
         submission
     })
-    .collect()
+    .collect();
+    Ok(events)
 }
 
 fn stream_commit(position: u64, submission: &Value) -> Value {
@@ -536,7 +561,6 @@ fn founding_evidence() -> Value {
         "controller_binding_digest": format!("sha256:{}", "3".repeat(64))
     })
 }
-
 
 fn actor_id() -> Value {
     json!({

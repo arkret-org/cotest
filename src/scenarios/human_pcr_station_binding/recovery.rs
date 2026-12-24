@@ -146,8 +146,6 @@ pub(crate) async fn prepare_native(
     let mut authorize = DeviceAuthorizePayload {
         account_generation_certificate: Some(cert.clone()),
         endpoint_capability_certificate: None,
-        expected_control_commit_id: None,
-        expected_device_commit_id: None,
         device_id: custody.device_id.clone(),
         device_public_key_did: arkret_wire::DidKey::new(format!(
             "did:key:{}",
@@ -172,7 +170,6 @@ pub(crate) async fn prepare_native(
         recovery_session_id: Some(session.recovery_session_id.clone()),
         pairing_proof_context: None,
         pairing_challenge_transcript_digest: None,
-        applet_id: None,
     };
     authorize.device_signature = SignatureMaterial::NonEmptyString(nonempty(
         sign(

@@ -471,8 +471,6 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
     let mut authorize_payload = DeviceAuthorizePayload {
         account_generation_certificate: Some(cert),
         endpoint_capability_certificate: None,
-        expected_control_commit_id: None,
-        expected_device_commit_id: None,
         pairing_proof_context: None,
         pairing_challenge_transcript_digest: None,
         device_id: device_id.clone(),
@@ -490,7 +488,6 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
         recovery_session_id: None,
         // `registration_anchor` is one of the three branches that MUST NOT
         // carry an install fence (`device-lifecycle.md` section 5.2.3).
-        applet_id: None,
     };
     let subject_account_id = AccountId::new(
         principal.clone(),
@@ -752,8 +749,6 @@ fn validate_recovery_candidate_key_from_frozen_unit() -> Result<()> {
     let mut replacement_authorize = DeviceAuthorizePayload {
         account_generation_certificate: Some(cert),
         endpoint_capability_certificate: None,
-        expected_control_commit_id: None,
-        expected_device_commit_id: None,
         device_id: device_id.clone(),
         device_public_key_did: replacement_public_key.clone(),
         hpke_key: non_empty(arkret_crypto::identity_root::x25519_public_multikey(&hpke))?,
@@ -771,7 +766,6 @@ fn validate_recovery_candidate_key_from_frozen_unit() -> Result<()> {
         )?),
         pairing_proof_context: None,
         pairing_challenge_transcript_digest: None,
-        applet_id: None,
     };
     let signature = replacement_key
         .sign(&replacement_authorize.device_possession_signature_input(&subject_account_id)?);

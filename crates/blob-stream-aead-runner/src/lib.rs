@@ -494,18 +494,30 @@ fn run_scheme_closure(consumer: &mut AttachmentConsumer) -> Result<CaseExecution
     )?;
     ensure!(consumer.state == accepted);
 
-    let mut mixed = serde_json::to_value(&envelope)?;
-    mixed["nonce"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
-    let error = consumer
-        .schemas
-        .validate_value(SCHEMA_ID, &mixed)
-        .expect_err("mixed whole-file and stream envelope passed production schema validation");
-    ensure!(matches!(error, SchemaError::Validation(_)));
+    let forbidden = [
+        ("nonce", json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")),
+        ("nonce_prefix", json!("AAAAAAAAAAAAAAAAAAAAAA")),
+        ("segment_count", json!(1)),
+    ];
+    for mask in 1..8 {
+        let mut mixed = serde_json::to_value(&envelope)?;
+        for (i, (key, value)) in forbidden.iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                mixed[*key] = value.clone();
+            }
+        }
+        let error = consumer
+            .schemas
+            .validate_value(SCHEMA_ID, &mixed)
+            .expect_err("mixed stream envelope passed production schema validation");
+        ensure!(matches!(error, SchemaError::Validation(_)));
+        ensure!(serde_json::from_value::<EncryptedAttachment>(mixed).is_err());
+    }
     ensure!(consumer.state == accepted);
 
     Ok(CaseExecutionResult {
         case_id: "stream_aead_scheme_closure".to_owned(),
-        assertions: 10,
+        assertions: 23,
         accepted_effects: 1,
         rejected_state_unchanged: consumer.state == accepted,
     })
@@ -517,8 +529,6 @@ fn run_bounds(fixture_case: &Value, consumer: &AttachmentConsumer) -> Result<Cas
         .as_array()
         .context("bounds case has no nested cases[]")?;
     ensure!(cases.len() == 3, "bounds vector must contain three cases");
-    let mut key_derivation_calls = 0_usize;
-    let mut segment_downloads = 0_usize;
     for case in cases {
         let segment_bytes = u32::try_from(
             case["declared"]["segment_bytes"]
@@ -531,22 +541,25 @@ fn run_bounds(fixture_case: &Value, consumer: &AttachmentConsumer) -> Result<Cas
         let error = stream_segment_count(size_bytes, segment_bytes)
             .expect_err("invalid descriptor passed production geometry preflight");
         expect_protocol_error(error, "schema_violation", "segment_bounds_invalid")?;
-        ensure!(key_derivation_calls == 0 && segment_downloads == 0);
+        ensure!(consumer.state == state);
     }
-    ensure!(
-        stream_segment_count(
-            u64::from(MAX_SEGMENT_COUNT) * u64::from(MAX_SEGMENT_SIZE),
-            MAX_SEGMENT_SIZE,
-        )? == MAX_SEGMENT_COUNT,
-        "maximum legal descriptor was rejected"
-    );
-    key_derivation_calls += 1;
-    segment_downloads += 1;
-    ensure!(key_derivation_calls == 1 && segment_downloads == 1);
+    for (segment, limit) in [
+        (MIN_SEGMENT_SIZE, 1_u64 << 30),
+        (MAX_SEGMENT_SIZE, 1_u64 << 43),
+    ] {
+        ensure!(stream_segment_count(0, segment)? == 1);
+        ensure!(stream_segment_count(limit, segment)? == MAX_SEGMENT_COUNT);
+        expect_protocol_error(
+            stream_segment_count(limit + 1, segment).unwrap_err(),
+            "schema_violation",
+            "segment_bounds_invalid",
+        )?;
+    }
     ensure!(consumer.state == state);
     Ok(CaseExecutionResult {
         case_id: "stream_aead_bounds_rejected".to_owned(),
-        assertions: 11,
+        // Fixture shape, per-vector error and unchanged state, two sets of three boundaries, final state.
+        assertions: 1 + cases.len() * 2 + 2 * 3 + 1,
         accepted_effects: 0,
         rejected_state_unchanged: consumer.state == state,
     })

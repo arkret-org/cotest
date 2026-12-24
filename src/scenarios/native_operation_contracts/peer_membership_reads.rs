@@ -80,6 +80,7 @@ pub(super) async fn exercise(
     .await?;
     let accepted_policy = mls::accepted_full_view(&alice.client, &event.event_id).await?;
     let preview_request = PeerRealmJoinPreviewRequestBody {
+        intent: None,
         request_id: arkret_wire::RequestId::new(arkret_identifiers::new_prefixed_uuid7(
             "ak:request:",
         ))?,

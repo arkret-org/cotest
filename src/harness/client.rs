@@ -843,6 +843,7 @@ impl TestActorClient {
             member
                 .sdk
                 .self_realm_join_prepare(&SelfRealmJoinPrepareRequestBody {
+                    link_proof: None,
                     request_id: next_typed_id("request").parse()?,
                     target: RealmJoinTarget {
                         realm_id: realm_id.parse()?,

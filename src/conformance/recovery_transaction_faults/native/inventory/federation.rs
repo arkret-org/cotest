@@ -339,16 +339,13 @@ async fn run_at_stations(
     let side = old_sidecar(&home, &h, &realm, &strand)
         .await
         .context("H Sidecar attached to G project")?;
-    let direct = crate::scenarios::direct_conversation_founding_live::found_recovery_direct(
+    let (direct,mut direct_group,dm) = crate::scenarios::direct_conversation_founding_live::found_recovery_direct(
         &h,
         &home.station,
         &g,
     )
     .await
     .context("two-site Direct founding")?;
-    let (mut direct_group, _, _, dm) = activate(&h, &direct.realm_id)
-        .await
-        .context("Direct MLS genesis")?;
     verify_original(&dm, &h)?;
     human::ensure_commit_signed_by(&dm.commit, &home.station)?;
     let dm_pair = crate::scenarios::direct_conversation_founding_live::bind_recovery_direct(

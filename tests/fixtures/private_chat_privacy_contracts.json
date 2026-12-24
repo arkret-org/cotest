@@ -13,9 +13,10 @@
       "ak:event:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD",
       "ak:event:AWi7O9JH8Ib3wHJrt01Tl7Gf67pixYPhAmufRLOXFoBA",
       "ak:event:AT0qp3NTTWtVZNVOgsvsAncs9xRV-c5HXCz7uzXd7NQS",
-      "ak:event:AS_LTHQu5UtXbAIUOgUFzEY5nFJzI1cgPvxODB_NnHSR"
+      "ak:event:AS_LTHQu5UtXbAIUOgUFzEY5nFJzI1cgPvxODB_NnHSR",
+      "ak:event:AUsid3fU3R_GHG-IT0hkHQK00SHT_TKMsItVMfys2r-K"
     ],
-    "expected_founding_unit_digest": "sha256:3cd20dd09f6c8bc93757a03640c1612a6b85599eeb702cc488e2cc083ebfa46e",
+    "expected_founding_unit_digest": "sha256:cdfdb6c92eb87ca0c2c9b951cf83e96daa7828e6baa27cb4a1a8ac687eb6e6ba",
     "expected_realm_id": "ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD",
     "expected_main_strand_id": "ak:strand:AS_LTHQu5UtXbAIUOgUFzEY5nFJzI1cgPvxODB_NnHSR"
   },

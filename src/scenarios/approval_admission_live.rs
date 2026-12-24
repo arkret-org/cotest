@@ -215,6 +215,7 @@ pub async fn approval_admission_run() -> Result<()> {
         &arkret_signatures::approval_signature::approval_signature_signing_bytes(&vote)?,
     );
     let submitted = arkret_wire::EventAdmissionSubmission {
+ authority_locator_hints: None,
  device_revoke_approval:None,
         request_attestation: None,
         request_descriptor: None,

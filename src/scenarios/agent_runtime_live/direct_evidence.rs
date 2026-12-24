@@ -15,6 +15,8 @@ pub(super) struct Founded {
     pub coordinates:
         arkret_models_collaboration::direct_conversation::DirectConversationCoordinates,
     pub create_ref: EventId,
+    pub genesis_ref: EventId,
+    pub controller: arkret::ArkretMlsGroup,
 }
 
 use super::*;
@@ -148,10 +150,14 @@ pub(super) async fn found_for_accounts(
         ))?,
         Vec::new(),
     )?;
+    let (genesis, group) =
+        direct_mls_evidence::controller_genesis(controller, controller_account, &create).await?;
+    let [create, join, peer, strand] =
+        [create, join, peer, strand].map(arkret_wire::EventAdmissionSubmission::new);
     let unit = DirectConversationFoundingUnitSubmission {
         unit_kind: DirectConversationFoundingUnitKind::DirectConversationFounding,
         idempotency_key: arkret_wire::UuidV7::new(unique_uuid7().parse()?)?,
-        events: [create, join, peer, strand].map(arkret_wire::EventAdmissionSubmission::new),
+        events: [create, join, peer, strand, genesis],
     };
     unit.validate()?;
     let plan = DirectConversationFoundingPlan::from_events(
@@ -168,7 +174,7 @@ pub(super) async fn found_for_accounts(
         .await?,
     )?;
     outcome.validate()?;
-    ensure!(outcome.status == AggregateAcceptanceStatus::Committed && outcome.commits.len() == 4);
+    ensure!(outcome.status == AggregateAcceptanceStatus::Committed && outcome.commits.len() == 5);
     for (index, commit) in outcome.commits.iter().enumerate() {
         commit.validate_content_address()?;
         crate::scenarios::human_device_producer_live::ensure_commit_signed_by(commit, station)?;
@@ -200,7 +206,7 @@ pub(super) async fn found_for_accounts(
                 .contains(&agent_provision_ref)
     );
     println!(
-        "[agent-direct] real_resolver_controller_branch=1 caller_signed_four_event_unit=1 four_station_signed_commits=1 accepted_coordinates_resolved=1 no_contact_round=1 mls_completion_claim=0"
+        "[agent-direct] real_resolver_controller_branch=1 caller_signed_five_event_unit=1 five_station_signed_commits=1 accepted_coordinates_resolved=1 no_contact_round=1 mls_completion_claim=0"
     );
     let presence = garth::presence::PresenceProjection::new();
     ensure!(
@@ -238,5 +244,7 @@ pub(super) async fn found_for_accounts(
     Ok(Founded {
         coordinates,
         create_ref: unit.events[0].event.event_id.clone(),
+        genesis_ref: unit.events[4].event.event_id.clone(),
+        controller: group,
     })
 }

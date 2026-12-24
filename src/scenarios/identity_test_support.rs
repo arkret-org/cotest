@@ -574,8 +574,6 @@ async fn authorize_additional_principal_device(
     let mut payload = DeviceAuthorizePayload {
         account_generation_certificate: None,
         endpoint_capability_certificate: Some(cert),
-        expected_control_commit_id: None,
-        expected_device_commit_id: None,
         pairing_proof_context: Some(arkret_models_kernel::device_pairing::PairingProofContext {
             gate_audience_uri: server.url("").trim_end_matches('/').to_owned(),
             client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce::new(
@@ -610,7 +608,6 @@ async fn authorize_additional_principal_device(
         recovery_session_id: None,
         // `accepted_device` is one of the three branches that MUST NOT carry an
         // install fence (`device-lifecycle.md` section 5.2.3).
-        applet_id: None,
     };
     let possession = payload.device_possession_signature_input(&account)?;
     payload.device_signature = SignatureMaterial::NonEmptyString(
@@ -796,8 +793,6 @@ async fn bootstrap_test_device_authorization(
     let mut payload = DeviceAuthorizePayload {
         account_generation_certificate: Some(cert),
         endpoint_capability_certificate: None,
-        expected_control_commit_id: None,
-        expected_device_commit_id: None,
         pairing_proof_context: None,
         pairing_challenge_transcript_digest: None,
         device_id: device_id.clone(),
@@ -817,7 +812,6 @@ async fn bootstrap_test_device_authorization(
         recovery_session_id: None,
         // `registration_anchor` is one of the three branches that MUST NOT
         // carry an install fence (`device-lifecycle.md` section 5.2.3).
-        applet_id: None,
     };
     payload.device_signature = SignatureMaterial::NonEmptyString(
         NonEmptyString::new(

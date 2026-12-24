@@ -26,7 +26,7 @@ pub(super) async fn exercise(
     .await?;
     let accepted: KeyPackagesUploadResponseBody = serde_json::from_value(uploaded.clone())?;
     ensure!(
-        accepted.accepted_count == 1 && accepted.rejections.is_empty(),
+        accepted.accepted_count == 1,
         "MIMI package original was not accepted"
     );
     let mut entropy = [0u8; 16];

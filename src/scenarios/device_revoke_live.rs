@@ -1115,8 +1115,6 @@ fn device_authorization(
     let mut payload = DeviceAuthorizePayload {
         account_generation_certificate: None,
         endpoint_capability_certificate: Some(cert),
-        expected_control_commit_id: None,
-        expected_device_commit_id: None,
         device_id: DeviceId::new(device.to_owned())?,
         device_public_key_did: arkret_wire::DidKey::new(format!("did:key:{public}"))
             .map_err(anyhow::Error::msg)?,
@@ -1145,7 +1143,6 @@ fn device_authorization(
             issued_at: at,
         }),
         pairing_challenge_transcript_digest: Some(hash("pairing")?),
-        applet_id: None,
     };
     let bytes = payload.device_possession_signature_input(account)?;
     payload.device_signature = SignatureMaterial::NonEmptyString(

@@ -218,6 +218,7 @@ pub(crate) async fn prepare(
         .self_realm_join_preview(&preview)
         .await?;
     let body = SelfRealmJoinPrepareRequestBody {
+        link_proof: Some(proof.clone()),
         request_id: request,
         target,
         intent: RealmJoinIntent::InviteLinkAccept {

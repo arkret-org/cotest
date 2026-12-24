@@ -7,11 +7,9 @@
 //! self Contact operations, so the pair's Contact row is the one the atomic
 //! Contact admission wrote. The normal round's founder is the responder:
 //!
-//! * Alice authors the four-Event founding unit naming the round and submits it through the self
-//!   events union; it commits as four consecutive StreamCommits and an exact retry replays them.
-//! * Before the scope's group Genesis no bootstrap phase exists, so Alice's first Message is
-//!   refused by the participant evaluator. The technical root's materialization mask admits Alice's
-//!   `ak.mls.genesis`.
+//! * Alice authors the five-Event founding unit naming the round and submits it through the self
+//!   events union; it commits as five consecutive StreamCommits and an exact retry replays them.
+//! * The fifth original installs the one-leaf MLS Genesis before the first peer Add.
 //! * The founder claims Bob's package, then commits the exact pair and Welcome. The accepted Add
 //!   establishes the immutable binding before Bob consumes the package.
 //! * Found: both participants send MLS ciphertext under the participant source citing the unique
@@ -27,7 +25,6 @@
 //! `failed_precondition`, including while the peer's claim is pending and its
 //! Station is offline. Neither refusal leaves a committed Event.
 
-use crate::harness::CanonicalJsonBody as _;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -69,7 +66,7 @@ use arkret_wire::{
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::harness::{TestServerGroup, expect_json};
+use crate::harness::{CanonicalJsonBody as _, TestServerGroup, expect_json};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::live_gate::skip_or_fail;
 use crate::scenarios::human_device_producer_live::{
@@ -720,7 +717,7 @@ async fn open_committed_message(
 pub(crate) async fn wait_for_peer_founding_commits(
     connect_url: &str,
     realm_id: &RealmId,
-    expected: &[arkret_wire::StreamCommit; 4],
+    expected: &[arkret_wire::StreamCommit; 5],
 ) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
@@ -740,12 +737,12 @@ pub(crate) async fn wait_for_peer_founding_commits(
         if commits.len() == expected.len() {
             ensure!(
                 commits.as_slice() == expected,
-                "the peer did not hold the four exact source Commits"
+                "the peer did not hold the five exact source Commits"
             );
             return Ok(());
         }
         if Instant::now() >= deadline {
-            bail!("the peer held {} of four founding Commits", commits.len());
+            bail!("the peer held {} of five founding Commits", commits.len());
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -896,13 +893,74 @@ pub(crate) async fn accepted_founding(
     Ok(accepted)
 }
 
-fn founding_unit_for(
+async fn founding_genesis(
+    alice: &Member,
+    scope: &ScopeRef,
+    at: arkret_canonical::Timestamp,
+) -> Result<(
+    EventAdmissionSubmission,
+    ArkretMlsGroup,
+    arkret_wire::BlobRef,
+)> {
+    let alice_identity = alice.mls_identity().await?;
+    let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
+    let mut alice_group =
+        alice_identity.create_group_with_governance_binding(scope, &genesis_binding)?;
+    alice_group.install_local_creator_binding(
+        alice.actor.clone(),
+        Some(alice.authorize_event_id.clone()),
+    )?;
+    let bindings = alice_group.verified_leaf_bindings()?;
+    let [creator] = bindings.as_slice() else {
+        bail!("Direct Conversation Genesis requires one verified creator leaf");
+    };
+    ensure!(creator.leaf_index == 0 && creator.actor_id == alice.actor);
+    let creator_leaf_authority = MlsGenesisCreatorLeafAuthority {
+        leaf_signature_key_base64url: creator.signature_key.clone(),
+        endpoint: arkret_wire::EndpointId::Device {
+            device_id: alice.device.clone(),
+        },
+        authorization_event_ref: creator
+            .device_authorize_event_id
+            .clone()
+            .context("creator leaf lacks DeviceAuthorize Event")?,
+    };
+    creator_leaf_authority.validate()?;
+    let (group_info, tree) = alice_group.public_group_state_bytes()?;
+    let material = arkret_wire::MlsGroupStateMaterial::from_bytes(&group_info, &tree);
+    let group_info_ref = arkret_wire::BlobRef::from_bytes(&group_info);
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree);
+    let mls_genesis = authored_at(
+        alice,
+        arkret_wire::event_kind_str::MLS_GENESIS,
+        scope.clone(),
+        json!({
+            "cipher_suite": ACTIVE_SUITE,
+            "group_info_ref": group_info_ref,
+            "ratchet_tree_ref": tree_ref,
+            "creator_leaf_authority": creator_leaf_authority,
+            "governance_binding": genesis_binding,
+        }),
+        Vec::new(),
+        Cites::Nothing,
+        at,
+    )?;
+    let mut submission = EventAdmissionSubmission::new(mls_genesis);
+    submission.mls_group_state_material = Some(material);
+    Ok((submission, alice_group, tree_ref))
+}
+
+async fn founding_unit_for(
     founder: &Member,
     server: &crate::harness::ArkretServer,
     peer: &AccountId,
     contact_round_id: &arkret_wire::Hash,
     idempotency_key: arkret_wire::UuidV7,
-) -> Result<(RealmId, DirectConversationFoundingUnitSubmission)> {
+) -> Result<(
+    RealmId,
+    DirectConversationFoundingUnitSubmission,
+    ArkretMlsGroup,
+)> {
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let create = authored_at(
         founder,
@@ -953,7 +1011,7 @@ fn founding_unit_for(
     let strand = authored_at(
         founder,
         arkret_wire::event_kind_str::STRAND_CREATE,
-        scope,
+        scope.clone(),
         serde_json::to_value(direct_conversation_main_strand_create_payload(
             realm_id.clone(),
             founder.actor.clone(),
@@ -963,13 +1021,20 @@ fn founding_unit_for(
         Cites::Nothing,
         at,
     )?;
+    let (genesis, group, _) = founding_genesis(founder, &scope, at).await?;
     let unit = DirectConversationFoundingUnitSubmission {
         unit_kind: DirectConversationFoundingUnitKind::DirectConversationFounding,
         idempotency_key,
-        events: [create, founder_join, peer_join, strand].map(EventAdmissionSubmission::new),
+        events: [
+            EventAdmissionSubmission::new(create),
+            EventAdmissionSubmission::new(founder_join),
+            EventAdmissionSubmission::new(peer_join),
+            EventAdmissionSubmission::new(strand),
+            genesis,
+        ],
     };
     unit.validate()?;
-    Ok((realm_id, unit))
+    Ok((realm_id, unit, group))
 }
 
 pub(crate) fn signed_member_consume(
@@ -1070,7 +1135,11 @@ pub(crate) async fn found_recovery_direct(
     founder: &Member,
     server: &crate::harness::ArkretServer,
     peer: &Member,
-) -> Result<DirectConversationFoundingPlan> {
+) -> Result<(
+    DirectConversationFoundingPlan,
+    ArkretMlsGroup,
+    arkret_wire::CommittedEventFullView,
+)> {
     let locator = issued_locator(founder).await?;
     peer.client
         .request_contact_with_peer(
@@ -1092,13 +1161,14 @@ pub(crate) async fn found_recovery_direct(
     wait_contact_state(peer, &founder.account, arkret::ContactState::Accepted).await?;
     let (round, _) = accepted_round(founder, &peer.account).await?;
     ensure!(accepted_round(peer, &founder.account).await?.0 == round);
-    let (realm, unit) = founding_unit_for(
+    let (realm, unit, group) = founding_unit_for(
         founder,
         server,
         &peer.account,
         &round,
         arkret_wire::UuidV7::new(uuid::Uuid::now_v7())?,
-    )?;
+    )
+    .await?;
     let receipt = accepted_founding(&founder.client, &unit).await?;
     receipt.validate()?;
     ensure!(receipt.status == AggregateAcceptanceStatus::Committed);
@@ -1111,7 +1181,14 @@ pub(crate) async fn found_recovery_direct(
     let plan =
         DirectConversationFoundingPlan::from_events(unit.events.each_ref().map(|s| &s.event))?;
     ensure!(plan.realm_id == realm);
-    Ok(plan)
+    Ok((
+        plan,
+        group,
+        arkret_wire::CommittedEventFullView {
+            event: unit.events[4].event.clone(),
+            commit: receipt.commits[4].clone(),
+        },
+    ))
 }
 
 async fn wait_for_direct_claim(
@@ -1323,10 +1400,10 @@ pub async fn cross_station_two_authorized_devices_race_founding() -> Result<()> 
     let (round, _) = accepted_round(&alice_first, &bob.account).await?;
     let key_a = arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?;
     let key_b = arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?;
-    let (realm_a, unit_a) =
-        founding_unit_for(&alice_first, founder_server, &bob.account, &round, key_a)?;
-    let (realm_b, unit_b) =
-        founding_unit_for(&alice_second, founder_server, &bob.account, &round, key_b)?;
+    let (realm_a, unit_a, _group) =
+        founding_unit_for(&alice_first, founder_server, &bob.account, &round, key_a).await?;
+    let (realm_b, unit_b, _group) =
+        founding_unit_for(&alice_second, founder_server, &bob.account, &round, key_b).await?;
     ensure!(realm_a != realm_b);
     let (reply_a, reply_b) = tokio::join!(
         post_founding(&alice_first.client, &unit_a),
@@ -1373,13 +1450,14 @@ pub async fn cross_station_two_authorized_devices_race_founding() -> Result<()> 
             && serde_json::to_vec(&replayed.commits)? == serde_json::to_vec(&founded.commits)?,
         "exact retry changed the winner's Commit bytes"
     );
-    let (_, same_key_other_unit) = founding_unit_for(
+    let (_, same_key_other_unit, _group) = founding_unit_for(
         winner_member,
         founder_server,
         &bob.account,
         &round,
         winner_unit.idempotency_key,
-    )?;
+    )
+    .await?;
     let (conflict_status, conflict_body) =
         post_founding(&winner_member.client, &same_key_other_unit).await?;
     ensure!(
@@ -1396,7 +1474,7 @@ pub async fn cross_station_two_authorized_devices_race_founding() -> Result<()> 
 }
 
 /// A priority round has two request heads and no normal response Event. Its
-/// selected founder must still admit the same four-Event founding unit.
+/// selected founder must still admit the same five-Event founding unit.
 pub async fn cross_station_priority_founds_direct_conversation() -> Result<()> {
     let Some(founder_database) = database("direct-conversation-priority-founding")? else {
         return Ok(());
@@ -1541,13 +1619,14 @@ pub async fn cross_station_priority_founds_direct_conversation() -> Result<()> {
             && accepted_round_id(peer, &founder.account).await? == round,
         "priority founding input differs from accepted Contact round"
     );
-    let (realm_id, unit) = founding_unit_for(
+    let (realm_id, unit, _group) = founding_unit_for(
         founder,
         founder_server,
         &peer.account,
         &round,
         arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?,
-    )?;
+    )
+    .await?;
     let founded = accepted_founding(&founder.client, &unit).await?;
     founded.validate()?;
     ensure!(founded.status == AggregateAcceptanceStatus::Committed);
@@ -1576,16 +1655,17 @@ pub async fn cross_station_priority_founds_direct_conversation() -> Result<()> {
         replay.status == AggregateAcceptanceStatus::Duplicate
             && arkret_canonical::canonical_json_bytes(&founded.commits)?
                 == arkret_canonical::canonical_json_bytes(&replay.commits)?
-            && replay.commits[3].committed_at == founded.commits[3].committed_at,
+            && replay.commits[4].committed_at == founded.commits[4].committed_at,
         "forwarded replay changed a frozen commit"
     );
-    let (changed_realm, changed) = founding_unit_for(
+    let (changed_realm, changed, _group) = founding_unit_for(
         founder,
         founder_server,
         &peer.account,
         &round,
         unit.idempotency_key,
-    )?;
+    )
+    .await?;
     let (status, body) = post_founding(&founder.client, &changed).await?;
     ensure!(
         status == StatusCode::CONFLICT && problem_type(&body)? == "duplicate_conflict",
@@ -1717,7 +1797,7 @@ async fn run(
         None
     };
 
-    // Section 5.5: Alice authors the four-Event unit and signs every Event.
+    // Section 5.5: Alice authors the five-Event unit and signs every Event.
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let genesis = direct_conversation_realm_create_payload(
         GenesisSalt::generate()?,
@@ -1779,10 +1859,18 @@ async fn run(
         Cites::Nothing,
         at,
     )?;
+    let (genesis, mut alice_group, tree_ref) = founding_genesis(&alice, &scope, at).await?;
+    let genesis_ref = genesis.event.event_id.clone();
     let unit = DirectConversationFoundingUnitSubmission {
         unit_kind: DirectConversationFoundingUnitKind::DirectConversationFounding,
         idempotency_key: arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?,
-        events: [create, founder_join, peer_join, strand].map(EventAdmissionSubmission::new),
+        events: [
+            EventAdmissionSubmission::new(create),
+            EventAdmissionSubmission::new(founder_join),
+            EventAdmissionSubmission::new(peer_join),
+            EventAdmissionSubmission::new(strand),
+            genesis,
+        ],
     };
     unit.validate()?;
     let plan = DirectConversationFoundingPlan::from_events(
@@ -1806,7 +1894,7 @@ async fn run(
         );
     }
     if let Some(founding_authority_evidence) = founding_evidence {
-        let mut original_facts = Vec::with_capacity(4);
+        let mut original_facts = Vec::with_capacity(5);
         let mut bundles = std::collections::BTreeMap::new();
         for (submission, commit) in unit.events.iter().zip(&founded.commits) {
             let (fact, entry) =
@@ -1828,7 +1916,9 @@ async fn run(
                         unit_kind: unit.unit_kind,
                         committed_events: std::array::from_fn(|index| CommittedEventSubmission {
                             join_grant: None,
-                            event_submission: unit.events[index].clone(),
+                            event_submission: EventAdmissionSubmission::new(
+                                unit.events[index].event.clone(),
+                            ),
                             source_commit: founded.commits[index].clone(),
                             producer_signer_fact: Some(original_facts[index].clone().into()),
                             genesis_event_ref: None,
@@ -1879,7 +1969,7 @@ async fn run(
         .await?;
         return Ok(());
     }
-    // Section 5.5: an exact retry replays the same four source Commits.
+    // Section 5.5: an exact retry replays the same five source Commits.
     let replayed = accepted_founding(&alice.client, &unit).await?;
     ensure!(
         replayed.status == AggregateAcceptanceStatus::Duplicate
@@ -1896,7 +1986,7 @@ async fn run(
             &founded.commits,
         )
         .await?;
-        for index in [0, 2, 3] {
+        for index in [0, 2, 3, 4] {
             let item = &unit.events[index];
             let replica = wait_for_committed(&bob.client, &item.event.event_id).await?;
             ensure!(
@@ -1932,7 +2022,7 @@ async fn run(
         coordinates.realm_id == realm_id
             && coordinates.main_strand_id == strand_id
             && coordinates.binding_event_ref.is_none()
-            && group_state_ref.is_none(),
+            && group_state_ref.as_ref() == Some(&genesis_ref),
         "resolver did not return the accepted founding coordinates"
     );
     authorization_basis.validate_shape()?;
@@ -1968,59 +2058,6 @@ async fn run(
         uploaded.accepted_count == 1,
         "Bob's KeyPackage was not published"
     );
-
-    // The root's materialization mask admits the scope's one Genesis.
-    let alice_identity = alice.mls_identity().await?;
-    let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
-    let mut alice_group =
-        alice_identity.create_group_with_governance_binding(&scope, &genesis_binding)?;
-    alice_group.install_local_creator_binding(
-        alice.actor.clone(),
-        Some(alice.authorize_event_id.clone()),
-    )?;
-    let bindings = alice_group.verified_leaf_bindings()?;
-    let [creator] = bindings.as_slice() else {
-        bail!("Direct Conversation Genesis requires one verified creator leaf");
-    };
-    ensure!(creator.leaf_index == 0 && creator.actor_id == alice.actor);
-    let creator_leaf_authority = MlsGenesisCreatorLeafAuthority {
-        leaf_signature_key_base64url: creator.signature_key.clone(),
-        endpoint: arkret_wire::EndpointId::Device {
-            device_id: alice.device.clone(),
-        },
-        authorization_event_ref: creator
-            .device_authorize_event_id
-            .clone()
-            .context("creator leaf lacks DeviceAuthorize Event")?,
-    };
-    creator_leaf_authority.validate()?;
-    let (group_info, tree) = alice_group.public_group_state_bytes()?;
-    let material = arkret_wire::MlsGroupStateMaterial::from_bytes(&group_info, &tree);
-    let group_info_ref = arkret_wire::BlobRef::from_bytes(&group_info);
-    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree);
-    let mls_genesis = authored(
-        &alice,
-        arkret_wire::event_kind_str::MLS_GENESIS,
-        scope.clone(),
-        json!({
-            "cipher_suite": ACTIVE_SUITE,
-            "group_info_ref": group_info_ref,
-            "ratchet_tree_ref": tree_ref,
-            "creator_leaf_authority": creator_leaf_authority,
-            "governance_binding": genesis_binding,
-        }),
-        Vec::new(),
-        Cites::Nothing,
-    )?;
-    crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
-        &alice.client,
-        &alice.account,
-        alice.device.as_str(),
-        &mls_genesis,
-        &material,
-    )
-    .await?;
-    let genesis_ref = mls_genesis.event_id.clone();
 
     // Alice claims Bob's KeyPackage and Adds him with a Welcome.
     let group_id = scope.canonical_mls_group_id()?;

@@ -62,7 +62,7 @@ fn device_mutations(
         .context("Direct forward")?
         .remove(EVIDENCE);
     legacy[FORWARD]["producer_device_evidences"] =
-        json!(vec![original[FORWARD][EVIDENCE].clone(); 4]);
+        json!(vec![original[FORWARD][EVIDENCE].clone(); 5]);
     cases.push(("device_legacy_array", legacy));
     for (name, mut tampered) in [
         ("device_attestation_tampered", original.clone()),
@@ -105,7 +105,7 @@ fn device_mutations(
         .as_array_mut()
         .context("event IDs")?
         .pop();
-    cases.push(("device_missing_fourth", missing));
+    cases.push(("device_missing_fifth", missing));
     let mut mixed = original.clone();
     mixed[FORWARD]["unit"]["events"][2]["event"]["producer_proof"]["verification_method"] =
         json!("did:web:other.example#device");
@@ -162,7 +162,7 @@ pub(crate) async fn verify_forward(
     );
     let before = footprint(target_url, &realm).await?;
     ensure!(
-        before["events"] == 4
+        before["events"] == 5
             && before["commits"] == json!(outcome.commits)
             && !before["slot"].is_null()
     );
@@ -179,8 +179,8 @@ pub(crate) async fn verify_forward(
             && row["request_digest"] == canonical_sha256(&body)?
     );
     let cases = if body[FORWARD].get(EVIDENCE).is_some() {
-        let facts: [arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact; 4] =
-            serde_json::from_value(before["facts"].clone()).context("four original Device facts")?;
+        let facts: [arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact; 5] =
+            serde_json::from_value(before["facts"].clone()).context("five original Device facts")?;
         for (fact, commit) in facts.iter().zip(&outcome.commits) {
             ensure!(
                 Some(fact.digest()?) == commit.producer_signer_fact_digest,
@@ -192,7 +192,7 @@ pub(crate) async fn verify_forward(
         ensure!(
             auth["event_ids"]
                 .as_array()
-                .is_some_and(|ids| ids.len() == 4)
+                .is_some_and(|ids| ids.len() == 5)
                 && body["service_resolutions"]
                     .as_array()
                     .is_some_and(|rows| rows.len() == 1)
@@ -354,7 +354,7 @@ pub(crate) async fn verify_forward(
         serde_json::from_value(shape["response_body"].clone())?;
     ensure!(
         replay.status == AggregateAcceptanceStatus::Duplicate
-            && replay.commits[3].committed_at == outcome.commits[3].committed_at
+            && replay.commits[4].committed_at == outcome.commits[4].committed_at
             && canonical_json_bytes(&replay.commits)? == canonical_json_bytes(&outcome.commits)?
     );
     shape["response_body"] = json!(AuthoritySubmitResponseBody::Accepted {

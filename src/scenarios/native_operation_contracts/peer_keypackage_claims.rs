@@ -107,7 +107,7 @@ pub(super) async fn run() -> Result<()> {
         let material=bob_identity.key_package_record()?;
         let upload=bob_identity.signed_key_packages_upload_request(std::slice::from_ref(&material),bob.method.as_str())?;
         let uploaded:KeyPackagesUploadResponseBody=serde_json::from_value(expect_json(bob.client.post("/_arkret/self/keys/keypackages/upload").json(&upload),reqwest::StatusCode::OK).await?)?;
-        ensure!(uploaded.accepted_count==1 && uploaded.rejections.is_empty(),"native target did not accept its actual single-use original");
+        ensure!(uploaded.accepted_count==1,"native target did not accept its actual single-use original");
         let roster=crate::harness::heap_future(||super::mls_roster_claim::start_group(&alice,&realm)).await?;
         let scope=arkret_wire::ScopeRef::Realm {realm_id:realm.clone()};
         let group=scope.canonical_mls_group_id()?;

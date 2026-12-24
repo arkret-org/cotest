@@ -308,7 +308,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
             method: &verification_method,
             authorization: &authorize_event_ref,
         },
-        &founded,
+        founded,
         &package,
     ))
     .await?;

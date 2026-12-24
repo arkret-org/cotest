@@ -153,6 +153,14 @@ fn authored(
         at,
     )?;
     event.semantic_refs = refs;
+    if kind == "ak.mls.genesis" {
+        event.authorization_ref = Some(
+            arkret_wire::AuthorizationRef::new(
+                arkret_wire::AuthoritySourceId::DIRECT_CONVERSATION_BOOTSTRAP_PARTICIPANT_V1,
+            )
+            .map_err(anyhow::Error::msg)?,
+        );
+    }
     let signer = arkret_test_kit::seeded_signer_for_seed(
         agent.runtime_key.to_bytes(),
         agent.agent_did.clone(),
@@ -311,11 +319,12 @@ pub async fn run_agent_content_direct_interval_production()
         .map(|proof| proof.cache_expires_at)
         .max()
         .context("real foreign source proof")?;
-    let (realm,unit)=agent_founding_unit(&agent,&local.station,&foreign.account,&round)?;
+    let (realm,unit,group)=agent_founding_unit(&agent,&local.station,&foreign.account,&round)?;
     let create=&unit.events[0].event;
     let outcome=crate::scenarios::direct_conversation_founding_live::accepted_founding(&agent.runtime,&unit).await?;
     outcome.validate()?;
-    ensure!(outcome.status == AggregateAcceptanceStatus::Committed && outcome.commits.len() == 4);
+    verify_accepted_group(&group,&unit,&outcome.commits[4])?;
+    ensure!(outcome.status == AggregateAcceptanceStatus::Committed && outcome.commits.len() == 5);
     for (index, commit) in outcome.commits.iter().enumerate() {
         ensure!(
             commit.event_ref == unit.events[index].event.event_id
@@ -348,7 +357,7 @@ pub async fn run_agent_content_direct_interval_production()
         "foreign origin is still reachable"
     );
     println!(
-        "[agent-direct-interval] real_contact_both_directions=1 agent_is_normal_round_founder=1 accepted_four_commit_unit=1 initial_read_full=1 foreign_origin_stopped=1 waiting_for_actual_signed_lease_expiry=1"
+        "[agent-direct-interval] real_contact_both_directions=1 agent_is_normal_round_founder=1 accepted_five_commit_unit=1 initial_read_full=1 foreign_origin_stopped=1 waiting_for_actual_signed_lease_expiry=1"
     );
     while arkret_canonical::Timestamp::now() <= expiry {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -389,12 +398,33 @@ pub async fn run_agent_content_direct_interval_production()
     execution
 }
 
+fn verify_accepted_group(
+    group: &arkret::ArkretMlsGroup,
+    unit: &DirectConversationFoundingUnitSubmission,
+    commit: &arkret_wire::StreamCommit,
+) -> Result<()> {
+    let (info, tree) = group.public_group_state_bytes()?;
+    ensure!(
+        commit.stream_position == 4
+            && commit.event_ref == unit.events[4].event.event_id
+            && unit.events[4].mls_group_state_material.as_ref()
+                == Some(&arkret_wire::MlsGroupStateMaterial::from_bytes(
+                    &info, &tree
+                ))
+    );
+    Ok(())
+}
+
 fn agent_founding_unit(
     agent: &AgentRuntimeSession,
     governor: &crate::harness::ArkretServer,
     peer: &arkret_wire::AccountId,
     round: &arkret_wire::Hash,
-) -> Result<(RealmId, DirectConversationFoundingUnitSubmission)> {
+) -> Result<(
+    RealmId,
+    DirectConversationFoundingUnitSubmission,
+    arkret::ArkretMlsGroup,
+)> {
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let create = authored(
         agent,
@@ -442,7 +472,7 @@ fn agent_founding_unit(
     let strand = authored(
         agent,
         "ak.strand.create",
-        scope,
+        scope.clone(),
         serde_json::to_value(direct_conversation_main_strand_create_payload(
             realm.clone(),
             ActorId::account(agent.agent_account.clone()),
@@ -451,14 +481,52 @@ fn agent_founding_unit(
         vec![],
         at,
     )?;
+    let actor = ActorId::account(agent.agent_account.clone());
+    let identity = ArkretMlsIdentity::new_agent(
+        actor.clone(),
+        agent.verification_method.clone(),
+        agent.key_authorization.clone(),
+        ArkretMlsSigner::from_ed25519_signing_key(agent.runtime_key.clone()),
+    )?
+    .with_endpoint_auth_bundle(agent.endpoint_bundle.clone())?;
+    let binding = arkret::MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
+    let mut group = identity.create_group_with_governance_binding(&scope, &binding)?;
+    group.install_local_creator_binding(actor, None)?;
+    let (payload, material) = direct_mls_evidence::genesis_material(
+        &group,
+        binding,
+        arkret_wire::EndpointId::AgentRuntime {
+            verification_method: agent.verification_method.clone(),
+        },
+        agent.key_authorization.clone(),
+    )?;
+    let genesis = authored(
+        agent,
+        "ak.mls.genesis",
+        scope,
+        payload,
+        vec![arkret_wire::SemanticRef::new(
+            create.event_id.to_string(),
+            "direct_conversation_founding_unit",
+        )],
+        at,
+    )?;
+    let [create, founder, member, strand] =
+        [create, founder, member, strand].map(arkret_wire::EventAdmissionSubmission::new);
     let unit = DirectConversationFoundingUnitSubmission {
         unit_kind: DirectConversationFoundingUnitKind::DirectConversationFounding,
         idempotency_key: arkret_wire::UuidV7::new(unique_uuid7().parse()?)?,
-        events: [create, founder, member, strand].map(arkret_wire::EventAdmissionSubmission::new),
+        events: [
+            create,
+            founder,
+            member,
+            strand,
+            arkret_wire::EventAdmissionSubmission::with_genesis_material(genesis, material),
+        ],
     };
     unit.validate()?;
 
-    Ok((realm, unit))
+    Ok((realm, unit, group))
 }
 
 /// The Agent signs each original at H_other; the Human responder's Station owns G_0.
@@ -589,7 +657,7 @@ pub async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
     else {
         bail!("foreign participant cannot use controller authority")
     };
-    let (realm, unit) = agent_founding_unit(
+    let (realm, unit, group) = agent_founding_unit(
         &agent,
         &foreign.station,
         &foreign.account,
@@ -607,10 +675,11 @@ pub async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
     }
     let outcome = accepted_founding(&agent.runtime, &unit).await?;
     ensure!(outcome.status == AggregateAcceptanceStatus::Committed);
+    verify_accepted_group(&group, &unit, &outcome.commits[4])?;
     let replay = accepted_founding(&agent.runtime, &unit).await?;
     ensure!(
         replay.status == AggregateAcceptanceStatus::Duplicate
-            && replay.commits[3].committed_at == outcome.commits[3].committed_at
+            && replay.commits[4].committed_at == outcome.commits[4].committed_at
             && arkret_canonical::canonical_json_bytes(&replay.commits)?
                 == arkret_canonical::canonical_json_bytes(&outcome.commits)?
     );
