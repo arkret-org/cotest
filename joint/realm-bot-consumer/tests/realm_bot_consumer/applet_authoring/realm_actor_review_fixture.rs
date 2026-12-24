@@ -932,7 +932,10 @@ async fn realm_review_governance_only_creation(pool: PgPool) {
     .await;
     let (candidate, signer) = realm_review_candidate(&context, &grant).await;
     let fresh = realm_review_create_event(&candidate, &signer);
-    assert_ne!(BoundBot::from_event(&fresh).actor_id, BoundBot::from_event(&event).actor_id);
+    assert_ne!(
+        BoundBot::from_event(&fresh).actor_id,
+        BoundBot::from_event(&event).actor_id
+    );
     assert_ne!(fresh.payload["request_id"], event.payload["request_id"]);
     let votes = vec![realm_review_signed_vote(
         voter,
@@ -1027,13 +1030,8 @@ fn realm_review_signed_event(
         .iter()
         .find(|k| Some(&k.device_id) == device)
         .unwrap();
-    let did = Did::new(endpoint.device_public_key_did.clone()).unwrap();
-    let method = DidUrl::new(format!(
-        "{}#{}",
-        did,
-        endpoint.device_id
-    ))
-    .unwrap();
+    let did = Did::new(endpoint.device_public_key_did.as_str()).unwrap();
+    let method = DidUrl::new(format!("{}#{}", did, endpoint.device_id)).unwrap();
     let signer = Ed25519PayloadSigner::new(SigningKey::from_bytes(&[79; 32]), did, method);
     let mut authored = arkret_wire::AuthoredEvent::finalize_with_digest_suite(
         event,

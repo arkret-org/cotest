@@ -1059,7 +1059,7 @@ pub(super) async fn keypackage_before_genesis(
             authority,
             "/_arkret/self/keys/keypackages/upload",
             ServiceOperationId::SelfKeysKeypackagesCommandUploadV1,
-            json!(wrong),
+            wrong,
         )
     })
     .await;
@@ -1588,9 +1588,19 @@ async fn admission_snapshot(
     let body: Value = response.take_json().await.unwrap();
     assert!(body["manifest"].get("signature").is_none());
     let id = serde_json::from_value(body["manifest"]["snapshot_id"].clone()).unwrap();
-    let original = fixture.state.test_persistence().authority_commits()
-        .issued_realm_state_snapshot_for_actor(&fixture.realm, &authority.actor_id, &id, &fixture.state.service_core_id())
-        .await.unwrap().expect("actor-bound issued original");
+    let original = fixture
+        .state
+        .test_persistence()
+        .authority_commits()
+        .issued_realm_state_snapshot_for_actor(
+            &fixture.realm,
+            &authority.actor_id,
+            &id,
+            &fixture.state.service_core_id(),
+        )
+        .await
+        .unwrap()
+        .expect("actor-bound issued original");
     admission_verify_snapshot(fixture, &original);
     let manifest = arkret_canonical::unsigned_value(&original, &["signature"]).unwrap();
     assert_eq!(body["manifest"], manifest);
@@ -1933,7 +1943,10 @@ async fn admission_snapshot_expiry(
         boxed_step(|| admission_snapshot_response(fixture, authority, Some(&snapshot.snapshot_id)))
             .await;
     assert_eq!(by_ref.status_code, Some(StatusCode::OK));
-    assert_eq!(admission_snapshot(fixture, authority, &mut by_ref).await, snapshot);
+    assert_eq!(
+        admission_snapshot(fixture, authority, &mut by_ref).await,
+        snapshot
+    );
     let before = boxed_step(|| admission_read_footprint(fixture)).await;
     let mut prepared =
         boxed_step(|| admission_snapshot_response(fixture, authority, Some(&snapshot.snapshot_id)))

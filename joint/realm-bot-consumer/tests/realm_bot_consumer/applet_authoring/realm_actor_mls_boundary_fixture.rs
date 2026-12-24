@@ -1161,8 +1161,7 @@ async fn boundary_refresh_accepted_human_pcr(human: &mut Fixture) {
         stored
             .did_document
             .assertion_method
-            .iter()
-            .any(|method| method == expected_method.as_str())
+            .contains(&expected_method)
     );
     let document: arkret_models_identity::W3cDidDocument =
         serde_json::from_value(serde_json::to_value(&stored.did_document).unwrap()).unwrap();
