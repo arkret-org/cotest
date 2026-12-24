@@ -667,16 +667,9 @@ async fn boundary_claim_native_recipient(
     )
     .unwrap();
     let method = format!("{}#{}", authority.native_did, authority.device_id);
-    let mut upload = identity
+    let upload = identity
         .signed_key_packages_upload_request(&[identity.key_package_record().unwrap()], &method)
         .unwrap();
-    upload.mls_group_id = Some(
-        ScopeRef::Realm {
-            realm_id: fixture.realm.clone(),
-        }
-        .canonical_mls_group_id()
-        .unwrap(),
-    );
     let (status, value) = boxed_step(|| {
         device_post(
             fixture,
@@ -1168,8 +1161,7 @@ async fn boundary_refresh_accepted_human_pcr(human: &mut Fixture) {
         stored
             .did_document
             .assertion_method
-            .iter()
-            .any(|method| method == expected_method.as_str())
+            .contains(&expected_method)
     );
     let document: arkret_models_identity::W3cDidDocument =
         serde_json::from_value(serde_json::to_value(&stored.did_document).unwrap()).unwrap();

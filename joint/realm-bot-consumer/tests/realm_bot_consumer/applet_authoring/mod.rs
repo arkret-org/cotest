@@ -267,25 +267,39 @@ impl Fixture {
         // PCR admission persists the inception log. Approval also requires a
         // fresh verified document bound to that exact locally admitted head.
         let storage = state.test_persistence();
-        let history = storage.webvh().list_log_events(pcr.history.did.as_str()).await.unwrap();
+        let history = storage
+            .webvh()
+            .list_log_events(pcr.history.did.as_str())
+            .await
+            .unwrap();
         let entries: Vec<_> = history.iter().map(|row| row.operation.clone()).collect();
         let head = history.last().unwrap();
         let observed = arkret_canonical::Timestamp::now();
         let point = arkret_signatures::webvh::validate_webvh_history_at(
-            &pcr.history.did, &entries, observed,
-        ).unwrap();
+            &pcr.history.did,
+            &entries,
+            observed,
+        )
+        .unwrap();
         assert_eq!(head.operation["versionId"], point.version_id);
-        assert_eq!(head.event_digest, arkret_canonical::canonical_sha256(&head.operation).unwrap());
-        storage.webvh().put_document(coland_storage::WebvhDocumentRecord {
-            did: point.did.to_string(),
-            did_document: point.document,
-            key_log_head: Some(head.event_digest.clone()),
-            sequence: head.sequence,
-            method_evidence: json!({"version_id":point.version_id}),
-            fetched_at: observed,
-            expires_at: observed + jiff::SignedDuration::from_mins(5),
-            updated_at: observed,
-        }).await.unwrap();
+        assert_eq!(
+            head.event_digest,
+            arkret_canonical::canonical_sha256(&head.operation).unwrap()
+        );
+        storage
+            .webvh()
+            .put_document(coland_storage::WebvhDocumentRecord {
+                did: point.did.to_string(),
+                did_document: point.document,
+                key_log_head: Some(head.event_digest.clone()),
+                sequence: head.sequence,
+                method_evidence: json!({"version_id":point.version_id}),
+                fetched_at: observed,
+                expires_at: observed + jiff::SignedDuration::from_mins(5),
+                updated_at: observed,
+            })
+            .await
+            .unwrap();
         let record = arkret_signatures::account_status::sign_account_status_record(
             arkret_models_kernel::account_status::UnsignedAccountStatusRecord {
                 schema: arkret_wire::SchemaId::ACCOUNT_STATUS_RECORD_V1.into(),
@@ -547,7 +561,10 @@ impl Fixture {
         assert_eq!(status, StatusCode::OK, "install preview: {preview}");
         assert!(preview.get("authoring_request").is_none());
         let plan: AppletInstallPlan = serde_json::from_value(preview["plan"].clone()).unwrap();
-        assert_eq!(plan.compute_plan_digest().unwrap().as_str(), arkret_wire::canonical::canonical_sha256(&plan).unwrap());
+        assert_eq!(
+            plan.compute_plan_digest().unwrap().as_str(),
+            arkret_wire::canonical::canonical_sha256(&plan).unwrap()
+        );
         assert_eq!(json!(plan.approved_scopes), json!(scopes));
         assert_eq!(json!(plan.planned_events), json!(planned));
         assert_eq!(plan.package_digest, intent.package_digest);
@@ -2108,12 +2125,13 @@ mod realm_native_fixture {
                 .active_endpoint_keys
                 .push(arkret_models_applet::RealmActorEndpointKey {
                     device_id: device_id.clone(),
-                    device_public_key_did: format!(
+                    device_public_key_did: arkret_wire::DidKey::new(format!(
                         "did:key:{}",
                         arkret_canonical::ed25519_pubkey_to_did_key_multibase(
                             key.verifying_key().as_bytes()
                         )
-                    ),
+                    ))
+                    .unwrap(),
                     hpke_key: arkret_canonical::encode_multibase_base58btc(public),
                     possession_signature: String::new(),
                 });
@@ -2867,7 +2885,7 @@ let entries={
         let endpoint = candidate
             .active_endpoint_keys
             .iter()
-            .find(|endpoint| endpoint.device_public_key_did == did)
+            .find(|endpoint| endpoint.device_public_key_did.as_str() == did)
             .expect("Service-endorsed endpoint");
         let authority = fixture
             .state

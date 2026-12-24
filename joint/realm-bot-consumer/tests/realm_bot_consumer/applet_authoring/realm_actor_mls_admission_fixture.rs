@@ -16,12 +16,6 @@ fn admission_upload(
     let mut unsigned = identity
         .signed_key_packages_upload_request(&[record], method.as_str())
         .unwrap();
-    unsigned.mls_group_id = Some(
-        authority.scopes.entries()[0]
-            .effective_scope
-            .canonical_mls_group_id()
-            .unwrap(),
-    );
     unsigned.keypackages[0].last_resort = last_resort.then_some(true);
     unsigned.validate_shape().unwrap();
     unsigned
@@ -1050,14 +1044,14 @@ pub(super) async fn keypackage_before_genesis(
         store.current(&scope).await.unwrap().is_none(),
         "valid scoped publication is not an implicit Genesis"
     );
-    let mut wrong = admission_upload(&identity, authority, &[79; 32], false);
+    let mut wrong = json!(admission_upload(&identity, authority, &[79; 32], false));
     let foreign = ScopeRef::Realm {
         realm_id: arkret_wire::RealmId::from_event_id(&arkret_wire::EventId::from_digest(
             arkret_canonical::DigestSuite::Sha256,
             [0x46; 32],
         )),
     };
-    wrong.mls_group_id = Some(foreign.canonical_mls_group_id().unwrap());
+    wrong["mls_group_id"] = json!(foreign.canonical_mls_group_id().unwrap());
     let before = boxed_step(|| obligation_mls_footprint(fixture)).await;
     let (status, problem) = boxed_step(|| {
         device_post(
@@ -1065,18 +1059,18 @@ pub(super) async fn keypackage_before_genesis(
             authority,
             "/_arkret/self/keys/keypackages/upload",
             ServiceOperationId::SelfKeysKeypackagesCommandUploadV1,
-            json!(wrong),
+            wrong,
         )
     })
     .await;
     assert_eq!(
         status,
-        StatusCode::FORBIDDEN,
-        "valid signed foreign group target cannot escape its exact scope: {problem}"
+        StatusCode::BAD_REQUEST,
+        "upload rejects caller-supplied group targeting: {problem}"
     );
     assert_eq!(
         problem["type"],
-        "https://arkret.org/problems/capability_denied"
+        "https://arkret.org/problems/invalid_request"
     );
     assert_eq!(
         boxed_step(|| obligation_mls_footprint(fixture)).await,
@@ -1594,9 +1588,19 @@ async fn admission_snapshot(
     let body: Value = response.take_json().await.unwrap();
     assert!(body["manifest"].get("signature").is_none());
     let id = serde_json::from_value(body["manifest"]["snapshot_id"].clone()).unwrap();
-    let original = fixture.state.test_persistence().authority_commits()
-        .issued_realm_state_snapshot_for_actor(&fixture.realm, &authority.actor_id, &id, &fixture.state.service_core_id())
-        .await.unwrap().expect("actor-bound issued original");
+    let original = fixture
+        .state
+        .test_persistence()
+        .authority_commits()
+        .issued_realm_state_snapshot_for_actor(
+            &fixture.realm,
+            &authority.actor_id,
+            &id,
+            &fixture.state.service_core_id(),
+        )
+        .await
+        .unwrap()
+        .expect("actor-bound issued original");
     admission_verify_snapshot(fixture, &original);
     let manifest = arkret_canonical::unsigned_value(&original, &["signature"]).unwrap();
     assert_eq!(body["manifest"], manifest);
@@ -1939,7 +1943,10 @@ async fn admission_snapshot_expiry(
         boxed_step(|| admission_snapshot_response(fixture, authority, Some(&snapshot.snapshot_id)))
             .await;
     assert_eq!(by_ref.status_code, Some(StatusCode::OK));
-    assert_eq!(admission_snapshot(fixture, authority, &mut by_ref).await, snapshot);
+    assert_eq!(
+        admission_snapshot(fixture, authority, &mut by_ref).await,
+        snapshot
+    );
     let before = boxed_step(|| admission_read_footprint(fixture)).await;
     let mut prepared =
         boxed_step(|| admission_snapshot_response(fixture, authority, Some(&snapshot.snapshot_id)))
