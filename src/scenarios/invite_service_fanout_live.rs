@@ -66,7 +66,6 @@ fn account_data_update_matches(envelope: &DeviceMessageEnvelope, row: &AccountDa
 #[derive(Debug)]
 pub(crate) struct DispatchedInvite {
     pub(crate) outcome: Value,
-    #[allow(dead_code)]
     pub(crate) invite_id: InviteId,
 }
 
@@ -74,7 +73,6 @@ pub(crate) struct DispatchedInvite {
 pub(crate) struct PreparedInvite {
     pub(crate) event_id: arkret_wire::EventId,
     pub(crate) request: SelfInviteDispatchRequestBody,
-    #[allow(dead_code)]
     pub(crate) invite_id: InviteId,
 }
 

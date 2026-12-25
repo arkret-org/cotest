@@ -1901,7 +1901,6 @@ async fn assert_recovery_delete_rows(
     Ok(())
 }
 
-#[allow(dead_code)]
 async fn set_recovery_session_expiry(
     database_url: &str,
     session_id: &arkret_wire::RecoverySessionId,
