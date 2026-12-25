@@ -200,7 +200,7 @@ pub(crate) async fn verify_forward(
         let digest = canonical_sha256(&stripped)?;
         for (slot, item) in unit.events.iter().enumerate() {
             ensure!(
-                    auth["event_ids"][slot] == json!(item.event.event_id)
+                auth["event_ids"][slot] == json!(item.event.event_id)
                     && auth["verification_method"]
                         == json!(
                             item.event

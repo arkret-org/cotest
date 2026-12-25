@@ -176,9 +176,7 @@ pub async fn run() -> Result<()> {
     // Missing active relationship is refused even for the genuine target owner.
     let before = realm_business_footprint(&db.connect_url, &target).await?;
     let event = owner
-        .author_realm_setting(
-            &target,
-            "policy_components",next_policy(&before, &source)?)
+        .author_realm_setting(&target, "policy_components", next_policy(&before, &source)?)
         .await?;
     reject(&owner, event).await?;
     ensure!(
@@ -188,9 +186,7 @@ pub async fn run() -> Result<()> {
     link(&owner, &owner_account, &target, &source).await?;
     let before = realm_business_footprint(&db.connect_url, &target).await?;
     let event = owner
-        .author_realm_setting(
-            &target,
-            "policy_components",next_policy(&before, &source)?)
+        .author_realm_setting(&target, "policy_components", next_policy(&before, &source)?)
         .await?;
     submit_and_expect_commit(&owner, &owner_account, OWNER, &event).await?;
     let before = realm_business_footprint(&db.connect_url, &target).await?;
@@ -328,7 +324,9 @@ pub async fn run() -> Result<()> {
     let event = owner
         .author_realm_setting(
             &target,
-            "policy_components",next_policy(&before, &foreign_source)?)
+            "policy_components",
+            next_policy(&before, &foreign_source)?,
+        )
         .await?;
     reject(&owner, event).await?;
     ensure!(

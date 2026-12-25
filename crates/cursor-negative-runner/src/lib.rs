@@ -91,11 +91,12 @@ impl CursorAdmissionConsumer {
             }
             Err(error) => {
                 let diagnostic = error.to_string();
-                let reason = if error.error_code() == Some(arkret_wire::ErrorCode::StreamResyncRequired) {
-                    "cursor_expired"
-                } else {
-                    "cursor_invalid"
-                };
+                let reason =
+                    if error.error_code() == Some(arkret_wire::ErrorCode::StreamResyncRequired) {
+                        "cursor_expired"
+                    } else {
+                        "cursor_invalid"
+                    };
                 Ok(AdmissionObservation {
                     accepted: false,
                     reason: Some(reason),

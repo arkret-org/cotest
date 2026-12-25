@@ -190,7 +190,11 @@ pub async fn private_visibility_non_member_send_and_deleted_space_edges() -> Res
         )
         .await?;
     let restore_terminal = alice
-        .author_event(&realm_id, "ak.realm.lifecycle.set",json!({"expected_commit_id":null,"archived":false,"frozen":false}))
+        .author_event(
+            &realm_id,
+            "ak.realm.lifecycle.set",
+            json!({"expected_commit_id":null,"archived":false,"frozen":false}),
+        )
         .await?;
     alice
         .submit_event(

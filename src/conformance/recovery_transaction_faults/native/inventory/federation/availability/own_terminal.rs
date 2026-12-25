@@ -24,8 +24,7 @@ pub(super) async fn run(
         human::wait_for_committed(&c.controller, &observer_join.event_ref).await?;
         owner
             .client
-            .submit_realm_setting(realm.as_str(),"join_rule",json!("knock"),
-            )
+            .submit_realm_setting(realm.as_str(), "join_rule", json!("knock"))
             .await?;
         super::intake::knock(&applicant, &g.station, &realm).await?;
         governor_relay

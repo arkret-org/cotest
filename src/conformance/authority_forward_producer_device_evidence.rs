@@ -216,10 +216,7 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
     ensure!(
         schema["additionalProperties"] == false
             && required
-                == BTreeSet::from([
-                    "endpoint_liveness_attestation",
-                    "event_authorization",
-                ]),
+                == BTreeSet::from(["endpoint_liveness_attestation", "event_authorization",]),
         "account-device signer evidence is no longer the closed three-member root"
     );
     let operations = load_artifact_json("schemas/authority-commit-operations.schema.json")?;

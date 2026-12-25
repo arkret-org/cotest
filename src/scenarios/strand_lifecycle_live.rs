@@ -4,8 +4,8 @@ use anyhow::{Context as _, Result, ensure};
 use arkret_models_collaboration::events_payloads::strand::{
     StrandPatchPayload, StrandStageSetPayload,
 };
-use arkret_models_kernel::governance::realm_lifecycle::StrandStateTransitionPayload;
 use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
+use arkret_models_kernel::governance::realm_lifecycle::StrandStateTransitionPayload;
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CurrentSelector,
     CurrentState, Event, EventKind, RealmId, StrandId, StreamCommit,
@@ -352,9 +352,14 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
             "invalid archive schema mutated current Strand value"
         );
     }
-    let stale_archive =
-        lifecycle(&alice, &realm, &strand, first.commit_id.clone(), EventKind::StrandArchive)
-            .await?;
+    let stale_archive = lifecycle(
+        &alice,
+        &realm,
+        &strand,
+        first.commit_id.clone(),
+        EventKind::StrandArchive,
+    )
+    .await?;
     refuse(
         &alice,
         &alice,
@@ -368,9 +373,14 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
         value(&alice, &realm_id, &strand, Some(&same)).await? == same_value,
         "stale archive expected_commit_id mutated current Strand value"
     );
-    let archived_event =
-        lifecycle(&alice, &realm, &strand, same.commit_id.clone(), EventKind::StrandArchive)
-            .await?;
+    let archived_event = lifecycle(
+        &alice,
+        &realm,
+        &strand,
+        same.commit_id.clone(),
+        EventKind::StrandArchive,
+    )
+    .await?;
     let archived = accept(&alice, &alice_account, ALICE_DEVICE, &archived_event).await?;
     let archived_value = value(&alice, &realm_id, &strand, Some(&archived)).await?;
     ensure!(
@@ -437,9 +447,14 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
         matches!(replay,AuthoritySubmitResponseBody::Accepted {status:AuthorityCommitStatus::Duplicate,commit} if commit==archived),
         "exact archive replay changed its Commit"
     );
-    let stale_restore =
-        lifecycle(&alice, &realm, &strand, same.commit_id.clone(), EventKind::StrandRestore)
-            .await?;
+    let stale_restore = lifecycle(
+        &alice,
+        &realm,
+        &strand,
+        same.commit_id.clone(),
+        EventKind::StrandRestore,
+    )
+    .await?;
     refuse(
         &alice,
         &alice,

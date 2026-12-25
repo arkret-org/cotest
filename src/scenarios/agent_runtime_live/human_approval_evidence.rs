@@ -206,7 +206,8 @@ pub async fn run_agent_human_approval_production()
         .context("closed human approval extension")?;
     ensure!(problem.extensions.len() == 2 && !approval.approval_request_handle().is_empty());
     let mut opaque_as_authority = serde_json::to_value(&first)?;
-    opaque_as_authority["approval_evidence_event_ids"] = json!([approval.approval_request_handle()]);
+    opaque_as_authority["approval_evidence_event_ids"] =
+        json!([approval.approval_request_handle()]);
     let http_proof = arkret_signatures::dpop::build_dpop_proof(
         &arkret_signatures::dpop::DpopProofRequest::new("POST", &url),
         &agent.runtime_key,

@@ -360,10 +360,9 @@ pub use member_identity_vectors::{
     ALL_MEMBER_IDENTITY_VECTOR_IDS, run_member_identity_cross_subject_rejected_vector,
     run_member_identity_expected_commit_id_mismatch_vector,
     run_member_identity_handle_field_forbidden_vector, run_member_identity_proof_invalid_vector,
-    run_member_identity_retired_fields_vector,
-    run_member_identity_unknown_segment_rejected_vector, run_member_identity_update_initial_vector,
-    run_member_identity_update_replacement_vector, run_member_identity_vector_suite,
-    sample_member_identity_value,
+    run_member_identity_retired_fields_vector, run_member_identity_unknown_segment_rejected_vector,
+    run_member_identity_update_initial_vector, run_member_identity_update_replacement_vector,
+    run_member_identity_vector_suite, sample_member_identity_value,
 };
 pub use member_roster_vectors::{
     ALL_MEMBER_ROSTER_VECTOR_IDS,

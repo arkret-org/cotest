@@ -348,7 +348,10 @@ impl GarthClientHandle {
     }
 
     #[inline(never)]
-    fn prepare_realm_bootstrap(&self, title: &str) -> Result<(RealmId, EventId, StrandId, QueuedSubmission)> {
+    fn prepare_realm_bootstrap(
+        &self,
+        title: &str,
+    ) -> Result<(RealmId, EventId, StrandId, QueuedSubmission)> {
         let salt = arkret::GenesisSalt::generate()?;
         let station = &self
             .actor_id
@@ -413,7 +416,10 @@ impl GarthClientHandle {
         sign_event(&mut strand, &self.signer, SignEventOptions::default())?;
         let strand = strand.into_event();
         let strand_id = StrandId::from_event_id(&strand.event_id);
-        slot!(event_spec::RealmSettingsUpdate,json!({"expected_commit_id":null,"settings":{"join_rule":"public","discoverability":{"discoverability":"listed"},"history_access":"all_history_for_current_members","schema_refs":["ak.schema.realm.v1"],"default_strand_id":strand_id,"preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},"asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},"read_receipt_policy":{"disclosure":"disabled"},"search_policy":{"enabled_profile_refs":[],"allowed_service_ids":[],"data_classes":[]},"plaintext_visible_services":[{"service_id":station,"service_kind":"station","purposes":["message_index"],"data_classes":["message_content"],"visibility":"private_plaintext"}],"media_service":null,"policy_components":{"policy_revision":1,"federation_policy":"restricted"}}}));
+        slot!(
+            event_spec::RealmSettingsUpdate,
+            json!({"expected_commit_id":null,"settings":{"join_rule":"public","discoverability":{"discoverability":"listed"},"history_access":"all_history_for_current_members","schema_refs":["ak.schema.realm.v1"],"default_strand_id":strand_id,"preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},"asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},"read_receipt_policy":{"disclosure":"disabled"},"search_policy":{"enabled_profile_refs":[],"allowed_service_ids":[],"data_classes":[]},"plaintext_visible_services":[{"service_id":station,"service_kind":"station","purposes":["message_index"],"data_classes":["message_content"],"visibility":"private_plaintext"}],"media_service":null,"policy_components":{"policy_revision":1,"federation_policy":"restricted"}}})
+        );
         slot!(
             event_spec::MemberState,
             json!({"realm_id":realm_id,"member_actor_id":self.actor_id,"membership":"join"})

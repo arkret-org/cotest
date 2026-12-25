@@ -774,8 +774,16 @@ pub(super) async fn verify(
         )
         .await?;
         if membership == "leave" {
-            let current=owner.sdk().sidecar_get(stream.realm_id().context("private Realm")?).await?;
-            ensure!(!current.effective_endpoints.iter().any(|endpoint|&endpoint.agent_account_id==agent));
+            let current = owner
+                .sdk()
+                .sidecar_get(stream.realm_id().context("private Realm")?)
+                .await?;
+            ensure!(
+                !current
+                    .effective_endpoints
+                    .iter()
+                    .any(|endpoint| &endpoint.agent_account_id == agent)
+            );
             crate::harness::expect_api_error(
                 reader
                     .post("/_arkret/self/account/subscribe")
@@ -874,7 +882,8 @@ pub(super) async fn verify(
             (status == StatusCode::FORBIDDEN
                 && problem.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED)
                 || (status == StatusCode::SERVICE_UNAVAILABLE
-                    && problem.diagnostic_code() == arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE)
+                    && problem.diagnostic_code()
+                        == arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE)
         );
         window(station, reader, stream).await?;
         controller_message(controller, group, &second.state, strand).await?;
@@ -928,7 +937,8 @@ async fn assert_prior_basis_refused(
         (status == StatusCode::FORBIDDEN
             && problem.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED)
             || (status == StatusCode::SERVICE_UNAVAILABLE
-                && problem.diagnostic_code() == arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE),
+                && problem.diagnostic_code()
+                    == arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE),
         "revoked Agent by-ref returned {status} {}",
         problem.code()
     );

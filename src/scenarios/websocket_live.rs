@@ -16,9 +16,9 @@ use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
 use crate::harness::{ArkretServer, ClientSession, TestActorClient};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
+use crate::scenarios::device_revoke_live::device_station_env;
 use crate::scenarios::human_device_producer_live::{database, standard_client};
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
-use crate::scenarios::device_revoke_live::device_station_env;
 
 pub struct Socket {
     stream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,

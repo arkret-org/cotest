@@ -139,7 +139,8 @@ pub async fn run_agent_content_ceiling_production()
                 .sdk()
                 .agent_get(agent.agent_account.principal_id.as_str())
                 .await?
-                .key_state.context("accepted authorization has no current key state")?
+                .key_state
+                .context("accepted authorization has no current key state")?
                 .control_commit_id
     );
     let (credential, _) = coauth_session_evidence::issue_runtime_session(

@@ -28,7 +28,6 @@
 //! Additional probes cover read-only pagination, partial and cross-bound
 //! acknowledgements, concurrent retry and logical message target conflicts.
 
-use crate::harness::CanonicalJsonBody as _;
 use anyhow::{Result, anyhow, bail};
 use arkret_models_kernel::device_messages::{
     DeviceMessagesAcknowledgementRequestBody, DeviceMessagesSendRequestBody,
@@ -37,7 +36,8 @@ use reqwest::StatusCode;
 use serde_json::Value;
 
 use crate::harness::{
-    ArkretServer, device_message_send_request, encrypted_envelope, expect_api_error, expect_json,
+    ArkretServer, CanonicalJsonBody as _, device_message_send_request, encrypted_envelope,
+    expect_api_error, expect_json,
 };
 use crate::scenarios::identity_test_support::{
     actor_did_for_service_did, spawn_with_harness_account_authority,
@@ -435,17 +435,20 @@ pub async fn device_ack_rejects_cross_binding_without_pruning(same_account: bool
     assert_eq!(queue_ids(&other_page)?, vec![other_id]);
     let first_ack = delivery_token(&first_page)?;
     let denied = expect_json(
-        other.post("/_arkret/self/device-messages/ack").canonical_json(
-            &DeviceMessagesAcknowledgementRequestBody {
+        other
+            .post("/_arkret/self/device-messages/ack")
+            .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
                 acknowledged_indices: vec![0],
                 acknowledgement_token: first_ack.clone(),
-            },
-        )?,
+            })?,
         StatusCode::BAD_REQUEST,
     )
     .await?;
-    assert_eq!(denied["type"], "https://arkret.org/problems/invalid_request");
-        assert_eq!(denied["reason_code"],"param_invalid");
+    assert_eq!(
+        denied["type"],
+        "https://arkret.org/problems/invalid_request"
+    );
+    assert_eq!(denied["reason_code"], "param_invalid");
     assert_eq!(denied["reason_code"], "invalid_ack_token");
     assert_eq!(
         queue_ids(&poll_to_device(&server, first.expect_dev_bearer(), None).await?)?,
@@ -686,8 +689,11 @@ pub async fn invalid_device_message_expiry_rejects_the_whole_batch() -> Result<(
             StatusCode::BAD_REQUEST,
         )
         .await?;
-        assert_eq!(denied["type"], "https://arkret.org/problems/invalid_request");
-        assert_eq!(denied["reason_code"],"param_invalid");
+        assert_eq!(
+            denied["type"],
+            "https://arkret.org/problems/invalid_request"
+        );
+        assert_eq!(denied["reason_code"], "param_invalid");
         for client in [&first, &second] {
             assert!(
                 queue_ids(&poll_to_device(&server, client.expect_dev_bearer(), None).await?)?
@@ -780,14 +786,18 @@ async fn ack_count(client: &crate::harness::TestActorClient, token: &str) -> Res
     ack_indices(client, token, vec![0]).await
 }
 
-async fn ack_indices(client: &crate::harness::TestActorClient, token: &str, acknowledged_indices: Vec<u8>) -> Result<u64> {
+async fn ack_indices(
+    client: &crate::harness::TestActorClient,
+    token: &str,
+    acknowledged_indices: Vec<u8>,
+) -> Result<u64> {
     let outcome = expect_json(
-        client.post("/_arkret/self/device-messages/ack").canonical_json(
-            &DeviceMessagesAcknowledgementRequestBody {
+        client
+            .post("/_arkret/self/device-messages/ack")
+            .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
                 acknowledged_indices,
                 acknowledgement_token: token.to_owned(),
-            },
-        )?,
+            })?,
         StatusCode::OK,
     )
     .await?;
@@ -806,7 +816,12 @@ async fn acknowledge_bootstrap_messages(client: &crate::harness::TestActorClient
         .len();
     if count > 0 {
         assert_eq!(
-            ack_indices(client, &delivery_token(&page)?, (0..u8::try_from(count)?).collect()).await?,
+            ack_indices(
+                client,
+                &delivery_token(&page)?,
+                (0..u8::try_from(count)?).collect()
+            )
+            .await?,
             count as u64
         );
     }

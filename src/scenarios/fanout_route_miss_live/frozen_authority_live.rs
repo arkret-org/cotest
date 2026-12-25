@@ -523,10 +523,7 @@ pub async fn scope_and_policy_withdrawal() -> Result<()> {
         .as_array()
         .context("policy currents")?
         .iter()
-        .find(|row| {
-            row["realm_id"] == fixture.realm
-                && row["state_family"] == "realm_settings"
-        })
+        .find(|row| row["realm_id"] == fixture.realm && row["state_family"] == "realm_settings")
         .context("accepted plaintext policy")?["value"]["plaintext_visible_services"]
         .clone();
     let original_policy: Vec<PlaintextVisibleService> = serde_json::from_value(policy)?;
@@ -542,13 +539,14 @@ pub async fn scope_and_policy_withdrawal() -> Result<()> {
     let pending = fanout(&source, &pending_commit).await?.remove(0);
     frozen(&pending, 1)?;
     let mut withdrawn = original_policy.clone();
-    withdrawn
-        .retain(|service| service.service_id != *fixture.group.server(1).service_id());
+    withdrawn.retain(|service| service.service_id != *fixture.group.server(1).service_id());
     let denied = fixture
         .bob
         .author_realm_setting(
             &fixture.realm,
-            "plaintext_visible_services",serde_json::to_value(&withdrawn)?)
+            "plaintext_visible_services",
+            serde_json::to_value(&withdrawn)?,
+        )
         .await?;
     let before_denied = acceptance_rows(&source).await?;
     let response = fixture
@@ -569,7 +567,9 @@ pub async fn scope_and_policy_withdrawal() -> Result<()> {
         .alice
         .author_realm_setting(
             &fixture.realm,
-            "plaintext_visible_services",serde_json::to_value(&withdrawn)?)
+            "plaintext_visible_services",
+            serde_json::to_value(&withdrawn)?,
+        )
         .await?;
     let cut =
         submit_and_expect_commit(&fixture.alice, &fixture.alice_account, ALICE_DEVICE, &event)
@@ -596,7 +596,9 @@ pub async fn scope_and_policy_withdrawal() -> Result<()> {
         .alice
         .author_realm_setting(
             &fixture.realm,
-            "plaintext_visible_services",serde_json::to_value(&original_policy)?)
+            "plaintext_visible_services",
+            serde_json::to_value(&original_policy)?,
+        )
         .await?;
     let restored =
         submit_and_expect_commit(&fixture.alice, &fixture.alice_account, ALICE_DEVICE, &event)

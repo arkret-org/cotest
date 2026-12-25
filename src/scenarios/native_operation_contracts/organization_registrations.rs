@@ -46,7 +46,10 @@ fn control(
         "version_id":version,"log_head_digest":head,"verification_method":method,"created_at":created});
     let signature = arkret_signatures::sign_native_ed25519(
         key,
-        &arkret_wire::native_signing_bytes(ProofContextId::ORGANIZATION_REGISTRATION_CONTROL_PROOF_V1, &transcript)?,
+        &arkret_wire::native_signing_bytes(
+            ProofContextId::ORGANIZATION_REGISTRATION_CONTROL_PROOF_V1,
+            &transcript,
+        )?,
     );
     Ok(OrganizationControlProof {
         proof_kind: OrganizationControlProofKind::ResolvedVerificationMethod,
@@ -236,7 +239,10 @@ pub(super) async fn run() -> Result<()> {
                 .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("missing native signature"))?;
             arkret_signatures::verify_ed25519_raw_transcript_signature(
-                &arkret_wire::native_signing_bytes(ProofContextId::ORGANIZATION_REGISTRATION_CONTROL_PROOF_V1, &transcript)?,
+                &arkret_wire::native_signing_bytes(
+                    ProofContextId::ORGANIZATION_REGISTRATION_CONTROL_PROOF_V1,
+                    &transcript,
+                )?,
                 signature,
                 &key,
             )?;

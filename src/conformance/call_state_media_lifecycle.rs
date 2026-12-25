@@ -484,7 +484,9 @@ pub fn run_recording_result_artifact_shape_vector() -> Result<()> {
         )
         .is_ok()
         {
-            bail!("recording_transition from terminal state {terminal_from} must be schema_violation");
+            bail!(
+                "recording_transition from terminal state {terminal_from} must be schema_violation"
+            );
         }
     }
     Ok(())
@@ -697,7 +699,9 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
         )
         .is_ok()
         {
-            bail!("transcript_transition from terminal state {terminal_from} must be schema_violation");
+            bail!(
+                "transcript_transition from terminal state {terminal_from} must be schema_violation"
+            );
         }
     }
 

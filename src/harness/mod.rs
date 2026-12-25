@@ -60,8 +60,7 @@ pub(crate) use event_builder::{
 pub use invite_delivery::dispatch_accepted_invite_and_await_delivery;
 pub use principal::ProvisionedTestPrincipal;
 pub use proof::{
-    attach_signal_proof, refresh_typed_event_proof,
-    refresh_typed_event_proof_with_signing_seed,
+    attach_signal_proof, refresh_typed_event_proof, refresh_typed_event_proof_with_signing_seed,
 };
 pub use server::{
     ArkretServer, CanonicalClientRequest, HistoricalOriginHost, ScanGapControl, ScanGapRelay,
@@ -326,12 +325,14 @@ pub fn realm_create_payload_for_station(
     Ok(RealmBootstrapDraft {
         create: arkret_models_kernel::events_payloads::realm::RealmCreatePayload::new(genesis),
         profile,
-        settings:serde_json::from_value(json!({"expected_commit_id":null,"settings":{"join_rule":join_rule,"discoverability":{"discoverability":discoverability},"history_access":history_access_value,"schema_refs":schema_refs,"default_strand_id":null,
+        settings: serde_json::from_value(
+            json!({"expected_commit_id":null,"settings":{"join_rule":join_rule,"discoverability":{"discoverability":discoverability},"history_access":history_access_value,"schema_refs":schema_refs,"default_strand_id":null,
     "preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},
     "asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},
     "read_receipt_policy":{"disclosure":"disabled"},
     "search_policy":{"enabled_profile_refs":[],"allowed_service_ids":[],"data_classes":[]},
-    "plaintext_visible_services":services,"media_service":null,"policy_components":policy_bundle}}))?,
+    "plaintext_visible_services":services,"media_service":null,"policy_components":policy_bundle}}),
+        )?,
         alias,
     })
 }

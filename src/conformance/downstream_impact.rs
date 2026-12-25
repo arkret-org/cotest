@@ -26,13 +26,22 @@ pub fn run_downstream_impact_contract_suite() -> Result<()> {
 }
 
 pub fn run_error_status_context_vector() -> Result<()> {
-    for reason in [arkret_wire::ReasonCode::ACCOUNT_LOCKED, arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED] {
+    for reason in [
+        arkret_wire::ReasonCode::ACCOUNT_LOCKED,
+        arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED,
+    ] {
         assert_eq!(
-            arkret_wire::error_codes::problem_status_in(reason, ErrorStatusContext::ProtectedResource),
+            arkret_wire::error_codes::problem_status_in(
+                reason,
+                ErrorStatusContext::ProtectedResource
+            ),
             Some(401)
         );
         assert_eq!(
-            arkret_wire::error_codes::problem_status_in(reason, ErrorStatusContext::SessionIssuanceOrRefresh),
+            arkret_wire::error_codes::problem_status_in(
+                reason,
+                ErrorStatusContext::SessionIssuanceOrRefresh
+            ),
             Some(403)
         );
     }

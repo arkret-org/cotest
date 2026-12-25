@@ -81,8 +81,9 @@ async fn verified_policy_rows(
         .collect::<Vec<_>>();
     rows.sort_by_key(|row| arkret_canonical::canonical_json_bytes(row).unwrap());
     for row in &rows {
-        let arkret_wire::CurrentState::Value { value,.. }=row;
-        let current: arkret_models_collaboration::events_payloads::ReadReceiptPolicyPayload=serde_json::from_value(value["read_receipt_policy"].clone())?;
+        let arkret_wire::CurrentState::Value { value, .. } = row;
+        let current: arkret_models_collaboration::events_payloads::ReadReceiptPolicyPayload =
+            serde_json::from_value(value["read_receipt_policy"].clone())?;
         current.validate()?;
     }
     Ok(rows)
@@ -99,7 +100,15 @@ pub(super) async fn scope_policy_acceptance(
     ] {
         let payload: arkret_models_collaboration::events_payloads::ReadReceiptPolicyPayload =
             serde_json::from_value(value.clone())?;
-        let event=ctx.source.client.author_realm_setting(realm.as_str(),"read_receipt_policy",serde_json::to_value(payload)?).await?;
+        let event = ctx
+            .source
+            .client
+            .author_realm_setting(
+                realm.as_str(),
+                "read_receipt_policy",
+                serde_json::to_value(payload)?,
+            )
+            .await?;
         let commit = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
             &ctx.source.client,
             &ctx.source.account,
@@ -404,7 +413,8 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
             .source
             .client
             .author_realm_setting(
-                ctx.realm.as_str(),"read_receipt_policy",
+                ctx.realm.as_str(),
+                "read_receipt_policy",
                 serde_json::to_value(&payload)?,
             )
             .await?;

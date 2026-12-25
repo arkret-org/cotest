@@ -264,7 +264,9 @@ pub(crate) async fn publish_link_preview_policy(alice: &Member, realm: &RealmId)
         .client
         .author_realm_setting(
             realm.as_str(),
-            "preview_policy",(serde_json::to_value(policy)?)["value"].clone())
+            "preview_policy",
+            (serde_json::to_value(policy)?)["value"].clone(),
+        )
         .await?;
     human::submit_and_expect_commit(&alice.client, &alice.account, alice.device.as_str(), &event)
         .await?;

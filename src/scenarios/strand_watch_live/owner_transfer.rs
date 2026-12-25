@@ -15,8 +15,8 @@ use arkret_models_identity::AccountDeviceSignerEvidence;
 use arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload;
 use arkret_signatures::realm_owner_transfer::sign_realm_owner_transfer_acceptance;
 use arkret_wire::{
-    AccountId, Base64UrlString, CurrentSelector, CurrentState, DidUrl,
-    RealmAuthorityRootValue, RequestId, ScopeRef,
+    AccountId, Base64UrlString, CurrentSelector, CurrentState, DidUrl, RealmAuthorityRootValue,
+    RequestId, ScopeRef,
 };
 use coland_storage::authority_ports::*;
 use serde_json::{Value, json};
@@ -494,12 +494,7 @@ pub(super) async fn run(
     // Start this separate first-admission operation with one fresh B signature;
     // do not age it while the preceding negative network matrix is executing.
     // Once authored, the Event and this exact inner proof stay immutable.
-    let component = consent(
-        author,
-        successor,
-        &realm_id,
-        revision,
-    )?;
+    let component = consent(author, successor, &realm_id, revision)?;
     let accepted = event(author, &component).await?;
     let commit =
         submit_and_expect_commit(author, &account(author)?, &author.device_id, &accepted).await?;

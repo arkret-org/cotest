@@ -45,7 +45,10 @@ pub(in super::super) async fn start(
     let pcr =
         garth::own_station_results::read_own_station_human_pcr_genesis(&source, principal).await?;
     let coverage = pcr
-        .replacement_coverage(&member.device, &inventory.replacement.authorization_event_ref)
+        .replacement_coverage(
+            &member.device,
+            &inventory.replacement.authorization_event_ref,
+        )
         .await?
         .context("missing verified coverage")?;
     let checkpoint = ContentRecoveryCheckpoint {

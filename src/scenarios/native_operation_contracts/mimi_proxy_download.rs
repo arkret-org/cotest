@@ -58,7 +58,12 @@ async fn policy(
         actor,
         realm,
         EventKind::RealmSettingsUpdate,
-        actor.settings_update_payload(realm.as_str(),json!({"asset_privacy_policy":serde_json::to_value(payload)?["value"]})).await?,
+        actor
+            .settings_update_payload(
+                realm.as_str(),
+                json!({"asset_privacy_policy":serde_json::to_value(payload)?["value"]}),
+            )
+            .await?,
     )
     .await
 }

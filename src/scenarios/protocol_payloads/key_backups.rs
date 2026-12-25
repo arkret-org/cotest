@@ -142,7 +142,6 @@ fn signed_backup_envelope(
         principal.device_id.as_str()
     );
     let mut envelope = KeyBackup {
-
         backup_id: backup_id(BACKUP_ID)?,
         actor_id: arkret_wire::ActorId::account(arkret_wire::AccountId::new(
             did(actor_id)?,
@@ -293,9 +292,9 @@ pub(super) async fn list_backups(
     anyhow::ensure!(
         summary.retention.as_ref().is_some_and(|retention| {
             retention.legal_hold == Some(false)
-                && retention
-                    .deletion_eligible_at
-                    .is_some_and(|at| arkret_canonical::format_timestamp_canonical(at) == "2020-01-01T00:00:00.000Z")
+                && retention.deletion_eligible_at.is_some_and(|at| {
+                    arkret_canonical::format_timestamp_canonical(at) == "2020-01-01T00:00:00.000Z"
+                })
         }),
         "retention is listed verbatim: {row}"
     );

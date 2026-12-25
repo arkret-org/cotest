@@ -50,7 +50,8 @@ impl Scene {
             serde_json::from_value(value["archive"]["evidence"].clone())?;
         let entry: arkret_wire::EndpointAuthBundleEntry =
             serde_json::from_value(value["endpoint"].clone())?;
-        request["producer_service_resolution"] = value["archive"]["producer_service_resolution"].clone();
+        request["producer_service_resolution"] =
+            value["archive"]["producer_service_resolution"].clone();
         request["endpoint_auth_bundles"] = serde_json::json!([value["endpoint"]]);
         let recovered = evidence
             .endpoint_liveness_attestation

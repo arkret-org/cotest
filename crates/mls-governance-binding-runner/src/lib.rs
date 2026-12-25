@@ -132,7 +132,11 @@ fn case_result(name: &str, assertions: usize) -> CaseExecutionResult {
     }
 }
 
-const BINDING_REJECTIONS: [&str; 3] = ["unknown_member", "missing_member", "authority_stream_head_forbidden"];
+const BINDING_REJECTIONS: [&str; 3] = [
+    "unknown_member",
+    "missing_member",
+    "authority_stream_head_forbidden",
+];
 
 fn string_list(value: &Value) -> Result<Vec<&str>> {
     value

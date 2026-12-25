@@ -153,9 +153,7 @@ pub async fn run() -> Result<()> {
         "gate_key":"source-local-deny","kind":"principal_admission","denied_account_ids":[carol_account]
     }],"combinator":"all"}))?);
     let change = alice
-        .author_realm_setting(
-            &source,
-            "policy_components",serde_json::to_value(next)?)
+        .author_realm_setting(&source, "policy_components", serde_json::to_value(next)?)
         .await?;
     submit_and_expect_commit(&alice, &alice_account, &alice.device_id, &change).await?;
     ensure!(
@@ -214,7 +212,9 @@ pub async fn run() -> Result<()> {
     let unauthorized = alice
         .author_realm_setting(
             &target,
-            "policy_components",serde_json::to_value(target_policy.restate(target_policy.policy_revision + 1))?)
+            "policy_components",
+            serde_json::to_value(target_policy.restate(target_policy.policy_revision + 1))?,
+        )
         .await?;
     let response = alice
         .post("/_arkret/self/events")
@@ -254,7 +254,9 @@ pub async fn run() -> Result<()> {
     let local_update = alice
         .author_realm_setting(
             &target,
-            "policy_components",serde_json::to_value(target_policy.restate(target_policy.policy_revision + 1))?)
+            "policy_components",
+            serde_json::to_value(target_policy.restate(target_policy.policy_revision + 1))?,
+        )
         .await?;
     submit_and_expect_commit(&alice, &alice_account, &alice.device_id, &local_update).await?;
     // Local link lifecycle never derives target policy/grant/notification state.

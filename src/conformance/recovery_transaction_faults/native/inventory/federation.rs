@@ -216,12 +216,7 @@ async fn old_sidecar(
     let scope = ScopeRef::Realm {
         realm_id: accepted.clone(),
     };
-    let binding = arkret::MlsGovernanceBindingPayload::realm(
-        accepted,
-        None,
-        0,
-        0,
-        0)?;
+    let binding = arkret::MlsGovernanceBindingPayload::realm(accepted, None, 0, 0, 0)?;
     let mut group = member
         .mls_identity()
         .await?
@@ -337,13 +332,14 @@ async fn run_at_stations(
     let side = old_sidecar(&home, &h, &realm, &strand)
         .await
         .context("H Sidecar attached to G project")?;
-    let (direct,mut direct_group,dm) = crate::scenarios::direct_conversation_founding_live::found_recovery_direct(
-        &h,
-        &home.station,
-        &g,
-    )
-    .await
-    .context("two-site Direct founding")?;
+    let (direct, mut direct_group, dm) =
+        crate::scenarios::direct_conversation_founding_live::found_recovery_direct(
+            &h,
+            &home.station,
+            &g,
+        )
+        .await
+        .context("two-site Direct founding")?;
     verify_original(&dm, &h)?;
     human::ensure_commit_signed_by(&dm.commit, &home.station)?;
     let dm_pair = crate::scenarios::direct_conversation_founding_live::bind_recovery_direct(

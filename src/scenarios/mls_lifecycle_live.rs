@@ -27,7 +27,6 @@
 //!
 //! Cross-Station Welcome delivery needs a second Station and is not exercised here.
 
-use crate::harness::CanonicalJsonBody as _;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -56,7 +55,9 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::harness::deployment::{ActualAgentDeployment, actual_agent_deployment_configured};
-use crate::harness::{ArkretServer, TestActorClient, TestServerGroup, expect_json};
+use crate::harness::{
+    ArkretServer, CanonicalJsonBody as _, TestActorClient, TestServerGroup, expect_json,
+};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::live_gate::skip_or_fail;
 use crate::scenarios::_helpers::native_account::NativeAccountProvisioner;

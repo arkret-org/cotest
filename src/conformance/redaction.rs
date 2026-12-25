@@ -1099,7 +1099,8 @@ fn verify_scan_handoff() -> Result<()> {
     for case in cases {
         let governor = serde_json::from_value(case["governor"].clone())?;
         let endpoint = serde_json::from_value(case["authenticated_endpoint"].clone())?;
-        let mut fields: Vec<String> = serde_json::from_value(case["response_source_fields"].clone())?;
+        let mut fields: Vec<String> =
+            serde_json::from_value(case["response_source_fields"].clone())?;
         if case["combine_with_comma"] == true {
             fields = vec![fields.join(", ")];
         }

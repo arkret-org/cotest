@@ -232,10 +232,9 @@ async fn supersede(h: &Harness) -> Result<usize> {
     ensure!(
         resolve(h, &source, &new)
             .await?
-            .is_some_and(
-                |r| r.push_registration_handle.as_str() == new.push_registration_handle().as_str()
-                    && r.push_key.as_str() == "provider-new"
-            )
+            .is_some_and(|r| r.push_registration_handle.as_str()
+                == new.push_registration_handle().as_str()
+                && r.push_key.as_str() == "provider-new")
     );
     ensure!(active_count(h, &source, &new).await? == 1);
     Ok(4)

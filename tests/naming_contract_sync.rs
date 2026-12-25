@@ -462,12 +462,16 @@ fn canonical_payloads_bind_event_ids_and_original_signatures() {
             json!({"public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             "expires_at":"2026-11-13T00:00:00.000Z","max_use_count":2}),
         ),
-("ak.realm.settings.update",{let mut settings=json!({"join_rule":"invite","discoverability":{"discoverability":"invite_only"},"history_access":"since_join","schema_refs":["ak.schema.realm.v1"],"default_strand_id":null,
+        ("ak.realm.settings.update", {
+            let mut settings = json!({"join_rule":"invite","discoverability":{"discoverability":"invite_only"},"history_access":"since_join","schema_refs":["ak.schema.realm.v1"],"default_strand_id":null,
     "preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},
     "asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},
     "read_receipt_policy":{"disclosure":"disabled"},
     "search_policy":{"enabled_profile_refs":[],"allowed_service_ids":[],"data_classes":[]},
-    "plaintext_visible_services":[],"media_service":null,"policy_components":{"policy_revision":1,"federation_policy":"closed"}});settings["preview_policy"]=preview["value"].clone();json!({"expected_commit_id":null,"settings":settings})}),
+    "plaintext_visible_services":[],"media_service":null,"policy_components":{"policy_revision":1,"federation_policy":"closed"}});
+            settings["preview_policy"] = preview["value"].clone();
+            json!({"expected_commit_id":null,"settings":settings})
+        }),
     ] {
         catalog.validate_payload(kind, &payload).unwrap();
         let event = SignedEventFixtureBuilder::new(

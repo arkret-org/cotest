@@ -4,7 +4,6 @@ use anyhow::ensure;
 use super::*;
 
 impl ArkretServer {
-
     pub fn reserve_public_base_target(&mut self) -> Result<Url> {
         let mut port = reserve_port()?;
         let url = Url::parse(&format!("https://127.0.0.1:{}/", port.port()))?;

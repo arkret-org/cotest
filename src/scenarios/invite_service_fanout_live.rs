@@ -16,7 +16,6 @@
 //! keeps an account-subscribe long poll open before dispatch and proves that the
 //! durable fanout wakes it with the invite-delivery update.
 
-use crate::harness::CanonicalJsonBody as _;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -42,8 +41,8 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::harness::{
-    TestActorClient, TestServerGroup, actor_core_id, expect_account_subscribe_delta, expect_json,
-    invite_create_payload,
+    CanonicalJsonBody as _, TestActorClient, TestServerGroup, actor_core_id,
+    expect_account_subscribe_delta, expect_json, invite_create_payload,
 };
 use crate::scenarios::identity_test_support::actor_did_for_service_did;
 

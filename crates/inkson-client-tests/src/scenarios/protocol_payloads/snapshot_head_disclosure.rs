@@ -290,7 +290,11 @@ pub async fn limited_account_window_backfills_without_failing_its_sibling_realm(
     let held = realm_detail(&product, &limited_id)?;
     ensure!(
         held.current.is_none()
-            && held.committed_events.iter().flatten().all(|row| row.commit().stream_ref != limited_stream),
+            && held
+                .committed_events
+                .iter()
+                .flatten()
+                .all(|row| row.commit().stream_ref != limited_stream),
         "a forged row escaped into the limited stream product"
     );
     if std::ptr::eq(limited_frame, sibling_frame) {

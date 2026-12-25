@@ -619,12 +619,13 @@ fn run_schema_cases(cases: &[SchemaValidationCase]) -> Result<usize> {
         }
     }
     ensure!(
-        names == BTreeSet::from([
-            "account_data_set_expected_server_revision_valid",
-            "account_data_set_missing_revision_rejected",
-            "encrypted_account_data_body_branch_rejected",
-            "encrypted_receipt_preference_valid_envelope",
-        ]),
+        names
+            == BTreeSet::from([
+                "account_data_set_expected_server_revision_valid",
+                "account_data_set_missing_revision_rejected",
+                "encrypted_account_data_body_branch_rejected",
+                "encrypted_receipt_preference_valid_envelope",
+            ]),
         "revision or encrypted carrier case coverage drifted"
     );
     Ok(rejected)

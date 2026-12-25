@@ -257,7 +257,8 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
     alice
         .submit_realm_setting(
             &realm,
-            "preview_policy",(serde_json::to_value(PreviewPolicyPayload {
+            "preview_policy",
+            (serde_json::to_value(PreviewPolicyPayload {
                 value: PreviewPolicyPayloadValue {
                     preview_kind: "directory_card".to_owned(),
                     audiences: vec!["invited".to_owned(), "realm_member".to_owned()],
@@ -270,7 +271,9 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
                     token: None,
                 },
                 reason: None,
-            })?)["value"].clone())
+            })?)["value"]
+                .clone(),
+        )
         .await?;
     let preview_request = SelfRealmJoinPreviewRequestBody {
         request_id: arkret_wire::RequestId::new(

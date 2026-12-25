@@ -399,7 +399,6 @@ fn realm_bootstrap_followup_event(
 /// the `ak.component.realm.authority_root.v1` cell that the `ak.realm.create`
 /// reducer contract writes. Callers that need to name that authority on a later
 /// Event use [`REALM_AUTHORITY_ROOT_CELL`], not a grant id.
-///
 pub fn realm_bootstrap_event_batch_with_signing_seed(
     actor: &str,
     draft: RealmBootstrapDraft,
@@ -500,7 +499,9 @@ fn realm_bootstrap_event_batch_with_signing_identity(
         )?,
     )?;
     push_followup(
-        arkret_wire::event_kind_str::REALM_SETTINGS_UPDATE,serde_json::to_value(settings)?)?;
+        arkret_wire::event_kind_str::REALM_SETTINGS_UPDATE,
+        serde_json::to_value(settings)?,
+    )?;
     if let Some(alias) = alias {
         push_followup(arkret_wire::event_kind_str::REALM_ALIAS, alias.to_value()?)?;
     }

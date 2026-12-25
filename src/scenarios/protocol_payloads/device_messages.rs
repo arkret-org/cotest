@@ -1,11 +1,11 @@
 //! Phase 2 — `/_arkret/self/device-messages` send / duplicate / list / describe.
 
-use crate::harness::CanonicalJsonBody as _;
 use anyhow::{Context, Result};
 use reqwest::StatusCode;
 
 use crate::harness::{
-    ArkretServer, device_message_send_request, encrypted_envelope, expect_api_error, expect_json,
+    ArkretServer, CanonicalJsonBody as _, device_message_send_request, encrypted_envelope,
+    expect_api_error, expect_json,
 };
 
 const PROTOCOL_DEVICE_ID: &str = "ak:device:01904100-0000-7000-8000-0000000000a1";

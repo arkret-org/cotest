@@ -160,7 +160,12 @@ pub async fn expect_api_error(
         .with_context(|| format!("decode RFC 9457 Problem Details:\n{}", response.context()))?;
     if content_type != Some("application/problem+json")
         || problem.status != status.as_u16()
-        || (problem.code()!=errcode && problem.extensions.get("reason_code").and_then(serde_json::Value::as_str)!=Some(errcode))
+        || (problem.code() != errcode
+            && problem
+                .extensions
+                .get("reason_code")
+                .and_then(serde_json::Value::as_str)
+                != Some(errcode))
         || body.get("ok").is_some()
         || body.get("error").is_some()
         || body.get("request_id").is_some()

@@ -34,7 +34,9 @@ async fn apply_download_policy(
     let event = actor
         .author_realm_setting(
             realm.as_str(),
-            "asset_privacy_policy",(serde_json::to_value(payload)?)["value"].clone())
+            "asset_privacy_policy",
+            (serde_json::to_value(payload)?)["value"].clone(),
+        )
         .await?;
     let account = event
         .actor_id

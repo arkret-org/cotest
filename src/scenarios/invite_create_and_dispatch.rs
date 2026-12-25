@@ -287,8 +287,8 @@ pub async fn invite_original_dispatch_after_device_rotation() -> Result<()> {
     let request = &prepared.request;
     let id = prepared.invite_id.as_str();
 
-let revoke = signer.revoke(DEVICE_C).await?;
-create(&client_a, &revoke).await?;
+    let revoke = signer.revoke(DEVICE_C).await?;
+    create(&client_a, &revoke).await?;
 
     let send = |client: &TestActorClient| {
         client

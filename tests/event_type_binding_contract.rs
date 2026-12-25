@@ -2,9 +2,7 @@ use arkret_canonical::{DigestSuite, canonical_json_bytes};
 use arkret_event_draft::{EventPayloadExt, TypedEventDraft};
 use arkret_models_collaboration::events_payloads::{ContentBlock, MessageCreatePayload};
 use arkret_wire::{
-    AccountId, ActorId, Did, DidCoreId, Event,
-    RealmId, ScopeRef,
-    StrandId, WireError, event_spec,
+    AccountId, ActorId, Did, DidCoreId, Event, RealmId, ScopeRef, StrandId, WireError, event_spec,
 };
 
 const REALM_ID: &str = "ak:realm:ARQRpvtCGBgQfVQzTK4_Hgbg0D0HSnc3gPCvXOQUICir";

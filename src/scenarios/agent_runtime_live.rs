@@ -2919,7 +2919,8 @@ impl AgentRuntimeSession {
         };
         let agent = ActorId::account(self.agent_account.clone());
         let executor = ActorId::account(controller_account.clone());
-        let expected_commit_id = current_agent_status_commit_id(controller, &self.agent_pcr).await?;
+        let expected_commit_id =
+            current_agent_status_commit_id(controller, &self.agent_pcr).await?;
         let intent = match transition {
             AgentTransition::Pause => arkret_event_draft::build_agent_pause_intent(
                 agent,

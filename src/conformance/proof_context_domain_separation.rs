@@ -29,9 +29,7 @@ use anyhow::{Result, anyhow, bail};
 use arkret_models_collaboration::mimi_operations::{
     MimiRequestConsentRequestBody, MimiUpdateConsentRequestBody,
 };
-use arkret_signatures::{
-    PublicKeyMaterial, sign_native_ed25519, verify_ed25519_payload_proof,
-};
+use arkret_signatures::{PublicKeyMaterial, sign_native_ed25519, verify_ed25519_payload_proof};
 use arkret_wire::{Audience, DidUrl, DomainSeparationId, Hash, PayloadProof, ProofContextId};
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
@@ -210,17 +208,13 @@ fn assert_cross_family_theft_is_rejected(
 ) -> Result<()> {
     for source in families {
         let proof = signed_proof(signing_key, |proof| (source.binding_bytes)(proof))?;
-        verify_ed25519_payload_proof(
-            &proof,
-            &(source.binding_bytes)(&proof)?,
-            public_key,
-        )
-        .map_err(|error| {
-            anyhow!(
-                "family `{}` rejected its own freshly minted proof: {error}",
-                source.name
-            )
-        })?;
+        verify_ed25519_payload_proof(&proof, &(source.binding_bytes)(&proof)?, public_key)
+            .map_err(|error| {
+                anyhow!(
+                    "family `{}` rejected its own freshly minted proof: {error}",
+                    source.name
+                )
+            })?;
 
         for target in families {
             if target.name == source.name {
@@ -248,9 +242,7 @@ fn assert_cross_family_theft_is_rejected(
                     target.name
                 );
             }
-            if verify_ed25519_payload_proof(&stolen, &target_binding, public_key)
-                .is_ok()
-            {
+            if verify_ed25519_payload_proof(&stolen, &target_binding, public_key).is_ok() {
                 bail!(
                     "a proof minted under `{}` was accepted by `{}`; the per-family contexts do \
                      not separate the two operations",

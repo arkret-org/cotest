@@ -118,7 +118,13 @@ pub fn run_managed_governance_suite() -> Result<()> {
         .or_else(|| std::env::var_os("COTEST_PYTHON"))
         .unwrap_or_else(|| "python".into());
     let output = Command::new(python)
-        .args(["-B", "-X", "utf8", "-m", "tools.checks.check_managed_governance_contract"])
+        .args([
+            "-B",
+            "-X",
+            "utf8",
+            "-m",
+            "tools.checks.check_managed_governance_contract",
+        ])
         .current_dir(&root)
         .output()
         .context("execute canonical management reference decisions")?;

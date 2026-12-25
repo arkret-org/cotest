@@ -7,8 +7,11 @@ use super::*;
 
 pub(in super::super) async fn extend(material: &Material) -> Result<()> {
     let create = &material.profile;
-    let mut profile=create.as_profile_create()?.materialize(create)?;
-    let mut revision=accepted_full_view(&material.owner.client,&create.event_id).await?.commit.commit_id;
+    let mut profile = create.as_profile_create()?.materialize(create)?;
+    let mut revision = accepted_full_view(&material.owner.client, &create.event_id)
+        .await?
+        .commit
+        .commit_id;
     for ordinal in 0..256 {
         let mut patch = arkret_wire::Patch::new();
         patch.insert("display_name", format!("Recovery coverage {ordinal}"))?;
@@ -36,8 +39,8 @@ pub(in super::super) async fn extend(material: &Material) -> Result<()> {
         let commit: arkret_wire::StreamCommit = serde_json::from_value(response["commit"].clone())?;
         commit.validate_content_address()?;
         ensure!(commit.event_ref == event.event_id);
-        profile=update.apply_at(&event,&profile,Some(&revision))?;
-        revision=commit.commit_id;
+        profile = update.apply_at(&event, &profile, Some(&revision))?;
+        revision = commit.commit_id;
     }
     Ok(())
 }

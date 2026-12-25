@@ -337,8 +337,7 @@ fn run_sidecar_view_state_fixture() -> Result<()> {
 }
 
 pub fn run_sidecar_mls_bootstrap_binding_vector() -> Result<()> {
-    let binding =
-        MlsGovernanceBindingPayload::realm(sidecar_realm_id(), None, 0, 0, 0)?;
+    let binding = MlsGovernanceBindingPayload::realm(sidecar_realm_id(), None, 0, 0, 0)?;
     let bytes = binding.to_deterministic_cbor()?;
     let decoded = MlsGovernanceBindingPayload::from_deterministic_cbor(&bytes)?;
     ensure!(

@@ -265,10 +265,7 @@ fn run_case(
                 ensure!(wire.get("current_state").is_none());
                 ensure!(!bool_at(case, "/expected/revision_present")?);
                 ensure!(!bool_at(case, "/expected/value_present")?);
-                ensure!(bool_at(
-                    case,
-                    "/expected/explicit_null_for_first_write"
-                )?);
+                ensure!(bool_at(case, "/expected/explicit_null_for_first_write")?);
                 (9, 1, 0, 0)
             }
             "written_clear_is_current_null_not_never_written" => {
@@ -298,7 +295,10 @@ fn run_case(
                 ensure!(wire["status"] == "present");
                 ensure!(wire["current_state"]["value"].is_null());
                 ensure!(bool_at(case, "/expected/revision_present")?);
-                ensure!(at(case, "/expected/next_write_expected_commit_id")? == &wire["current_state"]["revision"]["commit_id"]);
+                ensure!(
+                    at(case, "/expected/next_write_expected_commit_id")?
+                        == &wire["current_state"]["revision"]["commit_id"]
+                );
                 (8, 1, 0, 0)
             }
             "public_flag_change_rejects_stale_revision" => {

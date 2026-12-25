@@ -231,7 +231,15 @@ pub(super) async fn join_and_publish(
         "pending Agent received the root inputs"
     );
     let (state, receiver) = heap_future(|| {
-        private_reply::join_agent_and_consume(&controller, &agent, &mut group, &genesis, None, true,true)
+        private_reply::join_agent_and_consume(
+            &controller,
+            &agent,
+            &mut group,
+            &genesis,
+            None,
+            true,
+            true,
+        )
     })
     .await?;
     let source_realm = enrollment.require_realm_id()?;

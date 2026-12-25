@@ -306,7 +306,8 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
         arkret_identity::RealmActorEndpointOperation::Create(&candidate),
         &input.device_id,
     )?;
-    candidate.active_endpoint_keys[0].possession_signature = canonical::base64url_encode(endpoint.sign(&bytes).to_bytes());
+    candidate.active_endpoint_keys[0].possession_signature =
+        canonical::base64url_encode(endpoint.sign(&bytes).to_bytes());
     let signer = arkret_signatures::Ed25519PayloadSigner::new(
         service,
         Did::new(
@@ -319,12 +320,8 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
         )?,
         preview.service_verification_method,
     );
-    let event = arkret::author_realm_actor_create(
-        candidate,
-        canonical::DigestSuite::Sha256,
-        now,
-        &signer,
-    )?;
+    let event =
+        arkret::author_realm_actor_create(candidate, canonical::DigestSuite::Sha256, now, &signer)?;
     Ok(json!({"create_event":event}))
 }
 
@@ -435,8 +432,7 @@ mod realm_actor_fixture_tests {
                 .as_object_mut()
                 .unwrap()
                 .remove("request_id");
-            request["basis"]["external_ref"] =
-                json!({"protocol":"bridge","external_instance_id":"fixture","external_id":"external-user"});
+            request["basis"]["external_ref"] = json!({"protocol":"bridge","external_instance_id":"fixture","external_id":"external-user"});
         }
         json!({"authoring_request":request,"applet_package":package,"device_id":"ak:device:01904100-0000-7000-8000-bbbbbbbbbbbb","display_name":"Fixture",
             "endpoint_seed_b64url":canonical::base64url_encode([33;32]),"request_id":request_id,

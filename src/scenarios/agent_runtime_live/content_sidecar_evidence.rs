@@ -4,7 +4,7 @@ use arkret_models_collaboration::sidecar_operations::*;
 
 use super::*;
 use crate::harness::CanonicalJsonBody;
-use crate::scenarios::mls_lifecycle_live::{Member};
+use crate::scenarios::mls_lifecycle_live::Member;
 use crate::scenarios::sidecar_authority_live::private_reply::{self, JoinObserver};
 
 mod first_publication;
@@ -227,7 +227,8 @@ async fn other_controller_content(
         key: principal.device_signing_key.clone(),
         authorize_event_id: principal.founding_authorize_event_id.clone(),
     };
-    let (unit,sidecar,_,mut group)=ensure_private_group(&client,&account,&realm,&strand).await?;
+    let (unit, sidecar, _, mut group) =
+        ensure_private_group(&client, &account, &realm, &strand).await?;
     let source_realm = realm;
     let realm = &source_realm;
     let view = client.sdk().sidecar_get(&sidecar).await?;
@@ -244,7 +245,13 @@ async fn other_controller_content(
         realm_id: sidecar.clone(),
     };
     ensure!(scope != own_message.scope_ref);
-    let genesis=unit.body.mls_genesis_submission.as_ref().context("private Genesis")?.event.clone();
+    let genesis = unit
+        .body
+        .mls_genesis_submission
+        .as_ref()
+        .context("private Genesis")?
+        .event
+        .clone();
     let state =
         crate::scenarios::mls_lifecycle_live::accepted_full_view(&client, &genesis.event_id)
             .await?;
@@ -1256,7 +1263,8 @@ async fn verify_queued_history_loss(
     let read_checkpoint = || {
         let database = database.clone();
         let realm = realm.to_string();
-        let member = arkret_canonical::canonical::canonical_json_string(&json!(agent)).expect("serializable actor");
+        let member = arkret_canonical::canonical::canonical_json_string(&json!(agent))
+            .expect("serializable actor");
         let stream = json!(query.stream_ref);
         tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
@@ -1803,12 +1811,24 @@ pub(crate) async fn ensure_controller_sidecar(
     source_realm: &RealmId,
     strand: &arkret_wire::StrandId,
 ) -> Result<(SidecarEnsureJournalEntry, arkret_wire::RealmId, Event)> {
-    let(unit,id,attach,_)=ensure_private_group(client,account,source_realm,strand).await?;
-    Ok((unit,id,attach))
+    let (unit, id, attach, _) = ensure_private_group(client, account, source_realm, strand).await?;
+    Ok((unit, id, attach))
 }
 
-async fn ensure_private_group(client:&TestActorClient,account:&AccountId,source_realm:&RealmId,strand:&arkret_wire::StrandId)->Result<(SidecarEnsureJournalEntry,RealmId,Event,arkret::ArkretMlsGroup)>{
-    let(request,group)=client.sidecar_unit_with_group(source_realm,&format!("sidecar-{}",unique_uuid7())).await?;
+async fn ensure_private_group(
+    client: &TestActorClient,
+    account: &AccountId,
+    source_realm: &RealmId,
+    strand: &arkret_wire::StrandId,
+) -> Result<(
+    SidecarEnsureJournalEntry,
+    RealmId,
+    Event,
+    arkret::ArkretMlsGroup,
+)> {
+    let (request, group) = client
+        .sidecar_unit_with_group(source_realm, &format!("sidecar-{}", unique_uuid7()))
+        .await?;
     ensure!(
         request
             .body
@@ -1889,7 +1909,7 @@ async fn ensure_private_group(client:&TestActorClient,account:&AccountId,source_
             && committed.stream_position == 3
             && committed.event_ref == attach.event_id
     );
-    Ok((request,id,attach,group))
+    Ok((request, id, attach, group))
 }
 
 async fn keep_project_view_active(client: &TestActorClient, source_realm: &RealmId) -> Result<()> {
@@ -2160,7 +2180,8 @@ async fn exercise_sidecar(
         .await;
     }
     let source_realm = realm.clone();
-    let (request,sidecar,attachment,mut group)=ensure_private_group(client,&deployment.account,&source_realm,&strand).await?;
+    let (request, sidecar, attachment, mut group) =
+        ensure_private_group(client, &deployment.account, &source_realm, &strand).await?;
     let unit = &request;
     let create = unit
         .body
@@ -2274,7 +2295,7 @@ async fn exercise_sidecar(
             .collect::<Vec<_>>()
             == vec![&agent.agent_account]
             && view.effective_endpoints.is_empty()
-            && view.mls_context.epoch==0
+            && view.mls_context.epoch == 0
     );
     let read_actions = actions
         .iter()
@@ -2299,7 +2320,13 @@ async fn exercise_sidecar(
     let scope = ScopeRef::Realm {
         realm_id: sidecar.clone(),
     };
-    let genesis=request.body.mls_genesis_submission.as_ref().context("private Genesis")?.event.clone();
+    let genesis = request
+        .body
+        .mls_genesis_submission
+        .as_ref()
+        .context("private Genesis")?
+        .event
+        .clone();
     if matches!(case, SidecarCase::AgentFirst) {
         return crate::harness::heap_future(move || {
             first_publication::join_and_publish(
@@ -2321,7 +2348,8 @@ async fn exercise_sidecar(
             &mut group,
             &genesis,
             None,
-            true,true
+            true,
+            true,
         ))
         .await?;
         println!(

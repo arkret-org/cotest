@@ -249,8 +249,8 @@ pub(super) async fn create(
                 &arkret_signatures::approval_signature::approval_signature_signing_bytes(&vote)?,
             );
     let original = EventAdmissionSubmission {
- authority_locator_hints: None,
- device_revoke_approval:None,
+        authority_locator_hints: None,
+        device_revoke_approval: None,
         request_attestation: None,
         request_descriptor: None,
         recovery_policy_approval: None,

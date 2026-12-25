@@ -242,7 +242,12 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
             && !received[0].to_string().contains(&push_key),
         "active route did not actually reach the owned provider"
     );
-    let before = cut(source, &gateway, registered.push_registration_handle.as_str()).await?;
+    let before = cut(
+        source,
+        &gateway,
+        registered.push_registration_handle.as_str(),
+    )
+    .await?;
     ensure!(
         before["completions"] == json!([])
             && before["push_devices"]
@@ -394,7 +399,9 @@ impl NativeErasurePushFixture {
             .as_array()
             .context("retained source revoke intents")?
             .iter()
-            .find(|row| row["push_registration_handle"] == json!(self.registered.push_registration_handle))
+            .find(|row| {
+                row["push_registration_handle"] == json!(self.registered.push_registration_handle)
+            })
             .context("original revoke intent missing after Completed")?;
         let original = exchanges
             .iter()

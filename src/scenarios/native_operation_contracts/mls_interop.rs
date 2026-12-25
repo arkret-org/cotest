@@ -1,5 +1,4 @@
 //! Native KeyPackage lifecycle with real issued members and a restored durable MLS snapshot.
-use crate::harness::CanonicalJsonBody as _;
 use anyhow::Result;
 use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
 use arkret_models_crypto::*;
@@ -12,7 +11,9 @@ use arkret_wire::{
 };
 
 use super::*;
-use crate::harness::{CanonicalClientRequest, TestActorClient, expect_json};
+use crate::harness::{
+    CanonicalClientRequest, CanonicalJsonBody as _, TestActorClient, expect_json,
+};
 use crate::scenarios::mls_lifecycle_live::{self as mls, Member};
 
 const SCOPE: [&str; 25] = [
@@ -401,7 +402,11 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         "value":value
     });
     ensure!(
-        assembled.compact_pages()?.iter().flatten().any(|entry| json!(entry) == expected),
+        assembled
+            .compact_pages()?
+            .iter()
+            .flatten()
+            .any(|entry| json!(entry) == expected),
         "peer bootstrap omitted or changed its accepted MIMI binding Current"
     );
     phase.mark("verify_mimi_message", line!());

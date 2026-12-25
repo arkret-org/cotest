@@ -222,7 +222,10 @@ impl<'a> EntryGate<'a> {
         };
         proof.signature = Some(arkret_signatures::sign_native_ed25519(
             &self.station.federation_signing_key()?,
-            &arkret_wire::native_signing_bytes(arkret_wire::ProofContextId::JOIN_GATE_PROOF_V1, &claim.proof_binding_object(&proof)?)?,
+            &arkret_wire::native_signing_bytes(
+                arkret_wire::ProofContextId::JOIN_GATE_PROOF_V1,
+                &claim.proof_binding_object(&proof)?,
+            )?,
         ));
         claim.proofs.push(proof);
         let mut payload = serde_json::to_value(original.payload)?;
@@ -549,7 +552,14 @@ pub(super) async fn run(
         };
         owner
             .client
-            .submit_realm_setting(realm.as_str(),"join_rule",json!(if route == "reviewer" { "knock" } else { "knock_restricted" }),
+            .submit_realm_setting(
+                realm.as_str(),
+                "join_rule",
+                json!(if route == "reviewer" {
+                    "knock"
+                } else {
+                    "knock_restricted"
+                }),
             )
             .await?;
         let request =

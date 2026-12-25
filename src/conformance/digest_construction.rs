@@ -10,9 +10,7 @@ use super::{
     sha256_prefixed, value_array,
 };
 
-pub const CANONICAL_JSON_DIGEST_DOMAINS: [&str; 1] = [
-    "ak.accountability_scope_set.v1",
-];
+pub const CANONICAL_JSON_DIGEST_DOMAINS: [&str; 1] = ["ak.accountability_scope_set.v1"];
 
 struct Kat {
     transcript: Value,

@@ -839,7 +839,9 @@ async fn confirm_target(
                 && item.terminal_decision.is_none()
         })
         .context("H did not list the current negative-case request")?;
-    proof.attestation.matches_approval(&proof.descriptor, &event)?;
+    proof
+        .attestation
+        .matches_approval(&proof.descriptor, &event)?;
     let mut submission = arkret_wire::EventAdmissionSubmission::new(event);
     submission.request_attestation = Some(Box::new(proof.attestation));
     submission.request_descriptor = Some(Box::new(proof.descriptor));

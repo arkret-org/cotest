@@ -227,7 +227,8 @@ impl AccountSubscribeTransport for RecoveryRail<'_> {
                     ensure!(
                         *status == 409
                             && problem.status == 409
-                            && problem.problem_type == "https://arkret.org/problems/temporarily_unavailable",
+                            && problem.problem_type
+                                == "https://arkret.org/problems/temporarily_unavailable",
                         "incorrect recovery Problem"
                     );
                     problem

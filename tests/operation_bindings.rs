@@ -104,9 +104,7 @@ fn endpoint_reconfirmation_phases_use_distinct_inputs() {
         "ak.gate.account.device_revoke_approval.command.issue.v1",
         "POST",
         "/_arkret/gate/account/device-revoke-approvals",
-        Some(
-            "schemas/security-transaction.schema.json#/$defs/device_revoke_approval_request_body",
-        ),
+        Some("schemas/security-transaction.schema.json#/$defs/device_revoke_approval_request_body"),
         "schemas/security-transaction.schema.json#/$defs/device_revoke_approval",
     );
 }

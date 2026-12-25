@@ -1,5 +1,4 @@
 //! Actual invitation delivery is proved by the recipient, never by Deferred.
-use crate::harness::CanonicalJsonBody as _;
 use arkret::ArkretMlsGroup;
 use arkret_models_collaboration::call_invitation::*;
 use arkret_models_collaboration::call_signal::*;
@@ -8,7 +7,7 @@ use arkret_models_kernel::events_payloads::consent::{ConsentPeer, ConsentPermiss
 use arkret_wire::{ActorId, CommittedEventFullView, EventKind, ScopeRef, SignalClass};
 
 use super::*;
-use crate::harness::{ArkretServer, expect_json};
+use crate::harness::{ArkretServer, CanonicalJsonBody as _, expect_json};
 use crate::scenarios::mls_lifecycle_live::{self as mls, Member};
 
 const SCOPE: [&str; 3] = [
@@ -475,7 +474,9 @@ fn verify_original(
 
 // Signal subscriptions expire independently of the invitation. Start a fresh
 // live window after preparing each envelope, before submitting it exactly once.
-async fn subscribe_recipient(bob: &Member) -> Result<arkret_http_client::SignalSubscribeFrameStream> {
+async fn subscribe_recipient(
+    bob: &Member,
+) -> Result<arkret_http_client::SignalSubscribeFrameStream> {
     let mut stream = bob.client.sdk().signal_subscribe_frames().await?;
     let first = tokio::time::timeout(std::time::Duration::from_secs(25), stream.next_frame())
         .await

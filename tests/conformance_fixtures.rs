@@ -561,7 +561,6 @@ conformance_test!(
     cotest::conformance::run_agent_membership_cascade_suite,
 );
 
-
 conformance_test!(
     /// A missing verified route remains a durable per-target obligation and
     /// never rolls back an otherwise admitted Realm Event.

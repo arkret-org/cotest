@@ -30,12 +30,15 @@ pub(super) async fn run(
     let media = author
         .author_realm_setting(
             &realm,
-            "media_service",(json!({
+            "media_service",
+            (json!({
                 "value":{"service_id":station.service_id(),"foci":[{
                     "focus_handle":"device-final-cut","focus_kind":"arkret_native",
                     "token_endpoint":endpoint,"connect_url":station.base_url()
                 }]}
-            }))["value"].clone())
+            }))["value"]
+                .clone(),
+        )
         .await?;
     submit_and_expect_commit(author, account, DEVICE_A, &media).await?;
     let call = author

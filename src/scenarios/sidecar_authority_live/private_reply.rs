@@ -1,6 +1,5 @@
 //! A real runtime leaf admitted into an accepted Realm or native Sidecar group.
 
-use crate::harness::CanonicalJsonBody as _;
 use anyhow::{Context, Result, ensure};
 use arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody;
 use arkret_wire::ScopeRef;
@@ -9,6 +8,7 @@ use ed25519_dalek::Signer as _;
 use serde_json::json;
 
 use super::*;
+use crate::harness::CanonicalJsonBody as _;
 use crate::scenarios::agent_runtime_live::AgentRuntimeSession;
 use crate::scenarios::cross_station_mls_welcome::wait_for_recipient_welcome;
 use crate::scenarios::mls_lifecycle_live::{accepted_full_view, post_self_submission};
@@ -42,7 +42,7 @@ pub(crate) async fn join_agent(
     group: &mut arkret::ArkretMlsGroup,
     genesis: &arkret_wire::Event,
 ) -> Result<(arkret_wire::CommittedEventFullView, arkret::ArkretMlsGroup)> {
-    join_agent_and_consume(controller,agent,group,genesis,None,true,false).await
+    join_agent_and_consume(controller, agent, group, genesis, None, true, false).await
 }
 
 pub(crate) async fn join_agent_with_observer(
@@ -52,7 +52,7 @@ pub(crate) async fn join_agent_with_observer(
     genesis: &arkret_wire::Event,
     observer: Option<&dyn JoinObserver>,
 ) -> Result<(arkret_wire::CommittedEventFullView, arkret::ArkretMlsGroup)> {
-    join_agent_and_consume(controller,agent,group,genesis,observer,true,true).await
+    join_agent_and_consume(controller, agent, group, genesis, observer, true, true).await
 }
 
 /// The cross-Station scenario supplies its own governing history and queue probes.
@@ -63,7 +63,7 @@ pub(crate) async fn join_agent_and_consume(
     genesis: &arkret_wire::Event,
     observer: Option<&dyn JoinObserver>,
     check_local_snapshot: bool,
-    private:bool,
+    private: bool,
 ) -> Result<(arkret_wire::CommittedEventFullView, arkret::ArkretMlsGroup)> {
     admit_and_consume(
         controller,
@@ -94,7 +94,7 @@ pub(crate) async fn join_history_generation(
         group,
         predecessor,
         JoinOptions {
-            private:true,
+            private: true,
             current,
             lifecycle: true,
             ..Default::default()
@@ -116,7 +116,7 @@ pub(crate) struct ConsumedAdmission {
 struct JoinOptions<'a> {
     observer: Option<&'a dyn JoinObserver>,
     check_local_snapshot: Option<bool>,
-    private:bool,
+    private: bool,
     current: Option<&'a arkret_wire::MlsGroupValue>,
     lifecycle: bool,
 }
@@ -133,15 +133,18 @@ async fn set_private_permission(
     use crate::scenarios::human_device_producer_live::submit_and_expect_commit;
     let client = &controller.client;
     let view = client.sdk().sidecar_get(sidecar_id).await?;
-    let admission=view.current_permissions.iter().flatten()
+    let admission = view
+        .current_permissions
+        .iter()
+        .flatten()
         .find(|a| &a.agent_account_id == agent)
         .context("current project Agent")?;
     let permission = SidecarPermissionSetPayload {
         agent_account_id: agent.clone(),
-        controller_join_event_id:admission.controller_join_event_id.clone(),
-        agent_join_event_id:admission.agent_join_event_id.clone(),
+        controller_join_event_id: admission.controller_join_event_id.clone(),
+        agent_join_event_id: admission.agent_join_event_id.clone(),
         admission_generation: admission.admission_generation,
-        expected_commit_id:admission.permission_commit_id.clone(),
+        expected_commit_id: admission.permission_commit_id.clone(),
         reply_allowed: true,
         call_initiate_allowed: false,
         allowed_call_media: arkret_models_collaboration::call_invitation::CallInvitationMedia {
@@ -153,12 +156,10 @@ async fn set_private_permission(
         transcription_allowed: false,
     };
     permission.validate()?;
-    for (kind, body) in [
-        (
-            arkret_wire::EventKind::SidecarPermissionSet,
-            json!(permission),
-        ),
-    ] {
+    for (kind, body) in [(
+        arkret_wire::EventKind::SidecarPermissionSet,
+        json!(permission),
+    )] {
         let mut control = client
             .author_event(view.sidecar.source_realm_id.as_str(), kind.as_str(), body)
             .await?;
@@ -196,7 +197,7 @@ async fn admit_and_consume(
         private,
     } = options;
     let scope = &predecessor.scope_ref;
-    let is_sidecar=private;
+    let is_sidecar = private;
     let sidecar_id = match scope {
         ScopeRef::Realm { realm_id } if is_sidecar => Some(realm_id),
         ScopeRef::Realm { .. } => None,
@@ -324,7 +325,8 @@ async fn admit_and_consume(
             Some(predecessor.event_id.clone()),
             base.epoch,
             target_epoch,
-            revision)?
+            revision,
+        )?
     } else {
         arkret::MlsGovernanceBindingPayload::new(
             scope.clone(),

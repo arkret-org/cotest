@@ -384,7 +384,13 @@ pub async fn run() -> Result<Value> {
         &member,
         &realm,
         EventKind::RealmSettingsUpdate,
-        member.client.settings_update_payload(realm.as_str(),json!({"media_service":descriptor_payload["value"]})).await?,
+        member
+            .client
+            .settings_update_payload(
+                realm.as_str(),
+                json!({"media_service":descriptor_payload["value"]}),
+            )
+            .await?,
     )
     .await?;
     let (create, call, scope) = joined_owner_call(&member, &realm).await?;
@@ -478,7 +484,13 @@ pub async fn run() -> Result<Value> {
         &member,
         &realm,
         EventKind::RealmSettingsUpdate,
-        member.client.settings_update_payload(realm.as_str(),json!({"media_service":descriptor_payload["value"]})).await?,
+        member
+            .client
+            .settings_update_payload(
+                realm.as_str(),
+                json!({"media_service":descriptor_payload["value"]}),
+            )
+            .await?,
     )
     .await?;
     let current = own
@@ -802,9 +814,13 @@ pub async fn run() -> Result<Value> {
         .await?;
     ensure!(
         final_snapshot.value()?.visible_stream_heads
-            == snapshot_before_terminal_mutations.value()?.visible_stream_heads
+            == snapshot_before_terminal_mutations
+                .value()?
+                .visible_stream_heads
             && final_snapshot.value()?.current_state_entries
-                == snapshot_before_terminal_mutations.value()?.current_state_entries
+                == snapshot_before_terminal_mutations
+                    .value()?
+                    .current_state_entries
             && mls::accepted_full_view(&member.client, &ready_event.event_id).await? == ready,
         "rejected terminal ready capture mutation modified accepted Realm state"
     );

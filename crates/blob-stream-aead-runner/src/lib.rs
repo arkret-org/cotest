@@ -355,7 +355,8 @@ fn run_roundtrip(consumer: &mut AttachmentConsumer) -> Result<CaseExecutionResul
     let EncryptedAttachment::Stream(mut digest_mismatch) = envelope.clone() else {
         bail!("stream codec produced a whole-file envelope");
     };
-    digest_mismatch.blob_ref = BlobRef::new("ak:blob:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")?;
+    digest_mismatch.blob_ref =
+        BlobRef::new("ak:blob:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")?;
     expect_protocol_error(
         decrypt_stream(
             &ciphertext,
@@ -556,7 +557,8 @@ fn run_bounds(fixture_case: &Value, consumer: &AttachmentConsumer) -> Result<Cas
     ensure!(consumer.state == state);
     Ok(CaseExecutionResult {
         case_id: "stream_aead_bounds_rejected".to_owned(),
-        // Fixture shape, per-vector error and unchanged state, two sets of three boundaries, final state.
+        // Fixture shape, per-vector error and unchanged state, two sets of three boundaries, final
+        // state.
         assertions: 1 + cases.len() * 2 + 2 * 3 + 1,
         accepted_effects: 0,
         rejected_state_unchanged: consumer.state == state,

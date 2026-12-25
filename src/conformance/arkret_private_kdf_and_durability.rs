@@ -102,8 +102,11 @@ fn run_signal(case: &Value) -> Result<()> {
         input,
         "verified_sender_domain_hex",
     )?;
-    let info =
-        arkret_crypto::mls_exporter::mls_kdf_label(key_len, ExporterLabelId::SIGNAL_KEY_V1, sender)?;
+    let info = arkret_crypto::mls_exporter::mls_kdf_label(
+        key_len,
+        ExporterLabelId::SIGNAL_KEY_V1,
+        sender,
+    )?;
     assert_hex(
         "Signal label info",
         &info,
@@ -118,8 +121,12 @@ fn run_signal(case: &Value) -> Result<()> {
     )?;
     assert_hex("Signal sender key", &key, expected, "signal_key_hex")?;
     let peer = required_str(expected, "peer_verified_sender_domain_utf8")?.as_bytes();
-    let peer_key =
-        arkret::mls::expand_with_registered_label(&root, ExporterLabelId::SignalKeyV1, peer, key_len)?;
+    let peer_key = arkret::mls::expand_with_registered_label(
+        &root,
+        ExporterLabelId::SignalKeyV1,
+        peer,
+        key_len,
+    )?;
     assert_hex(
         "peer Signal key",
         &peer_key,

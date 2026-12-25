@@ -19,9 +19,9 @@ pub mod conformance {
 }
 pub mod scenarios {
     pub use cotest::scenarios::{
-        _helpers, bridge_contracts, cross_station_mls_welcome, human_device_producer_live,
-        identity_test_support, invite_create_and_dispatch, message_mls_cross_station_live,
-        device_revoke_live, strand_watch_live,
+        _helpers, bridge_contracts, cross_station_mls_welcome, device_revoke_live,
+        human_device_producer_live, identity_test_support, invite_create_and_dispatch,
+        message_mls_cross_station_live, strand_watch_live,
     };
     mod client_observers;
     pub mod direct_conversation_founding_live {

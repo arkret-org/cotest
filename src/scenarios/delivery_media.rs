@@ -1,4 +1,3 @@
-use crate::harness::CanonicalJsonBody as _;
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, anyhow};
@@ -10,8 +9,9 @@ use reqwest::StatusCode;
 use serde_json::json;
 
 use crate::harness::{
-    TestActorClient, device_message_send_request, encrypted_envelope, expect_api_error,
-    expect_indistinguishable_api_errors, expect_json, expect_response, expect_text,
+    CanonicalJsonBody as _, TestActorClient, device_message_send_request, encrypted_envelope,
+    expect_api_error, expect_indistinguishable_api_errors, expect_json, expect_response,
+    expect_text,
 };
 use crate::scenarios::identity_test_support::{
     actor_did_for_service_did, spawn_with_harness_account_authority,
@@ -46,12 +46,12 @@ pub async fn to_device_messages_are_idempotent_opaque_and_drained_once() -> Resu
     let bootstrap = expect_json(alice.get("/_arkret/self/device-messages"), StatusCode::OK).await?;
     if let Some(acknowledgement_token) = bootstrap["acknowledgement_token"].as_str() {
         expect_json(
-            alice.post("/_arkret/self/device-messages/ack").canonical_json(
-                &DeviceMessagesAcknowledgementRequestBody {
+            alice
+                .post("/_arkret/self/device-messages/ack")
+                .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
                     acknowledged_indices: vec![0],
                     acknowledgement_token: acknowledgement_token.to_owned(),
-                },
-            )?,
+                })?,
             StatusCode::OK,
         )
         .await?;

@@ -847,7 +847,11 @@ async fn replay_original(
 pub async fn account_identity_creation() -> Result<()> {
     validate_registered_schema_bindings()?;
     let (deployment, mut observations) = observe(
-        cotest_test_support::operation_observation::retry_live_handoff(crate::harness::deployment::actual_agent_deployment("native-operation-account-creation")),
+        cotest_test_support::operation_observation::retry_live_handoff(
+            crate::harness::deployment::actual_agent_deployment(
+                "native-operation-account-creation",
+            ),
+        ),
     )
     .await;
     if let Some(directory) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {
@@ -899,8 +903,9 @@ pub async fn account_identity_creation() -> Result<()> {
     let onboarding: arkret_models_identity::AccountOnboardingState =
         serde_json::from_value(onboarding?)?;
     onboarding.validate()?;
-    let arkret_models_identity::AccountHandoffBinding::Bound { principal_id, did, .. } =
-        &onboarding.binding
+    let arkret_models_identity::AccountHandoffBinding::Bound {
+        principal_id, did, ..
+    } = &onboarding.binding
     else {
         anyhow::bail!("native onboarding did not observe the completed identity binding");
     };
@@ -934,8 +939,19 @@ pub async fn account_identity_creation() -> Result<()> {
         accepted.issued_session.account_id == deployment.account,
         "issuer returned another account"
     );
-    let retry=observations.exchanges.iter().filter(|r| r.operation_id == handoff.operation_id && r.request_json_base64url==handoff.request_json_base64url).nth(1).context("live handoff replay absent")?;
-    ensure!(retry.response_body == handoff.response_body,"live handoff replay changed its original");
+    let retry = observations
+        .exchanges
+        .iter()
+        .filter(|r| {
+            r.operation_id == handoff.operation_id
+                && r.request_json_base64url == handoff.request_json_base64url
+        })
+        .nth(1)
+        .context("live handoff replay absent")?;
+    ensure!(
+        retry.response_body == handoff.response_body,
+        "live handoff replay changed its original"
+    );
     let replays = [
         json!({"operation_id":retry.operation_id,"status":retry.response_status,"decoded_response_bytes_base64url":retry.decoded_response_bytes_base64url}),
         replay_original(&deployment, registration).await?,

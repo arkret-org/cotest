@@ -21,7 +21,6 @@
 //!    identity is `duplicate_conflict` at both Stations, Y's privacy failures share one opaque
 //!    `claim_failed` view, and X closes a relayed failure as `claim_failed`.
 
-use crate::harness::CanonicalJsonBody as _;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -53,7 +52,8 @@ use serde_json::{Value, json};
 
 use crate::harness::external_binary::{COLAND_SPEC, locate_external_binary};
 use crate::harness::{
-    ArkretServer, TestServerGroup, expect_json, invite_create_payload, test_service_signing_key,
+    ArkretServer, CanonicalJsonBody as _, TestServerGroup, expect_json, invite_create_payload,
+    test_service_signing_key,
 };
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::coauth_bootstrap::coauth_with_db_available;
