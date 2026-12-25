@@ -47,9 +47,9 @@ impl StringProfileExecution {
         let declared = fixture_vectors(fixture)?;
         ensure!(declared.len() == self.vectors.len(), "vector count drifted");
         for (index, (vector, result)) in declared.iter().zip(&self.vectors).enumerate() {
-            let vector_id = vector["vector_id"]
+            let vector_id = vector["vector"]
                 .as_str()
-                .with_context(|| format!("{FIXTURE} vector {index} has no vector_id"))?;
+                .with_context(|| format!("{FIXTURE} vector {index} has no vector"))?;
             ensure!(
                 vector_id == result.vector_id,
                 "vector order drift at {index}"
@@ -213,9 +213,9 @@ pub fn run_string_profile_suite() -> Result<StringProfileExecution> {
 
     let mut results = Vec::new();
     for vector in vectors {
-        let vector_id = vector["vector_id"]
+        let vector_id = vector["vector"]
             .as_str()
-            .context("string profile vector has no vector_id")?;
+            .context("string profile vector has no vector")?;
         let format = vector["format"]
             .as_str()
             .with_context(|| format!("{vector_id} has no format"))?;

@@ -230,7 +230,7 @@ fn websocket_material_policy_before_state(websocket: &Value) -> Result<()> {
         committed: &mut Vec<arkret_signatures::websocket_auth::VerifiedWebSocketAuth>,
     ) -> Result<()> {
         let WebSocketClientFrame::Authenticate {
-            connection_id,
+            connection_nonce,
             session_grant,
             dpop_proof,
         } = frame
@@ -240,7 +240,7 @@ fn websocket_material_policy_before_state(websocket: &Value) -> Result<()> {
         let verified = verify_websocket_auth_proof(&WebSocketAuthVerificationRequest {
             challenge_elapsed: std::time::Duration::ZERO,
             compact_jws: dpop_proof,
-            connection_id,
+            connection_nonce,
             session_grant,
             socket_origin: origin,
             challenge,
@@ -266,9 +266,9 @@ fn websocket_material_policy_before_state(websocket: &Value) -> Result<()> {
     let expires_at: arkret_canonical::Timestamp =
         serde_json::from_value(stored["expires_at"].clone())?;
     let challenge = WebSocketChallengeRecord {
-        connection_id: kat["connection_id"]
+        connection_nonce: kat["connection_nonce"]
             .as_str()
-            .context("WebSocket connection_id")?
+            .context("WebSocket connection_nonce")?
             .to_owned(),
         nonce: kat["nonce"].as_str().context("WebSocket nonce")?.to_owned(),
         canonical_origin: WebOrigin::new(
@@ -287,7 +287,7 @@ fn websocket_material_policy_before_state(websocket: &Value) -> Result<()> {
             .context("WebSocket challenge consumed")?,
     };
     let frame = WebSocketClientFrame::Authenticate {
-        connection_id: challenge.connection_id.clone(),
+        connection_nonce: challenge.connection_nonce.clone(),
         session_grant: kat["session_grant"]
             .as_str()
             .context("WebSocket session_grant")?
@@ -329,7 +329,7 @@ fn websocket_material_policy_before_state(websocket: &Value) -> Result<()> {
         &ordinary_key,
     )?;
     let ordinary_frame = WebSocketClientFrame::Authenticate {
-        connection_id: challenge.connection_id.clone(),
+        connection_nonce: challenge.connection_nonce.clone(),
         session_grant: kat["session_grant"]
             .as_str()
             .context("WebSocket session_grant")?

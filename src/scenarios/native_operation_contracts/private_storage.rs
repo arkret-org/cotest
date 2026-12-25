@@ -85,7 +85,7 @@ pub(super) async fn run() -> Result<()> {
         let items = || {
             vec![SecretStorageSecret {
                 item_kind: SecretStorageItemKind::MlsGroupSecretsBackupKey,
-                secret_id: "mls_group_secrets_backup_key".into(),
+                secret_key: "mls_group_secrets_backup_key".into(),
                 secret_base64url: secret_wire.clone(),
                 secret_generation: None,
                 extra: Default::default(),

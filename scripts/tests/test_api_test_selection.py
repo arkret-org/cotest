@@ -21,7 +21,7 @@ class ApiTestSelectionTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.write("arkret/spec/v1/artifacts/registry/operation-registry.json",
-                   json.dumps({"operations": [{"operation_id": "ak.self.events.command.submit.v1"}]}))
+                   json.dumps({"operations": [{"operation": "ak.self.events.command.submit.v1"}]}))
         self.write("cotest/tests/native_live.rs", '#[tokio::test]\n#[ignore]\nasync fn canonical_live() {}\n')
         specialized = "cotest/e2e/tests/harness/mocks-selftest.spec.ts"
         self.write(specialized, "test('specialized API harness', async () => {});\n")

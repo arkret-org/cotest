@@ -533,7 +533,7 @@ pub(super) async fn bridge_epoch_ack_loss_recovers_original(pool: PgPool) {
     let b_install: AppletInstallResponseBody = serde_json::from_value(value).unwrap();
     assert_eq!(b_install.service_id, a_install.service_id);
     assert_ne!(b_install.registration_epoch, a_install.registration_epoch);
-    assert_ne!(b_install.install_id, a_install.install_id);
+    assert_ne!(b_install.install_handle, a_install.install_handle);
 
     // Preserve the actual served A+B method-native history, never synthesize a
     // current-only document or save A's historical private signing material.

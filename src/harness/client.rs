@@ -200,14 +200,16 @@ impl TestActorClient {
         if let Some(head) = &state.own_direction_head {
             if let Some(active) = &state.active_relationship {
                 anyhow::ensure!(
-                    head.first_round_id.as_ref() == Some(&active.first_round_id)
-                        && head.current_round_id.as_ref() == Some(&active.current_round_id),
+                    head.first_contact_round_digest.as_ref()
+                        == Some(&active.first_contact_round_digest)
+                        && head.current_contact_round_digest.as_ref()
+                            == Some(&active.current_contact_round_digest),
                     "Contact active direction changed"
                 );
             }
             if let Some(closed) = &state.closed_fact {
                 anyhow::ensure!(
-                    closed.first_round_id == head.first_round_id,
+                    closed.first_contact_round_digest == head.first_contact_round_digest,
                     "Contact terminal direction changed"
                 );
             }
@@ -244,14 +246,16 @@ impl TestActorClient {
         let payload = arkret::ContactRequestedPayload {
             trust_domain_id: state.trust_domain,
             peer: state.peer,
-            initial_contact_round_id: head.as_ref().and_then(|h| h.first_round_id.clone()),
+            initial_contact_round_digest: head
+                .as_ref()
+                .and_then(|h| h.first_contact_round_digest.clone()),
             revision: head.as_ref().map_or(1, |h| h.revision + 1),
             predecessor_event_ref: head.map(|h| h.head_event_id),
             granted_to_peer_scopes: vec![ContactScope::DirectMessage],
             message: None,
             introduction_evidence_digest: Hash::new(
                 arkret_canonical::domain_prefixed_canonical_sha256(
-                    "ak.contact.introduction-evidence.v1",
+                    "ak.contact.introduction_evidence.v1",
                     &introduction,
                 )?,
             )?,
@@ -329,10 +333,12 @@ impl TestActorClient {
         Ok(arkret::ContactAcceptedPayload {
             trust_domain_id: state.trust_domain,
             peer: state.peer,
-            initial_contact_round_id: head.as_ref().and_then(|h| h.first_round_id.clone()),
+            initial_contact_round_digest: head
+                .as_ref()
+                .and_then(|h| h.first_contact_round_digest.clone()),
             revision: head.as_ref().map_or(1, |h| h.revision + 1),
             predecessor_event_ref: head.map(|h| h.head_event_id),
-            contact_round_id: round.compute_id()?,
+            contact_round_digest: round.compute_id()?,
             request_event_ref: incoming.request_event_id,
             request_acceptance_receipt_digest: incoming.acceptance_receipt_digest,
             granted_to_peer_scopes: vec![ContactScope::DirectMessage],
@@ -393,7 +399,9 @@ impl TestActorClient {
                     trust_domain_id,
                     peer,
                     revision,
-                    initial_contact_round_id: head.as_ref().and_then(|h| h.first_round_id.clone()),
+                    initial_contact_round_digest: head
+                        .as_ref()
+                        .and_then(|h| h.first_contact_round_digest.clone()),
                     predecessor_event_ref: head.map(|h| h.head_event_id),
                     request_event_ref: incoming.request_event_id,
                     request_acceptance_receipt_digest: incoming.acceptance_receipt_digest,
@@ -407,10 +415,10 @@ impl TestActorClient {
         let active = state
             .active_relationship
             .ok_or_else(|| anyhow!("inactive Contact"))?;
-        let initial_contact_round_id = active.first_round_id;
-        let contact_round_id = active.current_round_id;
+        let initial_contact_round_digest = active.first_contact_round_digest;
+        let contact_round_digest = active.current_contact_round_digest;
         anyhow::ensure!(
-            intent["contact_round_id"] == serde_json::to_value(&contact_round_id)?
+            intent["contact_round_digest"] == serde_json::to_value(&contact_round_digest)?
                 && intent["revision"] == revision
                 && intent["predecessor_event_id"] == serde_json::to_value(&predecessor_event_ref)?,
             "Contact cursor changed"
@@ -423,8 +431,8 @@ impl TestActorClient {
                     trust_domain_id,
                     peer,
                     revision,
-                    initial_contact_round_id,
-                    contact_round_id,
+                    initial_contact_round_digest,
+                    contact_round_digest,
                     predecessor_event_ref,
                     granted_to_peer_scopes: serde_json::from_value(
                         intent["granted_to_peer_scopes"].clone(),
@@ -437,8 +445,8 @@ impl TestActorClient {
                     trust_domain_id,
                     peer,
                     revision,
-                    initial_contact_round_id,
-                    contact_round_id,
+                    initial_contact_round_digest,
+                    contact_round_digest,
                     predecessor_event_ref,
                     reason: None,
                 },
@@ -1102,7 +1110,7 @@ impl TestActorClient {
             principal.core_id.clone(),
             arkret_wire::DidCoreId::new(self.service_id.clone())?,
         );
-        let route = intent.push_route_id(gateway)?;
+        let route = intent.push_route(gateway)?;
         let digest = intent.registration_intent_digest()?;
         let event=self.author_event(principal.pcr_realm_id.as_str(),"ak.device.push_route",serde_json::json!({
             "account_id":account,"device_id":self.device_id,"push_route":route,

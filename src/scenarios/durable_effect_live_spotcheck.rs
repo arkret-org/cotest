@@ -63,7 +63,7 @@ fn declared_effect(
         .as_array()
         .ok_or_else(|| anyhow!("operation registry has no operations array"))?
         .iter()
-        .find(|operation| operation["operation_id"].as_str() == Some(operation_id))
+        .find(|operation| operation["operation"].as_str() == Some(operation_id))
         .ok_or_else(|| anyhow!("operation {operation_id} is not in the registry"))?;
     let effect = operation
         .get("durable_effect")

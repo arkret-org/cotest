@@ -45,7 +45,7 @@ const NONCE: &str = "AAAAAAAAAAAAAAAAAAAAAA";
 #[serde(deny_unknown_fields)]
 struct FixtureRoot {
     runner: Runner,
-    vector_id: String,
+    vector: String,
     accepted_candidate: Value,
     locator_array_contract: LocatorArrayContract,
     accepted_sorted_candidates: Vec<RealmJoinCandidate>,
@@ -185,7 +185,7 @@ fn load_fixture() -> Result<FixtureRoot> {
 fn validate_fixture_metadata(fixture: &FixtureRoot) -> Result<()> {
     ensure!(fixture.runner.kind == "named_suite");
     ensure!(fixture.runner.entrypoint == REALM_JOIN_CANDIDATE_ENTRYPOINT);
-    ensure!(fixture.vector_id == "ak.vector.realm_join_candidate.untrusted_locator.v1");
+    ensure!(fixture.vector == "ak.vector.realm_join_candidate.untrusted_locator.v1");
 
     let contract = &fixture.locator_array_contract;
     ensure!(contract.min_items == 1 && contract.max_items == 8);

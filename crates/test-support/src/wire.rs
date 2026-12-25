@@ -406,7 +406,7 @@ mod realm_actor_fixture_tests {
                 .unwrap()
                 .remove("request_id");
             request["basis"]["external_ref"] =
-                json!({"protocol":"bridge","instance_id":"fixture","external_id":"external-user"});
+                json!({"protocol":"bridge","external_instance_id":"fixture","external_id":"external-user"});
         }
         json!({"authoring_request":request,"applet_package":package,"device_id":"ak:device:01904100-0000-7000-8000-bbbbbbbbbbbb","display_name":"Fixture",
             "endpoint_seed_b64url":canonical::base64url_encode([33;32]),"request_id":request_id,
@@ -568,7 +568,7 @@ pub fn historical_human_signer_query(input: Value) -> Result<Value> {
         "original Human Commit lacks signer fact digest"
     );
     let query = arkret_models_identity::SignerKeysQueryRequestBody {
-        known_endpoint_bundle_ids: Vec::new(),
+        known_endpoint_bundle_refs: Vec::new(),
         request_id: arkret_wire::RequestId::new_v7_at(
             arkret_canonical::Timestamp::now().as_millisecond() as u64,
         ),
@@ -600,7 +600,7 @@ pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
         SignerKeyResolution::HistoricalResolved {
             key,
             accepted_at,
-            endpoint_bundle_id,
+            endpoint_bundle_ref,
             ..
         },
     ] = outcome.resolutions.as_slice()
@@ -618,7 +618,7 @@ pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
         .account_device_producer()?
         .context("Human producer absent")?;
     let fact = AccountDeviceHistoricalSignerFact {
-        endpoint_bundle_id: endpoint_bundle_id.clone(),
+        endpoint_bundle_ref: endpoint_bundle_ref.clone(),
         event_id: input.event.event_id.clone(),
         actor: input.event.actual_signer().clone(),
         device_id: producer.device_id,
@@ -1243,7 +1243,7 @@ pub fn principal_registration_fixture(input: Value) -> Result<Value> {
         "station_url": input.station_url,
         "gate_account_base_url": input.gate_account_base_url,
         "handoff_request_id": input.handoff_request_id,
-        "lease_id": lease.identity_creation_lease_id,
+        "lease_id": lease.identity_creation_lease_handle,
         "lease_fence": lease.fence,
         "device_id": input.device_id,
         "trust_domain": input.trust_domain,
@@ -2920,6 +2920,7 @@ mod tests {
             }],
             "payload": {
                 "strand_id": "ak:strand:Aa8s5OtJTr4DL7dYQbiLrzNhuis8EyjprcGjTo_qPZDF",
+                "expected_commit_id": "ak:stream_commit:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
                 "patch": {"fields.status": {"$op": "set", "value": "review"}}
             }
         });
@@ -3016,7 +3017,7 @@ mod tests {
         let candidate_seed = [7_u8; 32];
         let device_id = "ak:device:01904100-0000-7000-8000-000000000002";
         let stage_outcome = json!({
-            "device_pairing_request_id": "device_pairing_request:01904100-0000-7000-8000-000000000003",
+            "device_pairing_request_id": "ak:device_pairing_request:01904100-0000-7000-8000-000000000003",
             "pairing_code": "ABCDEFGH",
             "gate_audience_uri": "https://account.example",
             "server_nonce": "BBBBBBBBBBBBBBBBBBBBBB",

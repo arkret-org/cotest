@@ -102,7 +102,7 @@ async fn native_applet_reads(
     let authorization_ref = arkret_wire::GrantId::from_event_id(&grant.event_id);
     let identity = arkret_models_kernel::events_payloads::realm::GhostExternalRef {
         protocol: "fixture".into(),
-        instance_id: "bridge-native".into(),
+        external_instance_id: "bridge-native".into(),
         external_user_id: " U-%+1 ".into(),
     };
     let external = arkret_models_applet::GhostExternalTuple::from(&identity);
@@ -147,7 +147,7 @@ async fn native_applet_reads(
         applet_id: candidate.applet_id.clone(),
         realm_id: fixture.realm.clone(),
         protocol: external.protocol.clone(),
-        instance_id: external.instance_id.clone(),
+        external_instance_id: external.external_instance_id.clone(),
         external_id: external.external_id.clone(),
     };
     let resolved = boxed_step(|| edge.resolve_ghost(&query)).await.unwrap();
@@ -185,7 +185,7 @@ async fn native_applet_reads(
             .append_pair("applet_id", query.applet_id.as_str())
             .append_pair("realm_id", query.realm_id.as_str())
             .append_pair("protocol", &query.protocol)
-            .append_pair("instance_id", &query.instance_id)
+            .append_pair("external_instance_id", &query.external_instance_id)
             .append_pair("external_id", &query.external_id)
             .finish()
     );

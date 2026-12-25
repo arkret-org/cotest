@@ -312,8 +312,8 @@ test.describe("joint-inkson smoke @fully-implemented", () => {
         socket.on("framesent", ({ payload }) => {
           try {
             const frame = JSON.parse(payload.toString());
-            if (frame.kind === "open" && frame.operation_id === "ak.self.account.stream.subscribe.v1") {
-              accountChannels.set(frame.channel_id, typeof frame.parameters?.after === "string"
+            if (frame.kind === "open" && frame.operation === "ak.self.account.stream.subscribe.v1") {
+              accountChannels.set(frame.channel_key, typeof frame.parameters?.after === "string"
                 && frame.parameters.after.startsWith("ak:cursor:"));
             }
           } catch { /* Non-JSON frames do not prove a subscription. */ }
@@ -321,15 +321,15 @@ test.describe("joint-inkson smoke @fully-implemented", () => {
         socket.on("framereceived", ({ payload }) => {
           try {
             const frame = JSON.parse(payload.toString());
-            if (!accountChannels.has(frame.channel_id)) return;
+            if (!accountChannels.has(frame.channel_key)) return;
             if (frame.kind === "error" && (frame.error?.error_code === "cursor_integrity_invalid"
               || cursorRefused.test(frame.error?.message ?? ""))) cursorRefusals++;
-            if (afterReload && accountChannels.get(frame.channel_id)
+            if (afterReload && accountChannels.get(frame.channel_key)
               && ((frame.kind === "data" && frame.payload?.kind === "delta")
                 || (frame.kind === "control" && ["checkpoint", "catchup_complete", "heartbeat"].includes(frame.payload?.kind)))) {
               acceptedResume = true;
             }
-            if (frame.kind === "closed") accountChannels.delete(frame.channel_id);
+            if (frame.kind === "closed") accountChannels.delete(frame.channel_key);
           } catch { /* Only decoded Account frames count as evidence. */ }
         });
       });
@@ -501,10 +501,9 @@ async function listInvitesForDpop(
   return inviteDeliveryEntries(await response.json());
 }
 
-// COT-06-004: discover the default Strand via projection rather than deriving it
-// from the Realm identity token. This joint harness submits against an explicit serverUrl
-// (true coland process), so it cannot reuse the shared colandBaseUrl-bound
-// helper. Use the Strand projection's `is_default_strand` marker.
+// COT-06-004: discover the default Strand via Realm settings and the Strand
+// projection rather than deriving it from the Realm identity token. This joint
+// harness submits against an explicit serverUrl (true coland process).
 async function resolveDefaultStrandId(
   request: APIRequestContext,
   session: DpopUserSession,
@@ -512,9 +511,18 @@ async function resolveDefaultStrandId(
   realmId: string,
 ): Promise<string> {
   const flowsUrl = `${serverUrl}/_arkret/self/realms/${encodeURIComponent(realmId)}/strands`;
-  const projection = await readStrandProjection(request, flowsUrl, realmId,
-    url => selfPathHeadersForDpopSession(session, "GET", url));
-  if (projection?.defaultId) return projection.defaultId;
+  const [projection, head] = await Promise.all([
+    readStrandProjection(request, flowsUrl, realmId,
+      url => selfPathHeadersForDpopSession(session, "GET", url)),
+    readRealmSnapshotHead(request, session.grantJwt, serverUrl, realmId),
+  ]);
+  expect(head.status(), `read Realm snapshot head for ${realmId}`).toBe(200);
+  const entries = ((await head.json()).entries ?? []) as Array<{
+    selector: { kind: string };
+    value?: { default_strand_id?: unknown };
+  }>;
+  const defaultId = entries.find(row => row.selector.kind === "realm_settings")?.value?.default_strand_id;
+  if (typeof defaultId === "string" && projection?.ids.has(defaultId)) return defaultId;
   throw new Error(
     `resolveDefaultStrandId: accepted projections for ${realmId} expose no default Strand`,
   );

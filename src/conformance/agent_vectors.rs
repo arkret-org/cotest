@@ -81,13 +81,13 @@ fn validate_agent_vectors_fixture_metadata() -> Result<()> {
             bail!("agent vectors fixture missing covers_vectors entry {vector_id}");
         }
         if *vector_id == VECTOR_ID_AGENT_SESSION_CONTENT_AUTHORITY {
-            if fixture["session_content_authority_contract"]["vector_id"] != *vector_id {
+            if fixture["session_content_authority_contract"]["vector"] != *vector_id {
                 bail!("agent session content authority contract is absent");
             }
             continue;
         }
         if !cases.iter().any(|case| {
-            case.get("vector_id").and_then(Value::as_str) == Some(*vector_id)
+            case.get("vector").and_then(Value::as_str) == Some(*vector_id)
                 && case
                     .get("assertions")
                     .and_then(Value::as_array)
@@ -108,7 +108,7 @@ pub fn run_agent_provision_vector() -> Result<()> {
         .as_array()
         .and_then(|cases| {
             cases.iter().find(|case| {
-                case.get("vector_id").and_then(Value::as_str) == Some(VECTOR_ID_AGENT_PROVISION)
+                case.get("vector").and_then(Value::as_str) == Some(VECTOR_ID_AGENT_PROVISION)
             })
         })
         .ok_or_else(|| anyhow!("agent provision vector case is missing"))?;
@@ -241,7 +241,7 @@ fn agent_case(vector_id: &str) -> Result<Value> {
         .as_array()
         .context("missing Agent cases")?
         .iter()
-        .find(|entry| entry["vector_id"] == vector_id && entry["runner"].is_string())
+        .find(|entry| entry["vector"] == vector_id && entry["runner"].is_string())
         .cloned()
         .with_context(|| format!("missing Agent vector {vector_id}"))
 }
@@ -953,7 +953,7 @@ pub fn validate_agent_human_approval_http_response(status: u16, body: &Value) ->
                 | "detail"
                 | "instance"
                 | "reason_code"
-                | "approval_request_id"
+                | "approval_request_handle"
         )
     }) {
         bail!("human-approval problem contains an unknown extension");
@@ -980,12 +980,12 @@ pub fn validate_agent_human_approval_http_response(status: u16, body: &Value) ->
     }
     let details = serde_json::json!({
         "reason_code": body.get("reason_code").cloned().unwrap_or(Value::Null),
-        "approval_request_id": body.get("approval_request_id").cloned().unwrap_or(Value::Null),
+        "approval_request_handle": body.get("approval_request_handle").cloned().unwrap_or(Value::Null),
     });
     validate_human_approval_details_schema(&details)?;
     let typed: AgentHumanApprovalProblemExtensions = serde_json::from_value(details)
         .map_err(|error| anyhow!("decode typed human-approval details: {error}"))?;
-    Ok(typed.approval_request_id().to_owned())
+    Ok(typed.approval_request_handle().to_owned())
 }
 
 /// Schema-only fixture checks. Real approval and issuer behavior are reported
@@ -997,7 +997,7 @@ pub fn run_agent_human_approval_required_vector() -> Result<()> {
         .and_then(Value::as_array)
         .and_then(|cases| {
             cases.iter().find(|case| {
-                case.get("vector_id").and_then(Value::as_str)
+                case.get("vector").and_then(Value::as_str)
                     == Some(VECTOR_ID_AGENT_HUMAN_APPROVAL_REQUIRED)
             })
         })
@@ -1011,7 +1011,7 @@ pub fn run_agent_human_approval_required_vector() -> Result<()> {
     ensure_exact_keys(
         request,
         &[
-            "operation_id",
+            "operation",
             "proof_kind",
             "requested_content_action",
             "authority_state",
@@ -1020,7 +1020,7 @@ pub fn run_agent_human_approval_required_vector() -> Result<()> {
         ],
         "human-approval request",
     )?;
-    if request.get("operation_id").and_then(Value::as_str)
+    if request.get("operation").and_then(Value::as_str)
         != Some(arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1)
         || request.get("proof_kind").and_then(Value::as_str) != Some("agent_key_proof")
         || request
@@ -1045,19 +1045,19 @@ pub fn run_agent_human_approval_required_vector() -> Result<()> {
         .get("expected_error")
         .cloned()
         .ok_or_else(|| anyhow!("human-approval fixture expected details missing"))?;
-    let approval_request_id = details
-        .get("approval_request_id")
+    let approval_request_handle = details
+        .get("approval_request_handle")
         .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("human-approval fixture approval_request_id missing"))?
+        .ok_or_else(|| anyhow!("human-approval fixture approval_request_handle missing"))?
         .to_owned();
     let response = serde_json::to_value(
         Problem::claim_required_human_approval(
             "controller approval required",
-            AgentHumanApprovalProblemExtensions::new(approval_request_id.clone())?,
+            AgentHumanApprovalProblemExtensions::new(approval_request_handle.clone())?,
         )
         .with_instance("cotest-human-approval"),
     )?;
-    if validate_agent_human_approval_http_response(403, &response)? != approval_request_id {
+    if validate_agent_human_approval_http_response(403, &response)? != approval_request_handle {
         bail!("human-approval response changed the opaque correlation handle");
     }
 
@@ -1208,8 +1208,8 @@ pub fn run_agent_session_content_authority_vector() -> Result<usize> {
     let contract = &fixture["session_content_authority_contract"];
     let registry = super::load_artifact_json("registry/owned-agent-authority-registry.json")?;
     let registry = &registry["session_content_authority_contract"];
-    if contract["vector_id"] != VECTOR_ID_AGENT_SESSION_CONTENT_AUTHORITY
-        || registry["vector_id"] != VECTOR_ID_AGENT_SESSION_CONTENT_AUTHORITY
+    if contract["vector"] != VECTOR_ID_AGENT_SESSION_CONTENT_AUTHORITY
+        || registry["vector"] != VECTOR_ID_AGENT_SESSION_CONTENT_AUTHORITY
         || contract["registry_ref"]
             != "registry/owned-agent-authority-registry.json#/session_content_authority_contract"
     {

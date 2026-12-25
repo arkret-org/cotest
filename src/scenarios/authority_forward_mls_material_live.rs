@@ -162,8 +162,8 @@ impl Scene {
         };
         authority.validate()?;
         let (info, tree) = group.public_group_state_bytes()?;
-        let info_ref = format!("ak:blob:{}", arkret_canonical::sha256_digest(&info));
-        let tree_ref = format!("ak:blob:{}", arkret_canonical::sha256_digest(&tree));
+        let info_ref = BlobRef::from_bytes(&info).to_string();
+        let tree_ref = BlobRef::from_bytes(&tree).to_string();
         let payload = json!({
             "cipher_suite":"MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
             "group_info_ref":info_ref,"ratchet_tree_ref":tree_ref,
@@ -674,10 +674,7 @@ async fn read_material(
     let response: MlsGroupStateMaterialResponseBody = serde_json::from_slice(&raw)?;
     let actual = response.validate_for_request(&request)?;
     ensure!(actual.group_info_bytes == info && actual.ratchet_tree_bytes == tree);
-    request.group_info_ref = BlobRef::new(format!(
-        "ak:blob:{}",
-        arkret_canonical::sha256_digest(b"not the signed material ref")
-    ))?;
+    request.group_info_ref = BlobRef::from_bytes(b"not the signed material ref");
     let (status, raw) = governor
         .signed_peer_post(
             origin,

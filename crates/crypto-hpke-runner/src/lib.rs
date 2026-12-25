@@ -195,7 +195,7 @@ fn run_positive(
     vector: &Value,
     accepted_sink: &mut BTreeMap<String, Value>,
 ) -> Result<CaseExecutionResult> {
-    let case_id = text(vector, "vector_id")?;
+    let case_id = text(vector, "vector")?;
     let suite = text(vector, "suite")?;
     ensure!(
         active_suite(suite),
@@ -398,7 +398,7 @@ fn run_negative(
             let base_id = text(case, "base_vector")?;
             let vector = vectors
                 .iter()
-                .find(|vector| vector["vector_id"] == base_id)
+                .find(|vector| vector["vector"] == base_id)
                 .context("tamper case base vector is absent")?;
             let algorithms = algorithms(vector)?;
             let hpke = Hpke::<HpkeRustCrypto>::new(

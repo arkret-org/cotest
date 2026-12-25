@@ -265,7 +265,9 @@ async fn witness(
     let bundle = answer
         .endpoint_auth_bundles
         .iter()
-        .find(|entry| entry.endpoint_bundle_id == row.endpoint_liveness_attestation.endpoint_bundle_id)
+        .find(|entry| {
+            entry.endpoint_bundle_ref == row.endpoint_liveness_attestation.endpoint_bundle_ref
+        })
         .context("C's endpoint authority bundle")?;
     ensure!(
         row.is_usable_in_generation(bundle, generation),
@@ -520,7 +522,7 @@ pub(super) async fn run(
         whitebox::stored_witness(governor_database, accepted.event_id.to_string()).await?;
     let retained_bundle = whitebox::stored_endpoint_bundle(
         governor_database,
-        &retained.endpoint_liveness_attestation.endpoint_bundle_id,
+        &retained.endpoint_liveness_attestation.endpoint_bundle_ref,
     )
     .await?;
     arkret_identity::account_device_signer_evidence::verify_owner_transfer_successor_evidence(

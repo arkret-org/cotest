@@ -62,7 +62,14 @@ export async function createBoardWithCard(
     cardTitle: string;
     dueDate?: string;
   },
-): Promise<{ boardId: string; listId: string; cardId: string }> {
+): Promise<{
+  boardId: string;
+  listId: string;
+  cardId: string;
+  boardCommitId: string;
+  listCommitId: string;
+  cardCommitId: string;
+}> {
   const createdAt = canonicalTimestamp();
 
   const boardEnvelope = signedEventEnvelope({
@@ -81,13 +88,14 @@ export async function createBoardWithCard(
       },
     },
   });
-  await submitSignedEventApi(
+  const boardOutcome = await submitSignedEventApi(
     request,
     token,
     boardEnvelope,
     { context: `create board ${opts.boardTitle}` },
   );
   const boardId = sdkEventDerivedObjectId(boardEnvelope);
+  const boardCommitId = String((boardOutcome.commit as Record<string, unknown>).commit_id);
 
   const listEnvelope = signedEventEnvelope({
     actorId,
@@ -107,16 +115,47 @@ export async function createBoardWithCard(
       },
     },
   });
-  await submitSignedEventApi(
+  const listOutcome = await submitSignedEventApi(
     request,
     token,
     listEnvelope,
     { context: `create list ${opts.listTitle}` },
   );
   const listId = sdkEventDerivedObjectId(listEnvelope);
+  const listCommitId = String((listOutcome.commit as Record<string, unknown>).commit_id);
 
-  const cardId = await createCardStrandApi(request, token, actorId, realmId, {
-    boardId, listId, rank: "r007", cardTitle: opts.cardTitle, dueDate: opts.dueDate,
+  const cardCreatedAt = canonicalTimestamp();
+  const cardEnvelope = signedEventEnvelope({
+    actorId,
+    realmId,
+    kind: "ak.strand.create",
+    createdAt: cardCreatedAt,
+    payload: {
+      object: {
+        schema: "ak.schema.strand.v1",
+        realm_id: realmId,
+        metadata: {
+          title: opts.cardTitle,
+          fields: { strand_kind: "card", ...(opts.dueDate ? { due_date: opts.dueDate } : {}) },
+        },
+        tracks: kanbanCardTracks(),
+        created_by: accountActorId(actorId),
+        created_at: cardCreatedAt,
+      },
+      initial_placement: {
+        board_space_id: boardId,
+        target_space_id: listId,
+        rank: "r007",
+      },
+    },
   });
-  return { boardId, listId, cardId };
+  const cardOutcome = await submitSignedEventApi(
+    request,
+    token,
+    cardEnvelope,
+    { context: `create card ${opts.cardTitle}` },
+  );
+  const cardId = sdkEventDerivedObjectId(cardEnvelope);
+  const cardCommitId = String((cardOutcome.commit as Record<string, unknown>).commit_id);
+  return { boardId, listId, cardId, boardCommitId, listCommitId, cardCommitId };
 }

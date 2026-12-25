@@ -131,7 +131,7 @@ fn run_signal(case: &Value) -> Result<()> {
     }
     let wrong_label = arkret_crypto::mls_exporter::mls_expand_with_label(
         &root,
-        "ak.content-v1",
+        "ak.content.key.v1",
         sender,
         key_len,
     )?;

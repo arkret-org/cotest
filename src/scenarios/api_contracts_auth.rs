@@ -450,7 +450,7 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
             "/_arkret/self/contacts/scope/update",
             json!({
                 "peer": row.peer,
-                "contact_round_id": next.contact_round_id,
+                "contact_round_digest": next.contact_round_digest,
                 "revision": next.revision,
                 "predecessor_event_id": next.predecessor_event_ref,
                 "granted_to_peer_scopes": [],
@@ -485,7 +485,7 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
         "/_arkret/self/contacts/tombstone",
         json!({
             "peer": row.peer,
-            "contact_round_id": next.contact_round_id,
+            "contact_round_digest": next.contact_round_digest,
             "revision": next.revision,
             "predecessor_event_id": next.predecessor_event_ref,
         }),

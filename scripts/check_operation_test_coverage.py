@@ -709,9 +709,9 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
         if not operation_rows:
             raise ValueError("operation registry has no operations")
         operations = {
-            row["operation_id"]: row
+            row["operation"]: row
             for row in operation_rows
-            if isinstance(row, dict) and isinstance(row.get("operation_id"), str)
+            if isinstance(row, dict) and isinstance(row.get("operation"), str)
         }
         if len(operations) != len(operation_rows):
             raise ValueError("operation registry contains invalid or duplicate rows")

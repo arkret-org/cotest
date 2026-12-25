@@ -252,7 +252,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
     let requested_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let request: AgentActionRequestPayload = serde_json::from_value(json!({
-        "request_id":unique_uuid7(), "agent_id":agent.agent_account.principal_id,
+        "request_id":format!("ak:request:{}", unique_uuid7()), "agent_id":agent.agent_account.principal_id,
         "controller_account_id":deployment.account, "proposed_action":"ak.message.create",
         "target":{"kind":"strand","realm_id":realm,"object_ref":strand},
         "request_canonical_digest":arkret_canonical::canonical_sha256(&target)?,
@@ -311,7 +311,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
     getrandom::fill(&mut nonce)
         .map_err(|error| anyhow::anyhow!("approval nonce generation failed: {error}"))?;
     let approval = arkret_models_collaboration::events_payloads::agent::AgentActionApprovePayload {
-        approval_id: unique_uuid7(),
+        approval_handle: unique_uuid7(),
         request_id: Some(selected_request.request_id.clone()),
         agent_id: agent.agent_account.principal_id.clone(),
         proposed_action: selected_request.proposed_action.clone(),
@@ -396,7 +396,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
     ensure!(original_confirmation == confirmation_retry);
     ensure!(after_confirmation == acceptance_rows_with_agent_stores(database, true).await?);
     let mut rebound = approval.clone();
-    rebound.approval_id = unique_uuid7();
+    rebound.approval_handle = unique_uuid7();
     let rebound_event = controller
         .author_event(
             realm.as_str(),
@@ -422,7 +422,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
     // The controller nonce remains consumed across both approval forms.
     let mut reused = approval.clone();
     reused.request_id = None;
-    reused.approval_id = unique_uuid7();
+    reused.approval_handle = unique_uuid7();
     let reused_event = controller
         .author_event(
             realm.as_str(),
@@ -445,8 +445,11 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
     );
     ensure!(after_confirmation == acceptance_rows_with_agent_stores(database, true).await?);
     let mut foreign_request = approval.clone();
-    foreign_request.approval_id = unique_uuid7();
-    foreign_request.request_id = Some(unique_uuid7());
+    foreign_request.approval_handle = unique_uuid7();
+    foreign_request.request_id = Some(arkret_wire::RequestId::new(format!(
+        "ak:request:{}",
+        unique_uuid7()
+    ))?);
     getrandom::fill(&mut nonce)
         .map_err(|error| anyhow::anyhow!("approval nonce generation failed: {error}"))?;
     foreign_request.approval_nonce = URL_SAFE_NO_PAD.encode(nonce);
@@ -772,7 +775,7 @@ async fn confirm_target(
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let request: arkret_models_collaboration::events_payloads::agent::AgentActionRequestPayload =
         serde_json::from_value(json!({
-            "request_id":unique_uuid7(),"agent_id":agent.agent_account.principal_id,
+            "request_id":format!("ak:request:{}", unique_uuid7()),"agent_id":agent.agent_account.principal_id,
             "controller_account_id":deployment.account,"proposed_action":"ak.message.create",
             "target":{"kind":"strand","realm_id":realm,"object_ref":strand},
             "request_canonical_digest":arkret_canonical::canonical_sha256(target)?,
@@ -802,7 +805,7 @@ async fn confirm_target(
     getrandom::fill(&mut nonce)
         .map_err(|error| anyhow::anyhow!("confirmation nonce generation failed: {error}"))?;
     let approval = arkret_models_collaboration::events_payloads::agent::AgentActionApprovePayload {
-        approval_id: unique_uuid7(),
+        approval_handle: unique_uuid7(),
         request_id: Some(original.request_id),
         agent_id: agent.agent_account.principal_id.clone(),
         proposed_action: original.proposed_action,

@@ -176,7 +176,7 @@ pub(super) async fn run(
         call_id: call,
         actor_id: holder.actor.clone(),
         endpoint: member_endpoint(holder),
-        focus_id: "consent-native".into(),
+        focus_handle: "consent-native".into(),
         capability_refs: None,
         desired_media: Some(
             arkret_models_collaboration::objects::media::CallMediaDesiredMedia {

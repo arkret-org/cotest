@@ -162,7 +162,7 @@ pub(super) async fn install_admission_policy(
     let event=fixture.admin_event(EventKind::PolicySet,scope,json!({"policy_id":id,"expected_commit_id":null,"value":{
         "schema":"ak.schema.policy.v1","id":id,"realm_id":fixture.realm,"policy_kind":"applet","default_effect":"allow","created_by":actor,
         "created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
-        "rules":[{"rule_id":"native_admission_current_policy","kind":"applet","effect":"deny","applet_target":target,"applet_operations":[operation]}]}}));
+        "rules":[{"rule_key":"native_admission_current_policy","kind":"applet","effect":"deny","applet_target":target,"applet_operations":[operation]}]}}));
     let request = arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
         arkret_wire::EventAdmissionSubmission::new(event.clone()),
     );

@@ -596,7 +596,7 @@ pub(super) async fn prepare_root(
     let secret = group.export_content_root(&context)?;
     let root = ContentRootBackupEntry {
         item_kind: ContentRootItemKind::ContentEpochRoot,
-        secret_id: "replacement_epoch_root".into(),
+        secret_key: "replacement_epoch_root".into(),
         root_ref: arkret_crypto::content_history::content_root_ref(&secret, &context)?,
         root_context: context,
         root_base64url: secret,

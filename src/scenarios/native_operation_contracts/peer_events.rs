@@ -22,7 +22,7 @@ async fn origin_original(station: &ArkretServer, event: &arkret_wire::EventId) -
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         let row = db.query_one("SELECT to_jsonb(f) FROM authority_forward_attempts f JOIN canonical_events e ON e.pk=f.event_pk WHERE e.envelope->>'event_id'=$1", &[&event])?;
         let mut original: Value = row.get(0);
-        let rows = db.query("SELECT to_jsonb(s)||jsonb_build_object('endpoint',b.original) FROM account_device_signer_evidence s JOIN endpoint_authority_bundles b ON b.bundle_id=s.evidence_json #>> '{evidence,endpoint_liveness_attestation,endpoint_bundle_id}' WHERE s.evidence_json #>> '{evidence,event_authorization,event_id}'=$1 ORDER BY s.attested_at DESC,s.evidence_ref", &[&event])?;
+        let rows = db.query("SELECT to_jsonb(s)||jsonb_build_object('endpoint',b.original) FROM account_device_signer_evidence s JOIN endpoint_authority_bundles b ON b.endpoint_bundle_ref=s.evidence_json #>> '{evidence,endpoint_liveness_attestation,endpoint_bundle_ref}' WHERE s.evidence_json #>> '{evidence,event_authorization,event_id}'=$1 ORDER BY s.attested_at DESC,s.evidence_ref", &[&event])?;
         original["device_evidence_originals"] = json!(rows.into_iter().map(|row| row.get::<_, Value>(0)).collect::<Vec<_>>());
         Ok(original)
     }).await?
@@ -210,7 +210,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         .endpoint_auth_bundles
         .iter()
         .find(|row| {
-            row.endpoint_bundle_id == source.endpoint_liveness_attestation.endpoint_bundle_id
+            row.endpoint_bundle_ref == source.endpoint_liveness_attestation.endpoint_bundle_ref
         })
         .context("missing forward endpoint auth bundle")?;
     let recovered = source

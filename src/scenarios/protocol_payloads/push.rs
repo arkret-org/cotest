@@ -90,7 +90,7 @@ async fn unregister_is_idempotent_without_installation(client: &TestActorClient)
                 &client
                     .signed_push_revocation(
                         PushUnregisterDeviceIntent {
-                            registration_id: arkret_push::PushRegistrationId::new(
+                            push_registration_handle: arkret_push::PushRegistrationId::new(
                                 "registration-never-installed",
                             )
                             .map_err(anyhow::Error::msg)?,

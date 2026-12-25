@@ -29,7 +29,7 @@ fn run_vector(vector_id: &str) -> Result<()> {
     let mut matched = 0usize;
     for case in cases
         .iter()
-        .filter(|case| case.get("vector_id").and_then(Value::as_str) == Some(vector_id))
+        .filter(|case| case.get("vector").and_then(Value::as_str) == Some(vector_id))
     {
         matched += 1;
         let input = case

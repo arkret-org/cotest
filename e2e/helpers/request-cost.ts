@@ -36,8 +36,8 @@ type SocketCost = { origin: string; path: string; opened_ms: number; sent_frames
   sent_bytes: number; received_bytes: number;
   received_kinds: Record<string, number>; channel_frame_kinds: Record<string, Record<string, number>>;
   closed_ms: number | null; socket_errors: number;
-  requested_channels: Array<{ channel_id: string; operation_id: string }>;
-  opened_channels: Array<{ channel_id: string; operation_id: string }> };
+  requested_channels: Array<{ channel_key: string; operation: string }>;
+  opened_channels: Array<{ channel_key: string; operation: string }> };
 
 const socketKinds = new Set(["challenge", "welcome", "opened", "data", "control", "closed", "error", "ping", "reauth_required"]);
 const streamKinds = new Set(["delta", "checkpoint", "heartbeat", "catchup_complete", "resync_required", "dropped", "unauthorized", "committed_event", "drain"]);
@@ -118,8 +118,8 @@ export function observeRequestCost(page: Page) {
       try {
         const frame = JSON.parse(payload.toString());
         channels.sent(frame);
-        if (frame.kind === "open" && typeof frame.channel_id === "string" && typeof frame.operation_id === "string") {
-          row.requested_channels.push({ channel_id: frame.channel_id, operation_id: frame.operation_id });
+        if (frame.kind === "open" && typeof frame.channel_key === "string" && typeof frame.operation === "string") {
+          row.requested_channels.push({ channel_key: frame.channel_key, operation: frame.operation });
         }
       } catch { /* Binary or non-JSON frames still contribute their actual bytes. */ }
     });
@@ -131,9 +131,9 @@ export function observeRequestCost(page: Page) {
         // credentials and arbitrary error text must never enter this evidence.
         const kind = socketKinds.has(frame.kind) ? frame.kind : "other";
         row.received_kinds[kind] = (row.received_kinds[kind] ?? 0) + 1;
-        if (typeof frame.channel_id === "string"
-          && row.requested_channels.some(channel => channel.channel_id === frame.channel_id)) {
-          const counts = row.channel_frame_kinds[frame.channel_id] ??= {};
+        if (typeof frame.channel_key === "string"
+          && row.requested_channels.some(channel => channel.channel_key === frame.channel_key)) {
+          const counts = row.channel_frame_kinds[frame.channel_key] ??= {};
           const payloadKind = streamKinds.has(frame.payload?.kind) ? frame.payload.kind : "other";
           const key = kind === "data" || kind === "control" ? `${kind}:${payloadKind}` : kind;
           counts[key] = (counts[key] ?? 0) + 1;

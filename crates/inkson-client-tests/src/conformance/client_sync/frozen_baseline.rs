@@ -432,6 +432,31 @@ async fn parent(test_name: &str, kill_client: bool) -> Result<()> {
     let original_identity = client.identity()?;
     let mut pages = vec![original.clone()];
     let mut observations = vec![first["data"].clone()];
+    let mut initial_profile_commits = std::collections::BTreeMap::new();
+    for realm in &realms {
+        let scan = member
+            .client
+            .sdk()
+            .scan_commit_stream_to_head(
+                arkret_wire::StreamRef::Realm {
+                    realm_id: arkret_wire::RealmId::new(realm.as_str())?,
+                },
+                None,
+                20,
+            )
+            .await?;
+        let profile_cid = scan
+            .committed_events
+            .iter()
+            .rev()
+            .find(|item| {
+                item.reducer_input()
+                    .is_some_and(|ev| ev.kind == arkret_wire::EventKind::RealmProfile)
+            })
+            .map(|item| item.commit().commit_id.clone());
+        initial_profile_commits.insert(realm.clone(), profile_cid);
+    }
+    let profile_commits = RefCell::new(initial_profile_commits);
     let counter = Cell::new(0usize);
     let stop = Cell::new(false);
     let writer_done = Cell::new(false);
@@ -440,17 +465,18 @@ async fn parent(test_name: &str, kill_client: bool) -> Result<()> {
         let result = async {
             while !stop.get() {
                 let realm = &realms[counter.get() % realms.len()];
+                let expected_cid = profile_commits.borrow().get(realm).cloned().flatten();
+                let profile = arkret_models_kernel::events_payloads::realm::RealmProfile::new(
+                    format!("continuous current pressure {}", counter.get()),
+                )?;
+                let payload =
+                    arkret_models_kernel::events_payloads::realm::RealmProfilePayload::new(
+                        expected_cid,
+                        profile,
+                    );
                 let event = member
                     .client
-                    .author_event(
-                        realm,
-                        "ak.realm.profile",
-                        arkret_models_kernel::events_payloads::realm::RealmProfile::new(format!(
-                            "continuous current pressure {}",
-                            counter.get()
-                        ))?
-                        .to_value()?,
-                    )
+                    .author_event(realm, "ak.realm.profile", serde_json::to_value(payload)?)
                     .await?;
                 let commit = submit_and_expect_commit(
                     &member.client,
@@ -459,6 +485,9 @@ async fn parent(test_name: &str, kill_client: bool) -> Result<()> {
                     &event,
                 )
                 .await?;
+                profile_commits
+                    .borrow_mut()
+                    .insert(realm.clone(), Some(commit.commit_id.clone()));
                 accepted.borrow_mut().push(commit);
                 counter.set(counter.get() + 1);
                 tokio::time::sleep(Duration::from_millis(100)).await;

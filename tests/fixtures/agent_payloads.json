@@ -9,8 +9,7 @@
       "event_kind": "ak.agent.pause",
       "payload_def_ref": "agent_pause_payload",
       "payload": {
-        "transition": "pause",
-        "expected_status": "active",
+        "expected_commit_id": "ak:stream_commit:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "status_changed_at": "2026-05-27T05:00:00.000Z",
         "reason": "controller_initiated"
       },
@@ -21,8 +20,7 @@
       "event_kind": "ak.agent.resume",
       "payload_def_ref": "agent_resume_payload",
       "payload": {
-        "transition": "resume",
-        "expected_status": "paused",
+        "expected_commit_id": "ak:stream_commit:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "status_changed_at": "2026-05-27T05:05:00.000Z"
       },
       "expect": "pass"
@@ -32,7 +30,7 @@
       "event_kind": "ak.agent.deactivate",
       "payload_def_ref": "agent_deactivate_payload",
       "payload": {
-        "transition": "deactivate",
+        "expected_commit_id": "ak:stream_commit:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "expected_status": "active",
         "status_changed_at": "2026-05-27T06:00:00.000Z",
         "reason": "controller_revoked"
@@ -50,7 +48,7 @@
           "principal_id": "ak:did_core:web:controller.example",
           "station_id": "ak:did_core:web:station.example"
         },
-        "request_id": "request_id-01999999-0000-7000-8000-00000000c002",
+        "request_id": "ak:request:01999999-0000-7000-8000-00000000c002",
         "proposed_action": "ak.message.create",
         "target": {
           "kind": "realm",
@@ -68,8 +66,8 @@
       "payload_def_ref": "agent_action_approve_payload",
       "reducer_input": true,
       "payload": {
-        "approval_id": "approval_id-01999999-0000-7000-8000-00000000c004",
-        "request_id": "request_id-01999999-0000-7000-8000-00000000c002",
+        "approval_handle": "approval_id-01999999-0000-7000-8000-00000000c004",
+        "request_id": "ak:request:01999999-0000-7000-8000-00000000c002",
         "agent_id": "ak:did_core:web:agent.example",
         "proposed_action": "ak.message.create",
         "target": {
@@ -88,8 +86,8 @@
       "payload_def_ref": "agent_action_reject_payload",
       "reducer_input": false,
       "payload": {
-        "rejection_id": "rejection_id-01999999-0000-7000-8000-00000000c005",
-        "request_id": "request_id-01999999-0000-7000-8000-00000000c003",
+        "rejection_handle": "rejection_id-01999999-0000-7000-8000-00000000c005",
+        "request_id": "ak:request:01999999-0000-7000-8000-00000000c003",
         "agent_id": "ak:did_core:web:agent.example",
         "reason": "policy_violation",
         "rejected_at": "2026-05-27T07:03:00.000Z"
@@ -102,8 +100,7 @@
       "payload_def_ref": "agent_pause_payload",
       "reason": "schema_violation",
       "payload": {
-        "transition": "pause",
-        "expected_status": "active",
+        "expected_commit_id": "ak:stream_commit:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "status_changed_at": "2026-05-27T08:00:00.000Z",
         "unexpected_classification": "agent"
       },

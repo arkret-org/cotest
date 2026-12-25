@@ -885,7 +885,7 @@ pub(crate) async fn exercise_two_station_signal(
         let mut policy: arkret_models_kernel::governance::operation_wire::Policy =
             serde_json::from_value(json!({
                 "id":policy_id, "schema":"ak.schema.policy.v1", "realm_id":realm,
-                "policy_kind":"access", "rules":[{"rule_id":"typing","kind":"action","effect":"deny","actions":[arkret_wire::CapabilityActionId::TYPING_BROADCAST]}],
+                "policy_kind":"access", "rules":[{"rule_key":"typing","kind":"action","effect":"deny","actions":[arkret_wire::CapabilityActionId::TYPING_BROADCAST]}],
                 "default_effect":"allow", "created_by":alice.actor,
                 "created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())
             }))?;

@@ -89,7 +89,7 @@ fn validate_media_binding_fixture_metadata() -> Result<()> {
             bail!("media-binding fixture missing covers_vectors entry {vector_id}");
         }
         if !cases.iter().any(|case| {
-            case.get("vector_id").and_then(Value::as_str) == Some(*vector_id)
+            case.get("vector").and_then(Value::as_str) == Some(*vector_id)
                 && case
                     .get("assertions")
                     .and_then(Value::as_array)
@@ -262,7 +262,13 @@ pub fn run_token_exchange_minimal_vector() -> Result<()> {
         .ok_or_else(|| anyhow!("negative TTL must be rejected"))?;
 
     let token = serde_json::to_value(participant_binding_test_material()?)?;
-    for f in ["scope_ref", "call_id", "actor_id", "endpoint", "focus_id"] {
+    for f in [
+        "scope_ref",
+        "call_id",
+        "actor_id",
+        "endpoint",
+        "focus_handle",
+    ] {
         let mut missing = token.clone();
         missing.as_object_mut().unwrap().remove(f);
         anyhow::ensure!(
@@ -326,7 +332,7 @@ pub fn run_participant_binding_required_vector() -> Result<()> {
         "endpoint",
         "realm_id",
         "call_id",
-        "focus_id",
+        "focus_handle",
         "actor_id",
         "device_id",
         "participant_id",
@@ -357,7 +363,7 @@ fn participant_binding_test_material()
                     "station_id": "ak:did_core:web:station.example.com"
                 }
             },
-            "focus_id": "fra-1",
+            "focus_handle": "fra-1",
             "participant_id": "ak:rtc_participant:0198c2f4-0000-7000-8000-000000000000",
             "media": {
                 "audio_enabled": true,
@@ -400,7 +406,7 @@ fn run_participant_binding_ed25519_vector() -> Result<()> {
     let verifying = issuer.verifying_key();
     let signature = issuer.sign(&input);
     // Calculated independently with Python cryptography Ed25519 and ASCII JCS.
-    const EXPECTED_SIG_HEX: &str = "3601d3e65f5336295b88b44d5642e5077515a99e7d952221ea4a1f8bf40c77e35d9df6004cc65e091274dd499f0ee47ab06c7a1bce5c3d0b58ad687f5305c30a";
+    const EXPECTED_SIG_HEX: &str = "8123f2fe5c0bd7137ab1cff4bb59f1472feaf752e833d35f4d880c27711e4a42dcc81800fb87db00c6b330ee2a334e9a34dc1d182884cffa8bf5f99cd15a6001";
     if hex_lower(&signature.to_bytes()) != EXPECTED_SIG_HEX {
         bail!("participant binding nine-field signature differs from the independent KAT");
     }
@@ -423,7 +429,7 @@ fn run_participant_binding_ed25519_vector() -> Result<()> {
             json!({"kind":"device","device_id":"ak:device:01964137-0000-7000-8000-00000000dead"}),
         ),
         ("expires_at", json!("2099-01-01T00:00:00.000Z")),
-        ("focus_id", json!("fra-2")),
+        ("focus_handle", json!("fra-2")),
         ("participant_id", json!("different-participant")),
         (
             "scope_ref",
@@ -713,7 +719,7 @@ fn recording_context(label: &str, value: &Value) -> Result<Vec<u8>> {
 pub fn run_recording_exporter_label_vector() -> Result<()> {
     use arkret_models_collaboration::events_payloads::call::CallRecordingEncryptionContext;
     let label = ExporterLabelId::RTC_RECORDING_KEY_V1;
-    anyhow::ensure!(label == "ak.rtc-recording-key-v1");
+    anyhow::ensure!(label == "ak.rtc.recording_key.v1");
     let token = serde_json::to_value(participant_binding_test_material()?)?;
     let base = json!({
         "scope_ref":token["scope_ref"],
@@ -721,7 +727,7 @@ pub fn run_recording_exporter_label_vector() -> Result<()> {
         "recording_start_event_id":"ak:event:ARHMhWPvHwsRKYQXNhB6wm4cESEe1fbHz6rJWPRl9wHY"
     });
     let mut service = base.clone();
-    service["focus_id"] = token["focus_id"].clone();
+    service["focus_handle"] = token["focus_handle"].clone();
     service["media_service_id"] = json!("ak:did_core:web:recorder.example");
     let mut endpoint = base;
     endpoint["producer_actor_id"] = token["actor_id"].clone();
@@ -782,7 +788,7 @@ pub fn run_recording_exporter_label_vector() -> Result<()> {
         bad["epoch_id"] = invalid;
         anyhow::ensure!(recording_context(label, &bad).is_err());
     }
-    endpoint["focus_id"] = token["focus_id"].clone();
+    endpoint["focus_handle"] = token["focus_handle"].clone();
     service["realm_id"] = token["scope_ref"]["realm_id"].clone();
     for bad in [endpoint, service, json!({})] {
         anyhow::ensure!(recording_context(label, &bad).is_err());
@@ -826,9 +832,9 @@ pub fn run_media_binding_suite() -> Result<super::SuiteExecutionResult> {
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow!("media-binding case missing name"))?;
         let vector_id = case
-            .get("vector_id")
+            .get("vector")
             .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("media-binding case {name} missing vector_id"))?;
+            .ok_or_else(|| anyhow!("media-binding case {name} missing vector"))?;
         let runner = case
             .get("runner")
             .and_then(Value::as_str)

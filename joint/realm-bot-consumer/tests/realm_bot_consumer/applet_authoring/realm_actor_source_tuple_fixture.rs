@@ -106,7 +106,7 @@ pub(super) async fn continuous_registration_sources(pool: PgPool) {
 
     let second = boxed_step(|| factory.prepare_install(&applet, "continuous-source-realm")).await;
     let second_outcome = boxed_step(|| commit_install_http(fixture, &second)).await;
-    assert_eq!(first_outcome.install_id, second_outcome.install_id);
+    assert_eq!(first_outcome.install_handle, second_outcome.install_handle);
     assert_eq!(
         first_outcome.registration_epoch,
         second_outcome.registration_epoch
@@ -343,18 +343,18 @@ pub(super) async fn continuous_registration_sources(pool: PgPool) {
         #[diesel(sql_type=diesel::sql_types::Text)]
         registration_event_ref: String,
         #[diesel(sql_type=diesel::sql_types::Nullable<diesel::sql_types::Text>)]
-        install_id: Option<String>,
+        install_handle: Option<String>,
     }
     use diesel_async::RunQueryDsl as _;
     let mut conn = fixture.pool.get().await.unwrap();
-    let sources=diesel::sql_query("SELECT grant_id,registration_event_ref,install_id FROM applet_grant_registration_sources WHERE realm_id=$1 AND (grant_id=$2 OR grant_id=$3)")
+    let sources=diesel::sql_query("SELECT grant_id,registration_event_ref,install_handle FROM applet_grant_registration_sources WHERE realm_id=$1 AND (grant_id=$2 OR grant_id=$3)")
         .bind::<diesel::sql_types::Text,_>(fixture.realm.as_str()).bind::<diesel::sql_types::Text,_>(p1.as_str())
         .bind::<diesel::sql_types::Text,_>(p2.as_str()).load::<Frozen>(&mut conn).await.unwrap();
     assert_eq!(sources.len(), 2);
     for row in sources {
         assert_eq!(
-            row.install_id.as_deref(),
-            Some(first_outcome.install_id.as_str())
+            row.install_handle.as_deref(),
+            Some(first_outcome.install_handle.as_str())
         );
         let expected = if row.grant_id == p1.as_str() {
             &first_outcome.registration_event_ref
@@ -456,7 +456,7 @@ pub(super) async fn continuous_registration_sources(pool: PgPool) {
         third_outcome.registration_epoch,
         first_outcome.registration_epoch
     );
-    assert_ne!(third_outcome.install_id, first_outcome.install_id);
+    assert_ne!(third_outcome.install_handle, first_outcome.install_handle);
     let p3 = grant_for(&third, "ak.mls.commit");
     child.issuer_authority_refs = vec![
         IssuerAuthorityRef::Grant {

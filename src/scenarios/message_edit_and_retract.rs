@@ -149,17 +149,18 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
         .await
         .context("send the Message")?;
     let message_event_id = submitted_event_id(&sent)?;
-    let original = serde_json::from_value::<arkret_wire::CommittedEventFullView>(
+    let original_full = serde_json::from_value::<arkret_wire::CommittedEventFullView>(
         author.get_committed_event(&message_event_id).await?,
-    )?
-    .event;
+    )?;
+    let original_commit_id = original_full.commit.commit_id;
+    let original = original_full.event;
 
     // (2) the author's edit is committed on the Realm stream.
     let revise = author
         .author_event(
             &realm_id,
             "ak.message.revise",
-            message_revise_text_payload(&original, "final text")?,
+            message_revise_text_payload(&original, original_commit_id.clone(), "final text")?,
         )
         .await?;
     let (status, revised) = submit(&author, revise.clone()).await?;
@@ -167,12 +168,26 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
         status == StatusCode::OK && revised["status"] == "committed",
         "the author's revise must be committed: {status} {revised}"
     );
+    let revised_commit_id: arkret_wire::StreamCommitId =
+        serde_json::from_value(revised["commit"]["commit_id"].clone())?;
     let (status, replayed) = submit(&author, revise.clone()).await?;
     ensure!(
         status == StatusCode::OK
             && replayed["status"] == "duplicate"
             && replayed["commit"] == revised["commit"],
         "an exact revise replay must return the stored Commit: {status} {replayed}"
+    );
+    let stale_revise = author
+        .author_event(
+            &realm_id,
+            "ak.message.revise",
+            message_revise_text_payload(&original, original_commit_id.clone(), "stale text")?,
+        )
+        .await?;
+    let (stale_status, stale_refused) = submit(&author, stale_revise).await?;
+    ensure!(
+        stale_status == StatusCode::CONFLICT && problem_code(&stale_refused) == "cas_conflict",
+        "a stale expected_commit_id revise must be cas_conflict: {stale_status} {stale_refused}"
     );
 
     // (3) neither a member without an edit action nor an outsider may edit it.
@@ -182,7 +197,7 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
             .author_event(
                 &realm_id,
                 "ak.message.revise",
-                message_revise_text_payload(&original, "not yours")?,
+                message_revise_text_payload(&original, revised_commit_id.clone(), "not yours")?,
             )
             .await?;
         let (status, refused) = submit(editor, foreign).await?;
@@ -306,11 +321,13 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
     .await?;
 
     // (6) a retracted Message cannot be edited again.
+    let redacted_commit_id: arkret_wire::StreamCommitId =
+        serde_json::from_value(current["revision"]["commit_id"].clone())?;
     let too_late = author
         .author_event(
             &realm_id,
             "ak.message.revise",
-            message_revise_text_payload(&original, "too late")?,
+            message_revise_text_payload(&original, redacted_commit_id, "too late")?,
         )
         .await?;
     let (status, refused) = submit(&author, too_late).await?;

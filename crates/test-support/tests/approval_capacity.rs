@@ -150,7 +150,7 @@ fn management_review_union_on_create_and_replace() -> Result<()> {
         let ops = format!("{family}_operations");
         let target = format!("{family}_target");
         let rule = |name, start| {
-            json!({"rule_id":name,"effect":"require_review","kind":family,
+            json!({"rule_key":name,"effect":"require_review","kind":family,
             (ops.clone()):["join"],(target.clone()):{"kind":"all"},"review_requirement":roster(start)})
         };
         for expected in [
@@ -247,7 +247,7 @@ fn private_management_history_requires_all_terminal_rows() -> Result<()> {
         let policy_id =
             arkret_wire::PolicyId::new(format!("ak:policy:0198ff00-0000-7000-8000-{id:012}"))?;
         let value = json!({"schema":"ak.schema.policy.v1","id":policy_id,"realm_id":realm,"policy_kind":"applet",
-            "rules":[{"rule_id":"apply","kind":"applet","effect":if n<=6 {"deny"} else {"allow"},
+            "rules":[{"rule_key":"apply","kind":"applet","effect":if n<=6 {"deny"} else {"allow"},
                 "applet_target":{"kind":"all"},"applet_operations":["join"]}],
             "default_effect":"allow","created_by":{"kind":"account","account_id":{
                 "principal_id":"ak:did_core:web:owner.example","station_id":"ak:did_core:web:station.example"}},

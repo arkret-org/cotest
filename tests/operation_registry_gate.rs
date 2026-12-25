@@ -835,7 +835,7 @@ fn write_minimal_artifacts(
         .map(
             |(operation_id, http, success_shape_kind, request_schema_ref, response_schema_ref)| {
                 let mut row = json!({
-                    "operation_id": operation_id,
+                    "operation": operation_id,
                     "http": http,
                     "success_shape_kind": success_shape_kind
                 });

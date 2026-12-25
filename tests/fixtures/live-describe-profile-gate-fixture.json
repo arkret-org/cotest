@@ -59,7 +59,7 @@
       },
       "describe": {
         "service": "floria",
-        "operation_id": "ak.edge.push.command.notify.v1",
+        "operation": "ak.edge.push.command.notify.v1",
         "supported_profiles": [
           "ak.profile.push_gateway.v1"
         ],
@@ -67,13 +67,7 @@
           "webpush",
           "fcm"
         ],
-        "limits": {
-          "max_request_size_bytes": 65536,
-          "rate_limit_scopes": [
-            "origin_service",
-            "push_key_hash"
-          ]
-        },
+        "limits": {},
         "auth_modes": [
           "http-message-signature",
           "service-id"

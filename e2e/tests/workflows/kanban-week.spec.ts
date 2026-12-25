@@ -241,13 +241,13 @@ test.describe("workflow: kanban week-in-review", () => {
           new URL(response.url()).pathname === "/_arkret/self/events"
             && response.request().method() === "POST"
             && decodeIngressEvents(response.request().postData()).some(event =>
-              event.kind === "ak.strand.restore" && event.payload?.target_ref === cardIds.get(prTask)),
+              event.kind === "ak.strand.restore" && event.payload?.strand_id === cardIds.get(prTask)),
         { timeout: Math.max(1, restoreDeadline - Date.now()) }),
         archivedRow.locator(".card-restore-button").click(),
       ]);
       expect(restoreCardResponse.status()).toBeLessThan(400);
       const restoreCardEvent = decodeIngressEvents(restoreCardResponse.request().postData())
-        .find(event => event.kind === "ak.strand.restore" && event.payload?.target_ref === cardIds.get(prTask));
+        .find(event => event.kind === "ak.strand.restore" && event.payload?.strand_id === cardIds.get(prTask));
       expect(restoreCardEvent).toBeDefined();
       const restoreCardOutcome = await restoreCardResponse.json();
       assertAuthoritySubmitOutcome(restoreCardOutcome, restoreCardEvent!, "week-in-review exact Card restore");
@@ -332,9 +332,13 @@ test.describe("workflow: kanban week-in-review", () => {
         await expect(today.locator(".kanban-card").filter({ hasText: task })).toBeVisible();
       }
       // event-envelope.schema.json is closed: the archive is an ordinary
-      // producer-signed Event whose payload names only the Space
+      // producer-signed Event whose payload names the Space and its CAS guard
       // (space_state_transition_payload).
-      expect(archiveEvent?.payload).toEqual({ space_id: todayListId });
+      expect(archiveEvent?.payload).toEqual({
+        space_id: todayListId,
+        expected_commit_id: expect.stringMatching(/^ak:stream_commit:[A-Za-z0-9_-]{44}$/),
+      });
+      expect(typeof restoreEvent?.payload?.expected_commit_id).toBe("string");
       await stepShot(patPage.page, testInfo, "E-list-restored");
     } finally {
       await patPage.close();

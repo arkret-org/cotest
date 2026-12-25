@@ -2355,7 +2355,7 @@ fn verify_security_evidence_mapping(fixture: &Value) -> Result<()> {
         "blocklist fixture must have one evidence row"
     );
     let evidence = &evidence_rows[0];
-    ensure!(required_str(evidence, "vector_id")? == VECTOR_ID_ACCOUNT_BLOCKLIST_PROJECTION);
+    ensure!(required_str(evidence, "vector")? == VECTOR_ID_ACCOUNT_BLOCKLIST_PROJECTION);
     ensure!(required_str(evidence, "clause_id")? == "AK-NC-072");
     let expected: BTreeMap<&str, &[&str]> = BTreeMap::from([
         (

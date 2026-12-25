@@ -84,7 +84,7 @@ export function requireMockAppletRegistry(): string {
 
 export type GhostInstallAuthority = {
   adminGrantId: string;
-  namespace: { protocol: string; instance_id: string };
+  namespace: { protocol: string; external_instance_id: string };
 };
 
 export function compareCanonical(a:unknown,b:unknown):number{

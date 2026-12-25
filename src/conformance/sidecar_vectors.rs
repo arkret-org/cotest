@@ -96,7 +96,7 @@ fn context() -> Value {
 fn request_binding() -> Value {
     json!({
         "schema": SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1,
-        "exchange_id": "exchange-fixture-0000001",
+        "exchange_handle": "exchange-fixture-0000001",
         "role": "request",
         "request_context": {
             "source_track_ref": {
@@ -114,7 +114,7 @@ fn request_binding() -> Value {
 fn response_binding() -> Value {
     json!({
         "schema": SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1,
-        "exchange_id": "exchange-fixture-0000001",
+        "exchange_handle": "exchange-fixture-0000001",
         "role": "user_facing_response",
         "request_event_id": event_id(4)
     })
@@ -123,7 +123,7 @@ fn response_binding() -> Value {
 fn control() -> Value {
     json!({
         "schema": SchemaId::SIDECAR_EXCHANGE_CONTROL_V1,
-        "exchange_id": "exchange-fixture-0000001",
+        "exchange_handle": "exchange-fixture-0000001",
         "request_event_id": event_id(4),
         "basis_event_ids": [event_id(4), event_id(5)],
         "action": "close",
@@ -137,7 +137,7 @@ fn projection() -> Value {
         "controller_account_id": account(),
         "realm_id": RealmId::from_event_id(&event_id(2)),
         "strand_id": arkret::StrandId::from_event_id(&event_id(8)),
-        "exchange_id": "exchange-fixture-0000001",
+        "exchange_handle": "exchange-fixture-0000001",
         "source_track_ref": {
             "realm_id": realm_id(),
             "strand_id": arkret::StrandId::from_event_id(&event_id(3)),
@@ -184,14 +184,14 @@ fn validate_registry() -> Result<()> {
     let registered = vectors
         .iter()
         .filter(|entry| {
-            entry["vector_id"]
+            entry["vector"]
                 .as_str()
                 .is_some_and(|id| id.starts_with("ak.vector.sidecar."))
         })
         .collect::<Vec<_>>();
     ensure!(
         registered.iter().any(
-            |row| row["vector_id"] == "ak.vector.sidecar.media_authority.v1"
+            |row| row["vector"] == "ak.vector.sidecar.media_authority.v1"
                 && row["status"] == "active"
         ) && registered.len() == ALL_SIDECAR_VECTOR_IDS.len() + 2
             && ALL_SIDECAR_VECTOR_IDS.len() == 17,
@@ -202,7 +202,7 @@ fn validate_registry() -> Result<()> {
             *id,
             VECTOR_ID_SIDECAR_EXISTENCE_PRIVACY | VECTOR_ID_SIDECAR_REVOKE_FAIL_CLOSED
         ) {
-            ensure!(registered.iter().any(|row| row["vector_id"] == *id
+            ensure!(registered.iter().any(|row| row["vector"] == *id
                 && row["status"] == "active"
                 && row["source_refs"].as_array().is_some_and(|refs| {
                     refs.iter()
@@ -211,7 +211,7 @@ fn validate_registry() -> Result<()> {
             continue;
         }
         ensure!(
-            registered.iter().any(|entry| entry["vector_id"] == *id
+            registered.iter().any(|entry| entry["vector"] == *id
                 && entry["status"] == "reserved"
                 && entry["description"]
                     .as_str()
@@ -221,7 +221,7 @@ fn validate_registry() -> Result<()> {
     }
     ensure!(
         registered.iter().any(|entry| {
-            entry["vector_id"] == "ak.vector.sidecar.view_state_closed.v1"
+            entry["vector"] == "ak.vector.sidecar.view_state_closed.v1"
                 && entry["status"] == "active"
                 && entry["applies_to_fixtures"] == json!(["sidecar-view-state-schema-fixture.json"])
         }),
@@ -244,7 +244,7 @@ pub(super) fn run_access() -> Result<super::SuiteExecutionResult> {
             .ok_or_else(|| anyhow!("missing case id"))?;
         ensure!(ids.insert(id));
         let input = &case["input"];
-        let actual = match case["vector_id"].as_str() {
+        let actual = match case["vector"].as_str() {
             Some(VECTOR_ID_SIDECAR_EXISTENCE_PRIVACY) => {
                 ensure!(input["caller"] == "outsider");
                 let clean = [
@@ -489,10 +489,10 @@ pub fn run_sidecar_exchange_projection_recovery_vector() -> Result<()> {
 
 pub fn run_sidecar_exchange_binding_containment_vector() -> Result<()> {
     let mut public = json!({"content": {"kind": "ak.content.text", "body": "shared summary"}});
-    for field in ["exchange_id", "request_context", "sidecar_id"] {
+    for field in ["exchange_handle", "request_context", "sidecar_id"] {
         ensure!(public.get(field).is_none(), "public content leaked {field}");
     }
-    public["exchange_id"] = json!("private");
+    public["exchange_handle"] = json!("private");
     ensure!(
         serde_json::from_value::<RealmCreatePayload>(public).is_err(),
         "closed public create payload accepted private exchange data"

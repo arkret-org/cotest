@@ -616,7 +616,7 @@ pub(super) async fn run() -> Result<()> {
             subject_actor_id: bob.actor.clone(),
             subject_endpoint: arkret_wire::EndpointId::Device { device_id: bob.device.clone() },
             nonce: nonce()?,
-            focus_id: None,
+            focus_handle: None,
             desired_media: None,
         };
         let (status,decision)=peer(&holder.station,&holder.station,"/_arkret/peer/calls/invitations/admission/resolve",&request).await?;

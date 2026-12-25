@@ -29,7 +29,7 @@ def component():
     room = provider + "/rooms/" + strand
     content = b"component actual public bytes"
     bodies = [content, b"private", b"unlisted", b"orphan"]
-    refs = ["ak:blob:sha256:" + hashlib.sha256(value).hexdigest() for value in bodies]
+    refs = ["ak:blob:" + encoded(b"\x01" + hashlib.sha256(value).digest()) for value in bodies]
     times = ["2026-11-16T00:00:00Z", "2026-11-16T00:05:00Z"]
     request = {"asset_ref": refs[0], "requester_id": station, "strand_id": strand}
     binding = {"profile": "ak.profile.mimi_interop.v1", "mimi_room_uri": room,
@@ -74,8 +74,8 @@ def component():
     final = copy.deepcopy(after)
     final.update(committed=list(originals.values()), binding=[current("revoked")], policy=[current("restored")])
     directory = {"service_id": station, "mimi": {"provider_id": provider, "features": ["consent", "proxy_download"],
-                 "endpoints": [{"endpoint_id": "consent", "relative_path": "/consent"},
-                               {"endpoint_id": "proxy_download", "relative_path": "/_arkret/peer/mimi/media/proxy-download"}]}}
+                 "endpoints": [{"endpoint_kind": "consent", "relative_path": "/consent"},
+                               {"endpoint_kind": "proxy_download", "relative_path": "/_arkret/peer/mimi/media/proxy-download"}]}}
     empty = copy.deepcopy(directory)
     empty["mimi"].update(features=["consent"], endpoints=[directory["mimi"]["endpoints"][0]])
     exchange = {"operation_id": proof.OPERATION, "method": "POST", "url": "https://component.example/_arkret/peer/mimi/media/proxy-download",

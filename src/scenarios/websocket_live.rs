@@ -110,12 +110,12 @@ pub async fn send(socket: &mut Socket, frame: &WebSocketClientFrame) -> Result<(
         ))
         .await?;
     if let WebSocketClientFrame::Open {
-        channel_id,
-        operation_id,
+        channel_key,
+        operation,
         ..
     } = frame
     {
-        socket.operations.insert(channel_id.clone(), *operation_id);
+        socket.operations.insert(channel_key.clone(), *operation);
     }
     Ok(())
 }
@@ -134,40 +134,40 @@ pub async fn next(socket: &mut Socket) -> Result<WebSocketServerFrame> {
                     .map_err(|error| {
                         anyhow::anyhow!("server direction/schema: {}", error.message)
                     })?;
-                if let WebSocketServerFrame::Ping { ping_id, .. } = frame {
-                    send(socket, &WebSocketClientFrame::Pong { ping_id }).await?;
+                if let WebSocketServerFrame::Ping { ping_nonce, .. } = frame {
+                    send(socket, &WebSocketClientFrame::Pong { ping_nonce }).await?;
                 } else {
                     match &frame {
-                        WebSocketServerFrame::Opened { channel_id } => {
-                            let operation_id = socket
+                        WebSocketServerFrame::Opened { channel_key } => {
+                            let operation = socket
                                 .operations
-                                .get(channel_id)
+                                .get(channel_key)
                                 .context("opened unrequested channel")?;
                             eprintln!(
-                                "[websocket-live] opened channel={channel_id} operation={operation_id}"
+                                "[websocket-live] opened channel={channel_key} operation={operation}"
                             );
                         }
                         WebSocketServerFrame::ChannelError {
-                            channel_id, error, ..
+                            channel_key, error, ..
                         } => eprintln!(
-                            "[websocket-live] channel_error channel={channel_id} code={}",
+                            "[websocket-live] channel_error channel={channel_key} code={}",
                             error.code
                         ),
                         WebSocketServerFrame::ChannelControl {
-                            channel_id,
+                            channel_key,
                             payload: WebSocketChannelControlPayload::Account(control),
                             ..
                         } => eprintln!(
-                            "[websocket-live] control channel={channel_id} kind={:?} cursor_present={}",
+                            "[websocket-live] control channel={channel_key} kind={:?} cursor_present={}",
                             control.kind,
                             control.cursor.is_some()
                         ),
                         WebSocketServerFrame::ChannelControl {
-                            channel_id,
+                            channel_key,
                             payload: WebSocketChannelControlPayload::Events(control),
                             ..
                         } => eprintln!(
-                            "[websocket-live] control channel={channel_id} kind={:?} cursor_present={}",
+                            "[websocket-live] control channel={channel_key} kind={:?} cursor_present={}",
                             control.kind,
                             control.cursor.is_some()
                         ),
@@ -197,10 +197,10 @@ pub async fn until(
                 return Ok(frame);
             }
             if let WebSocketServerFrame::ChannelError {
-                channel_id, error, ..
+                channel_key, error, ..
             } = frame
             {
-                bail!("unexpected channel error {channel_id}: {}", error.code);
+                bail!("unexpected channel error {channel_key}: {}", error.code);
             }
         }
     })
@@ -213,21 +213,21 @@ pub fn auth(
     challenge: &WebSocketServerFrame,
     jti: &str,
 ) -> Result<WebSocketClientFrame> {
-    let (connection_id, nonce) = match challenge {
+    let (connection_nonce, nonce) = match challenge {
         WebSocketServerFrame::Challenge {
-            connection_id,
+            connection_nonce,
             nonce,
             ..
-        } => (connection_id, nonce),
+        } => (connection_nonce, nonce),
         _ => bail!("authentication requires the initial socket challenge"),
     };
-    authenticate_nonce(client, url, connection_id, nonce, jti)
+    authenticate_nonce(client, url, connection_nonce, nonce, jti)
 }
 
 fn authenticate_nonce(
     client: &TestActorClient,
     url: &str,
-    connection_id: &str,
+    connection_nonce: &str,
     nonce: &str,
     jti: &str,
 ) -> Result<WebSocketClientFrame> {
@@ -245,7 +245,7 @@ fn authenticate_nonce(
         signing_key,
     )?;
     Ok(WebSocketClientFrame::Authenticate {
-        connection_id: connection_id.to_owned(),
+        connection_nonce: connection_nonce.to_owned(),
         session_grant: grant.clone(),
         dpop_proof: proof.compact_jws,
     })
@@ -351,15 +351,15 @@ pub async fn open(
     send(
         socket,
         &WebSocketClientFrame::Open {
-            channel_id: id.to_owned(),
-            operation_id: operation,
+            channel_key: id.to_owned(),
+            operation,
             parameters,
         },
     )
     .await?;
     until(
         socket,
-        |frame| matches!(frame,WebSocketServerFrame::Opened {channel_id} if channel_id==id),
+        |frame| matches!(frame,WebSocketServerFrame::Opened {channel_key} if channel_key==id),
     )
     .await
     .with_context(|| format!("open {id}"))?;
@@ -373,23 +373,23 @@ pub async fn open(
 pub fn cursor(frame: &WebSocketServerFrame, id: &str) -> Option<String> {
     match frame {
         WebSocketServerFrame::Data {
-            channel_id,
+            channel_key,
             payload: WebSocketDataPayload::Account(frame),
-        } if channel_id == id => frame.cursor.clone(),
+        } if channel_key == id => frame.cursor.clone(),
         WebSocketServerFrame::ChannelControl {
-            channel_id,
+            channel_key,
             payload: WebSocketChannelControlPayload::Account(frame),
             ..
-        } if channel_id == id => frame.cursor.clone(),
+        } if channel_key == id => frame.cursor.clone(),
         WebSocketServerFrame::Data {
-            channel_id,
+            channel_key,
             payload: WebSocketDataPayload::Events(frame),
-        } if channel_id == id => frame.cursor.clone(),
+        } if channel_key == id => frame.cursor.clone(),
         WebSocketServerFrame::ChannelControl {
-            channel_id,
+            channel_key,
             payload: WebSocketChannelControlPayload::Events(frame),
             ..
-        } if channel_id == id => frame.cursor.clone(),
+        } if channel_key == id => frame.cursor.clone(),
         _ => None,
     }
 }
@@ -468,9 +468,9 @@ impl LiveSignalReader {
             loop {
                 match next(&mut self.0).await? {
                     WebSocketServerFrame::Data {
-                        channel_id,
+                        channel_key,
                         payload: WebSocketDataPayload::Events(frame),
-                    } if channel_id == "events-1" => {
+                    } if channel_key == "events-1" => {
                         if let Some(CommittedEventSubscribeFramePayload::CommittedEvent(view)) =
                             frame.payload
                             && view.commit().commit_id == expected.commit.commit_id
@@ -482,10 +482,10 @@ impl LiveSignalReader {
                         }
                     }
                     WebSocketServerFrame::ChannelControl {
-                        channel_id,
+                        channel_key,
                         payload: WebSocketChannelControlPayload::Events(frame),
                         ..
-                    } if channel_id == "events-1" && frame.is_terminal() => {
+                    } if channel_key == "events-1" && frame.is_terminal() => {
                         bail!(
                             "durable Events rail ended before exact transition: {:?}",
                             frame.kind
@@ -519,23 +519,23 @@ impl LiveSignalReader {
         loop {
             match next(&mut self.0).await? {
                 WebSocketServerFrame::Data {
-                    channel_id,
+                    channel_key,
                     payload: WebSocketDataPayload::Signal(frame),
-                } if channel_id == "signal-1" => return Ok(Some(*frame)),
+                } if channel_key == "signal-1" => return Ok(Some(*frame)),
                 WebSocketServerFrame::ChannelControl {
-                    channel_id,
+                    channel_key,
                     payload: WebSocketChannelControlPayload::Heartbeat(_),
                     ..
-                } if channel_id == "signal-1" => {
+                } if channel_key == "signal-1" => {
                     return Ok(Some(
                         arkret_models_collaboration::SignalStreamFrame::Heartbeat,
                     ));
                 }
                 WebSocketServerFrame::ChannelControl {
-                    channel_id,
+                    channel_key,
                     payload: WebSocketChannelControlPayload::Signal(frame),
                     ..
-                } if channel_id == "signal-1" => return Ok(Some(*frame)),
+                } if channel_key == "signal-1" => return Ok(Some(*frame)),
                 WebSocketServerFrame::ChannelError { error, .. } => {
                     bail!("shared Signal socket channel error: {}", error.code)
                 }
@@ -667,79 +667,79 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
     send(
         &mut socket,
         &WebSocketClientFrame::Open {
-            channel_id: "over-capacity".to_owned(),
-            operation_id: committed,
+            channel_key: "over-capacity".to_owned(),
+            operation: committed,
             parameters: events(&realm, None)?,
         },
     )
     .await?;
     until(&mut socket, |frame| {
-        matches!(frame,WebSocketServerFrame::ChannelError {channel_id,error,..}
-        if channel_id=="over-capacity" && error.code==arkret_wire::ErrorCode::RateLimited)
+        matches!(frame,WebSocketServerFrame::ChannelError {channel_key,error,..}
+        if channel_key=="over-capacity" && error.code==arkret_wire::ErrorCode::RateLimited)
     })
     .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_id,..} if channel_id=="over-capacity")).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_key,..} if channel_key=="over-capacity")).await?;
     for index in 0..13 {
         let id = format!("capacity-{index}");
         send(
             &mut socket,
             &WebSocketClientFrame::Close {
-                channel_id: id.clone(),
+                channel_key: id.clone(),
                 reason: WebSocketCloseReason::ClientRequest,
             },
         )
         .await?;
         until(
             &mut socket,
-            |frame| matches!(frame,WebSocketServerFrame::Closed {channel_id,..} if channel_id==&id),
+            |frame| matches!(frame,WebSocketServerFrame::Closed {channel_key,..} if channel_key==&id),
         )
         .await?;
     }
     send(
         &mut socket,
         &WebSocketClientFrame::Open {
-            channel_id: "bad-cursor".to_owned(),
-            operation_id: committed,
+            channel_key: "bad-cursor".to_owned(),
+            operation: committed,
             parameters: events(&realm, Some("ak:cursor:AAAAAAAAAAAAAAAAAAAAAA".to_owned()))?,
         },
     )
     .await?;
     until(&mut socket, |frame| {
-        matches!(frame,WebSocketServerFrame::ChannelError {channel_id,error,..}
-        if channel_id=="bad-cursor" && error.code==arkret_wire::ErrorCode::InvalidRequest)
+        matches!(frame,WebSocketServerFrame::ChannelError {channel_key,error,..}
+        if channel_key=="bad-cursor" && error.code==arkret_wire::ErrorCode::InvalidRequest)
     })
     .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_id,..} if channel_id=="bad-cursor")).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_key,..} if channel_key=="bad-cursor")).await?;
     eprintln!(
         "[websocket-live] channel_limit_16=1 refused_17th_isolated=1 invalid_cursor_isolated=1"
     );
     socket
         .send(Message::Text(
-            r#"{"kind":"open","channel_id":"missing-selector","parameters":{"invalid":true}}"#
+            r#"{"kind":"open","channel_key":"missing-selector","parameters":{"invalid":true}}"#
                 .into(),
         ))
         .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError {channel_id,error,..} if channel_id=="missing-selector" && error.code==arkret_wire::ErrorCode::InvalidRequest)).await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_id,..} if channel_id=="missing-selector")).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError {channel_key,error,..} if channel_key=="missing-selector" && error.code==arkret_wire::ErrorCode::InvalidRequest)).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_key,..} if channel_key=="missing-selector")).await?;
     send(
         &mut socket,
         &WebSocketClientFrame::Close {
-            channel_id: "events-1".to_owned(),
+            channel_key: "events-1".to_owned(),
             reason: WebSocketCloseReason::ClientRequest,
         },
     )
     .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_id,..} if channel_id=="events-1")).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_key,..} if channel_key=="events-1")).await?;
     send(
         &mut socket,
         &WebSocketClientFrame::Open {
-            channel_id: "events-1".to_owned(),
-            operation_id: committed,
+            channel_key: "events-1".to_owned(),
+            operation: committed,
             parameters: events(&realm, Some(events_cursor.clone()))?,
         },
     )
     .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError {channel_id,error,..} if channel_id=="events-1" && error.code==arkret_wire::ErrorCode::FailedPrecondition)).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError {channel_key,error,..} if channel_key=="events-1" && error.code==arkret_wire::ErrorCode::FailedPrecondition)).await?;
     open(
         &mut socket,
         "events-2",
@@ -747,7 +747,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
         committed,
     )
     .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelControl {channel_id,payload:WebSocketChannelControlPayload::Events(frame),..} if channel_id=="events-2" && frame.kind==arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind::CatchupComplete)).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelControl {channel_key,payload:WebSocketChannelControlPayload::Events(frame),..} if channel_key=="events-2" && frame.kind==arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind::CatchupComplete)).await?;
     let add_member = alice.add_member(&realm, &bob);
     tokio::pin!(add_member);
     let mut tail = None;
@@ -756,7 +756,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
             result = &mut add_member => { result.context("accept member while serving socket heartbeats")?; break; }
             frame = next(&mut socket) => {
                 let frame = frame.context("live socket during member admission")?;
-                if matches!(&frame,WebSocketServerFrame::Data {channel_id,payload:WebSocketDataPayload::Events(_)} if channel_id=="events-2") {
+                if matches!(&frame,WebSocketServerFrame::Data {channel_key,payload:WebSocketDataPayload::Events(_)} if channel_key=="events-2") {
                     tail = Some(frame);
                 }
             }
@@ -765,7 +765,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
     let data = if let Some(frame) = tail {
         frame
     } else {
-        until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Data {channel_id,payload:WebSocketDataPayload::Events(_)} if channel_id=="events-2")).await.context("committed tail after member admission")?
+        until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Data {channel_key,payload:WebSocketDataPayload::Events(_)} if channel_key=="events-2")).await.context("committed tail after member admission")?
     };
     ensure!(
         cursor(&data, "events-2").is_none(),
@@ -836,9 +836,9 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
         loop {
             match next(&mut replay).await? {
                 WebSocketServerFrame::Data {
-                    channel_id,
+                    channel_key,
                     payload: WebSocketDataPayload::Events(frame),
-                } if channel_id == "redelivery" => {
+                } if channel_key == "redelivery" => {
                     trace.push(&frame)?;
                     let commit = frame.committed_event().context("replayed event")?.commit();
                     if commit.event_ref == expected {
@@ -847,9 +847,9 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
                     last_position = Some(commit.stream_position);
                 }
                 WebSocketServerFrame::ChannelControl {
-                    channel_id,
+                    channel_key,
                     payload: WebSocketChannelControlPayload::Events(frame),
-                } if channel_id == "redelivery" => {
+                } if channel_key == "redelivery" => {
                     trace.push(&frame)?;
                     ensure!(
                         frame.anchored_stream_commits.is_none(),
@@ -1021,7 +1021,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
         committed,
     )
     .await?;
-    until(&mut resumed,|frame|matches!(frame,WebSocketServerFrame::ChannelControl {channel_id,payload:WebSocketChannelControlPayload::Events(frame),..} if channel_id=="events-resume" && frame.kind==arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind::CatchupComplete)).await?;
+    until(&mut resumed,|frame|matches!(frame,WebSocketServerFrame::ChannelControl {channel_key,payload:WebSocketChannelControlPayload::Events(frame),..} if channel_key=="events-resume" && frame.kind==arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind::CatchupComplete)).await?;
     open(
         &mut resumed,
         "signal-resume",
@@ -1036,7 +1036,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
     let (mut malformed, _) = authenticated(&server, &alice).await?;
     malformed
         .send(Message::Text(
-            r#"{"kind":"pong","kind":"pong","ping_id":"duplicate"}"#.into(),
+            r#"{"kind":"pong","kind":"pong","ping_nonce":"duplicate"}"#.into(),
         ))
         .await?;
     closed(&mut malformed, 1002)
@@ -1103,7 +1103,10 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
         &principal.device_signing_key.verifying_key(),
     )?;
     let refreshed = server.client_with_founding_device_grant(principal, new_grant.clone())?;
-    let WebSocketClientFrame::Authenticate { connection_id, .. } = initial else {
+    let WebSocketClientFrame::Authenticate {
+        connection_nonce, ..
+    } = initial
+    else {
         bail!("missing initial connection binding")
     };
     let WebSocketServerFrame::ReauthRequired { nonce, .. } = challenge else {
@@ -1114,7 +1117,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
         &authenticate_nonce(
             &refreshed,
             &socket_url(&server)?,
-            &connection_id,
+            &connection_nonce,
             &nonce,
             &fresh_jti(),
         )?,

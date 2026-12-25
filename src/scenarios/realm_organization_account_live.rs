@@ -80,7 +80,7 @@ pub async fn run() -> Result<()> {
     let organization = arkret_wire::project_did_to_core_id(&did)?;
     let time = arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now());
     let statement: RealmOrganizationPayload = serde_json::from_value(json!({
-        "statement_id":"organization-account-positive","organization_id":organization,
+        "statement_handle":"organization-account-positive","organization_id":organization,
         "relationship":"owner","status":"active","control_scopes":["official_badge"],"issued_at":time,
         "authorization":{"issuer_id":organization,"issuer_role":"organization",
         "verification_method":format!("{did}#{multibase}"),"signed_at":time,"proof":"placeholder"}}))?;

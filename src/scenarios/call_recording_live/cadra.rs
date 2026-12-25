@@ -411,7 +411,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     }
     let visible = Vec::<PlaintextVisibleService>::from(vec![PlaintextVisibleService::new(
         source.clone(),
-        "media",
+        arkret_wire::ServiceKind::MediaService,
         vec![arkret_wire::PlaintextDataClassKind::MediaPlaintext],
         vec![
             if transcript {
@@ -432,7 +432,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     bundle.media_service_decryption_allowed = Some(true);
     let base = format!("https://{address}");
     let descriptor_payload = json!({"value":{"service_id":source,"recording_supported":true,"transcription_supported":transcript,
-        "foci":[{"focus_id":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",base),"connect_url":base.replace("https:","wss:")} ]}});
+        "foci":[{"focus_handle":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",base),"connect_url":base.replace("https:","wss:")} ]}});
     let policy_original = owner_event(
         &member,
         &realm,
@@ -659,7 +659,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         recording_id: start_payload.recording_id.clone(),
         recording_start_event_id: start.event.event_id.clone(),
         origin: CaptureOrigin::MediaService {
-            focus_id: "recording-focus".into(),
+            focus_handle: "recording-focus".into(),
             media_service_id: source.clone(),
         },
     };
@@ -1058,7 +1058,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             capture_kind: start_payload.capture_kind,
             scope_ref: start.event.scope_ref.clone(),
             call_id: call.clone(),
-            focus_id: "recording-focus".to_owned(),
+            focus_handle: "recording-focus".to_owned(),
             recording_id: start_payload.recording_id.clone(),
             start_event_id: start.event.event_id.clone(),
             start_commit_id: start.commit.commit_id.clone(),
@@ -1239,7 +1239,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         let id = start.event.event_id.to_string();
         let committed = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
         let mut pg=postgres::Client::connect(&db_check,postgres::NoTls)?;
-        let row=pg.query_one("SELECT count(*),bool_and(u.charged_bytes=u.size_bytes AND u.size_bytes=octet_length(b.capture_bytes) AND b.id='ak:blob:sha256:'||encode(sha256(b.capture_bytes),'hex') AND u.blob_ref=$2) FROM capture_blob_commits u JOIN blobs b ON b.id=u.blob_ref WHERE u.start_event_id=$1", &[&id,&blob])?;
+        let row=pg.query_one("SELECT count(*),bool_and(u.charged_bytes=u.size_bytes AND u.size_bytes=octet_length(b.capture_bytes) AND b.id='ak:blob:'||rtrim(translate(encode('\\x01'::bytea||sha256(b.capture_bytes),'base64'),'+/'||E'\\n','-_'),'=') AND u.blob_ref=$2) FROM capture_blob_commits u JOIN blobs b ON b.id=u.blob_ref WHERE u.start_event_id=$1", &[&id,&blob])?;
         ensure!(row.get::<_,i64>(0)==1 && row.get::<_,bool>(1));
         let row = pg.query_one("SELECT to_jsonb(u)::text, b.capture_bytes FROM capture_blob_commits u JOIN blobs b ON b.id=u.blob_ref WHERE u.start_event_id=$1", &[&id])?;
         Ok(json!({"commit": serde_json::from_str::<serde_json::Value>(row.get(0))?,

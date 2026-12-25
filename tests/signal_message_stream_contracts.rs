@@ -168,7 +168,7 @@ fn fixture_and_closed_message_create_identity_contract_are_present() {
     assert_eq!(fixture["cases"].as_array().unwrap().len(), 6);
     assert!(fixture["cases"].as_array().unwrap().iter().any(|case| {
         case["case_id"] == "recipient_dual_action_authority_matrix"
-            && case["vector_id"] == "ak.vector.signal.message_stream.v1"
+            && case["vector"] == "ak.vector.signal.message_stream.v1"
     }));
 
     let illegal = json!({

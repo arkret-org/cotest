@@ -550,7 +550,8 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
                         GrantConstraintEffect::RequireReview
                     },
                 );
-                constraint.allowed_session_ids = vec!["unavailable-private-session".into()];
+                constraint.allowed_session_chain_handles =
+                    vec!["unavailable-private-session".into()];
                 if historical {
                     product.grants[0]
                         .constraints

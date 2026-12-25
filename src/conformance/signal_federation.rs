@@ -122,7 +122,7 @@ pub fn run_signal_device_authorization_domain_vector() -> Result<()> {
         .and_then(|cases| {
             cases.iter().find(|case| {
                 case.get("case_id").and_then(Value::as_str) == Some("device_authorization_domain")
-                    && case.get("vector_id").and_then(Value::as_str)
+                    && case.get("vector").and_then(Value::as_str)
                         == Some(VECTOR_ID_SIGNAL_DEVICE_AUTHORIZATION_DOMAIN)
             })
         })

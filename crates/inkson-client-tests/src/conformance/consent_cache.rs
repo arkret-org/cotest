@@ -245,7 +245,7 @@ fn invited_token(
         call_id: request.invitation.call_id.clone(),
         actor_id: context.holder.actor.clone(),
         endpoint: member_endpoint(&context.holder),
-        focus_id: "consent-focus".to_owned(),
+        focus_handle: "consent-focus".to_owned(),
         capability_refs: None,
         desired_media: Some(CallMediaDesiredMedia {
             audio: Some(media.audio),
@@ -293,7 +293,7 @@ async fn exchange(
 async fn install_media(context: &ConsentCallContext, kind: &str, connect: &str) -> Result<()> {
     let value: arkret_models_kernel::events_payloads::realm::RealmMediaServiceValue =
         serde_json::from_value(serde_json::json!({
-            "service_id":context.stations.server(1).service_id(),"foci":[{"focus_id":"consent-focus","focus_kind":kind,
+            "service_id":context.stations.server(1).service_id(),"foci":[{"focus_handle":"consent-focus","focus_kind":kind,
             "token_endpoint":context.stations.server(1).url("/_arkret/self/calls/media-tokens/issue"),"connect_url":connect}],
             "default_call_mode":"sfu","allowed_call_modes":["sfu"]
         }))?;
@@ -502,7 +502,7 @@ async fn accept_roster(
         "call_id":outcome.call_id,"roster_delta":{"operation":"join","participant":{
             "actor_id":outcome.actor_id,"endpoint":outcome.endpoint,
             "joined_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::from_parts(arkret_canonical::Timestamp::now().as_second().div_euclid(300)*300,0).unwrap()),
-            "media":outcome.media,"focus_id":outcome.focus_id,
+            "media":outcome.media,"focus_handle":outcome.focus_handle,
             "participant_id":outcome.participant_id,"participant_binding":outcome.participant_binding
         }}
     })).await?;
@@ -1172,7 +1172,7 @@ async fn sfu_media(
         let event=member.client.author_event(context.realm.as_str(),EventKind::CallState.as_str(),serde_json::json!({
             "call_id":request.call_id,"roster_delta":{"operation":"join","participant":{
                 "actor_id":session.actor_id,"endpoint":request.endpoint,
-                "focus_id":session.focus_id,"participant_id":session.participant_id,
+                "focus_handle":session.focus_handle,"participant_id":session.participant_id,
                 "participant_binding":session.participant_binding,"media":{"audio":session.desired_media.audio,"video":session.desired_media.video,"screen":session.desired_media.screen}
             }}
         })).await?;
@@ -2403,7 +2403,7 @@ async fn direct_actor_refresh_matrix(
                 account.station_id = context.stations.server(0).service_id().clone();
                 request.actor_id = arkret_wire::ActorId::account(account);
             }
-            3 => request.focus_id = "wrong-focus".into(),
+            3 => request.focus_handle = "wrong-focus".into(),
             4 => {
                 if let CallMediaJoinContext::Refresh(join) = &mut request.join_context {
                     join.participant_id =

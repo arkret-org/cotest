@@ -89,7 +89,7 @@ fn validate_call_state_media_lifecycle_fixture_metadata() -> Result<()> {
             bail!("call-state media-lifecycle fixture missing covers_vectors entry {vector_id}");
         }
         if !cases.iter().any(|case| {
-            case.get("vector_id").and_then(Value::as_str) == Some(*vector_id)
+            case.get("vector").and_then(Value::as_str) == Some(*vector_id)
                 && case
                     .get("assertions")
                     .and_then(Value::as_array)
@@ -240,7 +240,7 @@ fn valid_recording_artifact() -> CallRecordingArtifact {
         // The content-addressed blob ref is the only ciphertext digest carrier
         // the artifact has (`conformance/encoding.md` §4.0.1); there is no
         // sibling content_digest or ciphertext_digest beside it.
-        blob_ref: BlobRef::new(format!("ak:blob:{}", hash('a'))).unwrap(),
+        blob_ref: BlobRef::from_digest(arkret_canonical::DigestSuite::Sha256, [0xaa; 32]),
         // One full 1 MiB plaintext segment plus its 16-byte AEAD tag.
         size_bytes: 1_048_592,
         duration_ms: 42_000,
@@ -255,7 +255,7 @@ fn valid_recording_artifact() -> CallRecordingArtifact {
                 call_id: call_id(),
 
                 recording_id,
-                origin:arkret_models_collaboration::events_payloads::call::CaptureOrigin::MediaService{focus_id:"fra-1".into(),media_service_id:DidCoreId::new("ak:did_core:web:recorder.example").unwrap()},
+                origin:arkret_models_collaboration::events_payloads::call::CaptureOrigin::MediaService{focus_handle:"fra-1".into(),media_service_id:DidCoreId::new("ak:did_core:web:recorder.example").unwrap()},
                 recording_start_event_id: start_event_id(),
             },
             key_ref: EncryptedAttachmentKeyRef {
@@ -472,6 +472,21 @@ pub fn run_recording_result_artifact_shape_vector() -> Result<()> {
         true,
     )
     .map_err(|code| anyhow::anyhow!("valid recording artifact unexpectedly rejected: {code}"))?;
+
+    for terminal_from in ["ready", "failed"] {
+        let mut from_terminal =
+            serde_json::to_value(ready_call_state_payload(Some(valid_recording_artifact())))
+                .unwrap();
+        from_terminal["recording_transition"]["from"] = json!(terminal_from);
+        if cotest_test_support::wire::validate_spec_json_value(
+            "schemas/event-payload.schema.json#/$defs/call_state_payload",
+            &from_terminal,
+        )
+        .is_ok()
+        {
+            bail!("recording_transition from terminal state {terminal_from} must be schema_violation");
+        }
+    }
     Ok(())
 }
 
@@ -486,7 +501,7 @@ fn transcribe_authorised(has_transcribe_cap: bool) -> std::result::Result<(), &'
     }
 }
 
-/// Transcript artifacts MUST use the dedicated `ak-rtc-transcript-key/v1`
+/// Transcript artifacts MUST use the dedicated `ak.rtc.transcript_key.v1`
 /// label with a non-empty Context; reusing the SFrame / recording label or an
 /// empty Context fails closed with `transcription_artifact_pipeline_bypassed`.
 fn transcript_key_source_ok(
@@ -565,7 +580,7 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
     let transcript_context = [
         "scope_ref",
         "call_id",
-        "focus_id",
+        "focus_handle",
         "recording_id",
         "media_service_id",
         "transcript_start_event_id",
@@ -671,6 +686,19 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
         json!("vendor_timeout");
     if serde_json::from_value::<CallStatePayload>(unknown_failure).is_ok() {
         bail!("unregistered transcript failure reason must be schema_violation");
+    }
+
+    for terminal_from in ["ready", "failed"] {
+        let mut from_terminal = serde_json::to_value(&ready)?;
+        from_terminal["transcript_transition"]["from"] = json!(terminal_from);
+        if cotest_test_support::wire::validate_spec_json_value(
+            "schemas/event-payload.schema.json#/$defs/call_state_payload",
+            &from_terminal,
+        )
+        .is_ok()
+        {
+            bail!("transcript_transition from terminal state {terminal_from} must be schema_violation");
+        }
     }
 
     // The three labels are mutually distinct (no cross-label reuse).
@@ -842,9 +870,9 @@ pub fn run_call_media_lifecycle_suite() -> Result<super::SuiteExecutionResult> {
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow::anyhow!("media-lifecycle case missing name"))?;
         let vector_id = case
-            .get("vector_id")
+            .get("vector")
             .and_then(Value::as_str)
-            .ok_or_else(|| anyhow::anyhow!("media-lifecycle case {name} missing vector_id"))?;
+            .ok_or_else(|| anyhow::anyhow!("media-lifecycle case {name} missing vector"))?;
         let runner = case
             .get("runner")
             .and_then(Value::as_str)

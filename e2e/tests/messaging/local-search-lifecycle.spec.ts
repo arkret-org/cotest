@@ -129,6 +129,7 @@ test("0540 real local search rechecks late-join history and preserves revision s
     const revision = signedEventEnvelope({ actorId: owner.user.id, realmId,
       kind: "ak.message.revise", payload: { message_id: messageId,
         creation_context: created.creation_context,
+        expected_commit_id: created.commit_id,
         content: { kind: "ak.content.text", body: revisedBody } } });
     await submitSignedEventApi(request, ownerToken, revision, { context: "search current Message revision" });
     await flow.page.gotoTimelineRealm(realmId);

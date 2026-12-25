@@ -144,7 +144,7 @@ pub fn run_genesis_join_policy_bundle_vector() -> Result<()> {
     let join_policy = json!({
         "combinator": "all",
         "gates": [{
-            "gate_id": "open",
+            "gate_key": "open",
             "kind": "principal_admission",
             "auto_resolve": true,
             "allowed_principal_ids": ["ak:did_core:web:alice.example"]

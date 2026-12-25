@@ -470,6 +470,8 @@ async fn lifecycle_refusals(
         .as_ref()
         .context("actual accepted issuer request")?;
     let issue_url = format!("{}/_arkret/gate/account/session-grants", coauth.base_url());
+    let pause_expected_commit_id =
+        super::current_agent_status_commit_id(controller, &agent.agent_pcr).await?;
     let paused = super::sign(
         arkret_event_draft::build_agent_pause_intent(
             ActorId::account(agent.agent_account.clone()),
@@ -478,6 +480,7 @@ async fn lifecycle_refusals(
                 realm_id: agent.agent_pcr.clone(),
             },
             agent.delegation.clone(),
+            pause_expected_commit_id,
             None,
             arkret_canonical::Timestamp::now(),
         )?
@@ -511,6 +514,8 @@ async fn lifecycle_refusals(
         pause_started,
     )
     .await?;
+    let resume_expected_commit_id =
+        super::current_agent_status_commit_id(controller, &agent.agent_pcr).await?;
     let resumed = super::sign(
         arkret_event_draft::build_agent_resume_intent(
             ActorId::account(agent.agent_account.clone()),
@@ -519,6 +524,7 @@ async fn lifecycle_refusals(
                 realm_id: agent.agent_pcr.clone(),
             },
             agent.delegation.clone(),
+            resume_expected_commit_id,
             arkret_canonical::Timestamp::now(),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
@@ -582,6 +588,8 @@ async fn lifecycle_refusals(
         arkret_models_kernel::governance::accountability::AccountabilityGrantStatus::Active,
     )
     .await?;
+    let deactivate_expected_commit_id =
+        super::current_agent_status_commit_id(controller, &agent.agent_pcr).await?;
     let deactivated = super::sign(
         arkret_event_draft::build_agent_deactivate_intent(
             ActorId::account(agent.agent_account.clone()),
@@ -590,6 +598,7 @@ async fn lifecycle_refusals(
                 realm_id: agent.agent_pcr.clone(),
             },
             agent.delegation.clone(),
+            deactivate_expected_commit_id,
             arkret_event_draft::AgentLifecycleState::Active,
             None,
             arkret_canonical::Timestamp::now(),

@@ -576,7 +576,7 @@ async fn accepted_round(
     Ok((
         row.next_prepare_input
             .context("an accepted row carries its next prepare input")?
-            .contact_round_id,
+            .contact_round_digest,
         heads,
     ))
 }
@@ -954,7 +954,7 @@ async fn founding_unit_for(
     founder: &Member,
     server: &crate::harness::ArkretServer,
     peer: &AccountId,
-    contact_round_id: &arkret_wire::Hash,
+    contact_round_digest: &arkret_wire::Hash,
     idempotency_key: arkret_wire::UuidV7,
 ) -> Result<(
     RealmId,
@@ -973,7 +973,7 @@ async fn founding_unit_for(
             at,
         )?)?,
         vec![SemanticRef::new(
-            contact_round_id.to_string(),
+            contact_round_digest.to_string(),
             CONTACT_ROUND_ROLE,
         )],
         Cites::Nothing,
@@ -1613,7 +1613,7 @@ pub async fn cross_station_priority_founds_direct_conversation() -> Result<()> {
     else {
         bail!("priority founder did not receive Contact authority evidence");
     };
-    let round = contact_round_evidence.contact_round_id.clone();
+    let round = contact_round_evidence.contact_round_digest.clone();
     ensure!(
         accepted_round_id(founder, &peer.account).await? == round
             && accepted_round_id(peer, &founder.account).await? == round,
@@ -1693,7 +1693,7 @@ async fn accepted_round_id(holder: &Member, peer: &AccountId) -> Result<arkret_w
     Ok(row
         .next_prepare_input
         .context("accepted priority round has no prepare input")?
-        .contact_round_id)
+        .contact_round_digest)
 }
 
 async fn run(
@@ -1760,9 +1760,9 @@ async fn run(
     }
     assert_peer_endpoint(&alice, &bob, None).await?;
     assert_peer_endpoint(&bob, &alice, None).await?;
-    let (contact_round_id, heads) = accepted_round(&alice, &bob.account).await?;
+    let (contact_round_digest, heads) = accepted_round(&alice, &bob.account).await?;
     ensure!(
-        accepted_round(&bob, &alice.account).await?.0 == contact_round_id,
+        accepted_round(&bob, &alice.account).await?.0 == contact_round_digest,
         "both holders must list the same accepted round"
     );
     let founding_evidence = if missing_contact_dependency {
@@ -1811,7 +1811,7 @@ async fn run(
         ScopeRef::RealmGenesis,
         serde_json::to_value(genesis)?,
         vec![SemanticRef::new(
-            contact_round_id.to_string(),
+            contact_round_digest.to_string(),
             CONTACT_ROUND_ROLE,
         )],
         Cites::Nothing,
@@ -1904,7 +1904,7 @@ async fn run(
                     commit,
                 )
                 .await?;
-            bundles.insert(entry.endpoint_bundle_id.clone(), entry);
+            bundles.insert(entry.endpoint_bundle_ref.clone(), entry);
             original_facts.push(fact);
         }
         let request = PeerAuthoritySubmitRequestBody::RegisteredAtomicUnit(
@@ -2418,7 +2418,7 @@ async fn run(
                 "/_arkret/self/contacts/tombstone",
                 json!({
                     "peer": contact.peer,
-                    "contact_round_id": next.contact_round_id,
+                    "contact_round_digest": next.contact_round_digest,
                     "revision": next.revision,
                     "predecessor_event_id": next.predecessor_event_ref,
                 }),
@@ -2562,6 +2562,7 @@ async fn run(
         scope.clone(),
         serde_json::to_value(
             arkret_models_kernel::governance::realm_lifecycle::RealmTombstonePayload {
+                expected_lifecycle_commit_id: None,
                 reason: "Direct terminal rejection".into(),
                 successor_realm_id: RealmId::from_event_id(&crate::fixture_event_id(
                     "distinct-successor",

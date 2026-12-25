@@ -81,11 +81,11 @@ async function contactBasis(request: APIRequestContext, token: string, peer: Con
   expect(state.trust_domain).toBe(trust_domain);
   const head = state.own_direction_head;
   if ((state.state === "never_written") !== !head) throw new Error("ambiguous Contact direction head");
-  const first = head?.first_round_id ?? state.active_relationship?.first_round_id ?? state.closed_fact?.first_round_id;
+  const first = head?.first_contact_round_digest ?? state.active_relationship?.first_contact_round_digest ?? state.closed_fact?.first_contact_round_digest;
   const payload = {
     peer, trust_domain_id: trust_domain, revision: (head?.revision ?? 0) + 1,
     ...(head ? { predecessor_event_id: head.head_event_id } : {}),
-    ...(first ? { initial_contact_round_id: first } : {}),
+    ...(first ? { initial_contact_round_digest: first } : {}),
   };
   return { state, payload, actorId: actor, realmId: principalControlRealmForId(actor.account_id.principal_id) };
 }
@@ -194,7 +194,7 @@ export async function requestContactArkret(
   const introduction_evidence = opts.introductionEvidence ?? {kind:"same_station"};
   const signed_event = signedEventEnvelope({actorId, realmId, kind:"ak.contact.requested", payload:{
     ...payload, granted_to_peer_scopes:contactScopes(opts.requestedScopes),
-    introduction_evidence_digest: contactDigest("ak.contact.introduction-evidence.v1",introduction_evidence),
+    introduction_evidence_digest: contactDigest("ak.contact.introduction_evidence.v1",introduction_evidence),
     ...(opts.message !== undefined ? {message:opts.message} : {}),
   }});
   const response = await submitContactCommit(request,token,url,{signed_event,introduction_evidence},opts.idempotencyKey);
@@ -299,7 +299,7 @@ export async function respondContactArkret(
   const sorted_pair_member_ids=[actorId,peer].sort((a,b)=>Buffer.compare(Buffer.from(canonicalJson(a)),Buffer.from(canonicalJson(b))));
   const signed_event=signedEventEnvelope({actorId,realmId,kind:accepting?"ak.contact.accepted":"ak.contact.rejected",
     payload:{...payload,...binding,...(accepting?{
-      contact_round_id:contactDigest("ak.contact.round.v1",{kind:"normal",sorted_pair_member_ids,...binding}),
+      contact_round_digest:contactDigest("ak.contact.round.v1",{kind:"normal",sorted_pair_member_ids,...binding}),
       granted_to_peer_scopes:contactScopes(opts.grantedScopes ?? [])
     }:{})}});
   const response=await submitContactCommit(request,token,url,{signed_event});
@@ -380,9 +380,9 @@ export async function tombstoneContactArkret(
     throw new Error(`contact ${contact} is unavailable for tombstone`);
   }
   const {actorId,realmId,payload,state}=await contactBasis(request,token,row.peerIdentity,opts.server);
-  if(state.state!=="active" || !state.active_relationship || !payload.predecessor_event_id || !payload.initial_contact_round_id) throw new Error("missing active Contact lineage");
+  if(state.state!=="active" || !state.active_relationship || !payload.predecessor_event_id || !payload.initial_contact_round_digest) throw new Error("missing active Contact lineage");
   const signed_event=signedEventEnvelope({actorId,realmId,kind:"ak.contact.tombstone",payload:{
-    ...payload,contact_round_id:state.active_relationship.current_round_id,
+    ...payload,contact_round_digest:state.active_relationship.current_contact_round_digest,
   }});
   const response=await submitContactCommit(request,token,`${colandBaseUrl(opts.server)}/_arkret/self/contacts/tombstone`,{signed_event});
   const accepted=await expectJsonOk<ContactTombstoneResponseBody>(response,"tombstone Contact");

@@ -58,7 +58,7 @@ pub async fn run_agent_provision_production() -> Result<SuiteExecutionResult> {
         .context("operation registry")?;
     ensure!(
         operations.iter().any(|operation| {
-            operation["operation_id"] == ServiceOperationId::SELF_AGENT_COMMAND_PROVISION_V1
+            operation["operation"] == ServiceOperationId::SELF_AGENT_COMMAND_PROVISION_V1
                 && operation["http"] == "POST /_arkret/self/agents"
                 && operation["durable_effect"]["kind"] == "event_log"
                 && operation["durable_effect"]["event_kinds"]

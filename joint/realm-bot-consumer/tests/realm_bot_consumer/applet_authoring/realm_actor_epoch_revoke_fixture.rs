@@ -522,7 +522,7 @@ pub(super) async fn service_epoch_revoke_and_original_recovery(pool: PgPool) {
     let b_install: AppletInstallResponseBody = serde_json::from_value(value).unwrap();
     assert_eq!(b_install.service_id, a_install.service_id);
     assert_ne!(b_install.registration_epoch, a_install.registration_epoch);
-    assert_ne!(b_install.install_id, a_install.install_id);
+    assert_ne!(b_install.install_handle, a_install.install_handle);
 
     let before = boxed_step(|| source_tuple_footprint(fixture)).await;
     let (status, problem) =

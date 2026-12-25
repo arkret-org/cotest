@@ -179,7 +179,7 @@ impl<'a> EntryGate<'a> {
             None => RealmPolicyBundlePayload::new(1),
         };
         next.join_policy = Some(serde_json::from_value(json!({
-            "gates":[{"gate_id":"member-credential","kind":"claim_required",
+            "gates":[{"gate_key":"member-credential","kind":"claim_required",
                 "required_claims":["member"],"trusted_issuer_ids":[station.service_id()]}],
             "combinator":"all"
         }))?);
@@ -203,7 +203,7 @@ impl<'a> EntryGate<'a> {
         let created_at =
             arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let mut claim: JoinGateProof = serde_json::from_value(json!({
-            "gate_id":"member-credential","kind":"claim_required","realm_id":original.require_realm_id().expect("Realm event"),
+            "gate_key":"member-credential","kind":"claim_required","realm_id":original.require_realm_id().expect("Realm event"),
             "applicant_actor_id":applicant.actor,"policy_digest":self.policy_digest,
             "created_at":arkret_canonical::format_timestamp_canonical(created_at),"issuer_id":self.station.service_id(),"claims":["member"],"proofs":[]
         }))?;

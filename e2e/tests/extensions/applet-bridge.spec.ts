@@ -35,7 +35,7 @@ test.describe("applet bridge", () => {
       const token = await issueUserSession(request, user);
       const realm = await client.createRealm({ title: `AC ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
       const otherRealm = await client.createRealm({ title: `AC other ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
-      const signed = await signPackage(request, requireMockAppletRegistry(), { package_id: `package:ac:${stamp}`, namespace: `ac.${stamp}`, capabilities: ["ak.applet.bridge_error", "ak.applet.bot.provision"] });
+      const signed = await signPackage(request, requireMockAppletRegistry(), { package_handle: `package:ac:${stamp}`, namespace: `ac.${stamp}`, capabilities: ["ak.applet.bridge_error", "ak.applet.bot.provision"] });
       await publishAppletServiceIdDocument(request, signed);
       const registration_epoch_evidence = (appletRegistrationPayload(signed).manifest as Record<string,unknown>).registration_epoch_evidence;
       await client.gotoTimelineRealm(realm);
@@ -151,7 +151,7 @@ test.describe("applet bridge", () => {
 
       const actorRealm = await client.createRealm({ title: `AC actors ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
       const actorSigned = await signPackage(request, requireMockAppletRegistry(), {
-        package_id: `package:ac-actors:${stamp}`, namespace: `ac.actors.${stamp}`,
+        package_handle: `package:ac-actors:${stamp}`, namespace: `ac.actors.${stamp}`,
         capabilities: ["ak.applet.bot.provision"],
       });
       const actorRegistration = await installApplet(request, token, actorSigned, actorRealm, `ac-actors-${stamp}`, { exerciseAuthoringKats: false });
@@ -239,7 +239,7 @@ test.describe("applet bridge", () => {
       title: `Ghost audit ${stamp}`, ownerId: admin.id, mls_activated: false,
     });
     const signed = await signPackage(request, requireMockAppletRegistry(), {
-      package_id: `package:ghost-audit:${stamp}`, namespace: `ghost.audit.${stamp}`,
+      package_handle: `package:ghost-audit:${stamp}`, namespace: `ghost.audit.${stamp}`,
       capabilities: ["ak.realm.ghost.create"],
     });
     await discoverRealmAuthorityRootRef(request, token, realmId);
@@ -269,7 +269,7 @@ test.describe("applet bridge", () => {
       };
     };
     const adminGrant = await createGrant("ak.realm.admin", { kind: "realm", realm_id: realmId });
-    const ghostExternalNamespace = { protocol: "bridge", instance_id: "joint-e2e" };
+    const ghostExternalNamespace = { protocol: "bridge", external_instance_id: "joint-e2e" };
     const installed = await rawInstallApplet(request, token, signed, realmId, `ghost-install-${stamp}`, undefined, {
       ghostAuthority: { namespace: ghostExternalNamespace, adminGrantId: adminGrant.grantId },
     });
@@ -399,7 +399,7 @@ test.describe("applet bridge", () => {
       // This package deliberately has no configuration endpoint. A real Station
       // rejection must leave the browser's original intent recoverable.
       const signed = await signPackage(request, requireMockAppletRegistry(), {
-        package_id: `package:configuration:${stamp}`,
+        package_handle: `package:configuration:${stamp}`,
         namespace: `configuration.${stamp}`,
         capabilities: ["ak.applet.bot.provision"],
         endpoint_policy: {
@@ -468,7 +468,7 @@ test.describe("applet bridge", () => {
     await ensureRegistered(request, user);
     const token = await issueUserSession(request, user);
     const realmId = await createAppletInstallRealm(request,token,{title:`multiple Bots ${stamp}`, discoverability:"listed",history_access:"since_join"});
-    const signed = await signPackage(request,requireMockAppletRegistry(),{package_id:`package:multiple-bots:${stamp}`,namespace:`multiple.bots.${stamp}`,capabilities:["ak.applet.bot.provision"]});
+    const signed = await signPackage(request,requireMockAppletRegistry(),{package_handle:`package:multiple-bots:${stamp}`,namespace:`multiple.bots.${stamp}`,capabilities:["ak.applet.bot.provision"]});
     const installed = await rawInstallApplet(request,token,signed,realmId,`service-only-${stamp}`,undefined,{exerciseAuthoringKats:false});
     expect(installed.response.status(),await installed.response.text()).toBe(201);
     const installation = await installed.response.json();
@@ -512,7 +512,7 @@ test.describe("applet bridge", () => {
 
     try {
       const signed = await signPackage(request, registryBase, {
-        package_id: `package:bridge:demo-${stamp}`,
+        package_handle: `package:bridge:demo-${stamp}`,
         namespace: `bridge.demo.${stamp}`,
         display_name: "Demo Bridge Applet",
         capabilities: ["ak.message.create"],
@@ -666,7 +666,8 @@ test.describe("applet bridge", () => {
         `revoke-${stamp}`,
       );
       expect(revoke).toHaveProperty("effective_stream_head");
-      expect(revoke.local_effect_refs).not.toContain(registration.bot_actor_id.realm_actor_id.bot_id);
+      expect(revoke.applied_fence_refs).not.toContain(registration.bot_actor_id.realm_actor_id.bot_id);
+      expect(revoke.revoked_widget_token_ids).not.toContain(registration.bot_actor_id.realm_actor_id.bot_id);
       // The authenticated delivery names a previously accepted install. Its revoke fence blocks new Events.
       const directAfterRevoke = await rawDeliverAppletEvents(
         request,
@@ -702,7 +703,7 @@ test.describe("applet bridge", () => {
     });
 
     const first = await signPackage(request, registryBase, {
-      package_id: `package:bridge:conflict-a-${stamp}`,
+      package_handle: `package:bridge:conflict-a-${stamp}`,
       namespace,
     }, { dropResponseAfterPersistence: true });
     await installApplet(
@@ -715,7 +716,7 @@ test.describe("applet bridge", () => {
     );
 
     const second = await signPackage(request, registryBase, {
-      package_id: `package:bridge:conflict-b-${stamp}`,
+      package_handle: `package:bridge:conflict-b-${stamp}`,
       namespace,
     });
     const { response: denied } = await rawInstallApplet(
@@ -743,7 +744,7 @@ test.describe("applet bridge", () => {
       history_access: "since_join",
     });
     const signed = await signPackage(request, registryBase, {
-      package_id: `package:bridge:revoke-${stamp}`,
+      package_handle: `package:bridge:revoke-${stamp}`,
       namespace: `bridge.revoke.${stamp}`,
     });
     const registration = await installApplet(
@@ -781,7 +782,8 @@ test.describe("applet bridge", () => {
       `revoke-bot-${stamp}`,
     );
     expect(revoke).toHaveProperty("effective_stream_head");
-    expect(revoke.local_effect_refs).not.toContain(registration.bot_actor_id.realm_actor_id.bot_id);
+    expect(revoke.applied_fence_refs).not.toContain(registration.bot_actor_id.realm_actor_id.bot_id);
+    expect(revoke.revoked_widget_token_ids).not.toContain(registration.bot_actor_id.realm_actor_id.bot_id);
 
     const history = await queryRealmEventsApi(request, aliceToken, realmId);
     expect(JSON.stringify(history)).toContain("ak.applet.registration");
@@ -802,7 +804,7 @@ test.describe("applet bridge", () => {
       history_access: "since_join",
     });
     const signed = await signPackage(request, registryBase, {
-      package_id: `package:bridge:idem-${stamp}`,
+      package_handle: `package:bridge:idem-${stamp}`,
       namespace: `bridge.idem.${stamp}`,
     });
 
@@ -880,7 +882,7 @@ test.describe("applet bridge", () => {
       history_access: "since_join",
     });
     const signed = await signPackage(request, registryBase, {
-      package_id: `package:bridge:evidence-carrier-${stamp}`,
+      package_handle: `package:bridge:evidence-carrier-${stamp}`,
       namespace: `bridge.evidence.carrier.${stamp}`,
     });
     const previewUrl = `${colandBaseUrl()}/_arkret/self/applets/install/preview`;
@@ -1060,7 +1062,7 @@ test.describe("applet bridge", () => {
       history_access: "since_join",
     });
     const signed = await signPackage(request, registryBase, {
-      package_id: `package:bridge:service-as-controller-${stamp}`,
+      package_handle: `package:bridge:service-as-controller-${stamp}`,
       namespace: `bridge.service.as.controller.${stamp}`,
     });
     const serviceAsController = tamperSignedPackage(signed, (pkg) => {
@@ -1092,7 +1094,7 @@ test.describe("applet bridge", () => {
       history_access: "since_join",
     });
     const signed = await signPackage(request, registryBase, {
-      package_id: `package:bridge:tamper-body-${stamp}`,
+      package_handle: `package:bridge:tamper-body-${stamp}`,
       namespace: `bridge.tamper.body.${stamp}`,
     });
 
@@ -1104,7 +1106,7 @@ test.describe("applet bridge", () => {
     // registration epoch or grant approval. Keep those independent gates valid
     // so this mutation reaches the package-digest check.
     const tampered = tamperSignedPackage(signed, (pkg) => {
-      pkg.package_id = `${String(pkg.package_id)}:tampered`;
+      pkg.package_handle = `${String(pkg.package_handle)}:tampered`;
     });
     expect(tampered.applet_package.package_digest).toBe(signed.applet_package.package_digest);
     expect(tampered.applet_package.proof).toEqual(signed.applet_package.proof);
@@ -1136,7 +1138,7 @@ test.describe("applet bridge", () => {
       history_access: "since_join",
     });
     const signed = await signPackage(request, registryBase, {
-      package_id: `package:bridge:tamper-proof-${stamp}`,
+      package_handle: `package:bridge:tamper-proof-${stamp}`,
       namespace: `bridge.tamper.proof.${stamp}`,
     });
 
@@ -1181,7 +1183,7 @@ test.describe("applet bridge", () => {
     });
 
     const succeedsBeforeExpiry = await signPackage(request, registryBase, {
-      package_id: `package:bridge:replay-expired-${stamp}`,
+      package_handle: `package:bridge:replay-expired-${stamp}`,
       namespace: `bridge.replay.expired.${stamp}`,
     });
     const idempotencyKey = `success-then-expired-${stamp}`;
@@ -1305,7 +1307,7 @@ test.describe("applet inbound transaction push — per-delivery source signature
     if (typeof membershipCommitId !== "string") throw new Error("accepted join did not return its membership Commit");
     await activateRealmMlsApi(request, { id: alice.id, deviceId: alice.deviceId, token }, realm);
     await addRealmMlsMemberApi(request, realm, { id: bob.id, deviceId: bob.deviceId, token: bobToken }, { membershipCommitId });
-    const signed = await signPackage(request, requireMockAppletRegistry(), { package_id: `package:ac-signal:${stamp}`, namespace: `ac.signal.${stamp}`, capabilities: ["ak.applet.bridge_error"] });
+    const signed = await signPackage(request, requireMockAppletRegistry(), { package_handle: `package:ac-signal:${stamp}`, namespace: `ac.signal.${stamp}`, capabilities: ["ak.applet.bridge_error"] });
     const installed = await rawInstallApplet(request, token, signed, realm, `ac-signal-install-${stamp}`, undefined, { exerciseAuthoringKats: false });
     expect(installed.response.status(), await installed.response.text()).toBe(201);
     const { buildSignalEnvelope, prepareSignalEnvelope, captureSignalEnvelopes } = await import("../../helpers/webrtc");
@@ -1360,7 +1362,7 @@ test.describe("applet inbound transaction push — per-delivery source signature
       history_access: "since_join",
     }), { box: true });
     const signed = await test.step("inbound preparation: signed", () => signPackage(request, registryBase, {
-      package_id: `package:bridge:inbound-${stamp}`,
+      package_handle: `package:bridge:inbound-${stamp}`,
       namespace: `bridge.inbound.${stamp}`,
       capabilities: ["ak.message.create", "ak.applet.bridge_error"],
       webhook_signature_policy: {
@@ -1692,7 +1694,7 @@ test.describe("applet inbound transaction push — per-delivery source signature
       history_access: "since_join",
     });
     const signed = await signPackage(request, registryBase, {
-      package_id: `package:bridge:inbound-forged-${stamp}`,
+      package_handle: `package:bridge:inbound-forged-${stamp}`,
       namespace: `bridge.inbound.forged.${stamp}`,
       capabilities: ["ak.message.create"],
       webhook_signature_policy: {

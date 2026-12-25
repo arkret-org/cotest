@@ -99,7 +99,7 @@ struct FixtureCase {
     case_id: String,
     #[serde(rename = "name")]
     _display_name: Option<String>,
-    vector_id: String,
+    vector: String,
     runner: String,
     assertions: Vec<String>,
 }
@@ -325,7 +325,7 @@ fn token_outcome(
         call_id: request.call_id.clone(),
         actor_id: request.actor_id.clone(),
         endpoint: request.endpoint.clone(),
-        focus_id: request.focus_id.clone(),
+        focus_handle: request.focus_handle.clone(),
         backend_kind: MediaBackendKind::Livekit,
         connect_url: "wss://livekit-fra.example.com".to_owned(),
         backend_token: MediaBackendToken::Opaque("opaque-token".to_owned()),
@@ -362,7 +362,7 @@ fn participant_case() -> Result<(usize, usize)> {
         arkret::DidUrl::new("did:web:rogue.example#media-token").map_err(anyhow::Error::msg)?;
     negatives.push(rogue);
     let mut tuple = good.clone();
-    tuple.focus_id = "fra-2".to_owned();
+    tuple.focus_handle = "fra-2".to_owned();
     negatives.push(tuple);
     negatives.push(token_outcome(
         &request,
@@ -702,7 +702,7 @@ pub fn run_call_state_core_suite() -> Result<CallStateCoreExecution> {
 
     let mut cases = Vec::with_capacity(fixture.cases.len());
     for (case, vector_id) in fixture.cases.iter().zip(VECTOR_IDS) {
-        ensure!(case.vector_id == *vector_id);
+        ensure!(case.vector == *vector_id);
         ensure!(!case.runner.trim().is_empty());
         ensure!(!case.assertions.is_empty());
         let (committed_effects, rejected_zero_effects) = (match case.case_id.as_str() {

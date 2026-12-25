@@ -311,7 +311,7 @@ pub async fn prepare(
         } else {
             let entry = ContentRootBackupEntry {
                 item_kind: ContentRootItemKind::ContentEpochRoot,
-                secret_id: format!("root_{}", root_ref.as_str().trim_start_matches("sha256:")),
+                secret_key: format!("root_{}", root_ref.as_str().trim_start_matches("sha256:")),
                 root_context: context.clone(),
                 root_ref: root_ref.clone(),
                 root_base64url: root.clone(),

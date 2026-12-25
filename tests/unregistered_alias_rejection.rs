@@ -16,6 +16,7 @@ struct OperationRegistry {
 
 #[derive(Debug, Deserialize)]
 struct RegistryOperation {
+    #[serde(rename = "operation")]
     operation_id: String,
     success_shape_kind: String,
     response_schema_ref: Option<String>,

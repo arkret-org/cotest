@@ -399,7 +399,10 @@ impl GarthClientHandle {
         }
         slot!(
             event_spec::RealmProfile,
-            json!({"schema":"ak.schema.realm_profile.v1","title":title})
+            json!({
+                "expected_commit_id": null,
+                "profile": {"schema":"ak.schema.realm_profile.v1","title":title}
+            })
         );
         let strand_created_at = arkret_canonical::Timestamp::now();
         let mut strand = TypedEventDraft::<event_spec::StrandCreate>::new(scope.clone(),self.actor_id.clone(),serde_json::from_value(json!({"object":{

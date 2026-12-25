@@ -34,7 +34,7 @@ pub async fn ordinary_bootstrap_admits_a_restricted_join_policy_and_refuses_unpr
             "plaintext_visible_services": [],
             "join_policy": {
                 "gates": [{
-                    "gate_id": "employee",
+                    "gate_key": "employee",
                     "kind": "claim_required",
                     "required_claims": ["employee"],
                     "trusted_issuer_ids": [issuer]
@@ -58,7 +58,7 @@ pub async fn ordinary_bootstrap_admits_a_restricted_join_policy_and_refuses_unpr
                 "plaintext_visible_services": [],
                 "join_policy": {
                     "gates": [{
-                        "gate_id": "web-only",
+                        "gate_key": "web-only",
                         "kind": "principal_admission",
                         "allowed_did_methods": ["did:web", "did:webvh"]
                     }],
@@ -85,7 +85,7 @@ pub async fn ordinary_bootstrap_admits_a_restricted_join_policy_and_refuses_unpr
                 "plaintext_visible_services": [],
                 "join_policy": {
                     "gates": [{
-                        "gate_id": "parent",
+                        "gate_key": "parent",
                         "kind": "parent_membership",
                         "membership_source_realm_ids": [source],
                         "require_min_membership": "join"

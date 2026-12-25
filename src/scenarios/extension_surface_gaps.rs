@@ -199,7 +199,7 @@ pub async fn device_pairing_handoff_bundle_selects_all_canonical_routes() -> Res
     );
 
     let request_id = DevicePairingRequestId::new(format!(
-        "device_pairing_request:{}",
+        "ak:device_pairing_request:{}",
         crate::scenarios::mls_lifecycle_live::fresh_uuid_v7()
     ))?;
     let pairing_code = DevicePairingCode::new("ABCDEFGH".to_owned())?;

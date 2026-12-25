@@ -16,21 +16,22 @@ const REALM: &str = "ak:realm:ARQRpvtCGBgQfVQzTK4_Hgbg0D0HSnc3gPCvXOQUICir";
 const TOKEN: &str = "Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-";
 
 fn payloads() -> Vec<(&'static str, &'static str, Value)> {
+    let cid = format!("ak:stream_commit:{TOKEN}");
     vec![
         (
             "ak.strand.update",
             "strand_id",
-            json!({"strand_id":format!("ak:strand:{TOKEN}"),"patch":{"metadata.title":{"$op":"set","value":"Named target"}}}),
+            json!({"strand_id":format!("ak:strand:{TOKEN}"),"expected_commit_id":cid,"patch":{"metadata.title":{"$op":"set","value":"Named target"}}}),
         ),
         (
             "ak.strand.tracks.update",
             "strand_id",
-            json!({"strand_id":format!("ak:strand:{TOKEN}"),"patch":{"tracks.discussion.enabled":{"$op":"set","value":true}}}),
+            json!({"strand_id":format!("ak:strand:{TOKEN}"),"expected_commit_id":cid,"patch":{"tracks.discussion.enabled":{"$op":"set","value":true}}}),
         ),
         (
             "ak.actor_profile.update",
             "actor_profile_id",
-            json!({"actor_profile_id":format!("ak:actor_profile:{TOKEN}"),"patch":{"display_name":{"$op":"set","value":"Named target"}}}),
+            json!({"actor_profile_id":format!("ak:actor_profile:{TOKEN}"),"expected_commit_id":cid,"patch":{"display_name":{"$op":"set","value":"Named target"}}}),
         ),
         (
             "ak.actor_profile.realm_override",

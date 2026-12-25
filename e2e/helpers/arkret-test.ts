@@ -23,7 +23,7 @@ const operationRegistryPath = resolve(
   "../../../arkret/spec/v1/artifacts/registry/operation-registry.json",
 );
 const operationRegistry = JSON.parse(readFileSync(operationRegistryPath, "utf8")) as {
-  operations: Array<{ operation_id: string; http?: string }>;
+  operations: Array<{ operation: string; http?: string }>;
   direct_conversation_admission_mappings: {
     rules: Array<{ reason_code: string }>;
   };
@@ -48,7 +48,7 @@ const registeredHttpOperations = operationRegistry.operations.flatMap(
     const pathPattern = new RegExp(
       `^${escaped.replace(/\\\{[^}]+\\\}/g, "[^/]+")}$`,
     );
-    return [{ operationId: operation.operation_id, method, pathPattern }];
+    return [{ operationId: operation.operation, method, pathPattern }];
   },
 );
 

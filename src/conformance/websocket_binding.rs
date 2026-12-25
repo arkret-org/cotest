@@ -417,7 +417,7 @@ struct DpopKat {
     proof_schema_ref: String,
     base_url: String,
     origin: String,
-    connection_id: String,
+    connection_nonce: String,
     nonce: String,
     issued_at: Timestamp,
     expires_at: Timestamp,
@@ -464,7 +464,7 @@ impl DpopKat {
 
     fn challenge(&self) -> WebSocketChallengeRecord {
         WebSocketChallengeRecord {
-            connection_id: self.connection_id.clone(),
+            connection_nonce: self.connection_nonce.clone(),
             nonce: self.nonce.clone(),
             canonical_origin: WebOrigin::new(&self.challenge_state.canonical_origin)
                 .expect("fixture canonical_origin must be a canonical Web Origin"),
@@ -483,7 +483,7 @@ impl DpopKat {
         WebSocketAuthVerificationRequest {
             challenge_elapsed: std::time::Duration::ZERO,
             compact_jws,
-            connection_id: &self.connection_id,
+            connection_nonce: &self.connection_nonce,
             session_grant: &self.session_grant,
             socket_origin: &self.origin,
             challenge,
@@ -506,8 +506,8 @@ fn run_dpop_kat<'a>(fixture: &'a WebSocketBindingFixture, env: &SchemaEnv) -> Re
             WEBSOCKET_AUTH_REPLAY_CONTEXT
         );
     }
-    if kat.challenge_state.key != [kat.connection_id.clone(), kat.nonce.clone()] {
-        bail!("{FIXTURE} challenge_state key must be (connection_id, nonce)");
+    if kat.challenge_state.key != [kat.connection_nonce.clone(), kat.nonce.clone()] {
+        bail!("{FIXTURE} challenge_state key must be (connection_nonce, nonce)");
     }
     if kat.issued_at != kat.challenge_state.issued_at
         || kat.expires_at != kat.challenge_state.expires_at
@@ -698,7 +698,7 @@ fn run_dpop_negative_cases(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> 
         challenge.consumed = case.challenge_consumed;
         let mut request = kat.verification(&compact_jws, &challenge);
         if let Some(connection_id) = &case.authenticate_connection_id {
-            request.connection_id = connection_id;
+            request.connection_nonce = connection_id;
         }
         if let Some(origin) = &case.socket_origin {
             request.socket_origin = origin;
@@ -1003,7 +1003,7 @@ fn verify_event_filter(
         .decode_server_frame_for_channels(bytes.as_bytes(), |_| Some(operation))
         .map_err(|e| anyhow!("{}", e.message))?;
     let WebSocketServerFrame::Data {
-        channel_id,
+        channel_key,
         payload: WebSocketDataPayload::Events(frame),
     } = &data
     else {
@@ -1073,14 +1073,14 @@ fn verify_event_filter(
             .map_err(|e| anyhow!("{}", e.message))?;
         state.observe_client(&request)?;
         let WebSocketClientFrame::Open {
-            channel_id: id,
+            channel_key: id,
             parameters: WebSocketOpenParameters::Events(params),
-            operation_id,
+            operation: operation_id,
         } = &request
         else {
             bail!("expected events subscription")
         };
-        ensure!(id == channel_id && *operation_id == operation);
+        ensure!(id == channel_key && *operation_id == operation);
         open_channel(
             &mut state,
             "account-1",
@@ -1088,11 +1088,11 @@ fn verify_event_filter(
         )?;
         let boundary = codec
             .decode_server_frame_for_channels(&serde_json::to_vec(initial)?, |id| {
-                state.channel(id).map(|c| c.operation_id)
+                state.channel(id).map(|c| c.operation)
             })
             .map_err(|e| anyhow!("{}", e.message))?;
         let WebSocketServerFrame::ChannelControl {
-            channel_id: checkpoint_id,
+            channel_key: checkpoint_id,
             payload: WebSocketChannelControlPayload::Events(start),
         } = &boundary
         else {
@@ -1117,11 +1117,11 @@ fn verify_event_filter(
                 .decode_server_frame(wire("channel_error")?.as_bytes())
                 .map_err(|e| anyhow!("{}", e.message))?;
             ensure!(
-                matches!(&error,WebSocketServerFrame::ChannelError{channel_id:target,..} if target==id)
+                matches!(&error,WebSocketServerFrame::ChannelError{channel_key:target,..} if target==id)
             );
             state.observe_server(&error)?;
             state.observe_server(&WebSocketServerFrame::Closed {
-                channel_id: id.clone(),
+                channel_key: id.clone(),
                 reason: WebSocketClosedReason::Error,
             })?;
             ensure!(
@@ -1321,13 +1321,13 @@ fn run_wire_negative_cases(
                     );
                 }
                 state.observe_server(&WebSocketServerFrame::Closed {
-                    channel_id: "signal-1".to_owned(),
+                    channel_key: "signal-1".to_owned(),
                     reason: arkret_models_collaboration::sync_frames::websocket::WebSocketClosedReason::Error,
                 })?;
                 if case.connection_remains_open != Some(true)
                     || state
                         .open_channels()
-                        .map(|channel| channel.channel_id.as_str())
+                        .map(|channel| channel.channel_key.as_str())
                         .collect::<Vec<_>>()
                         != ["account-1"]
                 {
@@ -1370,15 +1370,15 @@ fn fixture_limits(limits: &FixtureLimits) -> WebSocketConnectionLimits {
 }
 
 fn authenticated_state(limits: &FixtureLimits) -> Result<WebSocketConnectionState> {
-    let connection_id = "Y29ubmVjdGlvbi0wMTIzNDU2Nzg5YWJjZGVm";
+    let connection_nonce = "Y29ubmVjdGlvbi0wMTIzNDU2Nzg5YWJjZGVm";
     let mut state = WebSocketConnectionState::new();
     state.observe_server(&WebSocketServerFrame::Challenge {
-        connection_id: connection_id.to_owned(),
+        connection_nonce: connection_nonce.to_owned(),
         nonce: "bm9uY2UtMDEyMzQ1Njc4OWFiY2RlZg".to_owned(),
         expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(5),
     })?;
     state.observe_client(&WebSocketClientFrame::Authenticate {
-        connection_id: connection_id.to_owned(),
+        connection_nonce: connection_nonce.to_owned(),
         session_grant: "fixture-session-grant".to_owned(),
         dpop_proof: format!("{}.{}.{}", "a".repeat(11), "b".repeat(11), "c".repeat(11)),
     })?;
@@ -1392,10 +1392,10 @@ fn authenticated_state(limits: &FixtureLimits) -> Result<WebSocketConnectionStat
 
 fn open_channel(
     state: &mut WebSocketConnectionState,
-    channel_id: &str,
-    operation_id: WebSocketOperationId,
+    channel_key: &str,
+    operation: WebSocketOperationId,
 ) -> Result<()> {
-    let parameters = match operation_id {
+    let parameters = match operation {
         WebSocketOperationId::AccountStreamSubscribe => {
             WebSocketOpenParameters::Account(Default::default())
         }
@@ -1414,19 +1414,19 @@ fn open_channel(
         }
     };
     state.observe_client(&WebSocketClientFrame::Open {
-        channel_id: channel_id.to_owned(),
-        operation_id,
+        channel_key: channel_key.to_owned(),
+        operation,
         parameters,
     })?;
     state.observe_server(&WebSocketServerFrame::Opened {
-        channel_id: channel_id.to_owned(),
+        channel_key: channel_key.to_owned(),
     })?;
     Ok(())
 }
 
 #[derive(Clone, Debug, Deserialize)]
 struct MultiplexTrace {
-    connection_id: String,
+    connection_nonce: String,
     steps: Vec<String>,
     frame_case_sequence: Vec<String>,
     expected: MultiplexExpectation,
@@ -1471,8 +1471,10 @@ fn run_multiplex_trace(
                     .decode_client_frame(case.wire_utf8.as_bytes())
                     .map_err(|rejection| anyhow!("{}", rejection.message))?;
                 match &frame {
-                    WebSocketClientFrame::Authenticate { connection_id, .. } => {
-                        if connection_id.as_str() != trace.connection_id.as_str() {
+                    WebSocketClientFrame::Authenticate {
+                        connection_nonce, ..
+                    } => {
+                        if connection_nonce.as_str() != trace.connection_nonce.as_str() {
                             bail!("the trace authenticate names another connection");
                         }
                         state.observe_client(&frame)?;
@@ -1487,7 +1489,7 @@ fn run_multiplex_trace(
             Direction::Server => {
                 let frame = codec
                     .decode_server_frame_for_channels(case.wire_utf8.as_bytes(), |id| {
-                        state.channel(id).map(|channel| channel.operation_id)
+                        state.channel(id).map(|channel| channel.operation)
                     })
                     .map_err(|rejection| anyhow!("{}", rejection.message))?;
                 state.observe_server(&frame)?;
@@ -1511,7 +1513,7 @@ fn run_multiplex_trace(
     }
     let open: Vec<String> = state
         .open_channels()
-        .map(|channel| channel.channel_id.clone())
+        .map(|channel| channel.channel_key.clone())
         .collect();
     if open != trace.expected.open_channels_after_events_close {
         bail!("open channels after the events close drifted: {open:?}");
@@ -1538,7 +1540,7 @@ fn run_multiplex_trace(
 
     let reused = open_frames
         .iter()
-        .find(|frame| matches!(frame, WebSocketClientFrame::Open { channel_id, .. } if channel_id == "events-1"))
+        .find(|frame| matches!(frame, WebSocketClientFrame::Open { channel_key, .. } if channel_key == "events-1"))
         .ok_or_else(|| anyhow!("the trace never opened events-1"))?
         .clone();
     if state.observe_client(&reused).is_ok() {
@@ -1608,7 +1610,7 @@ fn run_reauth_trace(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> Result<
         // A reauth establishes a fresh challenge record on the same connection.
         let issued_at = kat.expires_at;
         let challenge = WebSocketChallengeRecord {
-            connection_id: kat.connection_id.clone(),
+            connection_nonce: kat.connection_nonce.clone(),
             nonce: reauth_nonce.to_owned(),
             canonical_origin: WebOrigin::new(&kat.challenge_state.canonical_origin)
                 .expect("fixture canonical_origin must be a canonical Web Origin"),
@@ -1624,7 +1626,7 @@ fn run_reauth_trace(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> Result<
             let request = WebSocketAuthVerificationRequest {
                 challenge_elapsed: std::time::Duration::ZERO,
                 compact_jws: &kat.compact_jws,
-                connection_id: &kat.connection_id,
+                connection_nonce: &kat.connection_nonce,
                 session_grant: &kat.session_grant,
                 socket_origin: &kat.origin,
                 challenge: &challenge,
@@ -1673,7 +1675,7 @@ fn run_reauth_trace(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> Result<
         let verified = verify_websocket_auth_proof(&WebSocketAuthVerificationRequest {
             challenge_elapsed: std::time::Duration::from_millis(within_ms as u64),
             compact_jws: &proof.compact_jws,
-            connection_id: &kat.connection_id,
+            connection_nonce: &kat.connection_nonce,
             session_grant: reauth_grant,
             socket_origin: &kat.origin,
             challenge: &challenge,
@@ -1749,12 +1751,12 @@ fn run_drain_and_close_traces(
                     WebSocketOperationId::AccountStreamSubscribe,
                 )?;
                 state.observe_server(&WebSocketServerFrame::Closed {
-                    channel_id: "events-1".to_owned(),
+                    channel_key: "events-1".to_owned(),
                     reason: arkret_models_collaboration::sync_frames::websocket::WebSocketClosedReason::Error,
                 })?;
                 if state
                     .open_channels()
-                    .map(|channel| channel.channel_id.as_str())
+                    .map(|channel| channel.channel_key.as_str())
                     .collect::<Vec<_>>()
                     != ["account-1"]
                 {
@@ -1789,8 +1791,8 @@ fn run_drain_and_close_traces(
                     bail!("a drain refuses new channels and keeps checkpointing");
                 }
                 let open = WebSocketClientFrame::Open {
-                    channel_id: "events-2".to_owned(),
-                    operation_id: WebSocketOperationId::SignalStreamSubscribe,
+                    channel_key: "events-2".to_owned(),
+                    operation: WebSocketOperationId::SignalStreamSubscribe,
                     parameters: WebSocketOpenParameters::Signal(Default::default()),
                 };
                 if state.observe_client(&open).is_ok() {

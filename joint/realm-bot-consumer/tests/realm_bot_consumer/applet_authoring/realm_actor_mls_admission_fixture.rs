@@ -335,7 +335,7 @@ pub(super) async fn keypackage_admission(
         "real native own-package cleanup: {value}"
     );
     let result: KeyPackagesRevokeResponseBody = serde_json::from_value(value.clone()).unwrap();
-    assert_eq!(result.revoked_keypackage_ids, revoke.keypackage_refs);
+    assert_eq!(result.revoked_keypackage_digests, revoke.keypackage_refs);
     assert!(result.failures.is_empty());
     let before = boxed_step(|| obligation_mls_footprint(fixture)).await;
     let (status, replay) = boxed_step(|| {

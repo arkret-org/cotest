@@ -195,8 +195,8 @@ async function deviceAuthorizeEventId(
 }
 
 function publicGroupBlobRef(bytesB64url: string): string {
-  const digest = createHash("sha256").update(Buffer.from(bytesB64url, "base64url")).digest("hex");
-  return `ak:blob:sha256:${digest}`;
+  const digest = createHash("sha256").update(Buffer.from(bytesB64url, "base64url")).digest();
+  return `ak:blob:${Buffer.concat([Buffer.from([0x01]), digest]).toString("base64url")}`;
 }
 
 async function committedEventFullView(

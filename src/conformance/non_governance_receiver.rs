@@ -111,7 +111,7 @@ pub fn run_non_governance_receiver_trusts_governance_commit_vector() -> Result<(
         .find(|case| case["case_id"] == CASE_NAME)
         .cloned()
         .with_context(|| format!("{FIXTURE} publishes no {CASE_NAME} case"))?;
-    ensure!(case["vector_id"] == VECTOR_ID_NON_GOVERNANCE_RECEIVER_TRUSTS_GOVERNANCE_COMMIT);
+    ensure!(case["vector"] == VECTOR_ID_NON_GOVERNANCE_RECEIVER_TRUSTS_GOVERNANCE_COMMIT);
     ensure!(
         case["receivers"]
             == json!([

@@ -339,7 +339,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
         };
         let binding = SidecarEventExchangeBinding {
             schema: arkret_wire::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.into(),
-            exchange_id: fresh_uuid_v7().replace('-', ""),
+            exchange_handle: fresh_uuid_v7().replace('-', ""),
             role: SidecarExchangeRole::Request,
             request_event_id: None,
             completes_exchange: None,
@@ -530,7 +530,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
         ))?;
         let response_binding = SidecarEventExchangeBinding {
             schema: binding.schema.clone(),
-            exchange_id: binding.exchange_id.clone(),
+            exchange_handle: binding.exchange_handle.clone(),
             role: SidecarExchangeRole::UserFacingResponse,
             request_event_id: Some(request.event_id.clone()),
             completes_exchange: None,

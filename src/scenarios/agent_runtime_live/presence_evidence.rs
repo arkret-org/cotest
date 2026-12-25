@@ -257,6 +257,8 @@ pub(super) async fn run_native() -> Result<()> {
         .context("accepted controller custody")?;
     let method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
+    let deactivate_expected_commit_id =
+        super::current_agent_status_commit_id(controller, &agent.agent_pcr).await?;
     let deactivated = sign(
         arkret_event_draft::build_agent_deactivate_intent(
             ActorId::account(agent.agent_account.clone()),
@@ -265,6 +267,7 @@ pub(super) async fn run_native() -> Result<()> {
                 realm_id: agent.agent_pcr.clone(),
             },
             agent.delegation.clone(),
+            deactivate_expected_commit_id,
             arkret_event_draft::AgentLifecycleState::Active,
             None,
             arkret_canonical::Timestamp::now(),

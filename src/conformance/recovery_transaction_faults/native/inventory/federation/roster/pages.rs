@@ -295,27 +295,27 @@ pub(in super::super) async fn run(
             let id = match &pair[1].roster.records[0] {
                 MlsRosterRecord::Add {
                     claim_attestation, ..
-                } => claim_attestation.endpoint_bundle_id.as_ref(),
+                } => claim_attestation.endpoint_bundle_ref.as_ref(),
                 MlsRosterRecord::Recovery {
                     producer_signer_fact,
                     ..
                 } => producer_signer_fact
                     .as_account_device()
-                    .map(|f| &f.endpoint_bundle_id),
+                    .map(|f| &f.endpoint_bundle_ref),
                 _ => None,
             };
             if let Some(id) = id
                 && !extended
                     .endpoint_auth_bundles
                     .iter()
-                    .any(|e| &e.endpoint_bundle_id == id)
+                    .any(|e| &e.endpoint_bundle_ref == id)
             {
                 extended.endpoint_auth_bundles.push(
                     pair[1]
                         .roster
                         .endpoint_auth_bundles
                         .iter()
-                        .find(|e| &e.endpoint_bundle_id == id)
+                        .find(|e| &e.endpoint_bundle_ref == id)
                         .context("missing next roster bundle")?
                         .clone(),
                 );

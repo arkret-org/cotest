@@ -114,14 +114,8 @@ async fn member_variant(scene: &Scene, name: &str) -> Result<()> {
         0,
         &handshake,
         binding,
-        BlobRef::new(format!(
-            "ak:blob:{}",
-            arkret_canonical::sha256_digest(&info)
-        ))?,
-        BlobRef::new(format!(
-            "ak:blob:{}",
-            arkret_canonical::sha256_digest(&tree)
-        ))?,
+        BlobRef::from_bytes(&info),
+        BlobRef::from_bytes(&tree),
     )?;
     let event = scene
         .publisher

@@ -131,7 +131,7 @@ function secretStorageEnvelope(opts: {
     },
     contents: itemTypes.map((item_kind) => ({
       item_kind,
-      secret_id: item_kind,
+      secret_key: item_kind,
     })),
     ciphertext: ciphertext.toString("base64url"),
     series_id: seriesId,

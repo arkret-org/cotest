@@ -24,7 +24,7 @@ fn profile_claims<'a>(value: &'a Value, path: &mut Vec<String>, claims: &mut Vec
         Value::Object(object) => {
             for (key, child) in object {
                 path.push(key.clone());
-                if (key == "profile_id"
+                if (key == "profile"
                     || key == "id"
                         && path
                             .iter()
@@ -87,7 +87,7 @@ pub async fn registry_drift_with_client(client: &TestActorClient) -> Result<()> 
             if let Some(id) = entry
                 .as_str()
                 .or_else(|| entry["id"].as_str())
-                .or_else(|| entry["profile_id"].as_str())
+                .or_else(|| entry["profile"].as_str())
             {
                 claims.push(id);
             }
@@ -120,7 +120,7 @@ pub async fn registry_drift_with_client(client: &TestActorClient) -> Result<()> 
             ensure!(
                 canonical
                     .iter()
-                    .any(|row| row["operation_id"] == member["operation_id"]),
+                    .any(|row| row["operation"] == member["operation"]),
                 "unregistered claimed operation"
             );
             claimed_count += 1;

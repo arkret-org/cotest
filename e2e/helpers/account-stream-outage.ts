@@ -44,7 +44,7 @@ export async function prepareAccountStreamOutage(page: Page, accountOperation: s
         // Checkpoints and catchup controls carry the durable cursor too.
         // Letting them pass a dropped Delta would manufacture a resume gap.
         accountPayload = (frame.kind === "data" || frame.kind === "control")
-          && channels.operation(frame.channel_id) === accountOperation;
+          && channels.operation(frame.channel_key) === accountOperation;
       } catch { /* Forward authentic bytes without inventing a protocol frame. */ }
       if ((active || retired) && accountPayload) { blockedWebSocket++; return; }
       route.send(message);

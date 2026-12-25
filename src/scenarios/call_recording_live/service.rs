@@ -286,7 +286,61 @@ impl RecorderService {
         Ok(authored.into_event())
     }
 
+    pub fn ready_event_json(
+        &self,
+        actor: &ActorId,
+        realm: &RealmId,
+        grant: &GrantId,
+        payload: Value,
+        created_at: arkret_canonical::Timestamp,
+    ) -> Result<Event> {
+        let unsigned = Event {
+            event_id: EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [0; 32]),
+            kind: EventKind::CallState,
+            scope_ref: ScopeRef::realm(realm.clone()),
+            actor_id: actor.clone(),
+            executed_by: Some(ActorId::service(self.package.service_id.clone())),
+            authorization_ref: Some(
+                arkret_wire::AuthorizationRef::new(grant.as_str()).map_err(anyhow::Error::msg)?,
+            ),
+            applet_id: Some(self.package.applet_id.clone()),
+            external_ref: None,
+            created_at: arkret_canonical::normalize_timestamp_canonical(created_at),
+            semantic_refs: Vec::new(),
+            payload: serde_json::from_value(payload)?,
+            producer_proof: None,
+        };
+        let at = unsigned.created_at;
+        let mut authored = arkret_wire::AuthoredEvent::finalize_with_digest_suite(
+            unsigned,
+            arkret_canonical::DigestSuite::Sha256,
+        )?;
+        arkret_signatures::sign_event(
+            &mut authored,
+            &arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
+                self.signing_key.to_bytes(),
+                self.did.clone(),
+                self.method.clone(),
+            ),
+            arkret_signatures::SignEventOptions::new().with_created_at(at),
+        )?;
+        Ok(authored.into_event())
+    }
+
     pub async fn submit(&self, station: &ArkretServer, event: &Event) -> Result<Value> {
+        let (status, body) = self.submit_status(station, event).await?;
+        ensure!(
+            status == reqwest::StatusCode::OK,
+            "peer capture submit failed ({status}): {body}"
+        );
+        Ok(body)
+    }
+
+    pub async fn submit_status(
+        &self,
+        station: &ArkretServer,
+        event: &Event,
+    ) -> Result<(reqwest::StatusCode, Value)> {
         use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitRequestBody;
         use arkret_models_kernel::authority_commit::PeerAuthorityForwardEventRequestBody;
         use arkret_signatures::http_signature::{
@@ -363,7 +417,17 @@ impl RecorderService {
         for (name, value) in headers {
             request = request.header(name, value);
         }
-        expect_json(request, reqwest::StatusCode::OK).await
+        let built = request.build()?;
+        let observed = built.try_clone();
+        let response = raw.execute(built).await?;
+        let status = response.status();
+        let raw_body = response.bytes().await?;
+        cotest_test_support::operation_observation::record_response(
+            observed.as_ref(),
+            status.as_u16(),
+            &raw_body,
+        )?;
+        Ok((status, serde_json::from_slice(&raw_body)?))
     }
 
     /// Build one real Service-authenticated material read, using the SDK's

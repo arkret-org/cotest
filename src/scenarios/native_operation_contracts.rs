@@ -1005,7 +1005,7 @@ pub async fn account_identity_creation() -> Result<()> {
     let creation = &registration.request_body["identity_creation"];
     ensure!(
         lease["lease_id"].is_string()
-            && lease["lease_id"] == creation["identity_creation_lease_id"]
+            && lease["lease_id"] == creation["identity_creation_lease_handle"]
             && lease["fence"].as_u64().is_some()
             && lease["fence"] == creation["lease_fence"]
             && lease["reserved_registration_anchor_digest"].is_string()

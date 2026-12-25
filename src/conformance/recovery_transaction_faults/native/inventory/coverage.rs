@@ -13,7 +13,7 @@ pub(in super::super) async fn extend(material: &Material) -> Result<()> {
         let mut patch = arkret_wire::Patch::new();
         patch.insert("display_name", format!("Recovery coverage {ordinal}"))?;
         let update = ActorProfileUpdatePayload {
-            expected_commit_id:Some(Some(revision.clone())),
+            expected_commit_id: revision.clone(),
             actor_profile_id: arkret_wire::ActorProfileId::from_event_id(&create.event_id),
             patch,
         };

@@ -45,7 +45,7 @@ async fn material(
     vault
         .retain_root(&ContentRootBackupEntry {
             item_kind: ContentRootItemKind::ContentEpochRoot,
-            secret_id: item.secret_id.clone().context("chat root secret_id")?,
+            secret_key: item.secret_key.clone().context("chat root secret_key")?,
             root_context: context.clone(),
             root_base64url: root.clone(),
             root_ref: root_ref.clone(),
@@ -293,7 +293,7 @@ async fn reject_other_root_inputs(
         &wrong_epoch.root_base64url,
         &wrong_epoch.root_context,
     )?;
-    wrong_epoch.secret_id = format!(
+    wrong_epoch.secret_key = format!(
         "root_{}",
         wrong_epoch.root_ref.as_str().trim_start_matches("sha256:")
     );
@@ -398,7 +398,7 @@ async fn run(
     let root_ref = arkret_crypto::content_history::content_root_ref(&root, &basis)?;
     let entry = ContentRootBackupEntry {
         item_kind: ContentRootItemKind::ContentEpochRoot,
-        secret_id: format!("root_{}", root_ref.as_str().trim_start_matches("sha256:")),
+        secret_key: format!("root_{}", root_ref.as_str().trim_start_matches("sha256:")),
         root_ref,
         root_context: basis,
         root_base64url: root,

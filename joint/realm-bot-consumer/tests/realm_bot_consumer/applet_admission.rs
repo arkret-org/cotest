@@ -240,14 +240,14 @@ async fn postgres_applet_parent_sources_keep_exact_installation_instances() {
         let accepted=ordinary_realm::case_future(||reaffirm.commit(&store)).await.unwrap();
         assert!(!accepted.replayed);
         let reaffirm_body:arkret_models_applet::AppletInstallResponseBody=serde_json::from_value(accepted.response_body).unwrap();
-        assert_eq!(reaffirm_body.install_id,first_body.install_id,"continuous safe registration reaffirmation retains the real installation instance");
+        assert_eq!(reaffirm_body.install_handle,first_body.install_handle,"continuous safe registration reaffirmation retains the real installation instance");
 
         // A second real scope keeps the global identity active, so the next
         // branch isolates scope close/reinstall rather than global reactivation.
         let keeper=ordinary_realm::case_future(||factory.prepare_install(&applet,"instance-keeper:scope-right")).await;
         let accepted=ordinary_realm::case_future(||keeper.commit(&store)).await.unwrap();
         let keeper_body:arkret_models_applet::AppletInstallResponseBody=serde_json::from_value(accepted.response_body).unwrap();
-        assert_ne!(keeper_body.install_id,first_body.install_id);
+        assert_ne!(keeper_body.install_handle,first_body.install_handle);
         let mixed_generic=ordinary_realm::case_future(||factory.registration_only_parent(
             &keeper,&first.effective_scope,
         )).await;
@@ -266,7 +266,7 @@ async fn postgres_applet_parent_sources_keep_exact_installation_instances() {
         let accepted=ordinary_realm::case_future(||reinstalled.commit(&store)).await.unwrap();
         let reinstalled_body:arkret_models_applet::AppletInstallResponseBody=serde_json::from_value(accepted.response_body).unwrap();
         assert_eq!(reinstalled_body.registration_epoch,first_body.registration_epoch);
-        assert_ne!(reinstalled_body.install_id,first_body.install_id,"same epoch cannot revive a closed installation instance");
+        assert_ne!(reinstalled_body.install_handle,first_body.install_handle,"same epoch cannot revive a closed installation instance");
         // Read the actual signed historical material after a same-epoch
         // replacement. A current installation at a new I cannot make the old
         // accepted parent active, and governance heads remain Realm-scoped.
@@ -321,34 +321,34 @@ async fn postgres_applet_parent_sources_keep_exact_installation_instances() {
         let mut expected_sources=std::collections::BTreeMap::new();
         for body in [&first_body,&reaffirm_body,&keeper_body,&reinstalled_body] {
             for grant in &body.capability_grant_refs {
-                assert!(expected_sources.insert(grant.to_string(),(body.install_id.clone(),body.registration_event_ref.to_string())).is_none());
+                assert!(expected_sources.insert(grant.to_string(),(body.install_handle.clone(),body.registration_event_ref.to_string())).is_none());
             }
         }
         #[derive(diesel::QueryableByName)]
         struct Source {
             #[diesel(sql_type=Text)] grant_id:String,
-            #[diesel(sql_type=diesel::sql_types::Nullable<Text>)] install_id:Option<String>,
+            #[diesel(sql_type=diesel::sql_types::Nullable<Text>)] install_handle:Option<String>,
             #[diesel(sql_type=Text)] registration_event_ref:String,
             #[diesel(sql_type=Text)] status:String,
         }
         let mut conn=pool.get().await.unwrap();
-        let sources=diesel::sql_query("SELECT s.grant_id,s.install_id,s.registration_event_ref,g.status FROM applet_grant_registration_sources s JOIN capability_grant_current_states g ON g.realm_id=s.realm_id AND g.grant_id=s.grant_id WHERE s.applet_id=$1 ORDER BY s.grant_id")
+        let sources=diesel::sql_query("SELECT s.grant_id,s.install_handle,s.registration_event_ref,g.status FROM applet_grant_registration_sources s JOIN capability_grant_current_states g ON g.realm_id=s.realm_id AND g.grant_id=s.grant_id WHERE s.applet_id=$1 ORDER BY s.grant_id")
             .bind::<Text,_>(applet.as_str()).load::<Source>(&mut *conn).await.unwrap();
         assert_eq!(sources.len(),expected_sources.len()+2);
         for source in sources {
             assert_eq!(source.status,"active","closing an installation did not silently revoke or rewrite the old accepted parent");
             if source.grant_id==mixed_generic.as_str() {
-                assert!(source.install_id.is_none());
+                assert!(source.install_handle.is_none());
                 assert_eq!(source.registration_event_ref,keeper_body.registration_event_ref.as_str());
                 continue;
             }
             if source.grant_id==generic.as_str() {
-                assert!(source.install_id.is_none(),"generic multi-resource registration provenance cannot masquerade as finite installation proof");
+                assert!(source.install_handle.is_none(),"generic multi-resource registration provenance cannot masquerade as finite installation proof");
                 assert_eq!(source.registration_event_ref,reinstalled_body.registration_event_ref.as_str());
                 continue;
             }
             let expected=expected_sources.remove(&source.grant_id).expect("only actually accepted parent sources exist");
-            assert_eq!((source.install_id,source.registration_event_ref),(Some(expected.0),expected.1),"each source retains its original accepted instance and registration");
+            assert_eq!((source.install_handle,source.registration_event_ref),(Some(expected.0),expected.1),"each source retains its original accepted instance and registration");
         }
         assert!(expected_sources.is_empty());
     }).await;

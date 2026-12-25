@@ -190,7 +190,7 @@ pub(super) async fn playback(
     let target =
         arkret_models_identity::HistoricalTargetRef::for_stream(&reference, &event.stream_ref()?)?;
     let request = SignerKeysQueryRequestBody {
-        known_endpoint_bundle_ids: vec![],
+        known_endpoint_bundle_refs: vec![],
         request_id: arkret_wire::RequestId::new(arkret_identifiers::new_prefixed_uuid7(
             "ak:request:",
         ))

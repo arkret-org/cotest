@@ -113,10 +113,7 @@ pub(in super::super) async fn finish(
     let _digest =
         arkret_crypto::content_history::recovery_cleanup_digest(&progress.inventory, &cleanup)?;
     let bytes = arkret_canonical::canonical_json_bytes(&cleanup)?;
-    let reference = arkret_wire::BlobRef::new(format!(
-        "ak:blob:sha256:{}",
-        arkret_canonical::sha256_hex(&bytes)
-    ))?;
+    let reference = arkret_wire::BlobRef::from_bytes(&bytes);
     ensure!(client.sdk().blob_download(&reference, None).await? == bytes);
     checkpoint.state = ContentRecoveryState::Ready;
     checkpoint.restored_event_count = progress.verified;

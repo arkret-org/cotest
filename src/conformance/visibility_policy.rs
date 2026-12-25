@@ -41,7 +41,7 @@ fn case<'a>(fixture: &'a Value, vector_id: &str) -> Result<&'a Value> {
         .as_array()
         .context("visibility fixture missing cases")?
         .iter()
-        .find(|case| case["vector_id"] == vector_id)
+        .find(|case| case["vector"] == vector_id)
         .with_context(|| format!("visibility fixture missing {vector_id}"))
 }
 
@@ -134,9 +134,9 @@ pub fn run_visibility_policy_suite() -> Result<SuiteExecutionResult> {
         .context("visibility fixture missing cases[]")?
         .iter()
         .map(|entry| {
-            let vector_id = entry["vector_id"]
+            let vector_id = entry["vector"]
                 .as_str()
-                .context("visibility case missing vector_id")?;
+                .context("visibility case missing vector")?;
             let assertions = match vector_id {
                 "ak.vector.e2ee.mls_activation_irreversible.v1" => 4,
                 "ak.vector.e2ee.plaintext_write_after_activation_rejected.v1" => 3,

@@ -398,7 +398,7 @@ pub(super) async fn run() -> Result<()> {
         let claims: SessionGrantMetadata = serde_json::from_value(issued_proof["metadata"].clone())?;
         let (refreshed, refreshed_proof, refreshed_metadata, clock) =
             exercise_refresh(&deployment, &issued, &claims, &holder_key).await?;
-        ensure!(refreshed_metadata.session_id == claims.session_id
+        ensure!(refreshed_metadata.session_chain_handle == claims.session_chain_handle
             && refreshed_metadata.session_anchor_at == claims.session_anchor_at
             && refreshed_metadata.scope_details == claims.scope_details
             && refreshed_metadata.holder_binding == claims.holder_binding

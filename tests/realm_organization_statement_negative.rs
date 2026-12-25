@@ -108,15 +108,15 @@ fn organization_fixture_active_and_revoked_payloads_validate() -> Result<()> {
         match payload.get("status").and_then(Value::as_str) {
             Some("active") => {
                 assert!(
-                    payload.get("revokes_statement_id").is_none(),
-                    "active vector {name} must not carry revokes_statement_id"
+                    payload.get("revokes_statement_handle").is_none(),
+                    "active vector {name} must not carry revokes_statement_handle"
                 );
                 active_seen = true;
             }
             Some("revoked") => {
                 assert!(
-                    payload.get("revokes_statement_id").is_some(),
-                    "revoked vector {name} must carry revokes_statement_id"
+                    payload.get("revokes_statement_handle").is_some(),
+                    "revoked vector {name} must carry revokes_statement_handle"
                 );
                 revoked_seen = true;
             }

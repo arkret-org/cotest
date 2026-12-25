@@ -622,7 +622,7 @@ pub async fn restricted_join_policy_floor_verifies_through_inkson() -> Result<()
             "plaintext_visible_services": [],
             "join_policy": {
                 "gates": [{
-                    "gate_id": "employee",
+                    "gate_key": "employee",
                     "kind": "claim_required",
                     "required_claims": ["employee"],
                     "trusted_issuer_ids": [issuer]

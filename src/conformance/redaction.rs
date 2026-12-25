@@ -743,7 +743,7 @@ fn assert_erasure_receipt_operations_registered() -> Result<()> {
     ] {
         let operation = operations
             .iter()
-            .find(|row| row.get("operation_id").and_then(Value::as_str) == Some(operation_id))
+            .find(|row| row.get("operation").and_then(Value::as_str) == Some(operation_id))
             .ok_or_else(|| anyhow!("operation registry missing {operation_id}"))?;
         if operation.get("http").and_then(Value::as_str) != Some(http)
             || operation.get("response_schema_ref").and_then(Value::as_str) != Some(response_ref)

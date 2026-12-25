@@ -579,6 +579,7 @@ pub async fn calendar_rsvp_converges_across_concurrent_responses() -> Result<()>
     }
 
     let create_basis = accepted_schedule_basis(&created)?;
+    let created_strand_commit = accepted_commit(&created)?;
 
     // Exercise a real schedule revision before RSVP authoring. Coland does not
     // claim the Calendar notification server profile: receiver-private DND,
@@ -591,6 +592,7 @@ pub async fn calendar_rsvp_converges_across_concurrent_responses() -> Result<()>
             "ak.strand.update",
             json!({
                 "strand_id": strand_id,
+                "expected_commit_id": created_strand_commit.commit_id,
                 "patch": {
                     "metadata.fields.calendar": {
                         "$op": "set",

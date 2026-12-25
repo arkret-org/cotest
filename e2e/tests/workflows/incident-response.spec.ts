@@ -197,15 +197,18 @@ test.describe("workflow: incident response", () => {
           },
         },
       });
-    await submitSignedEventApi(request, token, incidentStrandEnvelope, {
+    const createdStrand = await submitSignedEventApi(request, token, incidentStrandEnvelope, {
       context: "create investigating incident strand",
     });
     const incidentStrandId = retypeEventDerivedId(
       String(incidentStrandEnvelope.event_id),
       "strand",
     );
+    const createdCommitId = String(
+      (createdStrand.commit as Record<string, unknown>).commit_id,
+    );
 
-    await submitSignedEventApi(
+    const startedStage = await submitSignedEventApi(
       request,
       token,
       signedEventEnvelope({
@@ -215,9 +218,13 @@ test.describe("workflow: incident response", () => {
         payload: {
           strand_id: incidentStrandId,
           stage: "in_progress",
+          expected_commit_id: createdCommitId,
         },
       }),
       { context: "start incident investigation at the protocol stage layer" },
+    );
+    const startedCommitId = String(
+      (startedStage.commit as Record<string, unknown>).commit_id,
     );
 
     await submitSignedEventApi(
@@ -230,7 +237,7 @@ test.describe("workflow: incident response", () => {
         payload: {
           strand_id: incidentStrandId,
           stage: "done",
-          expected_stage: "in_progress",
+          expected_commit_id: startedCommitId,
         },
       }),
       { context: "resolve incident directly at the protocol stage layer" },

@@ -1251,7 +1251,7 @@ fn welcome_consume_ordering_case(case: &Value, tally: &mut Tally) -> Result<()> 
         .context("operation registry has no operations[]")?;
     tally.check(
         operations.iter().all(|operation| {
-            let id = operation["operation_id"].as_str().unwrap_or_default();
+            let id = operation["operation"].as_str().unwrap_or_default();
             !(id.starts_with("ak.peer.") && id.contains("consume"))
         }),
         || "the peer surface offers a consume proxy".to_owned(),

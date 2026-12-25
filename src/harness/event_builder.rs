@@ -495,7 +495,9 @@ fn realm_bootstrap_event_batch_with_signing_identity(
     };
     push_followup(
         arkret_wire::event_kind_str::REALM_PROFILE,
-        profile.to_value()?,
+        serde_json::to_value(
+            arkret_models_kernel::events_payloads::realm::RealmProfilePayload::new(None, profile),
+        )?,
     )?;
     push_followup(
         arkret_wire::event_kind_str::REALM_SETTINGS_UPDATE,serde_json::to_value(settings)?)?;
@@ -772,6 +774,7 @@ pub(crate) fn parse_strand_id(strand_id: &str) -> Result<StrandId> {
 
 pub(crate) fn message_revise_text_payload(
     original: &arkret_wire::Event,
+    expected_commit_id: arkret_wire::StreamCommitId,
     body: &str,
 ) -> Result<Value> {
     serialize_payload(
@@ -788,6 +791,7 @@ pub(crate) fn message_revise_text_payload(
                 created_at: original.created_at,
             },
             message_id: message_id_from_event_id(original.event_id.as_str())?,
+            expected_commit_id,
             track_name: None,
             content: Some(ContentBlock::text(body)),
             encrypted_content: None,

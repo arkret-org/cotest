@@ -181,8 +181,7 @@ fn verify(evidence: &Value, observations: &NativeOperationObservations) -> Resul
     ensure!(
         cipher == fetched
             && artifact.size_bytes == cipher.len() as u64
-            && artifact.blob_ref.as_str()
-                == format!("ak:blob:{}", arkret_canonical::sha256_digest(&cipher)),
+            && artifact.blob_ref == arkret_wire::BlobRef::from_bytes(&cipher),
         "native ciphertext differs from its single source address"
     );
     let blob = &evidence["originals"]["blob"];

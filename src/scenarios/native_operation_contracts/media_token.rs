@@ -31,10 +31,10 @@ pub(super) async fn exercise(
     )
     .await?;
     let grant = mls::accepted_full_view(&alice.client, &grant.event_ref).await?;
-    let focus_id = "native-media-contract";
+    let focus_handle = "native-media-contract";
     let descriptor = alice.client.author_realm_setting(realm.as_str(), "media_service", json!({
         "service_id":station.service_id(),
-        "foci":[{"focus_id":focus_id,"focus_kind":"arkret_native",
+        "foci":[{"focus_handle":focus_handle,"focus_kind":"arkret_native",
             "token_endpoint":station.base_url().join("/_arkret/self/calls/media-tokens/issue")?,
             "connect_url":station.base_url()}]
     })).await?;
@@ -68,7 +68,7 @@ pub(super) async fn exercise(
         .author_event(
             realm.as_str(),
             arkret_wire::EventKind::CallState.as_str(),
-            json!({"call_id":call_id,"focus":{"call_topology_kind":"sfu","session_focus":focus_id}}),
+            json!({"call_id":call_id,"focus":{"call_topology_kind":"sfu","session_focus":focus_handle}}),
         )
         .await?;
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
@@ -82,7 +82,7 @@ pub(super) async fn exercise(
         endpoint: arkret_wire::EndpointId::Device {
             device_id: alice.device.clone(),
         },
-        focus_id: focus_id.into(),
+        focus_handle: focus_handle.into(),
         capability_refs: None,
         desired_media: None,
         join_context: CallMediaJoinContext::Voluntary(CallVoluntaryJoinContext {
@@ -96,7 +96,7 @@ pub(super) async fn exercise(
     let mut unknown_call = request.clone();
     unknown_call.call_id = arkret_wire::CallId::from_event_id(&descriptor.event.event_id);
     let mut unregistered_focus = request.clone();
-    unregistered_focus.focus_id = "not-in-the-accepted-media-focus-set".into();
+    unregistered_focus.focus_handle = "not-in-the-accepted-media-focus-set".into();
     let refusals = [
         expect_media_refusal(alice, unknown_call, arkret_wire::ErrorCode::NotFound).await?,
         expect_media_refusal(
@@ -319,7 +319,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         &token.kid == method
             && token.payload.participant_id == response.participant_id
             && token.payload.call_id == request.call_id
-            && token.payload.focus_id == request.focus_id
+            && token.payload.focus_handle == request.focus_handle
             && token.payload.expires_at == response.expires_at,
         "backend token split its signed native participant tuple"
     );

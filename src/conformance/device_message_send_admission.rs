@@ -207,7 +207,7 @@ pub fn run_device_message_send_admission_vector() -> Result<()> {
         .as_array()
         .context("protocol edge-case fixture cases")?
         .iter()
-        .find(|case| case["vector_id"] == VECTOR_ID_DEVICE_MESSAGE_SEND_ADMISSION)
+        .find(|case| case["vector"] == VECTOR_ID_DEVICE_MESSAGE_SEND_ADMISSION)
         .cloned()
         .context("protocol edge-case fixture publishes no send-admission case")?;
     let max_ttl = SignedDuration::from_millis(

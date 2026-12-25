@@ -85,7 +85,7 @@ fn directed_invite_terminal_events_release_the_typed_slot() {
             .expect("vector registry")
             .iter()
             .any(
-                |row| row["vector_id"] == "ak.vector.invite.live_target_uniqueness.v1"
+                |row| row["vector"] == "ak.vector.invite.live_target_uniqueness.v1"
                     && row["status"] == "active"
             )
     );

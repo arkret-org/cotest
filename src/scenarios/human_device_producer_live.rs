@@ -1793,7 +1793,7 @@ pub async fn original_human_signer_source(
         DidCoreId::new(client.service_id().to_owned())?,
     );
     let request = SignerKeysQueryRequestBody {
-        known_endpoint_bundle_ids: Vec::new(),
+        known_endpoint_bundle_refs: Vec::new(),
         request_id: RequestId::new(format!(
             "ak:request:{}",
             crate::scenarios::mls_lifecycle_live::fresh_uuid_v7()
@@ -1820,7 +1820,7 @@ pub async fn original_human_signer_source(
     outcome.validate_for_request(&request)?;
     let [
         SignerKeyResolution::HistoricalResolved {
-            endpoint_bundle_id,
+            endpoint_bundle_ref,
             selector,
             key,
             accepted_at,
@@ -1842,7 +1842,7 @@ pub async fn original_human_signer_source(
         &arkret_wire::EndpointAuthPins::default(),
     )?;
     let fact = AccountDeviceHistoricalSignerFact {
-        endpoint_bundle_id: endpoint_bundle_id.clone(),
+        endpoint_bundle_ref: endpoint_bundle_ref.clone(),
         event_id: event.event_id.clone(),
         actor: event.actual_signer().clone(),
         device_id: producer.device_id,
@@ -1872,7 +1872,7 @@ pub async fn original_human_signer_source(
     let [bundle] = outcome.endpoint_auth_bundles.as_slice() else {
         bail!("historical signer must deliver one user anchor")
     };
-    ensure!(bundle.endpoint_bundle_id == fact.endpoint_bundle_id);
+    ensure!(bundle.endpoint_bundle_ref == fact.endpoint_bundle_ref);
     Ok((fact, bundle.clone()))
 }
 

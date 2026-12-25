@@ -76,7 +76,7 @@ pub fn run_long_text_content_fixture_suite() -> Result<()> {
                 let block = ContentBlock::plaintext_long_text(
                     &source,
                     LongTextMediaType::Markdown,
-                    format!("ak:blob:sha256:{}", "a".repeat(64)),
+                    arkret_wire::BlobRef::from_sha256([0xaa; 32]).to_string(),
                     LongTextBodyKind::Prefix,
                     None,
                 )?;

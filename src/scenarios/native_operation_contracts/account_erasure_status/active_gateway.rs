@@ -36,7 +36,7 @@ impl GatewayRevokeHold {
             let mut tx = db.transaction()?;
             let row = tx.query_one(
                 "SELECT pg_backend_pid(), state FROM floria_push_registration_handoffs \
-                 WHERE source_station_id=$1 AND registration_id=$2 FOR UPDATE",
+                 WHERE source_station_id=$1 AND push_registration_handle=$2 FOR UPDATE",
                 &[&station, &id],
             )?;
             ensure!(
@@ -113,7 +113,7 @@ async fn cut(source: &Deployment, gateway: &NativeFloria, registration: &str) ->
         let mut tx = source.build_transaction().isolation_level(postgres::IsolationLevel::RepeatableRead).read_only(true).start()?;
         let intents: Vec<Value> = tx.query(
             "SELECT to_jsonb(r)-'canonical_request' || jsonb_build_object('canonical_request_base64',encode(canonical_request,'base64')) \
-             FROM push_registration_handoff_intents r WHERE source_station_id=$1 AND local_account_id=$2 ORDER BY (registration_id=$3) DESC, registration_id",
+             FROM push_registration_handoff_intents r WHERE source_station_id=$1 AND local_account_id=$2 ORDER BY (push_registration_handle=$3) DESC, push_registration_handle",
             &[&station, &account, &registration],
         )?.into_iter().map(|row| row.get(0)).collect();
         let devices: Vec<Value> = tx.query(
@@ -126,7 +126,7 @@ async fn cut(source: &Deployment, gateway: &NativeFloria, registration: &str) ->
         let mut gateway = postgres::Client::connect(&gateway_url, postgres::NoTls)?;
         let registrations: Vec<Value> = gateway.query(
             "SELECT to_jsonb(r)-'route_ciphertext' || jsonb_build_object('has_route_ciphertext',route_ciphertext IS NOT NULL) \
-             FROM floria_push_registration_handoffs r WHERE source_station_id=$1 AND registration_id=$2",
+             FROM floria_push_registration_handoffs r WHERE source_station_id=$1 AND push_registration_handle=$2",
             &[&station, &registration],
         )?.into_iter().map(|row| row.get(0)).collect();
         Ok(json!({"intents":intents,"push_devices":devices,"completions":completions,"gateway_registrations":registrations}))
@@ -209,12 +209,12 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
     push::receipt(&gateway, &source.station, &active, &accepted)?;
     ensure!(
         active.state() == PushRegistrationHandoffState::Active
-            && active.registration_id() == &registered.registration_id
+            && active.push_registration_handle() == &registered.push_registration_handle
             && active.push_target_id() == &registered.push_target_id,
         "active Gateway tuple differs from actual Station registration"
     );
     let notify: PushNotifyRequestBody = serde_json::from_value(
-        json!({"push_target_id":registered.push_target_id,"wakeup_kind":"message","devices":[{"registration_id":registered.registration_id}]}),
+        json!({"push_target_id":registered.push_target_id,"wakeup_kind":"message","devices":[{"push_registration_handle":registered.push_registration_handle}]}),
     )?;
     let delivered: PushNotifyResponseBody = push::client(&source.station, &gateway)?
         .push_notify(
@@ -228,7 +228,7 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
     ensure!(
         delivered.outcomes
             == vec![arkret_push::PushGatewaySubmissionOutcome::accepted(
-                registered.registration_id.clone()
+                registered.push_registration_handle.clone()
             )],
         "real active route did not accept the Device"
     );
@@ -242,7 +242,7 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
             && !received[0].to_string().contains(&push_key),
         "active route did not actually reach the owned provider"
     );
-    let before = cut(source, &gateway, registered.registration_id.as_str()).await?;
+    let before = cut(source, &gateway, registered.push_registration_handle.as_str()).await?;
     ensure!(
         before["completions"] == json!([])
             && before["push_devices"]
@@ -278,7 +278,7 @@ impl NativeErasurePushFixture {
             GatewayRevokeHold::acquire(
                 &self.gateway,
                 source,
-                self.registered.registration_id.as_str(),
+                self.registered.push_registration_handle.as_str(),
             )
             .await?,
         );
@@ -310,7 +310,7 @@ impl NativeErasurePushFixture {
                 let state = cut(
                     source,
                     &self.gateway,
-                    self.registered.registration_id.as_str(),
+                    self.registered.push_registration_handle.as_str(),
                 )
                 .await?;
                 ensure!(
@@ -328,7 +328,7 @@ impl NativeErasurePushFixture {
                 let request: PushRegistrationHandoffRequestBody =
                     serde_json::from_value(failure["request"].clone())?;
                 ensure!(
-                    request.registration_id() == self.active.registration_id()
+                    request.push_registration_handle() == self.active.push_registration_handle()
                         && request.push_target_id() == self.active.push_target_id(),
                     "erasure worker substituted its revoke tuple"
                 );
@@ -341,7 +341,7 @@ impl NativeErasurePushFixture {
                 let state = cut(
                     source,
                     &self.gateway,
-                    self.registered.registration_id.as_str(),
+                    self.registered.push_registration_handle.as_str(),
                 )
                 .await?;
                 ensure!(
@@ -387,20 +387,21 @@ impl NativeErasurePushFixture {
         let after = cut(
             source,
             &self.gateway,
-            self.registered.registration_id.as_str(),
+            self.registered.push_registration_handle.as_str(),
         )
         .await?;
         let intent = after["intents"]
             .as_array()
             .context("retained source revoke intents")?
             .iter()
-            .find(|row| row["registration_id"] == json!(self.registered.registration_id))
+            .find(|row| row["push_registration_handle"] == json!(self.registered.push_registration_handle))
             .context("original revoke intent missing after Completed")?;
         let original = exchanges
             .iter()
             .find(|item| {
                 item["status"] == 200
-                    && item["request"]["registration_id"] == json!(self.registered.registration_id)
+                    && item["request"]["push_registration_handle"]
+                        == json!(self.registered.push_registration_handle)
                     && item["request"]["state"] == "revoked"
             })
             .context("missing successful Gateway revocation exchange")?;
@@ -409,7 +410,7 @@ impl NativeErasurePushFixture {
         verify_stored_request(intent, &request)?;
         ensure!(
             request.state() == PushRegistrationHandoffState::Revoked
-                && request.registration_id() == self.active.registration_id()
+                && request.push_registration_handle() == self.active.push_registration_handle()
                 && request.push_target_id() == self.active.push_target_id(),
             "completed erasure has no exact original revoke request"
         );
@@ -472,7 +473,7 @@ impl NativeErasurePushFixture {
         ensure!(
             stopped.outcomes
                 == vec![arkret_push::PushGatewaySubmissionOutcome::rejected(
-                    self.active.registration_id().clone(),
+                    self.active.push_registration_handle().clone(),
                     arkret_push::PushNotifyReasonCode::PushTargetUnknown,
                     None
                 )]

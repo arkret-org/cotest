@@ -693,9 +693,12 @@ export async function createRealmApi(
     });
   };
   pushBootstrapEvent("ak.realm.profile", {
-    schema: "ak.schema.realm_profile.v1",
-    title: data.title,
-    ...(data.summary === undefined ? {} : { summary: data.summary }),
+    expected_commit_id: null,
+    profile: {
+      schema: "ak.schema.realm_profile.v1",
+      title: data.title,
+      ...(data.summary === undefined ? {} : { summary: data.summary }),
+    },
   });
   // Whether content must be end-to-end encrypted is no longer a declared
   // profile: it follows from whether this scope has an accepted
@@ -1768,7 +1771,7 @@ export async function originalHumanSignerFactApi(
 function requireSignerEvidenceRef(value: unknown, context: string): string {
   if (
     typeof value !== "string" ||
-    !/^ak:signer_evidence:sha256:[0-9a-f]{64}$/.test(value)
+    !/^ak:signer_evidence:[A-Za-z0-9_-]{44}$/.test(value)
   ) {
     throw new Error(`${context} omitted a canonical signer evidence ref`);
   }
@@ -1857,7 +1860,7 @@ export async function verifyRegisteredEventSignerDeviceApi(
       device_keys?: Record<
         string,
         {
-          signer_evidence_id?: unknown;
+          signer_evidence_ref?: unknown;
           device_projection?: {
             device_authorize_event_id?: unknown;
             authorized_device_generation?: unknown;
@@ -1931,7 +1934,7 @@ export async function verifyRegisteredEventSignerDeviceApi(
     );
   }
   requireSignerEvidenceRef(
-    dataRow.signer_evidence_id,
+    dataRow.signer_evidence_ref,
     `keys/query row for ${args.deviceId}`,
   );
   return cotestWire<Record<string, unknown>>("verify-directory-device", {
@@ -2420,7 +2423,6 @@ export async function readStrandProjection(
 ) {
   const ids = new Set<string>();
   const cursors = new Set<string>();
-  let defaultId: string | undefined;
   let total: number | undefined;
   const target = new URL(url);
   for (;;) {
@@ -2431,7 +2433,7 @@ export async function readStrandProjection(
     }
     if (response.status() !== 200) throw new Error(`Strand projection returned ${response.status()}`);
     const page = await response.json() as {
-      strands: Array<{ realm_id: string; strand_id: string; is_default_strand: boolean }>;
+      strands: Array<Record<string, unknown> & { realm_id: string; strand_id: string }>;
       total_count: number; has_more: boolean; next_cursor?: string;
     };
     total ??= page.total_count;
@@ -2439,18 +2441,14 @@ export async function readStrandProjection(
       || page.has_more !== ("next_cursor" in page)) throw new Error("Invalid Strand projection page");
     for (const row of page.strands) {
       if (row.realm_id !== realmId || typeof row.strand_id !== "string" || !row.strand_id
-        || ids.has(row.strand_id) || typeof row.is_default_strand !== "boolean") {
+        || ids.has(row.strand_id) || "is_default_strand" in row || "assigned_actor_ids" in row) {
         throw new Error("Invalid or repeated Strand projection row");
       }
       ids.add(row.strand_id);
-      if (row.is_default_strand) {
-        if (defaultId) throw new Error("Multiple default Strands in one Realm");
-        defaultId = row.strand_id;
-      }
     }
     if (!page.has_more) {
       if (ids.size !== total) throw new Error("Incomplete Strand projection");
-      return { ids, defaultId };
+      return { ids };
     }
     const cursor = page.next_cursor;
     if (!cursor || typeof cursor !== "string" || cursors.has(cursor) || !page.strands.length || ids.size >= total) {
@@ -2528,11 +2526,9 @@ export async function createDiscussionStrandApi(
   return strandId;
 }
 
-// COT-06-004: discover a Realm's default discussion Strand via the projection face.
-// Realm and Strand identities are independent Event-derived tokens; neither can
-// be retyped from the other's token. The spec-faithful source of truth
-// is the accepted default Strand, exposed by the navigation projection's
-// `is_default_strand` marker.
+// COT-06-004: discover a Realm's default discussion Strand via Realm settings
+// and the Strand projection face. Realm and Strand identities are independent
+// Event-derived tokens; neither can be retyped from the other's token.
 export async function resolveDefaultStrandId(
   request: APIRequestContext,
   token: string,
@@ -2542,27 +2538,43 @@ export async function resolveDefaultStrandId(
     authorityRootController?: string;
   } = {},
 ): Promise<string> {
-  const strandsUrl = `${colandBaseUrl(opts.server)}/_arkret/self/realms/${encodeURIComponent(realmId)}/strands`;
+  const baseUrl = colandBaseUrl(opts.server);
+  const strandsUrl = `${baseUrl}/_arkret/self/realms/${encodeURIComponent(realmId)}/strands`;
   const actorId = await currentActorIdApi(request, token, opts);
   const controller = realmAuthorityControllers.get(
     realmAuthorityControllerKey(opts.server, realmId),
   );
   const projection = (pending: boolean) => readStrandProjection(request, strandsUrl, realmId,
     url => authHeaders(token, "GET", url), pending);
+  const readDefaultPointer = async (pending: boolean): Promise<string | null | undefined> => {
+    const head = await readRealmSnapshotHead(request, token, baseUrl, realmId);
+    if (pending && await pendingRealmSnapshot(head)) return undefined;
+    if (head.status() !== 200) throw new Error(`Realm snapshot head returned ${head.status()}`);
+    const entries = ((await head.json()).entries ?? []) as Array<{
+      selector: { kind: string };
+      value: Record<string, unknown>;
+    }>;
+    const settings = entries.find(row => row.selector.kind === "realm_settings");
+    const pointer = settings?.value?.default_strand_id;
+    return typeof pointer === "string" && pointer ? pointer : null;
+  };
   if (opts.authorityRootController === undefined &&
       canonicalJson(controller ?? null) !== canonicalJson(accountActorId(actorId, opts.server))) {
     let observed: string | undefined;
     await expect.poll(async () => {
-      observed = (await projection(true))?.defaultId;
+      const [current, defaultPointer] = await Promise.all([projection(true), readDefaultPointer(true)]);
+      observed = typeof defaultPointer === "string" && current?.ids.has(defaultPointer)
+        ? defaultPointer
+        : undefined;
       return observed !== undefined;
     }, { timeout: 45_000, intervals: [100, 250, 500, 1_000],
       message: `accepted default Strand reaches member Station for ${realmId}` }).toBe(true);
     return observed!;
   }
 
-  const current = await projection(false);
+  const [current, existingDefault] = await Promise.all([projection(false), readDefaultPointer(false)]);
   if (!current) throw new Error("Default Strand projection unavailable");
-  if (current.defaultId) return current.defaultId;
+  if (typeof existingDefault === "string" && current.ids.has(existingDefault)) return existingDefault;
   const strandId = await createDiscussionStrandApi(request, token, realmId, actorId, opts);
   const update=await currentRealmSettings(request,token,realmId,opts);
   expect(update.settings.default_strand_id).toBeNull();
@@ -2579,7 +2591,10 @@ export async function resolveDefaultStrandId(
   });
   await expect
     .poll(
-      async () => (await projection(true))?.defaultId === strandId,
+      async () => {
+        const [proj, pointer] = await Promise.all([projection(true), readDefaultPointer(true)]);
+        return pointer === strandId && Boolean(proj?.ids.has(strandId));
+      },
       {
         message: `Realm ${realmId} projects default Strand ${strandId}`,
         timeout: 30_000,
@@ -3039,7 +3054,7 @@ export async function scanPeerRealmStreamApi(
 // Local association only: Full remains the official closed {event, commit}.
 // Peer-only facts belong to the registered page sibling, never to self Full.
 type OriginalEndpointEntry = {
-  endpoint_bundle_id: string;
+  endpoint_bundle_ref: string;
   bundle: Record<string, unknown>;
 };
 
@@ -3054,10 +3069,12 @@ function peerEndpointDictionary(page: StreamScanResponseBody) {
   }
   let previous = "";
   for (const entry of entries) {
-    const id = entry?.endpoint_bundle_id;
+    const id = entry?.endpoint_bundle_ref;
+    const expectedRef = entry?.bundle && typeof entry.bundle === "object" && !Array.isArray(entry.bundle)
+      ? `ak:endpoint_bundle:${Buffer.concat([Buffer.from([0x01]), Buffer.from(sha256CanonicalJson(entry.bundle), "hex")]).toString("base64url")}`
+      : "";
     if (typeof id !== "string" || id <= previous || Object.keys(entry).length !== 2 ||
-        !entry.bundle || typeof entry.bundle !== "object" || Array.isArray(entry.bundle) ||
-        id !== `ak:endpoint_bundle:sha256:${sha256CanonicalJson(entry.bundle)}`) {
+        !expectedRef || id !== expectedRef) {
       throw new Error("peer endpoint dictionary is unordered, duplicated or differs from its content ID");
     }
     dictionary.set(id, structuredClone(entry));
@@ -3119,12 +3136,12 @@ export function fullCommittedRows(page: StreamScanResponseBody): CommittedEventF
         throw new Error("peer Full row lacks its exact ordered original signer fact");
       }
       fact = structuredClone(entry);
-      const id = fact.endpoint_bundle_id;
+      const id = fact.endpoint_bundle_ref;
       if (id !== undefined) {
         const original = typeof id === "string" ? dictionary.get(id) : undefined;
         if (!original) throw new Error("peer signer fact lacks its exact endpoint bundle");
         endpointBySignerFact.set(fact, original);
-        referenced.add(original.endpoint_bundle_id);
+        referenced.add(original.endpoint_bundle_ref);
       }
       if (row.commit.producer_signer_fact_digest !== `sha256:${sha256CanonicalJson(fact)}`) {
         throw new Error("peer original signer fact differs from its original Commit digest");
@@ -3188,12 +3205,12 @@ function peerCommittedReplicationBody(
   }
   const selected = new Map<string, OriginalEndpointEntry>();
   for (const { producer_signer_fact: fact } of replications) {
-    if (fact?.endpoint_bundle_id === undefined) continue;
+    if (fact?.endpoint_bundle_ref === undefined) continue;
     const original = endpointBySignerFact.get(fact);
-    if (!original || original.endpoint_bundle_id !== fact.endpoint_bundle_id) {
+    if (!original || original.endpoint_bundle_ref !== fact.endpoint_bundle_ref) {
       throw new Error("replication requires the original endpoint bundle from the authorized scan");
     }
-    selected.set(original.endpoint_bundle_id, original);
+    selected.set(original.endpoint_bundle_ref, original);
   }
   return {
     submission_kind: "committed_replication", replications,

@@ -8,7 +8,7 @@ async fn authority_admission_candidate(
     let (candidate, signer) = realm_candidate(package, &fixture.realm, registration, grant);
     // Ghost identifiers are forbidden even on a correctly signed Bot original.
     let external =
-        json!({"protocol":"fixture","instance_id":"bridge-native","external_id":"other"});
+        json!({"protocol":"fixture","external_instance_id":"bridge-native","external_id":"other"});
     let mut payload = json!(candidate);
     payload["external_ref"] = external.clone();
     assert!(serde_json::from_value::<RealmActorCreatePayload>(payload).is_err());

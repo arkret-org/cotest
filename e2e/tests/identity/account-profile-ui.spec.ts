@@ -60,7 +60,7 @@ test("@fully-implemented account owner uploads, cold-loads and clears the canoni
     expect(restoredProfile.display_name).toBe(displayName);
     expect(restoredProfile.profile_fields?.biography).toBe(biography);
     const avatarBlobRef = restoredProfile.avatar_blob_ref;
-    expect(avatarBlobRef).toMatch(/^ak:blob:sha256:[a-f0-9]{64}$/);
+    expect(avatarBlobRef).toMatch(/^ak:blob:[A-Za-z0-9_-]{44}$/);
     const restoredAvatar = page.page.locator(".settings-avatar-card .settings-avatar-preview").locator("img");
     await expect(restoredAvatar).toBeVisible({ timeout: 90_000 });
     await restoredAvatar.scrollIntoViewIfNeeded();

@@ -1054,16 +1054,31 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
             body: JSON.stringify({ accepted_messages: ordinary, delivered: ordinaryDelivered, browser: ordinaryCost }) });
           expect(typeof latestCardEventId).toBe("string");
           const cardId = retypeEventDerivedId(latestCardEventId!, "strand");
+          const preLifecycleHead = await readRealmSnapshotHead(
+            request,
+            await currentAliceGrant(),
+            colandBaseUrl(),
+            realmId,
+          );
+          expect(preLifecycleHead.status()).toBe(200);
+          const preLifecycleEntries = ((await preLifecycleHead.json()).entries ?? []) as Array<{
+            selector: { kind: string; strand_id?: string };
+            revision: { commit_id: string };
+          }>;
+          const initialCardRow = preLifecycleEntries.find(
+            row => row.selector.kind === "strand" && row.selector.strand_id === cardId,
+          );
+          expect(initialCardRow, "current Strand revision before lifecycle loop").toBeDefined();
           const changedStart = cost.mark("real-lifecycle");
           const accepted: string[] = [];
-          let lastCommitId = "";
+          let lastCommitId = initialCardRow!.revision.commit_id;
           let lifecycleHead: CommitStreamHead | undefined;
           // Twenty real alternating lifecycle changes retain the same Card
           // identity and finish Active; none is a synthetic current response.
           for (let index = 0; index < 20; index += 1) {
             const event = signedEventEnvelope({ actorId: alice.id, realmId,
               kind: index % 2 === 0 ? "ak.strand.archive" : "ak.strand.restore",
-              payload: { target_ref: cardId } });
+              payload: { strand_id: cardId, expected_commit_id: lastCommitId } });
             const outcome = await submitSignedEventApi(request, await currentAliceGrant(), event,
               { context: `kanban real lifecycle change ${index + 1}/20` });
             lastCommitId = String((outcome.commit as Record<string, unknown>).commit_id);

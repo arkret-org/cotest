@@ -165,9 +165,9 @@ pub(super) async fn run() -> Result<()> {
         ensure!(absent_before==0,"abandonment candidate already has accepted PCR state");
         provisioning::coauth_account::login(&bob,deployment.coauth.base_url(),"bob","1amTester!").await?;
         let fresh=handoff(&deployment,&bob,holder).await?;
-        ensure!(fresh.binding["identity_creation_lease"]["identity_creation_lease_id"]==json!(creation.identity_creation_lease_id),"fresh authentication changed the frozen lease");
+        ensure!(fresh.binding["identity_creation_lease"]["identity_creation_lease_handle"]==json!(creation.identity_creation_lease_handle),"fresh authentication changed the frozen lease");
         let fresh_original=ledger(&deployment.coauth.pg.connect_url).await?;
-        let abandon=IdentityAbandonmentRequestBody {request_id:arkret_identifiers::new_prefixed_uuid7("ak:request:").parse()?,identity_creation_lease_id:creation.identity_creation_lease_id.clone(),lease_fence:creation.lease_fence,principal_id:prepared.register_body.principal_id.clone(),did_version_id:creation.registration_did_evidence_draft.version_id.clone()};
+        let abandon=IdentityAbandonmentRequestBody {request_id:arkret_identifiers::new_prefixed_uuid7("ak:request:").parse()?,identity_creation_lease_handle:creation.identity_creation_lease_handle.clone(),lease_fence:creation.lease_fence,principal_id:prepared.register_body.principal_id.clone(),did_version_id:creation.registration_did_evidence_draft.version_id.clone()};
         abandon.validate()?;
         let abandoned=post(&bob,deployment.coauth.base_url(),&fresh,SCOPE[0],"/_arkret/gate/account/identity-creations/abandon",&abandon).await?;
         let typed:IdentityAbandonmentResponseBody=serde_json::from_value(abandoned.clone())?;
@@ -177,7 +177,7 @@ pub(super) async fn run() -> Result<()> {
         let after=ledger(&deployment.coauth.pg.connect_url).await?;
         let absent_after=pcr_count(station_database,&creation.pcr_genesis_unit.create().require_realm_id().expect("Realm event")).await?;
         ensure!(absent_after==0 && after["identity_orphan_anchor_tombstones"].as_array().context("tombstones absent")?.iter().filter(|r|r["principal_id"]==json!(abandon.principal_id) && r["did_version_id"]==abandon.did_version_id).count()==1,"abandonment lacks its unique real tombstone or changed PCR state");
-        ensure!(!after["identity_creation_leases"].as_array().unwrap().iter().any(|r|r["lease_id"]==abandon.identity_creation_lease_id),"abandoned lease remains usable");
+        ensure!(!after["identity_creation_leases"].as_array().unwrap().iter().any(|r|r["lease_id"]==abandon.identity_creation_lease_handle),"abandoned lease remains usable");
 
         let charlie=user(&deployment,"charlie").await?;
         let published_handoff=handoff(&deployment,&charlie,FoundingDeviceKey::generate("published-owner")?).await?;

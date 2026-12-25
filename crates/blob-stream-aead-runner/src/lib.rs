@@ -355,9 +355,7 @@ fn run_roundtrip(consumer: &mut AttachmentConsumer) -> Result<CaseExecutionResul
     let EncryptedAttachment::Stream(mut digest_mismatch) = envelope.clone() else {
         bail!("stream codec produced a whole-file envelope");
     };
-    digest_mismatch.blob_ref = BlobRef::new(
-        "ak:blob:sha256:0000000000000000000000000000000000000000000000000000000000000000",
-    )?;
+    digest_mismatch.blob_ref = BlobRef::new("ak:blob:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")?;
     expect_protocol_error(
         decrypt_stream(
             &ciphertext,
@@ -582,7 +580,7 @@ pub fn run_blob_stream_aead_suite() -> Result<BlobStreamAeadExecution> {
         .enumerate()
     {
         ensure!(
-            case["vector_id"].as_str() == Some(*vector_id),
+            case["vector"].as_str() == Some(*vector_id),
             "blob stream case {index} vector id drifted"
         );
         ensure!(

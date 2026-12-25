@@ -166,7 +166,7 @@ impl PairingService {
         self.next_id += 1;
         let row = PendingRecord {
             request_id: format!(
-                "device_pairing_request:01904100-0000-7000-8000-{:012}",
+                "ak:device_pairing_request:01904100-0000-7000-8000-{:012}",
                 self.next_id
             ),
             pairing_code: format!("CODE{:04}", self.next_id),
@@ -403,7 +403,7 @@ fn registered_case(fixture: &Value, vector_id: &str) -> Result<Value> {
         .as_array()
         .context("protocol edge-case fixture cases")?
         .iter()
-        .find(|case| case["vector_id"].as_str() == Some(vector_id))
+        .find(|case| case["vector"].as_str() == Some(vector_id))
         .cloned()
         .with_context(|| format!("protocol edge-case fixture publishes no case for {vector_id}"))
 }

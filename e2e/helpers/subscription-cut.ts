@@ -18,7 +18,7 @@ export async function installSubscriptionCut(page: Page, forceHttp: boolean) {
   let duplicatedFrames = 0;
   const receivedRefs = new Set<string>();
   const sockets: Array<{ path: string; real_server_frames: number; real_server_bytes: number;
-    client_frames: number; client_bytes: number; opened_channels: Array<{ channel_id: string; operation_id: string }> }> = [];
+    client_frames: number; client_bytes: number; opened_channels: Array<{ channel_key: string; operation: string }> }> = [];
   const collect = (value: unknown, depth = 0) => {
     if (!value || typeof value !== "object" || depth > 32) return;
     for (const [key, child] of Object.entries(value)) {
@@ -81,7 +81,7 @@ export async function installSubscriptionCut(page: Page, forceHttp: boolean) {
     let rejected = false;
     const channels = new WebSocketChannels();
     const cost = { path: new URL(route.url()).pathname, real_server_frames: 0, real_server_bytes: 0,
-      client_frames: 0, client_bytes: 0, opened_channels: [] as Array<{ channel_id: string; operation_id: string }> };
+      client_frames: 0, client_bytes: 0, opened_channels: [] as Array<{ channel_key: string; operation: string }> };
     sockets.push(cost);
     route.onClose((code, reason) => {
       // The backing browser WebSocket may actively send only 1000 or 3xxx/4xxx.
@@ -113,7 +113,7 @@ export async function installSubscriptionCut(page: Page, forceHttp: boolean) {
         const accepted = channels.received(frame);
         if (accepted) cost.opened_channels.push(accepted);
         if (repeatAccountEventId && frame.kind === "data" && frame.payload?.kind === "delta"
-            && channels.operation(frame.channel_id) === "ak.self.account.stream.subscribe.v1"
+            && channels.operation(frame.channel_key) === "ak.self.account.stream.subscribe.v1"
             && Object.keys(frame.payload.realms_page ?? {}).length === 0
             && frame.payload.account_data?.events?.some(
               (event: { kind?: string; event_id?: string }) =>

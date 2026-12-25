@@ -162,7 +162,7 @@ impl DeviceAuthor {
                 root_ref: None,
 
                 item_kind: SecretStorageItemKind::MlsGroupSecretsBackupKey,
-                secret_id: Some("mls_group_secrets_backup_key".to_owned()),
+                secret_key: Some("mls_group_secrets_backup_key".to_owned()),
                 capture_segment: None,
             }],
             ciphertext: Base64UrlString::new(arkret_canonical::base64url_encode(ciphertext))

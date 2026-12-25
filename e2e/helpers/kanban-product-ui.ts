@@ -53,7 +53,10 @@ export async function acceptBoardLifecycle(page: Page, kind: "ak.strand.archive"
   await activate();
   const response = await accepted;
   expect(response.ok(), "the lifecycle original must be accepted before destroying its runtime").toBe(true);
-  assertAuthoritySubmitOutcome(await response.json(), eventOf(response)!, kind);
+  const event = eventOf(response)!;
+  expect(typeof event.payload?.strand_id).toBe("string");
+  expect(typeof event.payload?.expected_commit_id).toBe("string");
+  assertAuthoritySubmitOutcome(await response.json(), event, kind);
 }
 
 export function boardSwitcher(page: Page): Locator {

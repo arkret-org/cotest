@@ -524,9 +524,9 @@ function signedGhostMessageEvent({
     applet_id: packageInfo.appletId,
     external_ref: {
       protocol: "bridge",
-      instance_id: "joint-e2e",
+      external_instance_id: "joint-e2e",
       user_id: externalId,
-      event_id: externalMessageId,
+      external_event_id: externalMessageId,
     },
     created_at: rfc3339Now(),
     payload: {
@@ -706,7 +706,7 @@ function prepareSignedPackage(body) {
   };
   const packageBase = {
     schema: "ak.schema.applet_package.v1",
-    package_id: body.package_id ?? `package:${safe}:${uuidV7Like()}`,
+    package_handle: body.package_handle ?? `package:${safe}:${uuidV7Like()}`,
     applet_id: appletId,
     service_id: serviceId,
     controller_principal_id: body.controller_principal_id ?? registryId,
@@ -1129,7 +1129,7 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
       body.applet_id,
       canonicalJson(body.ghost_creation?.create_event?.payload?.creation_scope ?? null),
       requestedExternalRef?.protocol ?? "",
-      requestedExternalRef?.instance_id ?? "",
+      requestedExternalRef?.external_instance_id ?? "",
       requestedExternalRef?.external_id ?? externalId,
     ].join("\n");
     let provision = provisionedGhosts.get(ghostKey);

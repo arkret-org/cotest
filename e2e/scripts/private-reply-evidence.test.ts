@@ -45,16 +45,16 @@ test("private Reply accepts only the confirmed encrypted audience and matching a
 
 test("suppressing live data holds only dependent checkpoints on that socket and channel", () => {
   const withhold = privateLiveFilter();
-  const control = (kind: string, channel_id = "a") => ({ kind: "control", channel_id, payload: { kind } });
+  const control = (kind: string, channel_key = "a") => ({ kind: "control", channel_key, payload: { kind } });
   assert.equal(withhold(control("catchup_complete")), false);
-  assert.equal(withhold({ kind: "data", channel_id: "a" }), true);
+  assert.equal(withhold({ kind: "data", channel_key: "a" }), true);
   for (const kind of ["checkpoint", "catchup_complete"]) {
     assert.equal(withhold(control(kind)), true);
     assert.equal(withhold(control(kind, "b")), false);
     assert.equal(privateLiveFilter()(control(kind)), false);
   }
   assert.equal(withhold(control("heartbeat")), false);
-  assert.equal(withhold({ kind: "error", channel_id: "a" }), false);
+  assert.equal(withhold({ kind: "error", channel_key: "a" }), false);
 });
 
 test("private reply requires the original admission coordinates", () => {

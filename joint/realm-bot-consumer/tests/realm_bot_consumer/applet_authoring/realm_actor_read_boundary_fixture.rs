@@ -133,7 +133,7 @@ async fn realm_native_read_boundaries(
     };
     committed_event_ref.stream_position += 1;
     let query = SignerKeysQueryRequestBody {
-        known_endpoint_bundle_ids: Vec::new(),
+        known_endpoint_bundle_refs: Vec::new(),
         request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))
             .unwrap(),
         stream_ref: stream,

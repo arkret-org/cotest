@@ -7,10 +7,11 @@ use arkret_models_collaboration::agent_operations::{
 use super::*;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores;
 
-fn request(
+fn request_with_commit_id(
     controller: &TestActorClient,
     agent: &AgentRuntimeSession,
     action: &str,
+    expected_commit_id: arkret_wire::StreamCommitId,
 ) -> Result<(Event, Vec<u8>)> {
     let principal = controller
         .principal
@@ -29,6 +30,7 @@ fn request(
             executor,
             scope,
             agent.delegation.clone(),
+            expected_commit_id,
             None,
             arkret_canonical::Timestamp::now(),
         )?,
@@ -37,6 +39,7 @@ fn request(
             executor,
             scope,
             agent.delegation.clone(),
+            expected_commit_id,
             arkret_canonical::Timestamp::now(),
         )?,
         "deactivate" => arkret_event_draft::build_agent_deactivate_intent(
@@ -44,6 +47,7 @@ fn request(
             executor,
             scope,
             agent.delegation.clone(),
+            expected_commit_id,
             arkret_event_draft::AgentLifecycleState::Active,
             None,
             arkret_canonical::Timestamp::now(),
@@ -58,6 +62,16 @@ fn request(
     let submission = arkret_wire::EventAdmissionSubmission::new(event.clone());
     let bytes = arkret_canonical::canonical_json_bytes(&submission)?;
     Ok((event, bytes))
+}
+
+async fn request(
+    controller: &TestActorClient,
+    agent: &AgentRuntimeSession,
+    action: &str,
+) -> Result<(Event, Vec<u8>)> {
+    let expected_commit_id =
+        super::current_agent_status_commit_id(controller, &agent.agent_pcr).await?;
+    request_with_commit_id(controller, agent, action, expected_commit_id)
 }
 
 async fn view(
@@ -85,7 +99,7 @@ async fn accepted(
     expected: AgentLifecycleState,
 ) -> Result<(Vec<u8>, arkret_wire::StreamCommit)> {
     let before = acceptance_rows_with_agent_stores(url, true).await?;
-    let (event, bytes) = request(controller, agent, action)?;
+    let (event, bytes) = request(controller, agent, action).await?;
     let outcome: arkret_wire::AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             controller
@@ -195,7 +209,7 @@ async fn refused(
     reason: &str,
 ) -> Result<()> {
     let before = acceptance_rows_with_agent_stores(url, true).await?;
-    let (_, bytes) = request(controller, agent, action)?;
+    let (_, bytes) = request(controller, agent, action).await?;
     let response = controller
         .post("/_arkret/self/events")
         .header("Content-Type", "application/json")
@@ -248,6 +262,8 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
             && initial.agent.readiness.blockers.is_empty()
     );
     let key_before = initial.key_state;
+    let initial_status_commit_id =
+        super::current_agent_status_commit_id(&controller, &agent.agent_pcr).await?;
     let pause_request = accepted(
         station,
         &controller,
@@ -299,7 +315,39 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
         "pause",
     )
     .await?;
-    let (_, bytes) = request(&controller, &agent, "deactivate")?;
+    for stale_action in ["pause", "deactivate"] {
+        let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+        let (_, stale_bytes) = request_with_commit_id(
+            &controller,
+            &agent,
+            stale_action,
+            initial_status_commit_id.clone(),
+        )?;
+        let response = controller
+            .post("/_arkret/self/events")
+            .header("Content-Type", "application/json")
+            .body(stale_bytes)
+            .send()
+            .await?;
+        ensure!(
+            response.status() == StatusCode::CONFLICT,
+            "ABA stale expected_commit_id on {stale_action} was not rejected with 409 Conflict"
+        );
+        let problem: arkret_wire::Problem = response.json().await?;
+        ensure!(
+            problem.code() == arkret_wire::ErrorCode::CAS_CONFLICT,
+            "ABA stale expected_commit_id on {stale_action} returned unexpected problem: {problem:?}"
+        );
+        ensure!(
+            acceptance_rows_with_agent_stores(&database.connect_url, true).await? == before,
+            "ABA stale expected_commit_id on {stale_action} mutated accepted state"
+        );
+        ensure!(
+            view(&controller, &agent).await?.agent.lifecycle == AgentLifecycleState::Active,
+            "ABA stale expected_commit_id on {stale_action} changed Agent lifecycle"
+        );
+    }
+    let (_, bytes) = request(&controller, &agent, "deactivate").await?;
     let mut bundle: serde_json::Value = serde_json::from_slice(&bytes)?;
     bundle["key_revocations"] = json!([]);
     bundle["grant_revocations"] = json!([]);

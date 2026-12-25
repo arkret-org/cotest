@@ -472,7 +472,7 @@ pub async fn run_agent_session_content_production()
         "membership read created write authority"
     );
     ensure!(
-        fresh.session_id != old.session_id,
+        fresh.session_chain_handle != old.session_chain_handle,
         "fresh issue superseded its independent predecessor chain"
     );
     let details = fresh
@@ -665,7 +665,7 @@ pub async fn run_agent_session_content_production()
     ensure!(
         next.scopes == fresh.scopes
             && next.scope_details == fresh.scope_details
-            && next.session_id == fresh.session_id,
+            && next.session_chain_handle == fresh.session_chain_handle,
         "refresh expanded or changed the immutable content ceiling"
     );
     let rotated_runtime = station.client_with_agent_runtime_grant(

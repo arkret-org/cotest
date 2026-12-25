@@ -129,7 +129,7 @@ pub(super) async fn tombstone(fixture: &CurrentOriginFixture) -> Result<(Event, 
         .author_event(
             &fixture.realm,
             EventKind::RealmTombstone.as_str(),
-            RealmTombstonePayload::new(RealmId::new(successor)?, "migration").to_value()?,
+            RealmTombstonePayload::new(None, RealmId::new(successor)?, "migration").to_value()?,
         )
         .await?;
     let commit =

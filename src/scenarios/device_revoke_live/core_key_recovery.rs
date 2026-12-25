@@ -59,7 +59,7 @@ pub(crate) fn core_packet(
         .map(|(generation, key)| {
             Ok(SecretStorageSecret {
                 item_kind: SecretStorageItemKind::MlsAccountSecret,
-                secret_id: format!("account-core.{generation}"),
+                secret_key: format!("account-core.{generation}"),
                 secret_base64url: Base64UrlString::new(arkret_canonical::base64url_encode(key))
                     .map_err(anyhow::Error::msg)?,
                 secret_generation: Some(*generation),

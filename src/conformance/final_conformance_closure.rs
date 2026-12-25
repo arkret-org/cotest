@@ -259,7 +259,7 @@ fn validate_final_conformance_closure_fixture_metadata(
             bail!("final conformance closure fixture missing covers_vectors entry {vector_id}");
         }
         if !cases.iter().any(|case| {
-            case.get("vector_id").and_then(Value::as_str) == Some(*vector_id)
+            case.get("vector").and_then(Value::as_str) == Some(*vector_id)
                 && case
                     .get("assertions")
                     .and_then(Value::as_array)
@@ -286,7 +286,7 @@ fn case<'a>(fixture: &'a FinalConformanceClosureFixture, vector_id: &str) -> Res
         .iter()
         .find(|case| {
             case.get("case_id").is_some()
-                && case.get("vector_id").and_then(Value::as_str) == Some(vector_id)
+                && case.get("vector").and_then(Value::as_str) == Some(vector_id)
         })
         .ok_or_else(|| anyhow!("final conformance closure fixture missing case {vector_id}"))
 }
@@ -854,7 +854,7 @@ fn run_mls_key_access_revision_cases(fixture: &FinalConformanceClosureFixture) -
         .cases
         .iter()
         .filter(|case| {
-            case.get("vector_id").and_then(Value::as_str) == Some(VECTOR_ID_MLS_KEY_ACCESS_REVISION)
+            case.get("vector").and_then(Value::as_str) == Some(VECTOR_ID_MLS_KEY_ACCESS_REVISION)
         })
         .collect::<Vec<_>>();
     let mut seen = BTreeSet::new();
@@ -1287,6 +1287,7 @@ fn sign_and_verify_device_revision(
                 created_by: ActorId::account(AccountId::new(arkret_identifiers::project_did_to_core_id(signer_did)?, DidCoreId::new("ak:did_core:web:home.example")?)),
                 created_at: "2026-12-12T02:00:00.000Z".parse()?,
             },
+            "expected_commit_id": arkret_wire::StreamCommitId::from_digest([0x61; 32]),
             "content": ContentBlock::text(&format!("revise-{pos}")),
         }),
         created_at,
@@ -1548,7 +1549,7 @@ fn run_independent_comparison_and_one_introduction_case(case: &Value) -> Result<
                 let compared = &comparison.core.request;
                 ensure!(
                     request.realm_id == compared.realm_id
-                        && request.contact_round_id == compared.contact_round_id
+                        && request.contact_round_digest == compared.contact_round_digest
                         && request.reader == compared.reader
                         && request.peer == compared.peer
                         && request.challenge != compared.challenge,
@@ -1656,7 +1657,7 @@ fn run_independent_comparison_and_one_introduction_case(case: &Value) -> Result<
                                 request.peer.public_key_base64url.clone()
                         }
                         "other_round" => {
-                            altered.core.request.contact_round_id =
+                            altered.core.request.contact_round_digest =
                                 arkret_wire::Hash::new(format!("sha256:{}", "7".repeat(64)))?
                         }
                         "expired_request" => check_at = request.expires_at,

@@ -61,7 +61,7 @@ import { canonicalJson } from '../mocks/_shared/http.mjs';
 // Key: posix-style spec path relative to repo root (as Playwright emits it
 // in junit.xml's `<testsuite name="...">` attribute).
 //
-// Value: { profile_id, service_role } per profile-id this suite verifies.
+// Value: { profile, service_role } per profile this suite verifies.
 //   - `service_role` MUST match the role string the target service advertises
 //     in its `service_roles[]` describe field. The public role is "station";
 //     private authentication processes never consume conformance role claims.
@@ -72,21 +72,21 @@ import { canonicalJson } from '../mocks/_shared/http.mjs';
 const PROFILE_SUITE_MAP = {
   'cotest/e2e/tests/sync/service-surface-contract.spec.ts': [
     {
-      profile_id: 'ak.profile.station.v1',
+      profile: 'ak.profile.station.v1',
       service_role: 'station',
     },
   ],
   'cotest/e2e/tests/conformance/profile-gates.spec.ts': [
     {
-      profile_id: 'ak.profile.station.v1',
+      profile: 'ak.profile.station.v1',
       service_role: 'station',
     },
     {
-      profile_id: 'ak.profile.station_events_api.v1',
+      profile: 'ak.profile.station_events_api.v1',
       service_role: 'station',
     },
     {
-      profile_id: 'ak.profile.core_event_store.v1',
+      profile: 'ak.profile.core_event_store.v1',
       service_role: 'station',
     },
   ],
@@ -118,15 +118,16 @@ function printUsage() {
       '    "run_id": "<basename(artifacts_dir)>",',
       '    "verified": [',
       '      {',
-      '        "profile_id": "ak.profile.station.v1",',
+      '        "profile": "ak.profile.station.v1",',
       '        "service_role": "station",',
       '        "test_count": 3,',
       '        "spec_file": "cotest/e2e/tests/conformance/profile-gates.spec.ts",',
       '        "artifact_digest": "sha256:<hex>",',
       '        "artifact_ref": "file:///.../verified-profiles.json",',
       '        "claim_kind": "conformance_verified",',
-      '        "verification_run_id": "<run id>",',
+      '        "verification_run_handle": "<run id>",',
       '        "verifier_id": "ak:did_core:...",',
+      '        "verified_at": "<RFC3339>",',
       '        "signature_algorithm": "Ed25519",',
       '        "signature": "<base64url signature>",',
       '        "expires_at": "<RFC3339 optional>"',
@@ -269,13 +270,13 @@ function loadSigningConfig() {
 
 function signedProfileStatement(entry) {
   const statement = {
-    profile_id: entry.profile_id,
+    profile: entry.profile,
     claim_kind: entry.claim_kind,
-    verification_run_id: entry.verification_run_id,
+    verification_run_handle: entry.verification_run_handle,
     artifact_digest: entry.artifact_digest,
     artifact_ref: entry.artifact_ref,
     verifier_id: entry.verifier_id,
-    timestamp: entry.timestamp,
+    verified_at: entry.verified_at,
   };
   if (entry.expires_at) {
     statement.expires_at = entry.expires_at;
@@ -357,26 +358,26 @@ function main(argv) {
     if (agg.failed > 0 || agg.errored > 0 || agg.passed === 0) {
       continue;
     }
-    for (const { profile_id, service_role } of profiles) {
+    for (const { profile, service_role } of profiles) {
       signingConfig ??= loadSigningConfig();
       const hashInput = canonicalJson({
-        profile_id,
+        profile,
         run_id: runId,
         service_role,
         spec_file: specFile,
         test_count: agg.passed,
       });
       const entry = {
-        profile_id,
+        profile,
         claim_kind: 'conformance_verified',
-        verification_run_id: runId,
+        verification_run_handle: runId,
         service_role,
         test_count: agg.passed,
         spec_file: specFile,
         artifact_digest: `sha256:${sha256Hex(hashInput)}`,
         artifact_ref: artifactRef,
         verifier_id: signingConfig.verifierServiceId,
-        timestamp: generatedAt,
+        verified_at: generatedAt,
       };
       if (signingConfig.validUntil) {
         entry.expires_at = signingConfig.validUntil;

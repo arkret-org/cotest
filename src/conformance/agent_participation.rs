@@ -97,13 +97,13 @@ fn validate_agent_participation_fixture_metadata(
             bail!("agent participation fixture missing covers_vectors entry {vector_id}");
         }
         if *vector_id == VECTOR_ID_AGENT_INTERACTION_MODE {
-            if fixture.interaction_contract["vector_id"] != *vector_id {
+            if fixture.interaction_contract["vector"] != *vector_id {
                 bail!("interaction contract missing");
             }
             continue;
         }
         if !cases.iter().any(|case| {
-            case.get("vector_id").and_then(Value::as_str) == Some(*vector_id)
+            case.get("vector").and_then(Value::as_str) == Some(*vector_id)
                 && case
                     .get("assertions")
                     .and_then(Value::as_array)
@@ -355,7 +355,7 @@ fn validate_extended_contracts(fixture: &AgentParticipationFixture) -> Result<()
     ensure!(
         reply["registry_ref"]
             == "registry/contract-registry.json#/did_evidence_boundary_registry/agent_participation_runtime_contract/product_configuration"
-            && reply["vector_id"] == VECTOR_ID_AGENT_INTERACTION_MODE,
+            && reply["vector"] == VECTOR_ID_AGENT_INTERACTION_MODE,
         "reply configuration contract binding drifted"
     );
     for (table, count) in [
@@ -379,7 +379,7 @@ fn validate_extended_contracts(fixture: &AgentParticipationFixture) -> Result<()
     let owned = &fixture.owned_agent_authority_contract;
     ensure!(
         owned["registry_ref"] == "registry/owned-agent-authority-registry.json"
-            && owned["vector_id"] == VECTOR_ID_AGENT_INTERACTION_MODE,
+            && owned["vector"] == VECTOR_ID_AGENT_INTERACTION_MODE,
         "owned Agent registry binding drifted"
     );
     let registry = super::load_artifact_json("registry/owned-agent-authority-registry.json")?;
@@ -467,7 +467,7 @@ fn case<'a>(fixture: &'a AgentParticipationFixture, vector_id: &str) -> Result<&
     fixture
         .cases
         .iter()
-        .find(|case| case.get("vector_id").and_then(Value::as_str) == Some(vector_id))
+        .find(|case| case.get("vector").and_then(Value::as_str) == Some(vector_id))
         .ok_or_else(|| anyhow!("agent participation fixture missing case {vector_id}"))
 }
 
@@ -1096,7 +1096,7 @@ pub fn run_agent_interaction_mode_vector() -> Result<()> {
     };
     let participation = participation_fixture()?;
     let contract = &participation.interaction_contract;
-    if required_str(contract, "vector_id")? != "ak.vector.agent.interaction_mode.v1"
+    if required_str(contract, "vector")? != "ak.vector.agent.interaction_mode.v1"
         || !participation
             .covers_vectors
             .iter()

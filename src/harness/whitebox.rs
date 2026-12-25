@@ -155,7 +155,7 @@ pub(crate) async fn stored_witness(
 }
 pub(crate) async fn stored_endpoint_bundle(
     database: &str,
-    id: &arkret_wire::EndpointAuthBundleId,
+    id: &arkret_wire::EndpointBundleRef,
 ) -> Result<arkret_wire::EndpointAuthBundleEntry> {
     let database = database.to_owned();
     let id = id.as_str().to_owned();
@@ -163,8 +163,8 @@ pub(crate) async fn stored_endpoint_bundle(
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         let value: Value = db
             .query_one(
-                "SELECT original FROM endpoint_authority_bundles WHERE bundle_id=$1 \
-                 UNION SELECT original FROM endpoint_remote_bundles WHERE bundle_id=$1",
+                "SELECT original FROM endpoint_authority_bundles WHERE endpoint_bundle_ref=$1 \
+                 UNION SELECT original FROM endpoint_remote_bundles WHERE endpoint_bundle_ref=$1",
                 &[&id],
             )?
             .get(0);

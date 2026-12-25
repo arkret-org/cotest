@@ -181,7 +181,7 @@ fn signed_backup_envelope(
             root_ref: None,
 
             item_kind: SecretStorageItemKind::MlsGroupSecretsBackupKey,
-            secret_id: Some("mls_group_secrets_backup_key".to_owned()),
+            secret_key: Some("mls_group_secrets_backup_key".to_owned()),
             capture_segment: None,
         }],
         ciphertext: Base64UrlString::new("Y2lwaGVydGV4dA").map_err(|error| anyhow!(error))?,

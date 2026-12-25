@@ -97,7 +97,7 @@ test("Chat file drop freezes structured plaintext and encrypted attachments", as
         });
         expect(download.status()).toBe(200);
         const stored = await download.body();
-        expect(expectedRef).toBe(`ak:blob:sha256:${createHash("sha256").update(stored).digest("hex")}`);
+        expect(expectedRef).toBe(`ak:blob:${Buffer.concat([Buffer.from([0x01]), createHash("sha256").update(stored).digest()]).toString("base64url")}`);
         expect(download.headers()["content-type"]?.split(";", 1)[0].trim()).toBe(encrypted ? "application/octet-stream" : "text/plain");
         expect(stored.equals(bytes)).toBe(!encrypted);
         expect(stored.length).toBe(bytes.length + (encrypted ? 16 : 0));
@@ -172,7 +172,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
   const stream = JSON.stringify({ encryption_profile: "ak.blob.stream_aead.v1" });
   const headers = (method: string, url: string) => selfPathHeadersForDpopSession(owner, method, url);
   const uploadHeaders = () => ({ ...headers("POST", uploadUrl), "Idempotency-Key": randomUUID() });
-  const refFor = (bytes: Buffer) => `ak:blob:sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+  const refFor = (bytes: Buffer) => `ak:blob:${Buffer.concat([Buffer.from([0x01]), createHash("sha256").update(bytes).digest()]).toString("base64url")}`;
   const scope = canonicalJson({ kind: "realm", realm_id: realmId });
   const metadata = (encryption: string) => `encryption ${Buffer.from(encryption).toString("base64")},scope_ref ${Buffer.from(scope).toString("base64")}`;
   const getUrl = (ref: string) => `${base}/_arkret/self/blobs/${encodeURIComponent(ref)}`;

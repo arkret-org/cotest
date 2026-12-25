@@ -476,7 +476,7 @@ test.describe("notifications", () => {
       {
         rules: [
           {
-            rule_id: "keyword.local",
+            rule_key: "keyword.local",
             evaluation_locus: "client",
             conditions: [
               { kind: "contains_keyword", pattern: "sealed-keyword" },

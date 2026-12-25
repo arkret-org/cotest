@@ -1036,7 +1036,7 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
     ))
     .map_err(anyhow::Error::msg)?;
     let request = SignerKeysQueryRequestBody {
-        known_endpoint_bundle_ids: Vec::new(),
+        known_endpoint_bundle_refs: Vec::new(),
         request_id: RequestId::new("ak:request:019b0000-0000-7000-8000-000000000101")?,
         stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: RealmId::new(realm_id)?,
@@ -1058,7 +1058,7 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
         SignerKeyResolution::CurrentDeviceResolved {
             selector,
             key,
-            endpoint_bundle_id,
+            endpoint_bundle_ref,
         },
     ] = outcome.resolutions.as_slice()
     else {
@@ -1069,7 +1069,7 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
     let [entry] = outcome.endpoint_auth_bundles.as_slice() else {
         bail!("current signer needs exactly its user endpoint certificate")
     };
-    ensure!(&entry.endpoint_bundle_id == endpoint_bundle_id);
+    ensure!(&entry.endpoint_bundle_ref == endpoint_bundle_ref);
     let generation = &entry
         .bundle
         .generation_entries
@@ -1160,7 +1160,7 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
     let mut batch = request.clone();
     batch.request_id =
         RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64);
-    batch.known_endpoint_bundle_ids = vec![endpoint_bundle_id.clone()];
+    batch.known_endpoint_bundle_refs = vec![endpoint_bundle_ref.clone()];
     let mut another_wrong = request.queries[0].clone();
     let SignerKeyQuerySelector::CurrentAdmission {
         sender: CurrentSignerKeyQuerySender::AccountDevice { device_id, .. },
@@ -1189,16 +1189,16 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
     let mixed = bob.sdk().signer_keys_query(&batch).await?;
     mixed.validate_for_request(&batch)?;
     ensure!(matches!(mixed.resolutions.as_slice(), [
-        SignerKeyResolution::CurrentDeviceResolved { endpoint_bundle_id: first, .. },
+        SignerKeyResolution::CurrentDeviceResolved { endpoint_bundle_ref: first, .. },
         SignerKeyResolution::Unavailable { .. },
-        SignerKeyResolution::CurrentDeviceResolved { endpoint_bundle_id: second, .. },
+        SignerKeyResolution::CurrentDeviceResolved { endpoint_bundle_ref: second, .. },
         SignerKeyResolution::Unavailable { .. },
-    ] if first == endpoint_bundle_id && first != second));
+    ] if first == endpoint_bundle_ref && first != second));
     ensure!(
         mixed
             .endpoint_auth_bundles
             .iter()
-            .all(|entry| &entry.endpoint_bundle_id != endpoint_bundle_id)
+            .all(|entry| &entry.endpoint_bundle_ref != endpoint_bundle_ref)
     );
     let mut swapped = mixed.clone();
     swapped.resolutions.swap(0, 2);

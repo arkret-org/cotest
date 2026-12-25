@@ -311,7 +311,7 @@ async fn realm_review_policy(
     let event = fixture.admin_event(EventKind::PolicySet, ScopeRef::Realm { realm_id:fixture.realm.clone() }, json!({
         "policy_id":id,"expected_commit_id":null,"value":{"schema":"ak.schema.policy.v1","id":id,"realm_id":fixture.realm,
         "policy_kind":"applet","default_effect":"allow","created_by":account,"created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
-        "rules":[{"rule_id":"current_realm_review","kind":"applet","effect":"require_review","applet_target":target,"applet_operations":operations,
+        "rules":[{"rule_key":"current_realm_review","kind":"applet","effect":"require_review","applet_target":target,"applet_operations":operations,
             "review_requirement":{"approver_actor_ids":[account],"min_approver_count":1,"max_age_ms":3600000}}]}
     }));
     boxed_step(|| realm_review_admin_event(fixture, event))
@@ -574,7 +574,7 @@ async fn realm_review_creation_case(pool: PgPool, bot: bool) {
                 authorization_ref: grant.clone(),
                 external_ref: GhostExternalRef {
                     protocol: "fixture".into(),
-                    instance_id: "bridge-native".into(),
+                    external_instance_id: "bridge-native".into(),
                     external_user_id: format!("review-{}", uuid::Uuid::now_v7()),
                 },
                 display_name: "Reviewed Ghost".into(),

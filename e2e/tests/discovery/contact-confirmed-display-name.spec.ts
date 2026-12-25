@@ -277,6 +277,7 @@ test.describe("contact confirmed display name", () => {
         actorId: bob.id,
         payload: {
           actor_profile_id: profileId,
+          expected_commit_id: String(created.commit.commit_id),
           patch: { display_name: { $op: "set", value: renamedDisplay } },
         } satisfies ActorProfileUpdatePayload,
       });

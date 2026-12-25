@@ -395,7 +395,7 @@ async fn origin_evidence_for_event(
     let value: serde_json::Value = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut client = postgres::Client::connect(&database, postgres::NoTls)?;
         let row = client.query_one(
-            "SELECT jsonb_build_array(e.evidence_json,b.original) FROM agent_origin_forward_evidence e JOIN endpoint_authority_bundles b ON b.bundle_id=e.evidence_json->>'endpoint_bundle_id' WHERE e.event_id = $1",
+            "SELECT jsonb_build_array(e.evidence_json,b.original) FROM agent_origin_forward_evidence e JOIN endpoint_authority_bundles b ON b.endpoint_bundle_ref=e.evidence_json->>'endpoint_bundle_ref' WHERE e.event_id = $1",
             &[&event_id],
         )?;
         Ok(row.get(0))

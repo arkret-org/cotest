@@ -21,7 +21,7 @@ pub fn run_actor_accountability_grant_required_vector() -> Result<()> {
             })
         })
         .ok_or_else(|| anyhow!("actor accountability grant vector case missing"))?;
-    if vector.get("vector_id").and_then(Value::as_str)
+    if vector.get("vector").and_then(Value::as_str)
         != Some("ak.vector.actor.accountability_grant_required.v1")
         || vector.get("runner").and_then(Value::as_str)
             != Some(

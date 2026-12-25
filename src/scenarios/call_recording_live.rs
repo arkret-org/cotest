@@ -379,7 +379,7 @@ pub async fn run() -> Result<Value> {
     let permission = grant_start(&member, &realm, false).await?;
     let initiator = GrantId::from_event_id(&permission.event.event_id);
     let mut descriptor_payload = json!({"value":{"service_id":recorder.service_id(),"recording_supported":false,
-        "foci":[{"focus_id":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",recorder.package.base_url),"connect_url":recorder.package.base_url.replace("https:","wss:")} ]}});
+        "foci":[{"focus_handle":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",recorder.package.base_url),"connect_url":recorder.package.base_url.replace("https:","wss:")} ]}});
     owner_event(
         &member,
         &realm,
@@ -664,11 +664,150 @@ pub async fn run() -> Result<Value> {
         mls::accepted_full_view(&member.client, &ready_event.event_id).await? == ready,
         "exact Service retry rewrote its original ready Event/Commit"
     );
+    let snapshot_before_terminal_mutations = own
+        .snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: realm.clone(),
+        })
+        .await?;
+    let from_ready_event = recorder.ready_event_json(
+        &member.actor,
+        &realm,
+        &g2,
+        json!({
+            "call_id": call,
+            "recording_transition": {
+                "recording_id": start_payload.recording_id,
+                "from": "ready",
+                "to": "ready",
+                "expected_commit_id": ready.commit.commit_id,
+                "capture_metadata": { "artifact": artifact }
+            }
+        }),
+        ready_event.created_at + jiff::SignedDuration::from_millis(1),
+    )?;
+    ensure!(from_ready_event.event_id != ready_event.event_id);
+    let (from_ready_status, from_ready_body) = recorder
+        .submit_status(&deployment.station, &from_ready_event)
+        .await?;
+    let from_ready_problem: arkret_wire::Problem = serde_json::from_value(from_ready_body)?;
+    ensure!(
+        from_ready_status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+            && from_ready_problem.code() == arkret_wire::ErrorCode::SCHEMA_VIOLATION,
+        "from=ready capture update must fail schema_violation (422), got {from_ready_status}: {from_ready_problem:?}"
+    );
+
+    let mut extended_retention = artifact.clone();
+    extended_retention.retention.retention_expires_at =
+        Some(arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(24));
+    let mut locked_retention = artifact.clone();
+    locked_retention.retention.audit_lock = Some(true);
+    let mut swapped_blob = artifact.clone();
+    swapped_blob.blob_ref = arkret_wire::BlobRef::from_bytes(b"substituted-terminal-blob");
+    let mut cleared_consent = artifact.clone();
+    cleared_consent.retention.consent_confirmed = Some(false);
+
+    let terminal_mutation_payloads = [
+        json!({
+            "call_id": call,
+            "recording_transition": {
+                "recording_id": start_payload.recording_id,
+                "from": "stopped",
+                "to": "ready",
+                "expected_commit_id": ready.commit.commit_id,
+                "capture_metadata": { "artifact": artifact }
+            }
+        }),
+        json!({
+            "call_id": call,
+            "recording_transition": {
+                "recording_id": start_payload.recording_id,
+                "from": "stopped",
+                "to": "ready",
+                "expected_commit_id": ready.commit.commit_id,
+                "capture_metadata": { "artifact": extended_retention }
+            }
+        }),
+        json!({
+            "call_id": call,
+            "recording_transition": {
+                "recording_id": start_payload.recording_id,
+                "from": "stopped",
+                "to": "ready",
+                "expected_commit_id": ready.commit.commit_id,
+                "capture_metadata": { "artifact": locked_retention }
+            }
+        }),
+        json!({
+            "call_id": call,
+            "recording_transition": {
+                "recording_id": start_payload.recording_id,
+                "from": "stopped",
+                "to": "ready",
+                "expected_commit_id": ready.commit.commit_id,
+                "capture_metadata": { "artifact": swapped_blob }
+            }
+        }),
+        json!({
+            "call_id": call,
+            "recording_transition": {
+                "recording_id": start_payload.recording_id,
+                "from": "stopped",
+                "to": "ready",
+                "expected_commit_id": ready.commit.commit_id,
+                "capture_metadata": { "artifact": cleared_consent }
+            }
+        }),
+        json!({
+            "call_id": call,
+            "recording_transition": {
+                "recording_id": start_payload.recording_id,
+                "from": "stopped",
+                "to": "failed",
+                "expected_commit_id": ready.commit.commit_id,
+                "capture_metadata": {
+                    "recording_start_event_id": start.event.event_id,
+                    "recording_stop_event_id": stop.event.event_id,
+                    "failure_reason_code": "storage_failed"
+                }
+            }
+        }),
+    ];
+    for (offset, mutation_payload) in terminal_mutation_payloads.into_iter().enumerate() {
+        let mutation_event = recorder.ready_event_json(
+            &member.actor,
+            &realm,
+            &g2,
+            mutation_payload,
+            ready_event.created_at + jiff::SignedDuration::from_millis((offset as i64) + 2),
+        )?;
+        ensure!(mutation_event.event_id != ready_event.event_id);
+        let (mutation_status, mutation_body) = recorder
+            .submit_status(&deployment.station, &mutation_event)
+            .await?;
+        let mutation_problem: arkret_wire::Problem = serde_json::from_value(mutation_body)?;
+        ensure!(
+            mutation_status == reqwest::StatusCode::CONFLICT
+                && mutation_problem
+                    .extensions
+                    .get("reason_code")
+                    .and_then(Value::as_str)
+                    == Some("recording_state_transition_invalid"),
+            "re-signed ready capture mutation #{offset} must return 409 recording_state_transition_invalid, got {mutation_status}: {mutation_problem:?}"
+        );
+    }
     let final_snapshot = own
         .snapshot_head(&arkret_wire::StreamRef::Realm {
             realm_id: (realm).clone(),
         })
         .await?;
+    ensure!(
+        final_snapshot.value()?.visible_stream_heads
+            == snapshot_before_terminal_mutations.value()?.visible_stream_heads
+            && final_snapshot.value()?.current_state_entries
+                == snapshot_before_terminal_mutations.value()?.current_state_entries
+            && mls::accepted_full_view(&member.client, &ready_event.event_id).await? == ready,
+        "rejected terminal ready capture mutation modified accepted Realm state"
+    );
     ensure!(
         mls_current(final_snapshot.value()?, &scope)?.current_mls_commit_event_ref
             == next.event.event_id,
@@ -699,10 +838,7 @@ pub async fn run() -> Result<Value> {
     let mut corrupt = ciphertext.clone();
     corrupt[1024 + 15] ^= 1;
     let mut corrupt_artifact = artifact.clone();
-    corrupt_artifact.blob_ref = arkret_wire::BlobRef::new(format!(
-        "ak:blob:{}",
-        arkret_canonical::sha256_digest(&corrupt)
-    ))?;
+    corrupt_artifact.blob_ref = arkret_wire::BlobRef::from_bytes(&corrupt);
     let tag_error = source
         .installed_epoch()?
         .decrypt_recording(

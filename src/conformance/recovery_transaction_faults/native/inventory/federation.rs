@@ -178,9 +178,7 @@ async fn read_document(
         .bytes()
         .await?
         .to_vec();
-    ensure!(
-        reference.as_str() == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(&bytes))
-    );
+    ensure!(reference == &arkret_wire::BlobRef::from_bytes(&bytes));
     Ok((ready, bytes))
 }
 

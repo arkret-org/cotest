@@ -43,7 +43,7 @@ struct VectorCase {
     #[serde(rename = "name")]
     _display_name: Option<String>,
     #[serde(default)]
-    vector_id: Option<String>,
+    vector: Option<String>,
     #[serde(default)]
     assertions: Vec<String>,
     watch_level: String,
@@ -128,7 +128,7 @@ impl PushConsumer {
 
     fn admit_rule_carrier(&mut self) -> Result<()> {
         let client: PushRule = serde_json::from_value(json!({
-            "rule_id": "ak.rule.cotest.client-only",
+            "rule_key": "ak.rule.cotest.client-only",
             "kind": "underride",
             "enabled": true,
             "conditions": [],
@@ -138,11 +138,11 @@ impl PushConsumer {
         ensure!(client.evaluation_locus == "client");
         self.state
             .admitted_client_rules
-            .push(client.rule_id.to_string());
+            .push(client.rule_key.to_string());
         let accepted = self.state.clone();
 
         let server = serde_json::from_value::<PushRule>(json!({
-            "rule_id": "ak.rule.cotest.server",
+            "rule_key": "ak.rule.cotest.server",
             "kind": "underride",
             "enabled": true,
             "conditions": [],
@@ -301,7 +301,7 @@ pub fn run_push_rule_core_suite() -> Result<PushRuleCoreExecution> {
                 .any(|value| value == vector_id)
         );
         ensure!(fixture.cases.iter().any(|case| {
-            case.vector_id.as_deref() == Some(*vector_id) && !case.assertions.is_empty()
+            case.vector.as_deref() == Some(*vector_id) && !case.assertions.is_empty()
         }));
     }
 

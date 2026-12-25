@@ -17,6 +17,7 @@ import {
   queryRealmEventsApi,
   resolveDefaultStrandId,
   scanPeerRealmStreamViewsApi,
+  scanRealmStreamApi,
   sendMessageApi,
   signedEventEnvelope,
   submitSignedEventApi,
@@ -412,6 +413,16 @@ async function submitRealmTitleUpdate(
   realmId: string,
   title: string,
 ) {
+  const scan = await scanRealmStreamApi(request, token, realmId, { limit: 200 });
+  const latestProfileEvent = [...scan.events]
+    .reverse()
+    .find((event) => event.kind === "ak.realm.profile");
+  const expectedCommitId = latestProfileEvent
+    ? String(
+        scan.commits.find((commit) => commit.event_id === latestProfileEvent.event_id)
+          ?.commit_id ?? "",
+      ) || null
+    : null;
   await submitSignedEventApi(
     request,
     token,
@@ -420,8 +431,11 @@ async function submitRealmTitleUpdate(
       realmId: realmId,
       kind: "ak.realm.profile",
       payload: {
-        schema: "ak.schema.realm_profile.v1",
-        title,
+        expected_commit_id: expectedCommitId,
+        profile: {
+          schema: "ak.schema.realm_profile.v1",
+          title,
+        },
       },
     }),
     { context: `realm title update ${title}` },
@@ -439,7 +453,8 @@ function realmProfileTitles(
     if (event.kind !== "ak.realm.profile" || !isRecord(event.payload)) {
       return [];
     }
-    const title = event.payload.title;
+    const profile = isRecord(event.payload.profile) ? event.payload.profile : null;
+    const title = profile?.title;
     return typeof title === "string" && wanted.has(title) ? [title] : [];
   });
 }

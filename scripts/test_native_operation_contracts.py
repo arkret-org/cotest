@@ -29,8 +29,10 @@ class NativeContactAndWatchBindings(unittest.TestCase):
                     "round_events": ["first"], "current_proof": {"holder": recipient, "peer": requester,
                     "revision": 2, "scope_instances": ["scope"]}}
         digest = "sha256:" + gate.canonical_digest(request)
+        material_digest = "sha256:" + "1" * 64
         response = {"operation_kind": "current_refresh", "status": "accepted", "material": material,
-                    "control_receipt": {"request_digest": digest}}
+                    "control_receipt": {"request_digest": digest, "outcome": "accepted",
+                                        "control_material_digest": material_digest}}
         op = "ak.peer.contact.command.submit.v1"
         control = {"operation_id": op, "authenticated_actor": {"kind": "service", "service_id": "a"},
                    "idempotency_key": json.dumps([source, "key"], sort_keys=True, separators=(",", ":")),
@@ -44,6 +46,25 @@ class NativeContactAndWatchBindings(unittest.TestCase):
                  "accepted_target": {"state": "accepted"}, "control": control, "control_replay": control,
                  "observations": {"exchanges": [row, copy.deepcopy(row)], "accepted_identity_material": ["a", "b"]}}
         gate.peer_contacts(proof)
+        for bad_outcome in ("duplicate", "deferred"):
+            mismatched = copy.deepcopy(proof)
+            mismatched["response"]["control_receipt"]["outcome"] = bad_outcome
+            mismatched["replay"] = mismatched["response"]
+            mismatched["control"]["response_body"] = mismatched["response"]
+            mismatched["control_replay"] = mismatched["control"]
+            for ex in mismatched["observations"]["exchanges"]:
+                ex["response_body"] = mismatched["response"]
+            with self.assertRaises(ValueError):
+                gate.peer_contacts(mismatched)
+        missing_material_digest = copy.deepcopy(proof)
+        del missing_material_digest["response"]["control_receipt"]["control_material_digest"]
+        missing_material_digest["replay"] = missing_material_digest["response"]
+        missing_material_digest["control"]["response_body"] = missing_material_digest["response"]
+        missing_material_digest["control_replay"] = missing_material_digest["control"]
+        for ex in missing_material_digest["observations"]["exchanges"]:
+            ex["response_body"] = missing_material_digest["response"]
+        with self.assertRaises(ValueError):
+            gate.peer_contacts(missing_material_digest)
         for identity, replacement in [("authenticated_actor", source), ("idempotency_key", "key")]:
             changed = copy.deepcopy(proof)
             changed["control"][identity] = replacement
@@ -535,7 +556,7 @@ class NativeOperationContractGates(unittest.TestCase):
             return resolved
         with patch.object(closure, "schema_closure", side_effect=changed):
             rows = closure.operation_closures(closure.load(closure.CONTRACT))
-        changed_hash = next(row["sha256"] for row in rows if row["operation_id"] == operation["operation_id"])
+        changed_hash = next(row["sha256"] for row in rows if row["operation"] == operation["operation_id"])
         self.assertNotEqual(operation["operation_closure_sha256"], changed_hash)
 
     def test_changed_operation_binding_and_unimplemented_case_are_rejected(self):
@@ -585,13 +606,13 @@ class NativeOperationContractGates(unittest.TestCase):
                     "event_original": {"outcome": response, "envelope": revoked},
                     "shared_events": 0, "stream_commits": 0}
         evidence = {"request": revoked, "registration": {"device_id": "device", "event": active},
-                    "registered": {"registration_id": "registration"},
-                    "unregistration": {"registration_id": "registration", "event": revoked},
+                    "registered": {"push_registration_handle": "registration"},
+                    "unregistration": {"push_registration_handle": "registration", "event": revoked},
                     "response": response, "replay": response, "original": original, "after": original,
                     "device_authorization": {"event": {"actor_id": "owner"}}}
         gate.actor_private(evidence)
         for mutate in (lambda row: row["response"].update(revision="1"),
-                       lambda row: row["unregistration"].update(registration_id="other"),
+                       lambda row: row["unregistration"].update(push_registration_handle="other"),
                        lambda row: row["registration"]["event"]["payload"].update(push_route="other")):
             changed = copy.deepcopy(evidence)
             mutate(changed)
@@ -687,14 +708,14 @@ class AppletInstallationProofGates(unittest.TestCase):
                  "registration_event":reg["event"],"capability_grant_events":[grant["event"]]}
         install_plan = {"applet_id":basis["applet_id"], "package_digest":basis["package_digest"]}
         request = {"applet_package":package,"authoring_request_basis":basis,"plan_digest":"sha256:"+gate.canonical_digest(install_plan)}
-        install = {"install_id":"component-install","applet_id":"component-applet","service_id":"component-service",
+        install = {"install_handle":"component-install","applet_id":"component-applet","service_id":"component-service",
                    "registration_event_id":reg["event"]["event_id"],"registration_epoch":"component-epoch",
                    "capability_grant_ids":["component-grant"],"effective_status":"installed"}
         def snap(status, committed):
             grant_status = "active" if status=="installed" else "revoked"
-            return {"installations":[{"record":{"install_id":"component-install","status":status,"effective_scope":scope,"owner_actor_id":actor,
+            return {"installations":[{"record":{"install_handle":"component-install","status":status,"effective_scope":scope,"owner_actor_id":actor,
                         "target_station_id":"component-station","install_body_digest":"sha256:"+gate.canonical_digest(request)}}],
-                    "sources":[{"install_id":"component-install","grant_id":"component-grant","registration_event_ref":reg["event"]["event_id"],
+                    "sources":[{"install_handle":"component-install","grant_id":"component-grant","registration_event_ref":reg["event"]["event_id"],
                                 "realm_id":"component-realm","applet_id":"component-applet","service_id":"component-service"}],
                     "grants":[{"grant_id":"component-grant","status":grant_status,"current_commit_id":(grant if status=="installed" else revoke)["commit"]["commit_id"]}],
                     "committed":committed,"events":[x["event"] for x in committed],
@@ -705,13 +726,13 @@ class AppletInstallationProofGates(unittest.TestCase):
         def material(active):
             return {"applet_id":"component-applet","service_id":"component-service","effective_scope":scope,"registration":reg,"grant_events":[grant],
                     "current_binding":({"status":"active","registration_ref":registration_ref,"registration_epoch":"component-epoch","service_id":"component-service"} if active else {"status":"inactive"})}
-        fences = [f"ak:applet_fence:{reg['event']['event_id']}:runtime"]
+        fences = [{"registration_event_id": reg["event"]["event_id"], "fence_scope": "runtime"}]
         plan = {"registration_event_id":reg["event"]["event_id"],"planned_fence_refs":fences,"capability_revocations":[{"grant_id":"component-grant","expected_commit_id":grant["commit"]["commit_id"]}],"membership_removals":[],"widget_token_refs":[]}
         revoke_request = {"revoke_plan_digest":"sha256:"+gate.canonical_digest(plan),"capability_revoke_events":[{"event":revoke["event"]}],"membership_state_events":[]}
         head = {"commit_id":revoke["commit"]["commit_id"],"stream_ref":scope,"stream_position":2}
         outcome = {"revoke_plan_digest":revoke_request["revoke_plan_digest"],"effective_stream_head":head,
                    "capability_revoke_commit_refs":[dict(head, event_id=revoke["event"]["event_id"])],
-                   "membership_state_commit_refs":[], "local_effect_refs":fences}
+                   "membership_state_commit_refs":[], "applied_fence_refs":fences, "revoked_widget_token_ids":[]}
         evidence = {"realm_id":"component-realm","station_id":"component-station","actor_id":actor,"package":package,
                     "service_resolution":{"service_id":"component-service","service_kind":"applet_service","method_history_evidence":{"component_only":True}},
                     "install_request":request,"installed":install,"install_replay":install,"old_install_replay":install,"install_key":"component-install-key",
@@ -757,7 +778,7 @@ class AppletInstallationProofGates(unittest.TestCase):
         evidence=self.component()
         changes=[
             lambda x:x["observations"]["exchanges"][0]["response_body"]["plan"].update(package_digest="other-package"),
-            lambda x:x["snapshots"]["installed"]["sources"][0].update(install_id="other-instance"),
+            lambda x:x["snapshots"]["installed"]["sources"][0].update(install_handle="other-instance"),
             lambda x:x["snapshots"]["revoked"]["grants"][0].update(status="active"),
             lambda x:x["snapshots"]["after_replays"]["events"].append({"unexpected":"queued"}),
             lambda x:x["inactive"]["current_binding"].update(status="active"),
@@ -781,10 +802,10 @@ def push_gateway_component_fixture():
     # value, fake signature or receipt here can earn native operation credit.
     source, other, destination, device = "component-A", "component-B", "component-G", "component-device"
     method, did = "did:key:component-gateway#receipt", "did:key:component-gateway"
-    request = {"registration_id":"registration_component_0000000000","push_target_id":"component-target",
+    request = {"push_registration_handle":"registration_component_0000000000","push_target_id":"component-target",
                "state":"active","push_key":"component-provider-token","app_id":"org.arkret.native-push","visible_notification_opted_in":False}
     def response(body):
-        receipt = {key:body[key] for key in ("registration_id","push_target_id","state")}
+        receipt = {key:body[key] for key in ("push_registration_handle","push_target_id","state")}
         receipt.update(request_digest="sha256:"+gate.canonical_digest(body),source_station_id=source,destination_gateway_id=destination,
                        stored_at="2026-11-16T00:00:00.000Z",proof={"verification_method":method,"audience":source,
                        "created_at":"2026-11-16T00:00:00.000Z","signature":"A"*86})
@@ -800,16 +821,16 @@ def push_gateway_component_fixture():
                "canonical_events":[{"component":"event-original"}],"stream_commits":[{"component":"commit-original"}],
                "pcr_device_authorization_current_states":[{"component":"actual-selector-placeholder"}]}
     installed = copy.deepcopy(initial)
-    installed["gateway_registrations"] = [{"source_station_id":source,"registration_id":request["registration_id"],
+    installed["gateway_registrations"] = [{"source_station_id":source,"push_registration_handle":request["push_registration_handle"],
         "push_target_id":request["push_target_id"],"state":"active",
         "request_digest":accepted["receipt"]["request_digest"],"receipt_json":json.dumps(accepted["receipt"]),"route_ciphertext":"component-opaque-ciphertext"}]
-    installed["push_registration_handoff_intents"] = [{"source_station_id":source,"registration_id":request["registration_id"],
+    installed["push_registration_handoff_intents"] = [{"source_station_id":source,"push_registration_handle":request["push_registration_handle"],
         "request_digest":accepted["receipt"]["request_digest"],"receipt":copy.deepcopy(accepted["receipt"]),"status":"receipt_verified",
         "destination_gateway_id":destination,"canonical_request":"\\x"+"ab"*(40+len(json.dumps(request,sort_keys=True,separators=(",", ":")).encode()))}]
     installed["push_devices"] = [{"public_handoff":True,"device_id":device,"payload":{
-        "registration_id":request["registration_id"],"push_target_id":request["push_target_id"]}}]
-    notify = {"push_target_id":request["push_target_id"],"wakeup_kind":"message","devices":[{"registration_id":request["registration_id"]}]}
-    notified = {"push_target_id":request["push_target_id"],"outcomes":[{"registration_id":request["registration_id"],"gateway_status":"accepted"}]}
+        "push_registration_handle":request["push_registration_handle"],"push_target_id":request["push_target_id"]}}]
+    notify = {"push_target_id":request["push_target_id"],"wakeup_kind":"message","devices":[{"push_registration_handle":request["push_registration_handle"]}]}
+    notified = {"push_target_id":request["push_target_id"],"outcomes":[{"push_registration_handle":request["push_registration_handle"],"gateway_status":"accepted"}]}
     provider_body = {"push_key_hash":"pkh_" + hashlib.blake2s(request["push_key"].encode()).hexdigest()[:12], "app_id":"org.arkret.native-push","push_target_id":request["push_target_id"],"wakeup_kind":"message"}
     encoded = lambda value:base64.b64encode(json.dumps(value,sort_keys=True,separators=(",", ":")).encode()).decode()
     provider = {"deployment":"explicit_operator_connect_proxy","declared_provider_url":"https://1.1.1.1/deliver/wakeup",
@@ -817,7 +838,7 @@ def push_gateway_component_fixture():
                 "provider_received":[{"method":"POST","uri":"/deliver/wakeup",
                                       "raw_body_base64":encoded(provider_body),"body":provider_body}]}
     gateway["provider"] = copy.deepcopy(provider)
-    revoked = {field:request[field] for field in ("registration_id","push_target_id")} | {"state":"revoked"}
+    revoked = {field:request[field] for field in ("push_registration_handle","push_target_id")} | {"state":"revoked"}
     revoked_response = response(revoked)
     terminal = copy.deepcopy(installed)
     terminal["gateway_registrations"][0].update(state="revoked",route_ciphertext=None,revocation_receipt_json=json.dumps(revoked_response["receipt"]))
@@ -825,9 +846,9 @@ def push_gateway_component_fixture():
     changed["push_key"] = "different-provider-token"
     problem = {"type":"https://arkret.org/problems/duplicate_conflict","status":409}
     denied = {"type":"https://arkret.org/problems/unauthenticated","status":401}
-    rejected = {"push_target_id":request["push_target_id"],"outcomes":[{"registration_id":request["registration_id"],"gateway_status":"rejected","reason_code":"push_target_unknown"}]}
+    rejected = {"push_target_id":request["push_target_id"],"outcomes":[{"push_registration_handle":request["push_registration_handle"],"gateway_status":"rejected","reason_code":"push_target_unknown"}]}
     value = {"source_station":source,"other_station":other,"device":device,"gateway":gateway,
-             "accepted_request":request,"accepted":accepted,"registered":{key:request[key] for key in ("registration_id","push_target_id")},
+             "accepted_request":request,"accepted":accepted,"registered":{key:request[key] for key in ("push_registration_handle","push_target_id")},
              "historical_receipt":copy.deepcopy(accepted),
              "registration":{key:request[key] for key in ("push_key","app_id")}|{"device_id":device,"request_id":"ak:request:01964137-0000-7000-8000-000000000001"},"initial":initial,"installed":installed,
              "after_replay":copy.deepcopy(installed),"after_changed":copy.deepcopy(installed),"after_notify":copy.deepcopy(installed),
@@ -896,7 +917,7 @@ class NativePushGatewayProofGates(unittest.TestCase):
         def change_canonical_request(value):
             value["installed"]["push_registration_handoff_intents"][0]["canonical_request"] = "\\x00"
         def lose_source_identity(value):
-            value["registered"].pop("registration_id")
+            value["registered"].pop("push_registration_handle")
         def swap_private_target(value):
             value["apply"][0]["ingress"]["private_request_target"] = "http://127.0.0.1:1234/_arkret/edge/push/registrations/apply"
         def mutate_actual_bytes(value):

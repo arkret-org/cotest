@@ -71,7 +71,7 @@ pub(crate) async fn accepted_remote_agent(
     })
     .await??;
     let evidence: arkret_models_identity::AgentProducerEvidence = serde_json::from_value(evidence)?;
-    ensure!(evidence.endpoint_bundle_id == endpoint.endpoint_bundle_id);
+    ensure!(evidence.endpoint_bundle_ref == endpoint.endpoint_bundle_ref);
     let request = json!({"producer_agent_evidence": evidence,
         "endpoint_auth_bundles":[endpoint], "event_submission":{"event":original}});
     let path = format!("/_arkret/peer/mimi/strands/{strand}/messages");

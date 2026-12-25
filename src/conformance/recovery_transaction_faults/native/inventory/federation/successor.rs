@@ -70,8 +70,8 @@ pub(super) async fn remove_old_leaf(
     ensure!(group.install_accepted_commit(&accepted, &base)? == 2);
     let (info, tree) = group.public_group_state_bytes()?;
     ensure!(
-        accepted.event.as_mls_commit()?.ratchet_tree_ref().as_str()
-            == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(&tree)),
+        accepted.event.as_mls_commit()?.ratchet_tree_ref()
+            == &arkret_wire::BlobRef::from_bytes(&tree),
         "installed RFC tree differs from the governor's winning Remove"
     );
     let leaves = arkret::MlsPublicGroupTracker::from_external(

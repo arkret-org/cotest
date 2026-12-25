@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def check(root: Path = ROOT) -> dict:
     contract = json.loads((root / 'arkret/spec/v1/artifacts/registry/contract-registry.json').read_text(encoding='utf-8'))
-    operations = {row['operation_id'] for row in contract['operation_registry']['operations']}
+    operations = {row['operation'] for row in contract['operation_registry']['operations']}
     assert 'ak.peer.invites.command.submit.v1' in operations, 'directed private delivery is missing'
     events = {row['event_kind'] for row in contract['event_kind_registry']['event_kinds']}
     assert {'ak.realm_invite_link.' + action for action in ('create', 'revoke', 'accept')} <= events

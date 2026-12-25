@@ -57,11 +57,9 @@ async fn upload_then_range_get(server: &ArkretServer, token: &str) -> Result<()>
     )
     .await?;
     assert_eq!(blob["size_bytes"], 15);
-    assert!(
-        blob["blob_ref"]
-            .as_str()
-            .unwrap()
-            .starts_with("ak:blob:sha256:")
+    assert_eq!(
+        blob["blob_ref"].as_str().unwrap(),
+        arkret_wire::BlobRef::from_bytes(b"encrypted-bytes").as_str()
     );
 
     let range = expect_text(

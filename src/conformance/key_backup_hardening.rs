@@ -75,7 +75,7 @@ fn validate_key_backup_hardening_fixture_metadata(
             bail!("key backup hardening fixture missing covers_vectors entry {vector_id}");
         }
         if !cases.iter().any(|case| {
-            case.get("vector_id").and_then(Value::as_str) == Some(*vector_id)
+            case.get("vector").and_then(Value::as_str) == Some(*vector_id)
                 && case
                     .get("assertions")
                     .and_then(Value::as_array)
@@ -92,7 +92,7 @@ fn case<'a>(fixture: &'a KeyBackupHardeningFixture, vector_id: &str) -> Result<&
     fixture
         .cases
         .iter()
-        .find(|case| case.get("vector_id").and_then(Value::as_str) == Some(vector_id))
+        .find(|case| case.get("vector").and_then(Value::as_str) == Some(vector_id))
         .ok_or_else(|| anyhow!("key backup hardening fixture missing case {vector_id}"))
 }
 
@@ -838,7 +838,7 @@ pub fn run_key_backup_hardening_suite() -> Result<super::SuiteExecutionResult> {
     let mut results = Vec::with_capacity(fixture.cases.len());
     for case in &fixture.cases {
         let name = required_str(case, "case_id")?;
-        let vector_id = required_str(case, "vector_id")?;
+        let vector_id = required_str(case, "vector")?;
         let kind = required_str(case, "kind")?;
         let (expected_vector, expected_kind, execute): (&str, &str, fn() -> Result<()>) = match name
         {

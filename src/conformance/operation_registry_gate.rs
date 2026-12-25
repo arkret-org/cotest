@@ -117,6 +117,7 @@ struct OperationRegistry {
 
 #[derive(Debug, Deserialize)]
 struct RegistryOperation {
+    #[serde(rename = "operation")]
     operation_id: String,
     http: String,
     success_shape_kind: Option<String>,

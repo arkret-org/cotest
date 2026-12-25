@@ -8,7 +8,7 @@
   "expected_realm_id": "ak:realm:AaucqKYsYtNwus16IgXDBl88-LWNZZVtRpZ-CqgnPQoi",
   "now": "2026-06-25T12:00:00.000Z",
   "base_active_statement": {
-    "statement_id": "org-stmt-1",
+    "statement_handle": "org-stmt-1",
     "realm_id": "ak:realm:AaucqKYsYtNwus16IgXDBl88-LWNZZVtRpZ-CqgnPQoi",
     "organization_id": "ak:did_core:web:example.test:orgs:01J0000000000000000000000A",
     "relationship": "owner",
@@ -226,9 +226,9 @@
       }
     },
     {
-      "name": "revoked_without_revokes_statement_id",
+      "name": "revoked_without_revokes_statement_handle",
       "surface": "verifier",
-      "comment": "status=revoked MUST carry revokes_statement_id; otherwise the revocation is unanchored ⇒ schema_violation.",
+      "comment": "status=revoked MUST carry revokes_statement_handle; otherwise the revocation is unanchored ⇒ schema_violation.",
       "mutation": {
         "set": {
           "status": "revoked"
@@ -241,9 +241,9 @@
       }
     },
     {
-      "name": "revoked_without_revokes_statement_id_schema",
+      "name": "revoked_without_revokes_statement_handle_schema",
       "surface": "schema",
-      "comment": "Strong payload schema allOf requires revokes_statement_id when status=revoked.",
+      "comment": "Strong payload schema allOf requires revokes_statement_handle when status=revoked.",
       "mutation": {
         "set": {
           "status": "revoked"
@@ -255,12 +255,12 @@
       }
     },
     {
-      "name": "active_carrying_revokes_statement_id",
+      "name": "active_carrying_revokes_statement_handle",
       "surface": "verifier",
-      "comment": "status=active MUST NOT carry revokes_statement_id (a live endorsement is not a revocation) ⇒ schema_violation.",
+      "comment": "status=active MUST NOT carry revokes_statement_handle (a live endorsement is not a revocation) ⇒ schema_violation.",
       "mutation": {
         "set": {
-          "revokes_statement_id": "org-stmt-0"
+          "revokes_statement_handle": "org-stmt-0"
         }
       },
       "resolver": "no_delegation",

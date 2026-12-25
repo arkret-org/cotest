@@ -156,7 +156,7 @@ impl Fixture {
             .collect::<std::collections::BTreeSet<_>>().into_iter().collect(),
             session_anchor_at: arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1),
             not_before: arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1),
-            session_id: uuid::Uuid::now_v7().to_string(), proof_kind: None,
+            session_chain_handle: uuid::Uuid::now_v7().to_string(), proof_kind: None,
             expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(30),
             session_public_key,
             cnf_jkt: jkt,
@@ -1538,7 +1538,7 @@ impl AppletAuthoringFactory {
                 let evidence = core.map(|core| {
                 Ok::<_, PersistenceError>(arkret_models_identity::AccountDeviceSignerEvidence {
                     endpoint_liveness_attestation: arkret_signatures::device_projection::sign_endpoint_liveness_attestation(
-                        core.endpoint_bundle_id.clone(),
+                        core.endpoint_bundle_ref.clone(),
                         core.device_authorize_event_id.clone(),
                         core.attested_at,
                         core.expires_at,
@@ -1867,7 +1867,7 @@ impl AppletFormalCommitFactory for AppletAuthoringFactory {
                 let namespace =
                     arkret_models_kernel::events_payloads::realm::GhostExternalNamespace {
                         protocol: "fixture".into(),
-                        instance_id: "bridge-native".into(),
+                        external_instance_id: "bridge-native".into(),
                     };
                 match *action {
                     arkret_wire::CapabilityActionId::REALM_GHOST_CREATE => {
@@ -1967,7 +1967,7 @@ impl AppletFormalCommitFactory for AppletAuthoringFactory {
             .collect();
         let frozen = input.clone();
         let finalize: AppletFormalFinalizer = Arc::new(
-            move |refs, install_id, expected_identity, expected_record| {
+            move |refs, install_handle, expected_identity, expected_record| {
                 let registration = &body.authoring_request_basis.registration_event;
                 let grants = &body.authoring_request_basis.capability_grant_events;
                 for event in std::iter::once(registration).chain(grants) {
@@ -1978,7 +1978,7 @@ impl AppletFormalCommitFactory for AppletAuthoringFactory {
                     .map(|event| arkret_wire::GrantId::from_event_id(&event.event_id))
                     .collect::<Vec<_>>();
                 let outcome = AppletInstallResponseBody {
-                    install_id: install_id.to_owned(),
+                    install_handle: install_handle.to_owned(),
                     applet_id: package.applet_id.clone(),
                     service_id: package.service_id.clone(),
                     registration_event_ref: accepted_ref(refs, registration)?.event_id,
@@ -2005,7 +2005,7 @@ impl AppletFormalCommitFactory for AppletAuthoringFactory {
                     "applet_id":package.applet_id,"target_station_id":body.authoring_request_basis.target_station_id,"owner_actor_id":registration.actor_id,
                     "portal_realm_id":body.authoring_request_basis.effective_scope.realm_id(),"effective_scope":body.authoring_request_basis.effective_scope,
                     "capabilities":actions,"package":package,"ghost_actors_allowed":true,"status":"installed","registered_at":arkret_canonical::format_timestamp_canonical(frozen.accepted_at),"revoked_at":null,
-                    "idempotency_key":frozen.idempotency_key,"install_body_digest":frozen.canonical_request_hash,"install_id":outcome.install_id,"install_response":outcome,
+                    "idempotency_key":frozen.idempotency_key,"install_body_digest":frozen.canonical_request_hash,"install_handle":outcome.install_handle,"install_response":outcome,
                     "registration_event":registration,"capability_grant_events":grants,
                     "install_execution":{"idempotency_key":frozen.idempotency_key,"body_hash":frozen.canonical_request_hash,"submitted_plan_digest":body.plan_digest,
                         "produced_event_refs":produced.iter().map(|event|&event.event_id).collect::<Vec<_>>(),"steps":steps},
@@ -3634,7 +3634,7 @@ let entries={
             .endpoint_auth_bundles
             .iter()
             .find(|entry| {
-                entry.endpoint_bundle_id == row.endpoint_liveness_attestation.endpoint_bundle_id
+                entry.endpoint_bundle_ref == row.endpoint_liveness_attestation.endpoint_bundle_ref
             })
             .unwrap();
         arkret_signatures::device_projection::verify_and_recover_endpoint_liveness_projection(
@@ -4582,7 +4582,7 @@ let entries={
         let author = ManagedActorAuthoringService::new(edge.clone()).unwrap();
         let external = arkret_models_applet::applet::GhostExternalTuple {
             protocol: "fixture".into(),
-            instance_id: "bridge-native".into(),
+            external_instance_id: "bridge-native".into(),
             external_id: "user-1".into(),
         };
         eprintln!("real Bridge runtime: signed governance preview and independent native creation");
@@ -4898,7 +4898,7 @@ let entries={
         assert!(progress.acknowledged);
         assert_eq!(devices.installed_mls_epoch(&device).await.unwrap(), Some(1));
         let location = json!({
-            "protocol":"fixture", "instance_id":"bridge-native", "location_id":"portal-1"
+            "protocol":"fixture", "external_instance_id":"bridge-native", "external_location_id":"portal-1"
         });
         assert!(
             boxed_step(|| devices.find_portal_strand(
@@ -5055,9 +5055,7 @@ let entries={
         assert_eq!(retained, original_blob);
         let mut rejected_blob = original_blob.clone();
         rejected_blob.sha256 = arkret_canonical::sha256_hex(b"unpublished quota test");
-        let rejected_ref =
-            arkret_identifiers::BlobRef::new(format!("ak:blob:sha256:{}", rejected_blob.sha256))
-                .unwrap();
+        let rejected_ref = arkret_identifiers::BlobRef::from_bytes(b"unpublished quota test");
         let guard = blob_upload_guard(
             &factory.fixture,
             package,
@@ -5406,7 +5404,7 @@ let entries={
 
         let mut outbound = plaintext;
         outbound.content.as_mut().unwrap().body = "Native Bot to human".into();
-        let external = json!({"protocol":"fixture","instance_id":"bridge-native","location_id":"native","event_id":"reply-1"});
+        let external = json!({"protocol":"fixture","external_instance_id":"bridge-native","external_location_id":"native","external_event_id":"reply-1"});
         let mut foreign_target = outbound.clone();
         foreign_target
             .content
@@ -5475,7 +5473,7 @@ let entries={
                 reason: Some("External author withdrew this message".into()),
                 preserve: None,
             };
-        let external_delete = json!({"protocol":"fixture","instance_id":"bridge-native","location_id":"native","event_id":"delete-reply-1"});
+        let external_delete = json!({"protocol":"fixture","external_instance_id":"bridge-native","external_location_id":"native","external_event_id":"delete-reply-1"});
         let redaction_id = boxed_step(|| {
             devices.redact_bot_message(&device, redaction.clone(), external_delete.clone())
         })

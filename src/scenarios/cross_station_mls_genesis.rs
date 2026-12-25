@@ -70,7 +70,7 @@ fn canonical(value: Value) -> Result<Value> {
 }
 
 fn blob_ref(bytes: &[u8]) -> String {
-    format!("ak:blob:{}", arkret_canonical::sha256_digest(bytes))
+    arkret_wire::BlobRef::from_bytes(bytes).to_string()
 }
 
 /// Submit `event` through the member's own Station and return the raw

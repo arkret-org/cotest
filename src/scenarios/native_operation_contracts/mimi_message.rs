@@ -423,9 +423,9 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         let mut conn = postgres::Client::connect(&db,postgres::NoTls)?;
         let origin:Value=conn.query_one("SELECT evidence_json FROM forwarded_producer_device_evidence WHERE device_id=$1 ORDER BY attested_at DESC LIMIT 1",&[&device])?.get(0);
         let archive:coland_storage::ForwardEvidenceArchive=serde_json::from_value(origin)?;
-        let id=&archive.evidence.endpoint_liveness_attestation.endpoint_bundle_id;
-        let entry:Value=conn.query_one("SELECT original FROM endpoint_remote_bundles WHERE bundle_id=$1",&[&id.as_str()])?.get(0);
-        ensure!(entry["endpoint_bundle_id"]==json!(id),"remote endpoint bundle changed");
+        let id=&archive.evidence.endpoint_liveness_attestation.endpoint_bundle_ref;
+        let entry:Value=conn.query_one("SELECT original FROM endpoint_remote_bundles WHERE endpoint_bundle_ref=$1",&[&id.as_str()])?.get(0);
+        ensure!(entry["endpoint_bundle_ref"]==json!(id),"remote endpoint bundle changed");
         Ok((archive.evidence,archive.producer_service_resolution,entry))
     }).await??;
     let mut body = json!({"event_submission":{"event":event}});
@@ -470,7 +470,7 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
             arkret_signatures::device_projection::sign_endpoint_liveness_attestation(
                 evidence
                     .endpoint_liveness_attestation
-                    .endpoint_bundle_id
+                    .endpoint_bundle_ref
                     .clone(),
                 evidence
                     .endpoint_liveness_attestation

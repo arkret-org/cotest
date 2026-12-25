@@ -127,17 +127,17 @@ function Get-RegistryCoverageGaps {
             foreach ($file in $sourceFiles) {
                 $content = Get-Content $file.FullName -Raw
                 foreach ($schema in $registry.schemas) {
-                    if ($content -match [regex]::Escape($schema.schema_id)) {
-                        $coveredSchemas[$schema.schema_id] = $true
+                    if ($content -match [regex]::Escape($schema.schema)) {
+                        $coveredSchemas[$schema.schema] = $true
                     }
                 }
             }
         }
         foreach ($schema in $registry.schemas) {
-            if (-not $coveredSchemas.ContainsKey($schema.schema_id)) {
+            if (-not $coveredSchemas.ContainsKey($schema.schema)) {
                 $gaps.Add([pscustomobject]@{
                     category = "schema"
-                    id       = $schema.schema_id
+                    id       = $schema.schema
                     status   = "uncovered"
                 })
             }
@@ -158,8 +158,8 @@ function Get-RegistryCoverageGaps {
             if (Test-Path $dir -PathType Leaf) {
                 $content = Get-Content $dir -Raw
                 foreach ($op in $registry.operations) {
-                    if ($content -match [regex]::Escape($op.operation_id)) {
-                        $coveredOps[$op.operation_id] = $true
+                    if ($content -match [regex]::Escape($op.operation)) {
+                        $coveredOps[$op.operation] = $true
                     }
                 }
             } elseif (Test-Path $dir) {
@@ -167,18 +167,18 @@ function Get-RegistryCoverageGaps {
                 foreach ($file in $sourceFiles) {
                     $content = Get-Content $file.FullName -Raw
                     foreach ($op in $registry.operations) {
-                        if ($content -match [regex]::Escape($op.operation_id)) {
-                            $coveredOps[$op.operation_id] = $true
+                        if ($content -match [regex]::Escape($op.operation)) {
+                            $coveredOps[$op.operation] = $true
                         }
                     }
                 }
             }
         }
         foreach ($op in $registry.operations) {
-            if (-not $coveredOps.ContainsKey($op.operation_id)) {
+            if (-not $coveredOps.ContainsKey($op.operation)) {
                 $gaps.Add([pscustomobject]@{
                     category = "operation"
-                    id       = $op.operation_id
+                    id       = $op.operation
                     status   = "uncovered"
                 })
             }

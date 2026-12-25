@@ -552,7 +552,7 @@ test.describe("kanban end-to-end", () => {
       title: `Kanban Archived ${stamp}`,
       ownerId: alice.id,
     });
-    const { cardId } = await createBoardWithCard(
+    const { cardId, cardCommitId } = await createBoardWithCard(
       request, aliceToken, alice.id, realmId, {
         boardTitle: `Archived Card board ${stamp}`,
         listTitle: `Archived Card list ${stamp}`,
@@ -560,18 +560,21 @@ test.describe("kanban end-to-end", () => {
       },
     );
 
-    // Archive the Card (ak.strand.archive, target_ref). Accepted: the strand
-    // is Active before this transition.
-    await submitSignedEventApi(
+    // Archive the Card (ak.strand.archive, strand_id + expected_commit_id).
+    // Accepted: the strand is Active before this transition.
+    const archived = await submitSignedEventApi(
       request,
       aliceToken,
       signedEventEnvelope({
         actorId: alice.id,
         realmId,
         kind: "ak.strand.archive",
-        payload: { target_ref: cardId },
+        payload: { strand_id: cardId, expected_commit_id: cardCommitId },
       }),
       { context: "archive card strand" },
+    );
+    const archivedCommitId = String(
+      (archived.commit as Record<string, unknown>)?.commit_id ?? cardCommitId,
     );
 
     // Post into the archived Card's discussion track → strand_not_active.
@@ -581,6 +584,7 @@ test.describe("kanban end-to-end", () => {
       kind: "ak.strand.tracks.update",
       payload: {
         strand_id: cardId,
+        expected_commit_id: archivedCommitId,
         patch: {
           "tracks.discussion.enabled": { $op: "set", value: true },
         },

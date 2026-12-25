@@ -54,12 +54,21 @@ test("single, batch and refreshed Event proofs round-trip through the SDK", () =
     stationId: "ak:did_core:web:station.example",
     realmId: "ak:realm:ASZ1iAvlGxgLC_-P6WHoR9vfijpaxbI5hoSwBx8zWTcT",
     kind: "ak.realm.profile" as const,
-    payload: { schema: "ak.schema.realm_profile.v1", title: "First" },
+    payload: {
+      expected_commit_id: null,
+      profile: { schema: "ak.schema.realm_profile.v1", title: "First" },
+    },
     proofVerificationMethod: method,
     createdAt: "2026-01-01T00:00:00.000Z",
   };
   const single = signedEventEnvelope(draft);
-  const changed = { ...draft, payload: { ...draft.payload, title: "Second" } };
+  const changed = {
+    ...draft,
+    payload: {
+      ...draft.payload,
+      profile: { ...draft.payload.profile, title: "Second" },
+    },
+  };
   const [first, second] = signedEventEnvelopes([draft, changed]);
   expect(first.event_id).toBe(single.event_id);
   expect(second.event_id).not.toBe(first.event_id);
@@ -67,7 +76,7 @@ test("single, batch and refreshed Event proofs round-trip through the SDK", () =
     ...changed, scopeRef: { kind: "unregistered" },
   }])).toThrow();
   const originalProof = single.producer_proof;
-  single.payload.title = "Second";
+  (single.payload.profile as Record<string, unknown>).title = "Second";
   expect(() => refreshEventEnvelopeProof(single, "did:web:other.example#device")).toThrow();
   expect(single.event_id).toBe(first.event_id);
   expect(single.producer_proof).toEqual(originalProof);
@@ -385,14 +394,14 @@ test.describe("service surface contract — error envelope, pagination, idempote
     "Phase A.E1: verified profiles are evidence for the sole supported profile declaration",
     async ({ request }, testInfo) => {
       type ProfileClaim = {
-        profile_id?: unknown;
+        profile?: unknown;
         claim_kind?: unknown;
-        verification_run_id?: unknown;
+        verification_run_handle?: unknown;
         artifact_digest?: unknown;
         artifact_ref?: unknown;
-        verifier_did?: unknown;
+        verifier_id?: unknown;
         signature?: unknown;
-        timestamp?: unknown;
+        verified_at?: unknown;
       };
       const resp = await request.get(`${colandBaseUrl()}/_arkret/describe?service_kind=station`);
       expect(resp.status()).toBe(200);
@@ -412,17 +421,17 @@ test.describe("service surface contract — error envelope, pagination, idempote
 
       const verifiedIds = new Set<string>();
       for (const entry of verified) {
-        expect(typeof entry.profile_id, "verified profile_id").toBe("string");
-        const profileId = entry.profile_id as string;
-        expect(profileId, "verified profile_id is non-empty").not.toBe("");
+        expect(typeof entry.profile, "verified profile").toBe("string");
+        const profileId = entry.profile as string;
+        expect(profileId, "verified profile is non-empty").not.toBe("");
         expect(entry.claim_kind, `verified ${profileId} claim_kind`).toBe("conformance_verified");
         for (const field of [
-          "verification_run_id",
+          "verification_run_handle",
           "artifact_digest",
           "artifact_ref",
-          "verifier_did",
+          "verifier_id",
           "signature",
-          "timestamp",
+          "verified_at",
         ] as const) {
           expect(entry[field], `verified ${profileId} ${field}`).toBeTruthy();
         }

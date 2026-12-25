@@ -84,7 +84,7 @@ pub(super) async fn verify_cut(
         endpoint: arkret_wire::EndpointId::Device {
             device_id: holder.device.clone(),
         },
-        focus_id: "consent-probe".into(),
+        focus_handle: "consent-probe".into(),
         capability_refs: None,
         desired_media: None,
         join_context: CallMediaJoinContext::Invitation(CallInvitationJoinContext {

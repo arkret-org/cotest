@@ -376,7 +376,7 @@ async fn certify_runtime(
     payload.expires_at = Some(cert.expires_at);
     payload.endpoint_capability_certificate = Some(cert.clone());
     entry.bundle.capability_certificates.push(cert);
-    entry.endpoint_bundle_id = entry.bundle.content_id()?;
+    entry.endpoint_bundle_ref = entry.bundle.content_ref()?;
     Ok(entry)
 }
 
@@ -2725,7 +2725,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         stream_position: accepted.commit.stream_position,
     };
     let query = arkret::SignerKeysQueryRequestBody {
-        known_endpoint_bundle_ids: Vec::new(),
+        known_endpoint_bundle_refs: Vec::new(),
         request_id: RequestId::new(format!("ak:request:{}", unique_uuid7()))?,
         stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: joined_realm.clone(),
@@ -2857,6 +2857,39 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     Ok(())
 }
 
+pub(super) async fn current_agent_status_commit_id(
+    controller: &TestActorClient,
+    agent_pcr: &RealmId,
+) -> Result<arkret_wire::StreamCommitId> {
+    let scanned = controller
+        .sdk()
+        .scan_commit_stream_to_head(
+            arkret_wire::StreamRef::Realm {
+                realm_id: agent_pcr.clone(),
+            },
+            None,
+            100,
+        )
+        .await?;
+    let row = scanned
+        .committed_events
+        .iter()
+        .rev()
+        .find(|row| {
+            row.reducer_input().is_some_and(|event| {
+                matches!(
+                    event.kind,
+                    arkret_wire::EventKind::RealmCreate
+                        | arkret_wire::EventKind::AgentPause
+                        | arkret_wire::EventKind::AgentResume
+                        | arkret_wire::EventKind::AgentDeactivate
+                )
+            })
+        })
+        .context("Agent PCR stream must contain a genesis or lifecycle commit")?;
+    Ok(row.commit().commit_id.clone())
+}
+
 /// A controller-authored Agent lifecycle transition.
 #[derive(Clone, Copy)]
 pub enum AgentTransition {
@@ -2886,12 +2919,14 @@ impl AgentRuntimeSession {
         };
         let agent = ActorId::account(self.agent_account.clone());
         let executor = ActorId::account(controller_account.clone());
+        let expected_commit_id = current_agent_status_commit_id(controller, &self.agent_pcr).await?;
         let intent = match transition {
             AgentTransition::Pause => arkret_event_draft::build_agent_pause_intent(
                 agent,
                 executor,
                 scope,
                 self.delegation.clone(),
+                expected_commit_id,
                 None,
                 at,
             )?,
@@ -2900,6 +2935,7 @@ impl AgentRuntimeSession {
                 executor,
                 scope,
                 self.delegation.clone(),
+                expected_commit_id,
                 at,
             )?,
         };
@@ -3051,7 +3087,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
         &agent.agent_account,
         &agent.agent_pcr,
         json!({
-            "request_id": format!("request-{}", unique_uuid7()),
+            "request_id": format!("ak:request:{}", unique_uuid7()),
             "agent_id": agent.agent_account.principal_id,
             "controller_account_id": controller_account,
             "proposed_action": "ak.message.create",
@@ -3097,7 +3133,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
         &controller_account,
         &principal.pcr_realm_id,
         json!({
-            "rejection_id": format!("rejection-{}", unique_uuid7()),
+            "rejection_handle": format!("rejection-{}", unique_uuid7()),
             "request_id": request_id,
             "agent_id": agent.agent_account.principal_id,
             "rejected_at": stamp(now)
@@ -3126,7 +3162,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
         &agent.agent_account,
         &agent.agent_pcr,
         json!({
-            "request_id": format!("request-{}", unique_uuid7()),
+            "request_id": format!("ak:request:{}", unique_uuid7()),
             "agent_id": agent.agent_account.principal_id,
             "controller_account_id": controller_account,
             "proposed_action": "ak.message.create",

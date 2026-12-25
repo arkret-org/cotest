@@ -26,9 +26,9 @@ async function streamServer() {
   const timer = setInterval(() => {
     current++;
     for (const send of clients.values()) {
-      send({ kind: "data", channel_id: "account", body: current });
-      send({ kind: controlKind, frame_scope: channelScope, channel_id: "account", payload: { kind: "checkpoint", cursor: current } });
-      send({ kind: "data", channel_id: "signal", body: current });
+      send({ kind: "data", channel_key: "account", body: current });
+      send({ kind: controlKind, frame_scope: channelScope, channel_key: "account", payload: { kind: "checkpoint", cursor: current } });
+      send({ kind: "data", channel_key: "signal", body: current });
     }
   }, 30);
   const server = createServer((_request, response) => {
@@ -38,11 +38,15 @@ localStorage.loads = String(Number(localStorage.loads || 0) + 1);
 window.account = []; window.signals = []; window.cursor = 0;
 function connect() {
   const ws = new WebSocket(location.origin.replace('http:', 'ws:') + '/_arkret/ws?after=' + window.cursor);
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ kind: 'open', channel_key: 'account', operation: ${JSON.stringify(operation)} }));
+    ws.send(JSON.stringify({ kind: 'open', channel_key: 'signal', operation: 'ak.self.signal.subscribe.v1' }));
+  };
   ws.onmessage = event => {
     const frame = JSON.parse(event.data);
-    if (frame.kind === ${JSON.stringify(controlKind)} && frame.frame_scope === ${JSON.stringify(channelScope)} && frame.channel_id === 'account') { window.cursor = frame.payload.cursor; return; }
+    if (frame.kind === ${JSON.stringify(controlKind)} && frame.frame_scope === ${JSON.stringify(channelScope)} && frame.channel_key === 'account') { window.cursor = frame.payload.cursor; return; }
     if (frame.kind !== 'data') return;
-    if (frame.channel_id === 'account') { window.account.push(frame.body); window.cursor = frame.body; }
+    if (frame.channel_key === 'account') { window.account.push(frame.body); window.cursor = frame.body; }
     else window.signals.push(frame.body);
   };
   ws.onclose = () => setTimeout(connect, 10);
@@ -55,12 +59,17 @@ connect();
     const accept = createHash("sha1").update(request.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
     socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n");
     const send = value => { if (!socket.destroyed && !socket.writableEnded) socket.write(frame(value)); };
-    send({ kind: "opened", channel_id: "account", operation_id: operation });
-    send({ kind: "opened", channel_id: "signal", operation_id: "ak.self.signal.subscribe.v1" });
-    const after = Number(new URL(request.url, "http://fixture.invalid").searchParams.get("after"));
-    for (let value = after + 1; value <= current; value++) send({ kind: "data", channel_id: "account", body: value });
-    clients.set(socket, send);
+    let started = false;
     socket.on("data", bytes => {
+      if ((bytes[0] & 15) === 1 && !started) {
+        started = true;
+        send({ kind: "opened", channel_key: "account" });
+        send({ kind: "opened", channel_key: "signal" });
+        const after = Number(new URL(request.url, "http://fixture.invalid").searchParams.get("after"));
+        for (let value = after + 1; value <= current; value++) send({ kind: "data", channel_key: "account", body: value });
+        clients.set(socket, send);
+        return;
+      }
       if ((bytes[0] & 15) !== 8 || bytes.length < 6) return;
       const length = bytes[1] & 127;
       if (bytes.length < 6 + length) return;

@@ -78,9 +78,9 @@ fn run_encoding_artifact_suite(fixture: &EncodingArtifactFixture) -> Result<()> 
         .iter()
         .map(|vector| {
             vector
-                .get("vector_id")
+                .get("vector")
                 .and_then(Value::as_str)
-                .ok_or_else(|| anyhow!("encoding vector without vector_id"))
+                .ok_or_else(|| anyhow!("encoding vector without vector"))
         })
         .collect::<Result<std::collections::BTreeSet<_>>>()?;
     let covered = fixture
@@ -229,7 +229,7 @@ fn run_encrypted_envelope_digest_vector(fixture: &EncodingArtifactFixture) -> Re
     let vector = fixture
         .vectors
         .iter()
-        .find(|vector| vector.get("vector_id").and_then(Value::as_str) == Some(VECTOR_ID))
+        .find(|vector| vector.get("vector").and_then(Value::as_str) == Some(VECTOR_ID))
         .ok_or_else(|| anyhow!("encoding fixture missing {VECTOR_ID}"))?;
     let metadata = vector
         .get("payload_metadata")

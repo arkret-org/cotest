@@ -284,8 +284,8 @@ test.describe("contact graph federation (server1/server2)", () => {
     expect(evidence.contact_round_evidence.current_proofs).toHaveLength(2);
     expect(evidence.contact_round_evidence.normal_response_receipt).toBeTruthy();
     const bundle = evidence.contact_round_evidence;
-    expect(body.next_founding_input.founding_authority_evidence.contact_round_evidence.contact_round_id)
-      .toBe(bundle.contact_round_id);
+    expect(body.next_founding_input.founding_authority_evidence.contact_round_evidence.contact_round_digest)
+      .toBe(bundle.contact_round_digest);
     const expectedProofs = new Map([
       [canonicalJson({ principal_id: alice.id, station_id: colandServiceId("server1") }),
         [bundle.normal_response_receipt.response_event_id, colandServiceId("server2")]],
@@ -310,8 +310,8 @@ test.describe("contact graph federation (server1/server2)", () => {
     const retried = await retry.json();
     expect(retried.state).toBe("creation_required");
     expect(retried.coordinates).toBeUndefined();
-    expect(retried.next_founding_input.founding_authority_evidence.contact_round_evidence.contact_round_id)
-      .toBe(evidence.contact_round_evidence.contact_round_id);
+    expect(retried.next_founding_input.founding_authority_evidence.contact_round_evidence.contact_round_digest)
+      .toBe(evidence.contact_round_evidence.contact_round_digest);
   });
 
   test("S3-live cross-PS Inkson materializes one MLS Realm and exchanges encrypted messages", async ({

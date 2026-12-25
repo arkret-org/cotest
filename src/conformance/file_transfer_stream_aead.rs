@@ -40,6 +40,7 @@ struct Fixture {
 
 #[derive(Debug, Deserialize)]
 struct FixtureVector {
+    #[serde(rename = "vector")]
     vector_id: String,
     assertions: Vec<String>,
 }
@@ -187,7 +188,7 @@ fn validate_aad_fields(
         "segment_count",
         "segment_index",
         "size_bytes",
-        "transfer_id",
+        "transfer_handle",
     ];
     if object.len() != expected_keys.len()
         || expected_keys.iter().any(|key| !object.contains_key(*key))
@@ -200,7 +201,8 @@ fn validate_aad_fields(
     let nonce_prefix = record.encryption.nonce_prefix.as_deref();
     if object.get("schema").and_then(Value::as_str) != Some(record.aad().schema.as_str())
         || object.get("purpose").and_then(Value::as_str) != Some(record.aad().purpose.as_str())
-        || object.get("transfer_id").and_then(Value::as_str) != Some(record.transfer_id.as_str())
+        || object.get("transfer_handle").and_then(Value::as_str)
+            != Some(record.transfer_handle.as_str())
         || object.get("origin_device_id").and_then(Value::as_str)
             != Some(record.origin_device_id.as_str())
         || object.get("created_at").and_then(Value::as_str) != Some(record.created_at.as_str())
@@ -412,10 +414,10 @@ pub fn run_file_transfer_overall_digest_rejected_vector() -> Result<()> {
     let kat = fixture.kat;
     let key = content_key(&kat)?;
     let ciphertext = decode(&kat.ciphertext_b64u, "ciphertext")?;
-    let digest = format!("sha256:{}", hex::encode(Sha256::digest(&ciphertext)));
+    let expected_blob_ref = arkret_wire::BlobRef::from_bytes(&ciphertext);
     // The content-addressed blob ref is the record's only ciphertext digest
     // carrier (`conformance/encoding.md` §4.0.1).
-    if kat.record.blob_ref != format!("ak:blob:{digest}")
+    if kat.record.blob_ref != expected_blob_ref.as_str()
         || ciphertext.len() as u64 != kat.record.blob_size_bytes
     {
         bail!("file-transfer KAT overall ciphertext digest drifted");
@@ -434,7 +436,10 @@ pub fn run_file_transfer_overall_digest_rejected_vector() -> Result<()> {
     }
 
     let mut wrong_digest_record = kat.record.clone();
-    wrong_digest_record.blob_ref = format!("ak:blob:{}", kat.invalid_overall_digest);
+    wrong_digest_record.blob_ref = arkret_wire::BlobRef::from_content_digest(
+        &arkret_wire::Hash::new(kat.invalid_overall_digest)?,
+    )?
+    .to_string();
     if file_transfer_aead::decrypt(&wrong_digest_record, &ciphertext, &key).is_ok() {
         bail!("file-transfer output was accepted with a mismatched overall digest");
     }

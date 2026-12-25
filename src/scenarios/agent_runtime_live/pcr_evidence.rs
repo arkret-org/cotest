@@ -312,10 +312,10 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     let mut patch = arkret_wire::Patch::new();
     patch.insert("display_name", "Updated delegated Agent profile")?;
     let update = arkret_models_kernel::events_payloads::actor_profile::ActorProfileUpdatePayload {
-        expected_commit_id: Some(Some(match &accepted {
+        expected_commit_id: match &accepted {
             AuthoritySubmitResponseBody::Accepted { commit, .. } => commit.commit_id.clone(),
             _ => anyhow::bail!("profile not committed"),
-        })),
+        },
         actor_profile_id: arkret_wire::ActorProfileId::from_event_id(&event.event_id),
         patch,
     };

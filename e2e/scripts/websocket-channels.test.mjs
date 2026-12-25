@@ -5,8 +5,8 @@ import { WebSocketChannels } from "../helpers/websocket-channels.ts";
 
 const account = "ak.self.account.stream.subscribe.v1";
 const signal = "ak.self.signal.stream.subscribe.v1";
-const open = (channel_id, operation_id) => ({ kind: "open", channel_id, operation_id });
-const opened = channel_id => ({ kind: "opened", channel_id });
+const open = (channel_key, operation) => ({ kind: "open", channel_key, operation });
+const opened = channel_key => ({ kind: "opened", channel_key });
 
 test("channel acceptance matches the pending operation on the same connection", () => {
   const left = new WebSocketChannels();
@@ -16,24 +16,24 @@ test("channel acceptance matches the pending operation on the same connection", 
   right.sent(open("a", signal));
   assert.equal(left.operation("a"), undefined);
   assert.equal(right.received(opened("b")), undefined);
-  assert.deepEqual(left.received(opened("b")), { channel_id: "b", operation_id: signal });
-  assert.deepEqual(left.received(opened("a")), { channel_id: "a", operation_id: account });
+  assert.deepEqual(left.received(opened("b")), { channel_key: "b", operation: signal });
+  assert.deepEqual(left.received(opened("a")), { channel_key: "a", operation: account });
   assert.equal(left.received(opened("a")), undefined);
   assert.equal(left.operation("a"), account);
-  assert.equal(right.received(opened("a")).operation_id, signal);
+  assert.equal(right.received(opened("a")).operation, signal);
 });
 
 test("duplicate opens, retired IDs and late acknowledgements cannot switch a channel", () => {
   const channels = new WebSocketChannels();
   channels.sent(open("a", account));
   channels.sent(open("a", signal));
-  assert.equal(channels.received(opened("a")).operation_id, account);
-  channels.received({ kind: "closed", channel_id: "a" });
+  assert.equal(channels.received(opened("a")).operation, account);
+  channels.received({ kind: "closed", channel_key: "a" });
   channels.sent(open("a", signal));
   assert.equal(channels.received(opened("a")), undefined);
   assert.equal(channels.operation("a"), undefined);
   channels.sent(open("b", account));
-  channels.sent({ kind: "close", channel_id: "b" });
+  channels.sent({ kind: "close", channel_key: "b" });
   assert.equal(channels.received(opened("b")), undefined);
   assert.equal(channels.operation("b"), undefined);
 });
@@ -51,8 +51,8 @@ test("same-cut replay selects only the signed holder event on the active Account
     send(JSON.stringify(open(id, operation)));
     receive(JSON.stringify(opened(id)));
   }
-  const frame = (channel_id, event_id, realms_page = {}) => JSON.stringify({
-    kind: "data", channel_id, payload: { kind: "delta", realms_page, account_data: {
+  const frame = (channel_key, event_id, realms_page = {}) => JSON.stringify({
+    kind: "data", channel_key, payload: { kind: "delta", realms_page, account_data: {
       events: [{ kind: "ak.account_data.set", event_id, payload: { key: "ak.push_rules", tombstone: true } }],
     } },
   });

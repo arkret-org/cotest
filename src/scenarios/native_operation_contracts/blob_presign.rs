@@ -517,7 +517,7 @@ pub(super) async fn run() -> Result<()> {
         deny_presigned_download(&http,&policy_url).await?;
         let denied=deployment.station.http().get(policy_issued.url).send().await?;let denied_status=denied.status();let denied_body:Value=denied.json().await?;ensure!(denied_status==reqwest::StatusCode::NOT_FOUND,"issued URL survived accepted policy tightening");
         let mut missing_url = url.clone();
-        missing_url.set_path("/_arkret/self/blobs/ak:blob:sha256:0000000000000000000000000000000000000000000000000000000000000000");
+        missing_url.set_path("/_arkret/self/blobs/ak:blob:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
         let mut head_errors = Vec::new();
         for target in [url, missing_url] {
             let response = deployment.station.http().head(target).send().await?;

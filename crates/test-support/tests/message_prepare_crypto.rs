@@ -151,7 +151,15 @@ fn authored_message_decrypts_at_the_other_mls_member_without_reencrypting() {
         epoch: 0,
         current_key_access_revision: 0,
         covered_key_access_revision: 0,
-        public_tree_ref: BlobRef::new(format!("ak:blob:sha256:{}", "55".repeat(32))).unwrap(),
+        public_tree_ref: BlobRef::new(format!(
+            "ak:blob:{}",
+            arkret_canonical::base64url_encode({
+                let mut token = [0x55_u8; 33];
+                token[0] = 0x01;
+                token
+            })
+        ))
+        .unwrap(),
     };
     assert_eq!(
         sender

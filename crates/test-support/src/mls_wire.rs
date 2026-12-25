@@ -408,14 +408,17 @@ pub fn mls_add_member(input: Value) -> Result<Value> {
     let add = group.add_member_with_governance_binding(&record, &binding)?;
     let (group_info, ratchet_tree) =
         group.pending_public_group_state_bytes(&add.commit, &binding)?;
-    let group_info_ref = arkret_wire::BlobRef::new(format!(
-        "ak:blob:{}",
-        arkret_canonical::sha256_digest(&group_info)
-    ))?;
-    let ratchet_tree_ref = arkret_wire::BlobRef::new(format!(
-        "ak:blob:{}",
-        arkret_canonical::sha256_digest(&ratchet_tree)
-    ))?;
+    let blob_ref_for = |bytes: &[u8]| {
+        let mut token = [0_u8; 33];
+        token[0] = 0x01;
+        token[1..].copy_from_slice(&arkret_canonical::sha256_bytes(bytes));
+        arkret_wire::BlobRef::new(format!(
+            "ak:blob:{}",
+            arkret_canonical::base64url_encode(token)
+        ))
+    };
+    let group_info_ref = blob_ref_for(&group_info)?;
+    let ratchet_tree_ref = blob_ref_for(&ratchet_tree)?;
     let payload = MlsCommitPayload::new(
         input.base_group_state_ref,
         input.key_access_revision,

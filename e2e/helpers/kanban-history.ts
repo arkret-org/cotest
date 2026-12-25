@@ -13,19 +13,30 @@ export async function seedKanbanHistory(
   let lastPosition = -1;
   let previousTimestamp = Date.now() - 1;
   let submitted = 0;
-  let seedStrand: string | undefined;
+  const seedStrands: Array<{ strandId: string; commitId: string; archived: boolean }> = [];
+  const SEED_POOL_SIZE = 16;
   while (submitted < 501) {
     // Use elapsed milliseconds for distinct Event timestamps. The first batch
-    // can be a singleton; later batches amortize native signer startup.
+    // creates independent seed Strands; later batches toggle each seed Strand's
+    // lifecycle using its own accepted expected_commit_id.
     const now = Date.now();
-    const size = seedStrand ? Math.min(16, 501 - submitted, Math.max(1, now - previousTimestamp)) : 1;
+    const creatingSeeds = seedStrands.length < SEED_POOL_SIZE;
+    const maxBatch = creatingSeeds ? SEED_POOL_SIZE - seedStrands.length : seedStrands.length;
+    const size = Math.min(maxBatch, 501 - submitted, Math.max(1, now - previousTimestamp));
     const firstTimestamp = Math.max(previousTimestamp + 1, now - size + 1);
     const drafts = Array.from({ length: size }, (_, index) => {
       const createdAt = new Date(firstTimestamp + index).toISOString();
-      if (seedStrand) {
-        const kind: "ak.strand.archive" | "ak.strand.restore" = (submitted + index) % 2 === 1
-          ? "ak.strand.archive" : "ak.strand.restore";
-        return { actorId: session.user.id, realmId, kind, createdAt, payload: { target_ref: seedStrand } };
+      if (!creatingSeeds) {
+        const target = seedStrands[index]!;
+        const kind: "ak.strand.archive" | "ak.strand.restore" = target.archived
+          ? "ak.strand.restore" : "ak.strand.archive";
+        return {
+          actorId: session.user.id,
+          realmId,
+          kind,
+          createdAt,
+          payload: { strand_id: target.strandId, expected_commit_id: target.commitId },
+        };
       }
       return { actorId: session.user.id, realmId, kind: "ak.strand.create" as const, createdAt,
         payload: { object: { schema: "ak.schema.strand.v1", realm_id: realmId,
@@ -34,14 +45,25 @@ export async function seedKanbanHistory(
       };
     });
     previousTimestamp = firstTimestamp + size - 1;
-    for (const event of signedEventEnvelopes(drafts)) {
+    for (const [index, event] of signedEventEnvelopes(drafts).entries()) {
       const outcome = await submitSignedEventApi(request, session.grantJwt, event,
         { context: `history commit ${submitted + 1}/501` });
       const commit = outcome.commit as Record<string, unknown>;
       const position = Number(commit.stream_position);
+      const commitId = String(commit.commit_id);
       expect(position).toBeGreaterThan(lastPosition);
       lastPosition = position;
-      if (!seedStrand) seedStrand = retypeEventDerivedId(String(event.event_id), "strand");
+      if (creatingSeeds) {
+        seedStrands.push({
+          strandId: retypeEventDerivedId(String(event.event_id), "strand"),
+          commitId,
+          archived: false,
+        });
+      } else {
+        const target = seedStrands[index]!;
+        target.commitId = commitId;
+        target.archived = !target.archived;
+      }
       submitted++;
       eventIds.add(String(event.event_id));
       if (submitted % 100 === 0 || submitted === 501) {

@@ -229,7 +229,7 @@ fn media_join_request(
     let plaintext_visible_services = service_allowlisted.then(|| {
         vec![PlaintextVisibleService::new(
             media_service_id,
-            "media_service",
+            arkret_wire::ServiceKind::MediaService,
             vec![PlaintextDataClassKind::MediaPlaintext],
             vec!["video_transcoding".to_owned()],
             PlaintextServiceVisibility::PrivatePlaintext,
@@ -259,7 +259,7 @@ fn media_join_request(
         call_id: CALL_ID.to_owned(),
         actor_id: "ak:did_core:web:alice.example".to_owned(),
         device_id: "ak:device:01904100-0000-7000-8000-000000000005".to_owned(),
-        focus_id: "fra-1".to_owned(),
+        focus_handle: "fra-1".to_owned(),
         epoch_id: CALL_EPOCH,
         desired_media: DesiredMedia::audio_video(),
         media_service_ids: vec!["ak:did_core:web:media.example".to_owned()],
@@ -270,7 +270,7 @@ fn media_join_request(
             media_service_payload: serde_json::json!({
                 "service_id": "ak:did_core:web:media.example",
                 "foci": [{
-                    "focus_id": "fra-1",
+                    "focus_handle": "fra-1",
                     "focus_kind": "livekit",
                     "token_endpoint": "https://media.example/_arkret/self/calls/media-tokens/issue",
                     "connect_url": "wss://media.example/livekit"

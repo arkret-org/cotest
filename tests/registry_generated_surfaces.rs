@@ -71,7 +71,7 @@ fn generated_registry_sets_are_complete_and_unique() {
         ServiceOperationId::ALL.iter().map(|id| id.as_str()),
         "operation-registry.json",
         "operations",
-        "operation_id",
+        "operation",
     );
     // Reserved codes carry only an activation condition and are never emitted,
     // so the generated enum is exactly the active set.
@@ -117,7 +117,7 @@ fn generated_registry_sets_are_complete_and_unique() {
         REGISTERED_SCHEMA_IDS.iter().map(|row| row.schema_id),
         "schema-registry.json",
         "schemas",
-        "schema_id",
+        "schema",
     );
 
     let routes = SERVICE_OPERATION_DESCRIPTORS

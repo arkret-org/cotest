@@ -128,7 +128,7 @@ fn independent_domain_separated_digest(domain: &str, value: &Value) -> Result<St
 fn validate_founding_transcript_vector(vector: &FoundingTranscriptVector) -> Result<()> {
     let unit_material = json!({"event_ids": vector.event_ids});
     let independent_unit = independent_domain_separated_digest(
-        "ak.direct-conversation.founding-unit.v1",
+        "ak.direct_conversation.founding_unit.v1",
         &unit_material,
     )?;
     if independent_unit != vector.expected_founding_unit_digest {

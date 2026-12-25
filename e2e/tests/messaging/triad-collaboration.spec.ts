@@ -87,6 +87,7 @@ test.describe("single-server triad collaboration", () => {
         payload: {
           message_id: messageRef,
           creation_context: created.creation_context,
+          expected_commit_id: created.commit_id,
           content: { kind: "ak.content.text", body: revisedBody },
         },
       }),

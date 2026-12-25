@@ -278,7 +278,7 @@ fn read_policy(scene: &GrantFixture, effect: arkret_wire::PolicyEffect) -> Resul
         "policy_kind":"agent", "default_effect":"allow",
         "created_by":ActorId::account(scene.deployment.account.clone()),
         "created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
-        "rules":[{"rule_id":"exact_agent_read", "kind":"agent", "effect":effect,
+        "rules":[{"rule_key":"exact_agent_read", "kind":"agent", "effect":effect,
             "agent_target":{"kind":"agent","agent_account_id":scene.agent.agent_account},
             "agent_operations":["read"]}],
     }))?;

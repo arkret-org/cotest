@@ -206,7 +206,7 @@ fn fixture_vector(fixture: &Value) -> Result<&Value> {
         anyhow::bail!("expected one cursor vector");
     };
     ensure!(
-        vector["vector_id"] == VECTOR_ID,
+        vector["vector"] == VECTOR_ID,
         "cursor negative vector id drifted"
     );
     Ok(vector)

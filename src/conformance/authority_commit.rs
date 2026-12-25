@@ -78,7 +78,7 @@ pub fn run_authority_commit_suite() -> Result<()> {
 
 fn verify_fixture_identity(fixture: &Value) -> Result<()> {
     ensure!(
-        required_str(fixture, "vector_id")? == VECTOR_ID_AUTHORITY_COMMIT_INDEPENDENT_STREAMS,
+        required_str(fixture, "vector")? == VECTOR_ID_AUTHORITY_COMMIT_INDEPENDENT_STREAMS,
         "authority-commit fixture vector id drifted"
     );
     let runner = required_field(fixture, "runner")?;

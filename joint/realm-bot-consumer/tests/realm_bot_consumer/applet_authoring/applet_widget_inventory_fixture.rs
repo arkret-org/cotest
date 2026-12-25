@@ -82,7 +82,7 @@ impl Fixture {
                     binding.ghost_external_namespace = Some(
                         arkret_models_kernel::events_payloads::realm::GhostExternalNamespace {
                             protocol: "fixture".into(),
-                            instance_id: "bridge-native".into(),
+                            external_instance_id: "bridge-native".into(),
                         },
                     );
                 }
@@ -377,13 +377,8 @@ pub(super) async fn run_widget_inventory() {
             assert!(store.issue_widget_token(extra).await.unwrap());
         }
         let outcome = fixture.revoke_with_mode(&install, mode).await;
-        let widget_steps = outcome
-            .local_effect_refs
-            .iter()
-            .filter(|reference| reference.as_str().starts_with("ak:widget_token:"))
-            .count();
         assert_eq!(
-            widget_steps,
+            outcome.revoked_widget_token_ids.len(),
             match mode {
                 arkret_wire::AppletRevokeMode::RevokeWidgetOnly => 1,
                 arkret_wire::AppletRevokeMode::RevokeRuntimeOnly => 0,
@@ -428,7 +423,8 @@ pub(super) async fn run_widget_inventory() {
         }
         if mode == arkret_wire::AppletRevokeMode::RevokeWidgetOnly {
             let repeated = fixture.revoke_with_mode(&install, mode).await;
-            assert!(repeated.local_effect_refs.is_empty());
+            assert!(repeated.applied_fence_refs.is_empty());
+            assert!(repeated.revoked_widget_token_ids.is_empty());
             assert_ne!(repeated.revoke_plan_digest, outcome.revoke_plan_digest);
             let after = widget_authority_snapshot(&fixture.pool).await;
             for key in [
@@ -503,7 +499,8 @@ impl Fixture {
                 preview.revoke_plan.registration_event_id,
                 install.outcome.registration_event_ref
             );
-            let local = preview.revoke_plan.local_effects().unwrap();
+            let planned_fences = preview.revoke_plan.planned_fence_refs.clone();
+            let planned_widgets = preview.revoke_plan.widget_token_refs.clone();
             let revoke_plan_digest =
                 Hash::new(arkret_canonical::canonical_sha256(&preview.revoke_plan).unwrap())
                     .unwrap();
@@ -595,7 +592,8 @@ impl Fixture {
                 .await;
             assert_eq!(status, StatusCode::OK, "accepted Applet revoke: {outcome}");
             let outcome: AppletRevokeResponseBody = serde_json::from_value(outcome).unwrap();
-            assert_eq!(outcome.local_effect_refs, local);
+            assert_eq!(outcome.applied_fence_refs, planned_fences);
+            assert_eq!(outcome.revoked_widget_token_ids, planned_widgets);
             outcome
         })
     }

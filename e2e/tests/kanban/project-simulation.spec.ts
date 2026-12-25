@@ -55,7 +55,6 @@ type StrandProjectionRow = {
   title?: string | null;
   board_space_id?: string | null;
   list_space_id?: string | null;
-  assigned_actor_ids?: Array<ReturnType<typeof accountActorId>>;
   assigned_to_relations?: Array<{
     relation_id: string;
     actor_id: ReturnType<typeof accountActorId>;
@@ -193,8 +192,8 @@ test.describe("project simulation", () => {
     request,
   }) => {
     // spec: relation.md §3.2 assigned_to (Strand -> DID). coland materializes
-    // the edge into the Strand projection's assigned_to_relations /
-    // assigned_actor_ids face (projection_query.rs strand_assigned_to_relations),
+    // the edge into the Strand projection's assigned_to_relations face
+    // (projection_query.rs strand_assigned_to_relations),
     // which is the durable, queryable surface a member reads to discover "I was
     // assigned": bob lists the Realm's strands and sees his own DID on Card 1.
     const stamp = Date.now();
@@ -246,9 +245,9 @@ test.describe("project simulation", () => {
     // bob reads the Realm's strands and finds himself on Card 1.
     const row = await readStrandView(request, bobToken, realmId, cardId);
     expect(row, "Card 1 visible to bob").toBeTruthy();
-    expect(row?.assigned_actor_ids ?? []).toContainEqual(
-      accountActorId(bob.id),
-    );
+    expect(
+      (row?.assigned_to_relations ?? []).map((relation) => relation.actor_id),
+    ).toContainEqual(accountActorId(bob.id));
     expect(
       (row?.assigned_to_relations ?? []).some(
         (relation) =>
@@ -290,17 +289,20 @@ test.describe("project simulation", () => {
           },
         },
       });
-    await submitSignedEventApi(request, aliceToken, taskStrandEnvelope, {
+    const createdTask = await submitSignedEventApi(request, aliceToken, taskStrandEnvelope, {
       context: "create standalone workflow strand",
     });
     const taskStrandId = retypeEventDerivedId(
       String(taskStrandEnvelope.event_id),
       "strand",
     );
+    const createdTaskCommitId = String(
+      (createdTask.commit as Record<string, unknown>).commit_id,
+    );
 
-    // strand-and-message.md section 2: create carries no `stage`; the first
-    // `ak.strand.stage.set` initializes the axis without `expected_stage`.
-    await submitSignedEventApi(
+    // strand-and-message.md section 2: create carries no `stage`; every
+    // `ak.strand.stage.set` binds `expected_commit_id` of the current Strand row.
+    const plannedTask = await submitSignedEventApi(
       request,
       aliceToken,
       signedEventEnvelope({
@@ -310,15 +312,19 @@ test.describe("project simulation", () => {
         payload: {
           strand_id: taskStrandId,
           stage: "planned",
+          expected_commit_id: createdTaskCommitId,
         },
       }),
       { context: "initialize card stage to planned" },
+    );
+    const plannedTaskCommitId = String(
+      (plannedTask.commit as Record<string, unknown>).commit_id,
     );
 
     // common-fields.md §5.3.3: without a profile-declared workflow transition rule the
     // core reducer intentionally imposes no direction on the eight stage
     // values, so planned -> done is legal.
-    await submitSignedEventApi(
+    const doneTask = await submitSignedEventApi(
       request,
       aliceToken,
       signedEventEnvelope({
@@ -328,10 +334,13 @@ test.describe("project simulation", () => {
         payload: {
           strand_id: taskStrandId,
           stage: "done",
-          expected_stage: "planned",
+          expected_commit_id: plannedTaskCommitId,
         },
       }),
       { context: "advance card directly from planned to done" },
+    );
+    const doneTaskCommitId = String(
+      (doneTask.commit as Record<string, unknown>).commit_id,
     );
     const task = await readStrandView(request, aliceToken, realmId, taskStrandId);
     expect(task?.stage).toBe("done");
@@ -353,6 +362,7 @@ test.describe("project simulation", () => {
       kind: "ak.strand.update",
       payload: {
         strand_id: taskStrandId,
+        expected_commit_id: doneTaskCommitId,
         patch: { metadata: { fields: { status: "resolved" } } },
       } satisfies StrandPatchPayload,
     });
@@ -545,7 +555,11 @@ test.describe("project simulation", () => {
 
     const row = await readStrandView(request, aliceToken, realmId, cardId);
     expect(row, "Card visible").toBeTruthy();
-    expect((row?.assigned_actor_ids ?? []).map(canonicalJson).sort()).toEqual(
+    expect(
+      (row?.assigned_to_relations ?? [])
+        .map((relation) => canonicalJson(relation.actor_id))
+        .sort(),
+    ).toEqual(
       [accountActorId(alice.id), accountActorId(bob.id)].map(canonicalJson).sort(),
     );
   });
@@ -606,9 +620,9 @@ test.describe("project simulation", () => {
     };
 
     const assigned = await readStrandView(request, aliceToken, realmId, cardId);
-    expect(assigned?.assigned_actor_ids ?? []).toContainEqual(
-      accountActorId(bob.id),
-    );
+    expect(
+      (assigned?.assigned_to_relations ?? []).map((relation) => relation.actor_id),
+    ).toContainEqual(accountActorId(bob.id));
 
     // Unassign: tombstone the assigned_to edge at its exact current revision
     // (relation.md section 6.2).
@@ -635,9 +649,9 @@ test.describe("project simulation", () => {
       realmId,
       cardId,
     );
-    expect(unassigned?.assigned_actor_ids ?? []).not.toContainEqual(
-      accountActorId(bob.id),
-    );
+    expect(
+      (unassigned?.assigned_to_relations ?? []).map((relation) => relation.actor_id),
+    ).not.toContainEqual(accountActorId(bob.id));
     expect(
       (unassigned?.assigned_to_relations ?? []).some(
         (relation) => relation.relation_id === relationId,
@@ -660,7 +674,7 @@ test.describe("project simulation", () => {
       title: `S16 Archive ${stamp}`,
       ownerId: alice.id,
     });
-    const { boardId, listId, cardId } = await createBoardWithCard(
+    const { boardId, listId, cardId, boardCommitId, listCommitId, cardCommitId } = await createBoardWithCard(
       request,
       aliceToken,
       alice.id,
@@ -676,6 +690,26 @@ test.describe("project simulation", () => {
     const before = await readStrandView(request, aliceToken, realmId, cardId);
     expect(before?.state).toBe("active");
 
+    // Stale expected_commit_id on ak.space.archive must reject with 409 cas_conflict.
+    const staleArchive = signedEventEnvelope({
+      actorId: alice.id,
+      realmId,
+      kind: "ak.space.archive",
+      payload: { space_id: boardId, expected_commit_id: listCommitId },
+    });
+    const staleResponse = await request.post(
+      `${colandBaseUrl()}/_arkret/self/events`,
+      {
+        headers: {
+          ...authHeaders(aliceToken, "POST", `${colandBaseUrl()}/_arkret/self/events`),
+          "content-type": "application/json",
+        },
+        data: canonicalJson({ event: staleArchive }),
+      },
+    );
+    expect(staleResponse.status()).toBe(409);
+    expect(wireErrCode(await staleResponse.json())).toBe("cas_conflict");
+
     // Archive the whole board.
     await submitSignedEventApi(
       request,
@@ -684,7 +718,7 @@ test.describe("project simulation", () => {
         actorId: alice.id,
         realmId,
         kind: "ak.space.archive",
-        payload: { space_id: boardId },
+        payload: { space_id: boardId, expected_commit_id: boardCommitId },
       }),
       { context: "archive board" },
     );
@@ -710,6 +744,7 @@ test.describe("project simulation", () => {
       kind: "ak.strand.update",
       payload: {
         strand_id: cardId,
+        expected_commit_id: cardCommitId,
         patch: { metadata: { title: `renamed ${stamp}` } },
       } satisfies StrandPatchPayload,
     });

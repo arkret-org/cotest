@@ -123,7 +123,7 @@ fn load_profile_matrix() -> Result<ProfileMatrix> {
     let operation_ids = registry_id_set(
         &load_artifact_json("registry/operation-registry.json")?,
         "operations",
-        "operation_id",
+        "operation",
     )?;
     let event_kinds = registry_id_set(
         &load_artifact_json("registry/event-kind-registry.json")?,
@@ -133,7 +133,7 @@ fn load_profile_matrix() -> Result<ProfileMatrix> {
     let schema_ids = registry_id_set(
         &load_artifact_json("registry/schema-registry.json")?,
         "schemas",
-        "schema_id",
+        "schema",
     )?;
     let declared_profiles = collect_declared_profiles(&profiles)?;
     let graph = load_profile_dependency_graph(&profiles, &declared_profiles)?;

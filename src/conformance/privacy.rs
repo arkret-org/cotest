@@ -986,8 +986,8 @@ pub fn run_privacy_security_suite() -> Result<SuiteExecutionResult> {
 /// the closed two-member schema object, content-addressed as a whole, and
 /// every negative leaves no usable row and no synthetic ref.
 fn validate_account_device_evidence_exact_closure(case: &Value) -> Result<()> {
-    if case["vector_id"] != "ak.vector.device.account_device_signer_evidence.v1" {
-        bail!("account-device evidence closure has an unexpected vector_id");
+    if case["vector"] != "ak.vector.device.account_device_signer_evidence.v1" {
+        bail!("account-device evidence closure has an unexpected vector");
     }
     let schema_name = case["evidence_schema"]
         .as_str()
@@ -1740,11 +1740,11 @@ fn validate_remote_directory_unavailable_is_distinguishable(case: &super::NamedC
     // public key would be exactly the downgrade input this vector forbids.
     for leaked in [
         "endpoint_auth_bundles",
-        "endpoint_bundle_id",
+        "endpoint_bundle_ref",
         "device_projection",
         "device_projection_attestation",
         "endpoint_liveness_attestation",
-        "signer_evidence_id",
+        "signer_evidence_ref",
         "device_signing_key_did",
         "hpke_key",
         "algorithms",

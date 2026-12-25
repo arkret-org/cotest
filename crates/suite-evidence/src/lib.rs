@@ -20,7 +20,7 @@ pub fn resolve_evidence<'a>(fixture: &'a Value, path: &str) -> Option<&'a Value>
                 || value.is_empty()
                 || !matches!(
                     field,
-                    "case_id" | "variant_id" | "name" | "vector_id" | "action" | "case"
+                    "case_id" | "variant_id" | "name" | "vector" | "vector_id" | "action" | "case"
                 )
             {
                 return None;
@@ -189,7 +189,7 @@ pub fn audit_decision_points(
             let clause = entry["clause_id"]
                 .as_str()
                 .context("missing security clause")?;
-            let vector = entry["vector_id"]
+            let vector = entry["vector"]
                 .as_str()
                 .context("missing security vector")?;
             ensure!(

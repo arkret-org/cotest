@@ -50,9 +50,9 @@ for (const scenario of ["fresh browser", "handoff response loss", "stale busy ch
         const outcome = await response.json();
         expect(outcome.binding.state).toBe("identity_creation_active");
         const lease = outcome.binding.identity_creation_lease;
-        expect(lease.identity_creation_lease_id).toBeTruthy();
+        expect(lease.identity_creation_lease_handle).toBeTruthy();
         expect(Number.isSafeInteger(lease.fence)).toBe(true);
-        leases.push({ id: lease.identity_creation_lease_id, fence: lease.fence, expires: Date.parse(lease.expires_at) });
+        leases.push({ id: lease.identity_creation_lease_handle, fence: lease.fence, expires: Date.parse(lease.expires_at) });
         const injectFault = !lostResponse && (loseHandoffResponse || staleBusy);
         if (injectFault) lostResponse = true;
         if (injectFault && loseHandoffResponse) {

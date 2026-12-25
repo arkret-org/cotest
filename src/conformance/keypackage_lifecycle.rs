@@ -175,7 +175,7 @@ fn validate_keypackage_lifecycle_fixture_metadata(
             bail!("keypackage lifecycle fixture missing covers_vectors entry {vector_id}");
         }
         if !cases.iter().any(|case| {
-            case.get("vector_id").and_then(Value::as_str) == Some(*vector_id)
+            case.get("vector").and_then(Value::as_str) == Some(*vector_id)
                 && case
                     .get("assertions")
                     .and_then(Value::as_array)
@@ -343,7 +343,7 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
     let expires_at = parse_time(required_str(request, "expires_at")?)?;
     let claimed_at = expires_at - SignedDuration::from_mins(5);
     let mut proof: arkret_wire::KeyPackageClaimAttestation = serde_json::from_value(json!({
-        "endpoint_bundle_id": bundle.endpoint_bundle_id,
+        "endpoint_bundle_ref": bundle.endpoint_bundle_ref,
         "issuer_station_id": station,
         "source_station_id": request["requester_account_id"]["station_id"],
         "claim_request_token": request["claim_request_token"],
@@ -1080,7 +1080,7 @@ fn last_resort_expiry_security_case(
         || format!("{EXPIRY_SECURITY_CASE_NAME} is no longer a last-resort expiry security case"),
     )?;
     tally.check(
-        required_str(lifecycle, "vector_id")? == VECTOR_ID_KEYPACKAGE_LAST_RESORT_FORCED_ROTATION,
+        required_str(lifecycle, "vector")? == VECTOR_ID_KEYPACKAGE_LAST_RESORT_FORCED_ROTATION,
         || format!("{EXPIRY_SECURITY_CASE_NAME} moved to another vector"),
     )?;
     for (field, declared) in [

@@ -177,7 +177,7 @@ async fn tombstone_contact(
         .context("accepted Contact has no direction cursor")?;
     let path = "/_arkret/self/contacts/tombstone";
     let signed_event=holder.contact_mutation(serde_json::json!({
-        "peer":row.peer,"contact_round_id":next.contact_round_id,"revision":next.revision,"predecessor_event_id":next.predecessor_event_ref,
+        "peer":row.peer,"contact_round_digest":next.contact_round_digest,"revision":next.revision,"predecessor_event_id":next.predecessor_event_ref,
     }),arkret_wire::event_kind_str::CONTACT_TOMBSTONE).await?;
     let commit = holder.verify_publication(ContactTombstoneRequestBody { signed_event })?;
     let frozen = arkret_canonical::canonical_json_bytes(&commit)?;
@@ -239,7 +239,7 @@ async fn scope_update_contact(
         .as_ref()
         .context("accepted Contact cursor missing")?;
     let signed_event=holder.contact_mutation(serde_json::json!({
-        "peer":row.peer,"contact_round_id":next.contact_round_id,"revision":next.revision,"predecessor_event_id":next.predecessor_event_ref,"granted_to_peer_scopes":scopes,
+        "peer":row.peer,"contact_round_digest":next.contact_round_digest,"revision":next.revision,"predecessor_event_id":next.predecessor_event_ref,"granted_to_peer_scopes":scopes,
     }),arkret_wire::event_kind_str::CONTACT_SCOPE_UPDATE).await?;
     let event_id = signed_event.event_id.clone();
     let frozen = holder.verify_publication(ContactScopeUpdateRequestBody { signed_event })?;
@@ -359,10 +359,10 @@ async fn exercise_native_scope_aba_and_frozen_current(
     let request = PeerContactSubmitRequestBody::CurrentRefresh {
         requester,
         trust_domain_id: group.server(1).trust_domain().clone(),
-        initial_contact_round_id: original
+        initial_contact_round_digest: original
             .initial_identity
             .as_ref()
-            .map(|i| i.round.contact_round_id.clone()),
+            .map(|i| i.round.contact_round_digest.clone()),
         known_revision: *removed_revision,
         grant_event_ids: vec![old_grant.clone()],
         contact_address: PeerContactAddress::for_recipient(
@@ -636,7 +636,7 @@ pub async fn normal_round_crosses_two_stations() -> Result<()> {
         .next_prepare_input
         .context("responder has no confirmed round input")?;
     ensure!(
-        alice_round.contact_round_id == bob_round.contact_round_id,
+        alice_round.contact_round_digest == bob_round.contact_round_digest,
         "both Stations installed different Contact rounds"
     );
 
@@ -652,14 +652,14 @@ pub async fn normal_round_crosses_two_stations() -> Result<()> {
             .next_prepare_input
             .as_ref()
             .context("restarted requester has no confirmed round input")?
-            .contact_round_id
-            == alice_round.contact_round_id
+            .contact_round_digest
+            == alice_round.contact_round_digest
             && bob_after_restart
                 .next_prepare_input
                 .as_ref()
                 .context("restarted responder has no confirmed round input")?
-                .contact_round_id
-                == alice_round.contact_round_id,
+                .contact_round_digest
+                == alice_round.contact_round_digest,
         "restart changed the accepted Contact round"
     );
     let alice_resolve = alice
@@ -709,7 +709,7 @@ pub async fn normal_round_crosses_two_stations() -> Result<()> {
         bail!("restarted founder received non-Contact DC authority");
     };
     ensure!(
-        contact_round_evidence.contact_round_id == alice_round.contact_round_id,
+        contact_round_evidence.contact_round_digest == alice_round.contact_round_digest,
         "restarted DC material names another Contact round"
     );
     exercise_native_scope_aba_and_frozen_current(
@@ -985,7 +985,7 @@ pub async fn concurrent_requests_complete_priority_round() -> Result<()> {
         .as_ref()
         .context("priority receiver has no confirmed round input")?;
     ensure!(
-        alice_round.contact_round_id == bob_round.contact_round_id,
+        alice_round.contact_round_digest == bob_round.contact_round_digest,
         "priority Stations installed different Contact rounds"
     );
     // Accepted list rows do not imply the founder already has both fresh
@@ -1029,7 +1029,7 @@ pub async fn concurrent_requests_complete_priority_round() -> Result<()> {
                     bail!("priority founder received non-Contact DC authority");
                 };
                 ensure!(
-                    contact_round_evidence.contact_round_id == alice_round.contact_round_id,
+                    contact_round_evidence.contact_round_digest == alice_round.contact_round_digest,
                     "priority founding material changed the accepted Contact round"
                 );
             }
@@ -1086,7 +1086,7 @@ pub async fn concurrent_requests_complete_priority_round() -> Result<()> {
         bail!("priority founder received non-Contact DC authority");
     };
     ensure!(
-        contact_round_evidence.contact_round_id == alice_round.contact_round_id,
+        contact_round_evidence.contact_round_digest == alice_round.contact_round_digest,
         "priority DC founding input names another Contact round"
     );
     tombstone_contact(&alice, &alice_row).await?;

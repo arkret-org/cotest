@@ -277,7 +277,7 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
                 &alice
                     .signed_push_revocation(
                         PushUnregisterDeviceIntent {
-                            registration_id: arkret_push::PushRegistrationId::new(
+                            push_registration_handle: arkret_push::PushRegistrationId::new(
                                 "registration-never-installed",
                             )
                             .map_err(anyhow::Error::msg)?,

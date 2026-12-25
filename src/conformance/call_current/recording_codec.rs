@@ -168,10 +168,7 @@ pub(super) fn evaluate(kat: &Value, name: &str) -> Result<&'static str> {
                 | "segment_reordered"
         ) {
             artifact["size_bytes"] = json!(ciphertext.len());
-            artifact["blob_ref"] = json!(format!(
-                "ak:blob:{}",
-                arkret_canonical::sha256_digest(&ciphertext)
-            ));
+            artifact["blob_ref"] = json!(arkret_wire::BlobRef::from_bytes(&ciphertext));
         }
     }
     let plaintext = bytes(&vector["plaintext"])?;

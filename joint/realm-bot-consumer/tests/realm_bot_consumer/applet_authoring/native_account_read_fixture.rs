@@ -267,7 +267,7 @@ pub(super) async fn account_reads(fixture: &Fixture) {
     );
 
     let mut update = realm_settings_payload(fixture).await;
-    update["settings"]["media_service"] = json!({"service_id":fixture.state.service_core_id(),"foci":[{"focus_id":"native-read","focus_kind":"arkret_native","token_endpoint":format!("{base}/_arkret/self/rtc/media-tokens/issue"),"connect_url":base}]});
+    update["settings"]["media_service"] = json!({"service_id":fixture.state.service_core_id(),"foci":[{"focus_handle":"native-read","focus_kind":"arkret_native","token_endpoint":format!("{base}/_arkret/self/rtc/media-tokens/issue"),"connect_url":base}]});
     let event = fixture.admin_event(
         EventKind::RealmSettingsUpdate,
         ScopeRef::Realm {

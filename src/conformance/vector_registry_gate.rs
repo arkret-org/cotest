@@ -106,6 +106,7 @@ struct VectorRegistry {
 
 #[derive(Debug, Deserialize)]
 struct VectorRegistryRow {
+    #[serde(rename = "vector")]
     vector_id: String,
     status: String,
     #[serde(default)]
@@ -298,13 +299,13 @@ fn build_active_gate_entry(
             reference.push_str(&format!(" fixture_sha256={digest}"));
         }
         if start == evidence_refs.len() {
-            missing_refs.push(format!("{fixture_ref} (vector_id not found)"));
+            missing_refs.push(format!("{fixture_ref} (vector not found)"));
         }
     }
 
     if evidence_refs.is_empty() || !missing_refs.is_empty() {
         let mut reason = String::from(
-            "active registry entry lacks traceable artifact fixture evidence via vector_id, negative_cases_vector_id, name, or covers_vectors",
+            "active registry entry lacks traceable artifact fixture evidence via vector, negative_cases_vector, name, or covers_vectors",
         );
         if !missing_refs.is_empty() {
             reason.push_str(": ");
@@ -415,15 +416,15 @@ fn collect_vector_evidence(
 ) {
     match value {
         Value::Object(object) => {
-            if object.get("vector_id").and_then(Value::as_str) == Some(vector_id) {
-                push_evidence_ref(evidence_refs, fixture_ref, pointer, "vector_id", object);
+            if object.get("vector").and_then(Value::as_str) == Some(vector_id) {
+                push_evidence_ref(evidence_refs, fixture_ref, pointer, "vector", object);
             }
 
             // Fixtures with a dedicated negative-cases block bind the block's
-            // vector id via `negative_cases_vector_id` (e.g.
-            // crypto-signature-fixture.json), not a per-case `vector_id`.
+            // vector id via `negative_cases_vector` (e.g.
+            // crypto-signature-fixture.json), not a per-case `vector`.
             if object
-                .get("negative_cases_vector_id")
+                .get("negative_cases_vector")
                 .and_then(Value::as_str)
                 == Some(vector_id)
             {
@@ -431,7 +432,7 @@ fn collect_vector_evidence(
                     evidence_refs,
                     fixture_ref,
                     pointer,
-                    "negative_cases_vector_id",
+                    "negative_cases_vector",
                     object,
                 );
             }

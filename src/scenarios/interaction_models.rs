@@ -62,10 +62,11 @@ pub async fn message_revision_reaction_marker_and_scan_work() -> Result<()> {
         .send_message(&realm_id, &strand_id, "hello interaction")
         .await?;
     let sent_event_id = submitted_event_id(&sent)?;
-    let original = serde_json::from_value::<arkret_wire::CommittedEventFullView>(
+    let original_full = serde_json::from_value::<arkret_wire::CommittedEventFullView>(
         alice.get_committed_event(&sent_event_id).await?,
-    )?
-    .event;
+    )?;
+    let original_commit_id = original_full.commit.commit_id;
+    let original = original_full.event;
 
     // The registered single-stream scan is the catch-up surface. A later
     // write must appear as a committed Event in the same Realm stream.
@@ -204,7 +205,7 @@ pub async fn message_revision_reaction_marker_and_scan_work() -> Result<()> {
         .submit_event(
             &realm_id,
             "ak.message.revise",
-            message_revise_text_payload(&original, "edited interaction")?,
+            message_revise_text_payload(&original, original_commit_id, "edited interaction")?,
         )
         .await?;
     let revised_event_id = submitted_event_id(&revised)?;

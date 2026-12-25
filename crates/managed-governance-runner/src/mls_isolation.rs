@@ -56,9 +56,12 @@ fn accepted(
     public_material: (Vec<u8>, Vec<u8>),
 ) -> CommittedEventFullView {
     let reference = |bytes: &[u8]| {
+        let mut token = [0_u8; 33];
+        token[0] = 0x01;
+        token[1..].copy_from_slice(&arkret_canonical::sha256_bytes(bytes));
         arkret_wire::BlobRef::new(format!(
             "ak:blob:{}",
-            arkret_canonical::sha256_digest(bytes)
+            arkret_canonical::base64url_encode(token)
         ))
         .unwrap()
     };

@@ -828,8 +828,14 @@ export async function agentTopicChats(page: Page, receiptPath: string, proof: Di
   expect(selectedAgent, "pause negative requires the exact Direct Agent").not.toBe("");
   await setOwnedAgentLifecycleViaAdmin(page, selectedAgent, false);
   try {
-    await rejectDirectStructureEvent(proof, lastChat!, "paused-agent-chat", "ak.strand.archive", { target_ref: chats[0] }, "direct_conversation_participant_authority_denied");
-    await rejectDirectStructureEvent(proof, topic, "paused-agent-topic", "ak.space.archive", { space_id: movedTopicId }, "direct_conversation_participant_authority_denied");
+    const pausedEntries = ((await readDirectCurrentSnapshot(proof, requireEventRealmId(lastChat!))).entries ?? []) as Array<{
+      selector: { kind: string; strand_id?: string; space_id?: string };
+      revision: { commit_id: string };
+    }>;
+    const pausedChatCommit = pausedEntries.find(row => row.selector.kind === "strand" && row.selector.strand_id === chats[0])!.revision.commit_id;
+    const pausedTopicCommit = pausedEntries.find(row => row.selector.kind === "space" && row.selector.space_id === movedTopicId)!.revision.commit_id;
+    await rejectDirectStructureEvent(proof, lastChat!, "paused-agent-chat", "ak.strand.archive", { strand_id: chats[0], expected_commit_id: pausedChatCommit }, "direct_conversation_participant_authority_denied");
+    await rejectDirectStructureEvent(proof, topic, "paused-agent-topic", "ak.space.archive", { space_id: movedTopicId, expected_commit_id: pausedTopicCommit }, "direct_conversation_participant_authority_denied");
   } finally {
     await setOwnedAgentLifecycleViaAdmin(page, selectedAgent, true);
     await page.goto(returnPath, { waitUntil: "domcontentloaded" });
@@ -947,11 +953,17 @@ export async function directStructureLifecycleGate(alice: Page, bob: Page, proof
   // These actual accepted participant commands are the positive controls.
   // Change one authoritative prerequisite, then reuse their binding basis.
   await change(chat);
-  await rejectDirectStructureEvent(proof, chat, `${name}-chat`, "ak.strand.archive", { target_ref: chatId },
+  const gateEntries = ((await readDirectCurrentSnapshot(proof, requireEventRealmId(chat))).entries ?? []) as Array<{
+    selector: { kind: string; strand_id?: string; space_id?: string };
+    revision: { commit_id: string };
+  }>;
+  const chatCommit = gateEntries.find(row => row.selector.kind === "strand" && row.selector.strand_id === chatId)!.revision.commit_id;
+  const topicCommit = gateEntries.find(row => row.selector.kind === "space" && row.selector.space_id === topicId)!.revision.commit_id;
+  await rejectDirectStructureEvent(proof, chat, `${name}-chat`, "ak.strand.archive", { strand_id: chatId, expected_commit_id: chatCommit },
     "direct_conversation_participant_authority_denied", proof.peer);
   // Membership activation is actor-specific; leave does not remove the stable pair.
   const topicAuthor = name === "leave" ? chat : topic;
-  await rejectDirectStructureEvent(proof, topicAuthor, `${name}-topic`, "ak.space.archive", { space_id: topicId },
+  await rejectDirectStructureEvent(proof, topicAuthor, `${name}-topic`, "ak.space.archive", { space_id: topicId, expected_commit_id: topicCommit },
     "direct_conversation_participant_authority_denied", name === "leave" ? proof.peer : undefined);
   await rejectDirectStructureEvent(proof, chat, `${name}-watch`, "ak.strand.watch.set", {
     strand_id: chatId, level: "muted",
@@ -1677,7 +1689,13 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   await rejectSigned("other-participant-watch", classified, "ak.strand.watch.set", {
     strand_id: chatId, watcher_actor_id: bobWatch.actor_id, level: "muted", expected_value: { level: "all" },
   }, "schema_violation");
-  await rejectSigned("main-archive", classified, "ak.strand.archive", { target_ref: mainId }, "direct_conversation_participant_authority_denied");
+  const dmEntries = (await snapshot()) as Array<{
+    selector: { kind: string; strand_id?: string };
+    revision: { commit_id: string };
+  }>;
+  const mainCommit = dmEntries.find(row => row.selector.kind === "strand" && row.selector.strand_id === mainId)!.revision.commit_id;
+  const currentChatCommit = dmEntries.find(row => row.selector.kind === "strand" && row.selector.strand_id === chatId)!.revision.commit_id;
+  await rejectSigned("main-archive", classified, "ak.strand.archive", { strand_id: mainId, expected_commit_id: mainCommit }, "direct_conversation_participant_authority_denied");
   // Redaction is the registered cross-object command, not an invented Strand kind.
   const acceptedHistory = await scanRealmStreamApi(proof!.request, proof!.token, realmId, { limit: 1000 });
   expect(acceptedHistory.truncated).toBe(false);
@@ -1694,7 +1712,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   expect(boundary, "full DM-P1 requires real registered third-party and outside targets").toBeDefined();
   await rejectSigned("third-party-join", classified, "ak.member.state", { realm_id: realmId, member_actor_id: boundary.thirdActor, membership: "join" },
     "direct_conversation_third_party_member_forbidden");
-  await rejectDirectStructureEvent(proof!, classified, "third-party-chat-write", "ak.strand.archive", { target_ref: chatId },
+  await rejectDirectStructureEvent(proof!, classified, "third-party-chat-write", "ak.strand.archive", { strand_id: chatId, expected_commit_id: currentChatCommit },
     "direct_conversation_participant_authority_denied", { token: boundary.thirdToken, actor: boundary.thirdActor });
   const privateCurrent = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshots/head/resolve`);
   await readDirectCurrentSnapshot(proof!, realmId);
@@ -1705,14 +1723,16 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   const hiddenBody = await hidden.json();
   expect(wireErrCode(hiddenBody)).toBe("not_found");
   for (const secret of [chatId, topicId, chatName, topicName]) expect(JSON.stringify(hiddenBody)).not.toContain(secret);
-  await rejectSigned("cross-realm-chat-write", classified, "ak.strand.archive", { target_ref: boundary.realmStrand }, "direct_conversation_participant_authority_denied");
+  await rejectSigned("cross-realm-chat-write", classified, "ak.strand.archive", { strand_id: boundary.realmStrand, expected_commit_id: mainCommit }, "direct_conversation_participant_authority_denied");
   await rejectSigned("cross-realm-watch", classified, "ak.strand.watch.set", {
     strand_id: boundary.realmStrand, level: "muted",
   }, "direct_conversation_participant_authority_denied");
   // Both paths are invalid for every ak.strand.update. Payload validation
   // precedes Direct authorization; separate valid shapes exercise that denial.
   await rejectSigned("chat-track-overflow", classified, "ak.strand.update", {
-    strand_id: chatId, patch: { tracks: { $op: "set", value: (chat.payload!.object as Record<string, unknown>).tracks } },
+    strand_id: chatId,
+    expected_commit_id: classified.payload!.expected_commit_id,
+    patch: { tracks: { $op: "set", value: (chat.payload!.object as Record<string, unknown>).tracks } },
   }, "schema_violation");
   await rejectSigned("chat-topic-subpath", classified, "ak.strand.update", {
     strand_id: chatId, expected_commit_id: classified.payload!.expected_commit_id,
@@ -1792,17 +1812,19 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   };
   await refusedTopic("active");
   const archived = await structureWrite(alice, "archive_chat", "ak.strand.archive");
-  // The registered object lifecycle payload single-sources its target_ref.
-  expect(archived.payload?.target_ref).toBe(chatId);
-  expect(archived.payload?.target_ref).not.toBe(mainId);
+  // The registered Strand state transition payload carries strand_id and expected_commit_id.
+  expect(archived.payload?.strand_id).toBe(chatId);
+  expect(archived.payload?.strand_id).not.toBe(mainId);
+  expect(typeof archived.payload?.expected_commit_id).toBe("string");
   for (const page of [alice, bob, ...extraDevices]) {
     await expect(page.locator(".direct-structure").getByRole("combobox", { name: "Chat", exact: true })
       .locator(`option[value=${JSON.stringify(chatId)}]`)).toContainText("(archived)", { timeout: 90_000 });
   }
   await refusedTopic("archived");
   const restored = await structureWrite(alice, "restore_chat", "ak.strand.restore");
-  expect(restored.payload?.target_ref).toBe(chatId);
-  expect(restored.payload?.target_ref).not.toBe(mainId);
+  expect(restored.payload?.strand_id).toBe(chatId);
+  expect(restored.payload?.strand_id).not.toBe(mainId);
+  expect(typeof restored.payload?.expected_commit_id).toBe("string");
   const restoredHead = await readCommitStreamHeadApi(proof!.request, proof!.token, realmId);
   await Promise.all([alice, bob, ...extraDevices].map(async page => {
     await waitForDurableCurrentCut(page, restoredHead);

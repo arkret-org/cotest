@@ -285,7 +285,7 @@ pub async fn run_agent_content_direct_interval_production()
     let round = accepted
         .next_prepare_input
         .context("accepted round")?
-        .contact_round_id;
+        .contact_round_digest;
     let resolved = agent
         .runtime
         .sdk()
@@ -309,7 +309,7 @@ pub async fn run_agent_content_direct_interval_production()
         bail!("foreign pair incorrectly used controller exception")
     };
     ensure!(
-        contact_round_evidence.contact_round_id == round
+        contact_round_evidence.contact_round_digest == round
             && contact_round_evidence.current_proofs.len() == 2
     );
     let expiry = contact_round_evidence
@@ -577,14 +577,14 @@ pub async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
     let payload = arkret::ContactRequestedPayload {
         trust_domain_id: state.trust_domain,
         peer: peer.clone(),
-        initial_contact_round_id: None,
+        initial_contact_round_digest: None,
         revision: 1,
         predecessor_event_ref: None,
         granted_to_peer_scopes: vec![ContactScope::DirectMessage],
         message: None,
         introduction_evidence_digest: arkret_wire::Hash::new(
             arkret_canonical::domain_prefixed_canonical_sha256(
-                "ak.contact.introduction-evidence.v1",
+                "ak.contact.introduction_evidence.v1",
                 &introduction,
             )?,
         )?,
@@ -659,7 +659,7 @@ pub async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
         &agent,
         &foreign.station,
         &foreign.account,
-        &contact_round_evidence.contact_round_id,
+        &contact_round_evidence.contact_round_digest,
     )?;
     for submission in &unit.events {
         ensure!(

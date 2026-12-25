@@ -36,6 +36,9 @@ def check(e, *, require, digest, decode):
                 "asset bytes use a noncanonical base64url spelling")
         return result
 
+    def blob_ref(value):
+        return "ak:blob:" + base64.urlsafe_b64encode(b"\x01" + hashlib.sha256(value).digest()).decode().rstrip("=")
+
     def instant(value):
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
@@ -46,16 +49,16 @@ def check(e, *, require, digest, decode):
     provider = directory["mimi"]["provider_id"]
     require(directory["service_id"] == station and room == provider + "/rooms/" + strand,
             "actual provider or Room identity changed")
-    rows = [row for row in directory["mimi"]["endpoints"] if row["endpoint_id"] == "proxy_download"]
+    rows = [row for row in directory["mimi"]["endpoints"] if row["endpoint_kind"] == "proxy_download"]
     require(len(rows) == 1 and directory["mimi"]["features"].count("proxy_download") == 1,
             "proxy was used without one signed advertised capability and endpoint")
     for name in ("empty_directory", "cold_directory"):
         empty = e[name]
         require(empty["service_id"] == station and empty["mimi"]["provider_id"] == provider and
                 "proxy_download" not in empty["mimi"]["features"] and
-                not any(row["endpoint_id"] == "proxy_download" for row in empty["mimi"]["endpoints"]),
+                not any(row["endpoint_kind"] == "proxy_download" for row in empty["mimi"]["endpoints"]),
                 "empty deployment advertised an unavailable asset capability")
-        require([row for row in directory["mimi"]["endpoints"] if row["endpoint_id"] != "proxy_download"] == empty["mimi"]["endpoints"] and
+        require([row for row in directory["mimi"]["endpoints"] if row["endpoint_kind"] != "proxy_download"] == empty["mimi"]["endpoints"] and
                 [value for value in directory["mimi"]["features"] if value != "proxy_download"] == empty["mimi"]["features"],
                 "asset configuration changed unrelated provider capabilities")
     exchanges = [row for row in e["observations"]["exchanges"] if row["operation_id"] == OPERATION]
@@ -73,7 +76,7 @@ def check(e, *, require, digest, decode):
     require(e["request"] == {"asset_ref": e["upload"]["blob_ref"], "requester_id": station, "strand_id": strand},
             "proxy request did not bind the exact public asset and Room")
     content = raw(e["content_base64url"])
-    reference = "ak:blob:sha256:" + hashlib.sha256(content).hexdigest()
+    reference = blob_ref(content)
     require(e["upload"]["blob_ref"] == reference and e["content_digest"] == "sha256:" + hashlib.sha256(content).hexdigest(),
             "uploaded public reference is not the real returned content address")
     refs = [e[name]["blob_ref"] for name in ("upload", "private_upload", "unlisted_upload", "orphan_upload")]
@@ -88,7 +91,7 @@ def check(e, *, require, digest, decode):
         upload, blob = e[name], blobs[ref]
         original = raw(e["upload_originals"][name])
         require(set(upload) <= {"blob_ref", "size_bytes", "media_type"} and
-                ref == "ak:blob:sha256:" + hashlib.sha256(original).hexdigest() and
+                ref == blob_ref(original) and
                 len(original) == upload["size_bytes"] == blob["size_bytes"],
                 "asset upload does not bind its exact bytes and durable object")
         require(blob["payload"]["encryption"] is None and not blob["redacted"] and not blob["legal_hold"],

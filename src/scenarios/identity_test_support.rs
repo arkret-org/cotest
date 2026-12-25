@@ -900,7 +900,7 @@ async fn bootstrap_test_device_authorization(
     // This harness stands in for the Account Authority and therefore owns the
     // opaque deployment-local account subject. Keep the production domain
     // separator and bind the fixture subject to its stable local account id.
-    let mut account_subject_preimage = b"ak.account-subject.v1\n".to_vec();
+    let mut account_subject_preimage = b"ak.account.subject.v1\n".to_vec();
     account_subject_preimage.extend(canonical_json_bytes(&serde_json::json!({
         "account_authority_id": server.service_id(),
         "account_local_id": local_id,
@@ -942,7 +942,7 @@ async fn bootstrap_test_device_authorization(
             )?)?,
             initial_session_request_digest: initial_session.canonical_request_digest()?,
             genesis_unit_kinds: PCR_GENESIS_UNIT_KINDS,
-            identity_creation_lease_id: format!("cotest-identity-creation-{local_id}"),
+            identity_creation_lease_handle: format!("cotest-identity-creation-{local_id}"),
             lease_fence: 1,
             dpop_jkt: initial_session.session_public_key.thumbprint_sha256()?,
             audience_id: server.service_id().clone(),
@@ -960,7 +960,7 @@ async fn bootstrap_test_device_authorization(
         proof: None,
         policy_evidence: None,
         identity_creation: Some(arkret_models_identity::IdentityCreationRegistration {
-            identity_creation_lease_id: control_proof.identity_creation_lease_id.clone(),
+            identity_creation_lease_handle: control_proof.identity_creation_lease_handle.clone(),
             lease_fence: control_proof.lease_fence,
             did: principal.clone(),
             principal_registration_anchor: principal_registration_anchor.clone(),
@@ -982,7 +982,7 @@ async fn bootstrap_test_device_authorization(
         idempotency_key,
         registration_request_digest,
         account_subject: control_proof.account_subject.clone(),
-        identity_creation_lease_id: control_proof.identity_creation_lease_id.clone(),
+        identity_creation_lease_handle: control_proof.identity_creation_lease_handle.clone(),
         lease_fence: control_proof.lease_fence,
         initial_session,
         did_version_id: validated_anchor.did_version_id,

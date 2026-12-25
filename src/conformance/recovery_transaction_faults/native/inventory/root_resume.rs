@@ -93,7 +93,7 @@ pub(in super::super) async fn publish(material: &Material) -> Result<Vec<Epoch>>
         let secret = group.export_content_root(&context)?;
         let root = ContentRootBackupEntry {
             item_kind: ContentRootItemKind::ContentEpochRoot,
-            secret_id: format!("resume_{sequence}"),
+            secret_key: format!("resume_{sequence}"),
             root_ref: arkret_crypto::content_history::content_root_ref(&secret, &context)?,
             root_context: context,
             root_base64url: secret,

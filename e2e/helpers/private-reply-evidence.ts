@@ -47,13 +47,13 @@ export function verifyInitialReplyGrant(
 // A suppressed baseline must not be acknowledged by a later control on the same channel.
 export function privateLiveFilter() {
   const withheld = new Set<string>();
-  return (frame: { kind: string; channel_id?: string; payload?: { kind?: string } }) => {
-    if (!frame.channel_id) return false;
+  return (frame: { kind: string; channel_key?: string; payload?: { kind?: string } }) => {
+    if (!frame.channel_key) return false;
     if (frame.kind === "data") {
-      withheld.add(frame.channel_id);
+      withheld.add(frame.channel_key);
       return true;
     }
-    return frame.kind === "control" && withheld.has(frame.channel_id)
+    return frame.kind === "control" && withheld.has(frame.channel_key)
       && (frame.payload?.kind === "checkpoint" || frame.payload?.kind === "catchup_complete");
   };
 }

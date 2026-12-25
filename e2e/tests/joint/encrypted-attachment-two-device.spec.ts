@@ -42,7 +42,7 @@ async function inspectStoredBlobs(refs: string[]) {
   const lease = JSON.parse(readFileSync(join(controls, "server1.json"), "utf8"));
   expect(new URL(lease.public_url).origin).toBe(new URL(colandBaseUrl()).origin);
   const connection = new URL(lease.database_url);
-  for (const ref of refs) expect(ref).toMatch(/^ak:blob:sha256:[0-9a-f]{64}$/);
+  for (const ref of refs) expect(ref).toMatch(/^ak:blob:[A-Za-z0-9_-]{44}$/);
   const query = `BEGIN READ ONLY; SELECT COALESCE(json_agg(json_build_object('id',id,'media_type',media_type,'filename',filename,'size_bytes',size_bytes,'payload',payload)), '[]'::json) FROM public.blobs WHERE id IN (${refs.map(ref => "'" + ref + "'").join(",")}); ROLLBACK;`;
   const {stdout} = await promisify(execFile)("psql", ["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", query], {
     windowsHide: true, timeout: 30_000, env: {...process.env,

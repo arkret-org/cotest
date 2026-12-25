@@ -166,8 +166,8 @@ test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reac
     const activeOperations = async () => (await cost.snapshot()).websocket
       .filter(socket => socket.closed_ms === null)
       .flatMap(socket => socket.opened_channels
-        .filter(channel => !socket.channel_frame_kinds[channel.channel_id]?.closed)
-        .map(channel => channel.operation_id)).sort();
+        .filter(channel => !socket.channel_frame_kinds[channel.channel_key]?.closed)
+        .map(channel => channel.operation)).sort();
     await expect.poll(activeOperations, { timeout: 60_000 }).toEqual(subscriptions.sort());
     const start = cost.mark("quiet-start");
     await page.waitForTimeout(60_000);

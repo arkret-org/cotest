@@ -331,7 +331,11 @@ pub async fn since_join_current_reaction_survives_a_new_message_revision() -> Re
         .author_event(
             &realm,
             EventKind::MessageRevise.as_str(),
-            crate::harness::message_revise_text_payload(&original, REVISED_BODY)?,
+            crate::harness::message_revise_text_payload(
+                &original,
+                message_commit.commit_id.clone(),
+                REVISED_BODY,
+            )?,
         )
         .await?;
     let revision_commit =

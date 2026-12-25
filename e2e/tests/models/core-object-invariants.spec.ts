@@ -351,9 +351,16 @@ test.describe("core object invariants", () => {
     });
     const accepted: Record<string, unknown>[] = [];
     const rejected: Record<string, unknown>[] = [];
+    const spaceCommits = new Map<string, string>();
     const submit = async (kind: SignedEvent["kind"], payload: Record<string, unknown>, createdAt?: string) => {
       const event = signedEventEnvelope({ actorId: alice.id, realmId, kind, payload, createdAt });
-      await submitSignedEventApi(request, aliceToken, event);
+      const outcome = await submitSignedEventApi(request, aliceToken, event);
+      const commitId = String((outcome.commit as Record<string, unknown>).commit_id);
+      if (kind === "ak.space.create") {
+        spaceCommits.set(retypeEventDerivedId(String(event.event_id), "space"), commitId);
+      } else if (typeof payload.space_id === "string") {
+        spaceCommits.set(payload.space_id, commitId);
+      }
       accepted.push(event);
       return event;
     };
@@ -382,7 +389,7 @@ test.describe("core object invariants", () => {
     const refuse = async (kind: SignedEvent["kind"], spaceId: string, reason: string, extra: Record<string, unknown> = {}) => {
       const head = await fetchStreamCommitHead(request, aliceToken, realmId);
       const event = signedEventEnvelope({ actorId: alice.id, realmId, kind,
-        payload: { space_id: spaceId, ...extra } });
+        payload: { space_id: spaceId, expected_commit_id: spaceCommits.get(spaceId)!, ...extra } });
       const response = await rawSubmitSignedEventApi(request, aliceToken, event);
       expect(response.status(), await response.text()).toBe(409);
       const problem = await response.json();
@@ -393,22 +400,39 @@ test.describe("core object invariants", () => {
     };
 
     expect(await readStates()).toEqual(["active", "active"]);
-    await submit("ak.space.archive", { space_id: parentSpaceId });
+    const initialParentCommit = spaceCommits.get(parentSpaceId)!;
+    await submit("ak.space.archive", { space_id: parentSpaceId, expected_commit_id: initialParentCommit });
     expect(await readStates()).toEqual(["archived", "active"]);
+    const staleRestore = signedEventEnvelope({
+      actorId: alice.id,
+      realmId,
+      kind: "ak.space.restore",
+      payload: { space_id: parentSpaceId, expected_commit_id: initialParentCommit },
+    });
+    const staleRestoreResponse = await rawSubmitSignedEventApi(request, aliceToken, staleRestore);
+    expect(staleRestoreResponse.status()).toBe(409);
+    expect(wireErrCode(await staleRestoreResponse.json())).toBe("cas_conflict");
+    rejected.push(staleRestore);
     await refuse("ak.space.tombstone", parentSpaceId, "space_has_live_dependents");
 
     // An archived child remains a dependency; restoring its parent neither
     // restores that child nor makes the dependency disappear.
-    await submit("ak.space.archive", { space_id: childSpaceId });
+    await submit("ak.space.archive", { space_id: childSpaceId, expected_commit_id: spaceCommits.get(childSpaceId)! });
     expect(await readStates()).toEqual(["archived", "archived"]);
     await refuse("ak.space.tombstone", parentSpaceId, "space_has_live_dependents");
-    await submit("ak.space.restore", { space_id: parentSpaceId });
+    await submit("ak.space.restore", { space_id: parentSpaceId, expected_commit_id: spaceCommits.get(parentSpaceId)! });
     expect(await readStates()).toEqual(["active", "archived"]);
     await refuse("ak.space.tombstone", parentSpaceId, "space_has_live_dependents");
 
-    await submit("ak.space.tombstone", { space_id: childSpaceId });
+    await submit("ak.space.tombstone", {
+      space_id: childSpaceId,
+      expected_commit_id: spaceCommits.get(childSpaceId)!,
+    });
     expect(await readStates()).toEqual(["active", "tombstoned"]);
-    await submit("ak.space.tombstone", { space_id: parentSpaceId });
+    await submit("ak.space.tombstone", {
+      space_id: parentSpaceId,
+      expected_commit_id: spaceCommits.get(parentSpaceId)!,
+    });
     expect(await readStates()).toEqual(["tombstoned", "tombstoned"]);
     await refuse("ak.space.update", parentSpaceId, "space_not_active", { patch: { title: "must not revive" } });
     await refuse("ak.space.restore", parentSpaceId, "space_already_terminal");
@@ -474,6 +498,7 @@ test.describe("core object invariants", () => {
     const card = { kind: "strand", strand_id: strand };
     const position = { kind: "strand_position", board_space_id: board, strand_id: strand };
     const beforeArchive = await snapshotEntries();
+    const originalParent = entry(beforeArchive, space(parent));
     const originalBoard = entry(beforeArchive, space(board));
     const originalList = entry(beforeArchive, space(list));
     const originalCard = entry(beforeArchive, card);
@@ -501,7 +526,10 @@ test.describe("core object invariants", () => {
       expect(await snapshotEntries()).toEqual(beforeRows);
       return String(event.event_id);
     };
-    const archive = envelope("ak.space.archive", { space_id: parent });
+    const archive = envelope("ak.space.archive", {
+      space_id: parent,
+      expected_commit_id: (originalParent.revision as Record<string, unknown>).commit_id,
+    });
     const archiveOutcome = await submit(archive, "archive parent without cascade");
     const archived = await snapshotEntries();
     expect((entry(archived, space(parent)).value as Record<string, unknown>).state).toBe("archived");
@@ -511,12 +539,19 @@ test.describe("core object invariants", () => {
     expect(entry(archived, position)).toEqual(originalPlacement);
     await retry(archive, archiveOutcome);
     const rejected = [await refuse(envelope("ak.space.tombstone", {
-      space_id: parent, reason: "nonterminal child Board",
+      space_id: parent,
+      expected_commit_id: (archiveOutcome.commit as Record<string, unknown>).commit_id,
+      reason: "nonterminal child Board",
     }), "space_has_live_dependents")];
     rejected.push(await refuse(envelope("ak.space.tombstone", {
-      space_id: list, reason: "live card placement",
+      space_id: list,
+      expected_commit_id: (originalList.revision as Record<string, unknown>).commit_id,
+      reason: "live card placement",
     }), "space_has_live_dependents"));
-    const restore = envelope("ak.space.restore", { space_id: parent });
+    const restore = envelope("ak.space.restore", {
+      space_id: parent,
+      expected_commit_id: (archiveOutcome.commit as Record<string, unknown>).commit_id,
+    });
     const restoreOutcome = await submit(restore, "restore parent before explicit structural changes");
     await retry(restore, restoreOutcome);
     const moved = envelope("ak.strand.move", {
@@ -533,7 +568,10 @@ test.describe("core object invariants", () => {
     expect((movedPlacement.revision as Record<string, unknown>).commit_id)
       .toBe((moveOutcome.commit as Record<string, unknown>).commit_id);
     await retry(moved, moveOutcome);
-    const childTerminal = envelope("ak.space.tombstone", { space_id: list });
+    const childTerminal = envelope("ak.space.tombstone", {
+      space_id: list,
+      expected_commit_id: (originalList.revision as Record<string, unknown>).commit_id,
+    });
     const childOutcome = await submit(childTerminal, "tombstone the original empty List");
     await retry(childTerminal, childOutcome);
     const detached = envelope("ak.space.parent", {
@@ -546,7 +584,18 @@ test.describe("core object invariants", () => {
       .toEqual({ parent_space_id: null });
     expect(entry(detachedRows, position)).toEqual(movedPlacement);
     expect(entry(detachedRows, card)).toEqual(originalCard);
-    const parentTerminal = envelope("ak.space.tombstone", { space_id: parent });
+    const staleTombstone = envelope("ak.space.tombstone", {
+      space_id: parent,
+      expected_commit_id: (originalParent.revision as Record<string, unknown>).commit_id,
+    });
+    const staleTombstoneResult = await rawSubmitSignedEventApi(request, token, staleTombstone);
+    expect(staleTombstoneResult.status()).toBe(409);
+    expect(wireErrCode(await staleTombstoneResult.json())).toBe("cas_conflict");
+    rejected.push(String(staleTombstone.event_id));
+    const parentTerminal = envelope("ak.space.tombstone", {
+      space_id: parent,
+      expected_commit_id: (restoreOutcome.commit as Record<string, unknown>).commit_id,
+    });
     const parentOutcome = await submit(parentTerminal, "tombstone the explicitly emptied parent");
     await retry(parentTerminal, parentOutcome);
     const terminalRows = await snapshotEntries();
@@ -555,10 +604,14 @@ test.describe("core object invariants", () => {
     expect(entry(terminalRows, position)).toEqual(movedPlacement);
     expect(entry(terminalRows, card)).toEqual(originalCard);
     rejected.push(await refuse(envelope("ak.space.restore", {
-      space_id: parent, reason: "fresh terminal restore",
+      space_id: parent,
+      expected_commit_id: (parentOutcome.commit as Record<string, unknown>).commit_id,
+      reason: "fresh terminal restore",
     }), "space_already_terminal"));
     rejected.push(await refuse(envelope("ak.space.update", {
-      space_id: parent, patch: { title: { "$op": "set", value: "Cannot revive" } },
+      space_id: parent,
+      expected_commit_id: (parentOutcome.commit as Record<string, unknown>).commit_id,
+      patch: { title: { "$op": "set", value: "Cannot revive" } },
     }), "space_not_active"));
     rejected.push(await refuse(envelope("ak.strand.move", {
       board_space_id: board, strand_id: strand, from_space_id: otherList,

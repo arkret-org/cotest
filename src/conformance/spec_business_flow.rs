@@ -56,6 +56,7 @@ struct SurfaceGroup {
 
 #[derive(Debug, Deserialize)]
 struct RegistryOperation {
+    #[serde(rename = "operation")]
     operation_id: String,
 }
 

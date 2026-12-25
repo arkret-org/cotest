@@ -40,7 +40,7 @@ pub(super) fn mutate(info: &[u8], fault: &str, key: &SigningKey) -> Result<Vec<u
         "expected RFC MLSMessage(GroupInfo)"
     );
     // GroupContext: version, suite, group_id, epoch, tree_hash,
-    // confirmed_transcript_hash, extensions. GroupInfo then adds its own
+    // confirmed transcript digest, extensions. GroupInfo then adds its own
     // extensions, confirmation_tag, signer and signature (RFC 9420 section 12.4).
     let mut cursor = 8;
     vector(info, &mut cursor)?;

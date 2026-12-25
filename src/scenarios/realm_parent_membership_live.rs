@@ -69,7 +69,7 @@ fn next_policy(footprint: &Value, source: &str) -> Result<Value> {
         )?;
     let mut next = current.restate(current.policy_revision + 1);
     next.join_policy = Some(serde_json::from_value(
-        json!({"gates":[{"gate_id":"current-parent",
+        json!({"gates":[{"gate_key":"current-parent",
         "kind":"parent_membership","membership_source_realm_ids":[source],"require_min_membership":"join"}],
         "combinator":"all"}),
     )?);
@@ -123,7 +123,7 @@ pub async fn run() -> Result<()> {
     let target_draft = realm_create_payload_for_station(
         owner.service_id(),
         &json!({"title":"Parent-gated target",
-        "join_rule":"restricted","join_policy":{"gates":[{"gate_id":"setup","kind":"claim_required",
+        "join_rule":"restricted","join_policy":{"gates":[{"gate_key":"setup","kind":"claim_required",
         "required_claims":["setup"],"trusted_issuer_ids":[station.service_id()]}],"combinator":"all"}}),
     )?;
     let (target, target_events) = realm_bootstrap_event_batch_for_device(

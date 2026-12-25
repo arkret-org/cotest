@@ -32,7 +32,7 @@ pub(super) async fn run(
             &realm,
             "media_service",(json!({
                 "value":{"service_id":station.service_id(),"foci":[{
-                    "focus_id":"device-final-cut","focus_kind":"arkret_native",
+                    "focus_handle":"device-final-cut","focus_kind":"arkret_native",
                     "token_endpoint":endpoint,"connect_url":station.base_url()
                 }]}
             }))["value"].clone())
@@ -67,7 +67,7 @@ pub(super) async fn run(
         endpoint: arkret_wire::EndpointId::Device {
             device_id: DEVICE_C.parse()?,
         },
-        focus_id: "device-final-cut".into(),
+        focus_handle: "device-final-cut".into(),
         capability_refs: None,
         desired_media: None,
         join_context: CallMediaJoinContext::Voluntary(CallVoluntaryJoinContext {

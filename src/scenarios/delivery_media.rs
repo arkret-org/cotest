@@ -519,7 +519,7 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
             "/_arkret/self/blobs/{blob_ref}?purpose=message.attachment"
         )),
         carol.get(
-            "/_arkret/self/blobs/ak:blob:sha256:0000000000000000000000000000000000000000000000000000000000000000?purpose=message.attachment",
+            "/_arkret/self/blobs/ak:blob:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA?purpose=message.attachment",
         ),
         StatusCode::NOT_FOUND,
         "not_found",

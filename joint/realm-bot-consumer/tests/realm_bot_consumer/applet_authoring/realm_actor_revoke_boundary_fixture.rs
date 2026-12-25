@@ -318,7 +318,8 @@ pub(super) async fn run_active_revoke(
         "actual active runtime revoke: {response}"
     );
     let outcome: AppletRevokeResponseBody = serde_json::from_value(response).unwrap();
-    assert!(!outcome.local_effect_refs.is_empty());
+    assert!(!outcome.applied_fence_refs.is_empty());
+    assert!(outcome.revoked_widget_token_ids.is_empty());
     let fenced = store
         .get(
             package.applet_id.as_str(),

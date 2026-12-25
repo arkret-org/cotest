@@ -214,9 +214,5 @@ pub fn fixture_did_url(value: impl Into<String>) -> arkret_wire::DidUrl {
 /// Event fixtures whose sole producer proof needs portable signer evidence.
 #[track_caller]
 pub fn fixture_signer_evidence_ref(label: impl AsRef<[u8]>) -> arkret_wire::SignerEvidenceRef {
-    use sha2::{Digest, Sha256};
-
-    let digest_hex = hex::encode(Sha256::digest(label.as_ref()));
-    arkret_wire::SignerEvidenceRef::new(format!("ak:signer_evidence:sha256:{digest_hex}"))
-        .unwrap_or_else(|error| panic!("fixture signer-evidence ref is invalid: {error}"))
+    arkret_wire::SignerEvidenceRef::from_bytes(label.as_ref())
 }

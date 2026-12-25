@@ -189,8 +189,8 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
     let package: AppletPackage = serde_json::from_value(record["package"].clone()).unwrap();
     let scope = install.effective_scope.clone();
     let mut update = realm_settings_payload(&factory.fixture).await;
-    update["settings"]["media_service"] = json!({"service_id":package.service_id,"recording_supported":true,"foci":[{"focus_id":"capture-focus","focus_kind":"livekit","token_endpoint":"https://media.example/token","connect_url":"wss://media.example/connect"}]});
-    update["settings"]["plaintext_visible_services"] = json!([{"service_id":package.service_id,"service_kind":"media",
+    update["settings"]["media_service"] = json!({"service_id":package.service_id,"recording_supported":true,"foci":[{"focus_handle":"capture-focus","focus_kind":"livekit","token_endpoint":"https://media.example/token","connect_url":"wss://media.example/connect"}]});
+    update["settings"]["plaintext_visible_services"] = json!([{"service_id":package.service_id,"service_kind":"media_service",
             "purposes":["recording"],"data_classes":[arkret_wire::PlaintextDataClassKind::MediaPlaintext],
 "visibility":"private_plaintext"}]);
     let bundle = &mut update["settings"]["policy_components"];
@@ -369,7 +369,7 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
     // stream binds its key commitment, nonce prefix and exact blob bytes.
     let context = serde_json::from_value(json!({
         "scope_ref":scope, "call_id":call, "recording_id":"segment-1",
-        "focus_id":"capture-focus", "media_service_id":package.service_id,
+        "focus_handle":"capture-focus", "media_service_id":package.service_id,
         "recording_start_event_id":start.event_id,
     })).unwrap();
     let key = arkret_mls::derive_rtc_recording_key(&recording_group, &context).unwrap();
@@ -403,7 +403,7 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
     // Store public ciphertext metadata through the real delivery service. It
     // is deliberately opaque to the Station; receiver AEAD is a separate test.
     let digest = arkret_canonical::sha256_hex(&ciphertext);
-    let blob_ref = format!("ak:blob:sha256:{digest}");
+    let blob_ref = arkret_wire::BlobRef::from_bytes(&ciphertext).into_string();
     assert_eq!(encoded.blob_ref().as_str(), blob_ref);
     let storage_key = factory.fixture.state.test_object_key_for_sha256(&digest);
     factory

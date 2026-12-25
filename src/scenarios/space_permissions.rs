@@ -182,7 +182,11 @@ pub async fn private_visibility_non_member_send_and_deleted_space_edges() -> Res
         .author_event(
             &realm_id,
             "ak.realm.tombstone",
-            json!({"reason":"repeat", "successor_realm_id": successor}),
+            json!({
+                "expected_lifecycle_commit_id": null,
+                "reason": "repeat",
+                "successor_realm_id": successor
+            }),
         )
         .await?;
     let restore_terminal = alice
@@ -192,7 +196,11 @@ pub async fn private_visibility_non_member_send_and_deleted_space_edges() -> Res
         .submit_event(
             &realm_id,
             "ak.realm.tombstone",
-            json!({"reason": "migrated", "successor_realm_id": successor}),
+            json!({
+                "expected_lifecycle_commit_id": null,
+                "reason": "migrated",
+                "successor_realm_id": successor
+            }),
         )
         .await?;
     let problem = expect_api_error(

@@ -54,7 +54,7 @@ pub(super) async fn exercise(
         .and_then(Value::as_str)
         .context("signed active route")?;
     let intent = arkret_push::PushUnregisterDeviceIntent {
-        registration_id: registered.registration_id.clone(),
+        push_registration_handle: registered.push_registration_handle.clone(),
     };
     let revoke = client.signed_push_revocation(intent, route, 1).await?;
     let event = revoke.event.clone();

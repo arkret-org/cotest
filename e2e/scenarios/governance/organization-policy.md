@@ -54,7 +54,7 @@ cotest 是“**声明的 owning organization != 已验证的组织治理关系**
 
 ### Case C — revoke 后关系与依赖该关系的 deny 适用性失效
 
-8. acme-org 签发 `status=revoked` 的 `ak.realm.organization`(携带 `revokes_statement_id` 指向 Case B 的声明)。
+8. acme-org 签发 `status=revoked` 的 `ak.realm.organization`(携带 `revokes_statement_handle` 指向 Case B 的声明)。
 9. 断言 organization relationship 不再是 verified active；依赖该关系适用性的 organization deny 不再命中，official badge 熄灭。
 10. 过期 / not-before 未到的声明同样不生效(等价于 revoke 后的最终态)。
 

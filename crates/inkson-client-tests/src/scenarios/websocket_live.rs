@@ -90,12 +90,12 @@ async fn follower_socket_pump(
         }
         while let Some(mut command) = connection.next_command() {
             if let WebSocketClientFrame::Open {
-                channel_id,
+                channel_key,
                 parameters: WebSocketOpenParameters::Events(parameters),
                 ..
             } = &mut command
             {
-                active_events = Some(channel_id.clone());
+                active_events = Some(channel_key.clone());
                 match recovery.load(Ordering::SeqCst) {
                     2 => {
                         ensure!(
@@ -139,9 +139,9 @@ async fn follower_socket_pump(
                 // A new subscription starts at the authorized head. Its first
                 // checkpoint covers that baseline without replaying old events.
                 if let WebSocketServerFrame::ChannelControl {
-                    channel_id, payload: WebSocketChannelControlPayload::Events(control), ..
+                    channel_key, payload: WebSocketChannelControlPayload::Events(control), ..
                 } = &frame
-                    && active_events.as_ref() == Some(channel_id)
+                    && active_events.as_ref() == Some(channel_key)
                     && control.kind == arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind::Checkpoint
                     && let Some(cursor) = &control.cursor
                     && let Some(signal) = checkpoint.take()
@@ -591,13 +591,13 @@ pub async fn run_bounded_drain() -> Result<()> {
     send(
         &mut socket,
         &WebSocketClientFrame::Open {
-            channel_id: "drain-new".to_owned(),
-            operation_id: WebSocketOperationId::SignalStreamSubscribe,
+            channel_key: "drain-new".to_owned(),
+            operation: WebSocketOperationId::SignalStreamSubscribe,
             parameters: WebSocketOpenParameters::Signal(Default::default()),
         },
     )
     .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError { channel_id,error,.. } if channel_id=="drain-new" && error.code==arkret_wire::ErrorCode::TemporarilyUnavailable)).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError { channel_key,error,.. } if channel_key=="drain-new" && error.code==arkret_wire::ErrorCode::TemporarilyUnavailable)).await?;
     closed(&mut socket, 1001).await?;
     eprintln!(
         "[websocket-live] bounded_lifetime_drain=1 stops_new_opens=1 reconnect_delay=1 close_1001=1"

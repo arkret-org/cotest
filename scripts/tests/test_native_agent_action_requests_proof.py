@@ -16,9 +16,10 @@ def encoded(value):
 
 
 def component():
+    request_id = "ak:request:01964137-0000-7000-8000-000000000001"
     target = {"kind": "strand", "realm_id": "r", "object_ref": "s"}
     proposal = {"action": "ak.message.create", "target": target}
-    payload = {"target": target, "request_id": "request", "agent_id": "agent",
+    payload = {"target": target, "request_id": request_id, "agent_id": "agent",
                "controller_account_id": {"principal_id": "owner", "station_id": "h"},
                "proposed_action": proposal["action"], "expires_at": "2026-01-01T00:00:00Z",
                "request_canonical_digest": "sha256:" + gate.canonical_digest(proposal)}
@@ -49,7 +50,7 @@ def component():
     row("ak.self.actor_private_events.command.submit.v1", event, {"accepted_event_id": "event"})
     row(proof.OPERATIONS[2], None, {"requests": [{"descriptor": details, "attestation": descriptor}], "subscribe_after_cursor": "1"})
     for index in [1, 0, 1]:
-        row(proof.OPERATIONS[index], {"attestation": descriptor} if index == 0 else {"agent_id": "agent", "request_id": "request"}, decision)
+        row(proof.OPERATIONS[index], {"attestation": descriptor} if index == 0 else {"agent_id": "agent", "request_id": request_id}, decision)
     row(proof.OPERATIONS[2], None, {"requests": [{"descriptor": details, "attestation": descriptor, "terminal_decision": decision}],
                                    "subscribe_after_cursor": "2"})
     return {"case": "agent_action_requests", "scope": proof.OPERATIONS[:], "home": "h", "governor": "g",

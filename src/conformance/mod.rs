@@ -565,7 +565,9 @@ pub(crate) struct PrivacySecurityFixture {
 pub(crate) struct NamedCase {
     #[serde(rename = "case_id")]
     pub(crate) name: String,
+    #[serde(rename = "vector")]
     pub(crate) vector_id: Option<String>,
+    #[serde(rename = "operation")]
     pub(crate) operation_id: Option<String>,
     pub(crate) operation_ids: Option<Vec<String>>,
     pub(crate) covers_vectors: Option<Vec<String>>,
@@ -678,6 +680,7 @@ where
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SecurityEvidenceRow {
+    #[serde(rename = "vector")]
     pub(crate) vector_id: String,
     pub(crate) clause_id: String,
     pub(crate) decision_points: Vec<SecurityDecisionPoint>,

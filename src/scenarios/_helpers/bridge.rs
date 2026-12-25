@@ -968,7 +968,7 @@ async fn mock_recovery_policy_approval(req: &mut Request, depot: &mut Depot, res
         anyhow::ensure!(source.realm_id == target.realm_id);
         let now = arkret_canonical::normalize_timestamp_canonical(now);
         let core = RecoveryPolicyApprovalCore {
-            approval_id: uuid::Uuid::now_v7(),
+            approval_nonce: uuid::Uuid::now_v7(),
             verification_method: source.verification_method,
             account_id: binding.account_id,
             session_grant_ref: binding.grant_ref,
@@ -1274,7 +1274,7 @@ fn fixture_grant_metadata(
         session_anchor_at: recorded_at,
         not_before: recorded_at,
         expires_at,
-        session_id: arkret_identifiers::new_prefixed_uuid7("fixture-session-"),
+        session_chain_handle: arkret_identifiers::new_prefixed_uuid7("fixture-session-"),
         session_public_key: CanonicalSessionPublicJwk::new(public_key)?,
         cnf_jkt: cnf_jkt.to_owned(),
         credential_class,

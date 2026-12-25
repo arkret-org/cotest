@@ -422,7 +422,7 @@ pub(super) async fn race_join(fixture: &Fixture, join: &Event, issuer: &arkret_w
             device_id: arkret_wire::DeviceId::new(format!("ak:device:{}", uuid::Uuid::now_v7()))
                 .unwrap(),
         },
-        focus_id: "capture-focus".to_string(),
+        focus_handle: "capture-focus".to_string(),
         capability_refs: None,
         desired_media: None,
         join_context: CallMediaJoinContext::Voluntary(CallVoluntaryJoinContext {

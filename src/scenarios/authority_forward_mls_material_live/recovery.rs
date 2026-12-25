@@ -43,13 +43,7 @@ async fn inventory(
         .error_for_status()?
         .bytes()
         .await?;
-    arkret_canonical::verify_digest(
-        &bytes,
-        reference
-            .as_str()
-            .strip_prefix("ak:blob:")
-            .context("inventory address")?,
-    )?;
+    arkret_canonical::verify_digest(&bytes, reference.content_digest()?.as_str())?;
     let inventory: ContentRecoveryInventory = serde_json::from_slice(&bytes)?;
     ensure!(
         inventory.replacement.authorization_event_ref == *cut
@@ -254,7 +248,7 @@ pub(super) async fn execute(name: &str) -> Result<()> {
         arkret_signatures::device_projection::sign_endpoint_liveness_attestation(
             evidence
                 .endpoint_liveness_attestation
-                .endpoint_bundle_id
+                .endpoint_bundle_ref
                 .clone(),
             evidence
                 .endpoint_liveness_attestation

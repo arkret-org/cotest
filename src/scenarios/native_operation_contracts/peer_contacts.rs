@@ -220,13 +220,13 @@ pub(super) async fn exercise(
             account_id: alice.account.clone(),
         },
         trust_domain_id: target.trust_domain().clone(),
-        initial_contact_round_id: Some(
+        initial_contact_round_digest: Some(
             current
                 .initial_identity
                 .as_ref()
                 .context("actual accepted first Contact identity absent")?
                 .round
-                .contact_round_id
+                .contact_round_digest
                 .clone(),
         ),
         known_revision: direction.head_operation.revision(),
@@ -352,15 +352,26 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
         &NativeContactHistory(histories),
     )?;
     let PeerContactSubmitResponseBody::Control(
-        PeerContactControlSubmitResponseBody::CurrentRefresh { material, .. },
+        PeerContactControlSubmitResponseBody::CurrentRefresh {
+            status,
+            control_receipt,
+            material,
+            ..
+        },
     ) = &response
     else {
         anyhow::bail!("native Contact response has no full actual authority material")
     };
     ensure!(
+        serde_json::to_value(status)? == serde_json::to_value(&control_receipt.outcome)?
+            && control_receipt.control_material_digest.is_some(),
+        "peer Contact CurrentRefresh receipt outcome or control_material_digest drifted"
+    );
+    ensure!(
         !material.current_proof.scope_instances.is_empty(),
         "native Contact response omitted its nonempty granted scope"
     );
+    verify_current_refresh_receipt_status_matrix(&artifact["response"])?;
     let exchanges = observations
         .exchanges
         .iter()
@@ -399,5 +410,72 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
             "peer Contact proof differs from actual observed bytes"
         );
     }
+    Ok(())
+}
+
+fn verify_current_refresh_receipt_status_matrix(valid_response: &Value) -> Result<()> {
+    const RESPONSE_SCHEMA: &str =
+        "schemas/contact-operations.schema.json#/$defs/peer_contact_submit_response_body";
+    let check_valid = |candidate: &Value| -> bool {
+        cotest_test_support::wire::validate_spec_json_value(RESPONSE_SCHEMA, candidate).is_ok()
+            && serde_json::from_value::<PeerContactSubmitResponseBody>(candidate.clone()).is_ok()
+    };
+
+    for outer_status in ["accepted", "duplicate"] {
+        for receipt_outcome in ["accepted", "duplicate", "deferred"] {
+            let mut candidate = valid_response.clone();
+            candidate["status"] = json!(outer_status);
+            candidate["control_receipt"]["outcome"] = json!(receipt_outcome);
+            let should_pass = outer_status == receipt_outcome;
+            ensure!(
+                check_valid(&candidate) == should_pass,
+                "current_refresh (status={outer_status}, outcome={receipt_outcome}) validation mismatch"
+            );
+            if should_pass {
+                let mut missing_digest = candidate.clone();
+                missing_digest["control_receipt"]
+                    .as_object_mut()
+                    .context("control_receipt object")?
+                    .remove("control_material_digest");
+                ensure!(
+                    !check_valid(&missing_digest),
+                    "current_refresh ({outer_status}) without control_material_digest must fail validation"
+                );
+            }
+        }
+    }
+
+    let mut deferred_receipt = valid_response["control_receipt"].clone();
+    deferred_receipt["outcome"] = json!("deferred");
+    deferred_receipt
+        .as_object_mut()
+        .context("deferred control_receipt object")?
+        .remove("control_material_digest");
+    let deferred = json!({
+        "operation_kind": "control_deferred",
+        "status": "deferred",
+        "request_kind": "current_refresh",
+        "control_receipt": deferred_receipt,
+        "retry_after_ms": 1000,
+    });
+    ensure!(
+        check_valid(&deferred),
+        "valid control_deferred response was rejected"
+    );
+
+    let mut deferred_with_digest = deferred.clone();
+    deferred_with_digest["control_receipt"]["control_material_digest"] =
+        valid_response["control_receipt"]["control_material_digest"].clone();
+    ensure!(
+        !check_valid(&deferred_with_digest),
+        "control_deferred with control_material_digest must fail validation"
+    );
+
+    let mut deferred_with_material = deferred;
+    deferred_with_material["material"] = valid_response["material"].clone();
+    ensure!(
+        !check_valid(&deferred_with_material),
+        "control_deferred with material must fail validation"
+    );
     Ok(())
 }

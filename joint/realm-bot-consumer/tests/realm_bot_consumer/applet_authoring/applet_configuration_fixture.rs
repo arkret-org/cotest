@@ -477,7 +477,7 @@ pub(super) async fn run_configuration(pool: PgPool) {
             "value":{"schema":"ak.schema.policy.v1","id":policy_id,"realm_id":factory.fixture.realm,
                 "policy_kind":"applet","default_effect":"allow","created_by":administrator,
                 "created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
-                "rules":[{"rule_id":"configuration_creation","kind":"applet","effect":"require_review",
+                "rules":[{"rule_key":"configuration_creation","kind":"applet","effect":"require_review",
                     "applet_target":{"kind":"all"},"applet_operations":["create_bot"],
                     "review_requirement":{"approver_actor_ids":[administrator],"min_approver_count":1,"max_age_ms":3600000}}]}
         }));
@@ -1172,7 +1172,7 @@ async fn activate_fixture_handoff(
                 .unwrap();
             assert_eq!(
                 reference.as_str(),
-                format!("ak:blob:{}", arkret_canonical::sha256_digest(&bytes))
+                arkret_wire::BlobRef::from_bytes(&bytes).as_str()
             );
             assert_eq!(
                 next.state

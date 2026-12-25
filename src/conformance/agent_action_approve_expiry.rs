@@ -286,7 +286,7 @@ fn render(outcome: &Outcome, station: &Station) -> Result<Value> {
 /// can only use members the current schema admits.
 fn approval_payload(expires_at: Timestamp) -> Result<AgentActionApprovePayload> {
     let payload = json!({
-        "approval_id": "approval-01999999-0000-7000-8000-00000000c104",
+        "approval_handle": "approval-01999999-0000-7000-8000-00000000c104",
         "agent_id": "ak:did_core:web:agent.example",
         "proposed_action": "ak.message.create",
         "target": {
@@ -317,7 +317,7 @@ fn registered_case(fixture: &Value) -> Result<Value> {
         .as_array()
         .context("protocol edge-case fixture cases")?
         .iter()
-        .find(|case| case["vector_id"] == VECTOR_ID_AGENT_ACTION_APPROVE_EXPIRY)
+        .find(|case| case["vector"] == VECTOR_ID_AGENT_ACTION_APPROVE_EXPIRY)
         .cloned()
         .with_context(|| {
             format!("protocol edge-case fixture publishes no case for {VECTOR_ID_AGENT_ACTION_APPROVE_EXPIRY}")

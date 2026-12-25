@@ -51,7 +51,7 @@ fn target_realm() -> RealmId {
 
 fn active_statement() -> RealmOrganizationPayload {
     RealmOrganizationPayload {
-        statement_id: "org-stmt-cot-org-03".to_owned(),
+        statement_handle: "org-stmt-cot-org-03".to_owned(),
         organization_id: DidCoreId::new(ORG_DID).unwrap(),
         relationship: RealmOrganizationRelationship::Owner,
         status: RealmOrganizationStatus::Active,
@@ -62,8 +62,8 @@ fn active_statement() -> RealmOrganizationPayload {
         issued_at: now(),
         not_before: None,
         expires_at: None,
-        supersedes_statement_id: None,
-        revokes_statement_id: None,
+        supersedes_statement_handle: None,
+        revokes_statement_handle: None,
         stream_commit_ref: None,
         organization_policy_ref: None,
         authorization: RealmOrganizationAuthorization {

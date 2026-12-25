@@ -139,7 +139,7 @@ pub fn run_authority_forward_producer_device_evidence_vector() -> Result<()> {
         .find(|case| case["case_id"] == CASE_NAME)
         .cloned()
         .with_context(|| format!("{FIXTURE} publishes no {CASE_NAME} case"))?;
-    ensure!(case["vector_id"] == VECTOR_ID_AUTHORITY_FORWARD_PRODUCER_DEVICE_EVIDENCE);
+    ensure!(case["vector"] == VECTOR_ID_AUTHORITY_FORWARD_PRODUCER_DEVICE_EVIDENCE);
     ensure!(
         case["producer_resolution"] == "single_rule_for_every_event_kind",
         "producer resolution is no longer a single rule"
@@ -623,7 +623,7 @@ impl<'a> AccountStation<'a> {
             None => attempt_at + self.attestation_ttl,
         };
         let attestation = sign_endpoint_liveness_attestation(
-            self.device.endpoint.endpoint_bundle_id.clone(),
+            self.device.endpoint.endpoint_bundle_ref.clone(),
             self.device.authorize_event_id.clone(),
             attempt_at,
             expires_at,
@@ -1158,8 +1158,8 @@ impl World {
                     "next_epoch": "2",
                     "key_access_revision": "1",
                 },
-                "group_info_ref": format!("ak:blob:sha256:{}", "3".repeat(64)),
-                "ratchet_tree_ref": format!("ak:blob:sha256:{}", "4".repeat(64)),
+                "group_info_ref": arkret::BlobRef::from_sha256([0x33; 32]),
+                "ratchet_tree_ref": arkret::BlobRef::from_sha256([0x44; 32]),
                 "commit_base64url": "Y29tbWl0",
             }),
             other => bail!("no fixture payload for {other}"),
@@ -1314,10 +1314,7 @@ fn evidence_digest(
         producer_service_resolution: resolutions.clone(),
     };
     let original = arkret_canonical::canonical_json_bytes(&archive)?;
-    let reference = SignerEvidenceRef::new(format!(
-        "ak:signer_evidence:sha256:{}",
-        arkret_canonical::sha256_hex(original)
-    ))?;
+    let reference = SignerEvidenceRef::from_bytes(&original);
     ensure!(
         coland_storage::forwarded_producer_device_evidence_ref(evidence, resolutions)? == reference
     );
@@ -1543,12 +1540,7 @@ fn mls_forward(world: &World) -> Result<Value> {
     let (info, tree) = group.pending_public_group_state_bytes(&update, &binding)?;
     let material =
         arkret_models_kernel::authority_commit::MlsGroupStateMaterial::from_bytes(&info, &tree);
-    let blob = |bytes: &[u8]| {
-        arkret::BlobRef::new(format!(
-            "ak:blob:{}",
-            arkret_canonical::sha256_digest(bytes)
-        ))
-    };
+    let blob = |bytes: &[u8]| Ok::<_, anyhow::Error>(arkret::BlobRef::from_bytes(bytes));
     let payload =
         arkret::MlsCommitPayload::new(base, 0, &update, binding, blob(&info)?, blob(&tree)?)?;
     let event = arkret_wire::test_support::raw_event_for_actor_at(
@@ -1785,7 +1777,7 @@ fn device_with_capability_window(
     )?;
     let cert = proof.finish(&proposal, not_before, &anchor_key, issuer_sig)?;
     device.endpoint.bundle.capability_certificates = vec![cert];
-    device.endpoint.endpoint_bundle_id = device.endpoint.bundle.content_id()?;
+    device.endpoint.endpoint_bundle_ref = device.endpoint.bundle.content_ref()?;
     device.window = DeviceAuthorizationWindow {
         not_before,
         expires_at: Some(cap_expires),
@@ -1887,7 +1879,7 @@ fn foreign_attestation_signer(world: &World) -> Result<Value> {
     let mut rogue_key = body.clone();
     rogue_key[EVIDENCE_MEMBER]["endpoint_liveness_attestation"] =
         serde_json::to_value(sign_endpoint_liveness_attestation(
-            attestation.endpoint_bundle_id.clone(),
+            attestation.endpoint_bundle_ref.clone(),
             attestation.device_authorize_event_id.clone(),
             attestation.attested_at,
             attestation.expires_at,
@@ -1900,7 +1892,7 @@ fn foreign_attestation_signer(world: &World) -> Result<Value> {
     let mut other_station = body;
     other_station[EVIDENCE_MEMBER]["endpoint_liveness_attestation"] =
         serde_json::to_value(sign_endpoint_liveness_attestation(
-            attestation.endpoint_bundle_id.clone(),
+            attestation.endpoint_bundle_ref.clone(),
             attestation.device_authorize_event_id.clone(),
             attestation.attested_at,
             attestation.expires_at,
@@ -1938,7 +1930,7 @@ fn history_lacks_method(world: &World) -> Result<Value> {
         let device = world.device_record(LiveDeviceState::Active)?;
         ensure!(device.covers(created_at) && device.covers(now));
         let attestation = sign_endpoint_liveness_attestation(
-            device.endpoint.endpoint_bundle_id.clone(),
+            device.endpoint.endpoint_bundle_ref.clone(),
             device.authorize_event_id.clone(),
             attested_at,
             attested_at + world.setup.attestation_ttl,
@@ -2097,7 +2089,7 @@ fn verify_user_anchor(
     let [entry] = bundles else {
         bail!("expected one original user anchor")
     };
-    ensure!(attestation.endpoint_bundle_id == entry.endpoint_bundle_id);
+    ensure!(attestation.endpoint_bundle_ref == entry.endpoint_bundle_ref);
     let recovered = attestation.recover_device_projection(entry)?;
     let subject = if let Some(leaf) = entry.bundle.capability_certificates.last() {
         leaf.endpoint_subject.clone()
@@ -2141,7 +2133,7 @@ fn assert_forged_user_anchor_refused(
         .anchor_device_pop_signature =
         arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode([0u8; 64]))
             .map_err(anyhow::Error::msg)?;
-    forged.endpoint_bundle_id = forged.bundle.content_id()?;
+    forged.endpoint_bundle_ref = forged.bundle.content_ref()?;
     let mut changed = body.clone();
     changed["endpoint_auth_bundles"] = json!([&forged]);
     let attestation = &evidence.endpoint_liveness_attestation;
@@ -2149,7 +2141,7 @@ fn assert_forged_user_anchor_refused(
         arkret_models_kernel::authority_commit::authority_forward_body_digest(&changed)?,
     )?;
     let signature = sign_endpoint_liveness_attestation(
-        forged.endpoint_bundle_id,
+        forged.endpoint_bundle_ref,
         attestation.device_authorize_event_id.clone(),
         attestation.attested_at,
         attestation.expires_at,

@@ -89,7 +89,7 @@ fn validate_auth_session_proof_fixture_metadata(fixture: &AuthSessionProofFixtur
             bail!("auth session proof fixture missing covers_vectors entry {vector_id}");
         }
         if !cases.iter().any(|case| {
-            case.get("vector_id").and_then(Value::as_str) == Some(*vector_id)
+            case.get("vector").and_then(Value::as_str) == Some(*vector_id)
                 && case
                     .get("assertions")
                     .and_then(Value::as_array)
@@ -106,7 +106,7 @@ fn case<'a>(fixture: &'a AuthSessionProofFixture, vector_id: &str) -> Result<&'a
     fixture
         .cases
         .iter()
-        .find(|case| case.get("vector_id").and_then(Value::as_str) == Some(vector_id))
+        .find(|case| case.get("vector").and_then(Value::as_str) == Some(vector_id))
         .ok_or_else(|| anyhow!("auth session proof fixture missing case {vector_id}"))
 }
 
@@ -751,7 +751,7 @@ fn run_http_signature_boundary_rows(vector: &Value, field: &str) -> Result<()> {
 pub fn run_http_signature_freshness_boundaries_vector() -> Result<()> {
     let fixture = auth_session_proof_fixture()?;
     let vector = case(&fixture, VECTOR_ID_HTTP_SIGNATURE_FRESHNESS_BOUNDARIES)?;
-    if required_str(vector, "freshness_profile_id")? != HTTP_SIGNATURE_FRESHNESS_PROFILE_ID
+    if required_str(vector, "freshness_profile")? != HTTP_SIGNATURE_FRESHNESS_PROFILE_ID
         || required_i64(vector, "max_signature_lifetime_seconds")?
             != HTTP_SIGNATURE_MAX_LIFETIME_SECONDS
         || required_i64(vector, "created_skew_seconds")? != HTTP_SIGNATURE_CREATED_SKEW_SECONDS

@@ -150,7 +150,7 @@ pub async fn run() -> Result<()> {
     let mut next = current.restate(current.policy_revision + 1);
     next.federation_policy = Some(serde_json::from_value(json!("closed"))?);
     next.join_policy = Some(serde_json::from_value(json!({"gates":[{
-        "gate_id":"source-local-deny","kind":"principal_admission","denied_account_ids":[carol_account]
+        "gate_key":"source-local-deny","kind":"principal_admission","denied_account_ids":[carol_account]
     }],"combinator":"all"}))?);
     let change = alice
         .author_realm_setting(

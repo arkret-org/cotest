@@ -59,7 +59,7 @@ fn all_published_runner_kinds_and_active_vector_sources_resolve() -> Result<()> 
         if row["status"] != "active" {
             continue;
         }
-        let id = row["vector_id"].as_str().context("vector id")?;
+        let id = row["vector"].as_str().context("vector id")?;
         ensure!(active.insert(id), "duplicate {id}");
         let mut matches = 0;
         for path in

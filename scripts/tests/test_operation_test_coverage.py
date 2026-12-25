@@ -63,8 +63,8 @@ class OperationTestCoverageTests(unittest.TestCase):
             json.dumps(
                 {
                     "operations": [
-                        {"operation_id": OP_ONE, "http": "GET /_arkret/describe"},
-                        {"operation_id": OP_TWO, "http": "GET /_arkret/self/events"},
+                        {"operation": OP_ONE, "http": "GET /_arkret/describe"},
+                        {"operation": OP_TWO, "http": "GET /_arkret/self/events"},
                     ]
                 }
             ),

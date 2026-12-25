@@ -250,7 +250,7 @@ pub(super) async fn provision(
     let secret = group.export_content_root(&context)?;
     let root = ContentRootBackupEntry {
         item_kind: ContentRootItemKind::ContentEpochRoot,
-        secret_id: "recovery_inventory_message".into(),
+        secret_key: "recovery_inventory_message".into(),
         root_ref: arkret_crypto::content_history::content_root_ref(&secret, &context)?,
         root_context: context,
         root_base64url: secret,
@@ -456,9 +456,7 @@ pub(super) async fn verify(
         .error_for_status()?
         .bytes()
         .await?;
-    ensure!(
-        reference.as_str() == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(&body))
-    );
+    ensure!(reference == &arkret_wire::BlobRef::from_bytes(&body));
     let inventory: ContentRecoveryInventory = serde_json::from_slice(&body)?;
     let digest = arkret_crypto::content_history::recovery_inventory_digest(&inventory)?;
     ensure!(

@@ -114,13 +114,13 @@ async fn non_event_grant_source_id(fixture: &Fixture, event: &Event) -> Option<S
     #[derive(diesel::QueryableByName)]
     struct Row {
         #[diesel(sql_type = Nullable<Text>)]
-        install_id: Option<String>,
+        install_handle: Option<String>,
     }
     let mut conn = fixture.pool.get().await.unwrap();
-    diesel::sql_query("SELECT install_id FROM applet_grant_registration_sources WHERE realm_id=$1 AND grant_id=$2")
+    diesel::sql_query("SELECT install_handle FROM applet_grant_registration_sources WHERE realm_id=$1 AND grant_id=$2")
         .bind::<Text, _>(event.require_realm_id().unwrap().as_str())
         .bind::<Text, _>(arkret_wire::GrantId::from_event_id(&event.event_id).as_str())
-        .get_result::<Row>(&mut conn).await.unwrap().install_id
+        .get_result::<Row>(&mut conn).await.unwrap().install_handle
 }
 
 async fn non_event_grant_refused(fixture: &Fixture, event: &Event, label: &str) {
@@ -211,7 +211,8 @@ async fn non_event_grant_revoke_installation(fixture: &Fixture, unit: &AppletFor
     .await;
     assert_eq!(status, StatusCode::OK, "real installation revoke: {value}");
     let outcome: AppletRevokeResponseBody = serde_json::from_value(value).unwrap();
-    assert!(!outcome.local_effect_refs.is_empty());
+    assert!(!outcome.applied_fence_refs.is_empty());
+    assert!(outcome.revoked_widget_token_ids.is_empty());
     let record = fixture
         .state
         .test_persistence()
@@ -297,7 +298,7 @@ pub(super) async fn run_non_event_grant_sources(pool: PgPool) {
             boxed_step(|| non_event_grant_source_id(fixture, &event))
                 .await
                 .as_deref(),
-            Some(first_outcome.install_id.as_str())
+            Some(first_outcome.install_handle.as_str())
         );
         assert_eq!(
             fixture
@@ -424,7 +425,7 @@ pub(super) async fn run_non_event_grant_sources(pool: PgPool) {
             boxed_step(|| non_event_grant_source_id(fixture, &event))
                 .await
                 .as_deref(),
-            Some(second_outcome.install_id.as_str())
+            Some(second_outcome.install_handle.as_str())
         );
         let commit = non_event_grant_accepted_response(
             &event,

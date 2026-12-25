@@ -323,6 +323,8 @@ pub async fn run_agent_claim_expiry_production() -> Result<crate::conformance::S
         )
         .await?,
     );
+    let deactivate_expected_commit_id =
+        super::current_agent_status_commit_id(&controller, &agent.agent_pcr).await?;
     let event = sign(
         arkret_event_draft::build_agent_deactivate_intent(
             ActorId::account(agent.agent_account.clone()),
@@ -331,6 +333,7 @@ pub async fn run_agent_claim_expiry_production() -> Result<crate::conformance::S
                 realm_id: agent.agent_pcr.clone(),
             },
             agent.delegation.clone(),
+            deactivate_expected_commit_id,
             arkret_event_draft::AgentLifecycleState::Active,
             None,
             arkret_canonical::Timestamp::now(),

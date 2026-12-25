@@ -61,7 +61,7 @@ pub fn run_schema_validation_suite() -> Result<()> {
     let mut seen_ids = BTreeMap::new();
 
     for entry in registry_entries {
-        let schema_id = required_str(entry, "schema_id")?;
+        let schema_id = required_str(entry, "schema")?;
         let file = required_str(entry, "file")?;
         let path = root.join(file);
         let raw = fs::read_to_string(&path)

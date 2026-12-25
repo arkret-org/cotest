@@ -74,10 +74,7 @@ pub(super) async fn run(
     )
     .await?;
     let (info, tree) = group.public_group_state_bytes()?;
-    ensure!(
-        final_state.public_tree_ref.as_str()
-            == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(&tree))
-    );
+    ensure!(final_state.public_tree_ref == arkret_wire::BlobRef::from_bytes(&tree));
     let final_leaves = arkret::MlsPublicGroupTracker::from_external(
         &info,
         &tree,

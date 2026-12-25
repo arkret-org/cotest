@@ -602,7 +602,7 @@ struct RequestRow {
     state: RequestState,
     expires_at: Timestamp,
     accepted_event_id: String,
-    rejection_id: Option<String>,
+    rejection_handle: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -892,7 +892,7 @@ impl Station {
                 let key = (
                     owner_key,
                     payload.agent_id.as_str().to_owned(),
-                    payload.request_id.clone(),
+                    payload.request_id.to_string(),
                 );
                 if self.requests.contains_key(&key) {
                     return Err(ErrorCode::DuplicateConflict);
@@ -906,7 +906,7 @@ impl Station {
                         state: RequestState::Requested,
                         expires_at: payload.expires_at,
                         accepted_event_id: event_id.clone(),
-                        rejection_id: None,
+                        rejection_handle: None,
                     },
                 );
                 ActorPrivateEventSubmitResponseBody::AgentActionRequest {
@@ -918,12 +918,12 @@ impl Station {
                 let rejection_key = (
                     owner_key.clone(),
                     agent.clone(),
-                    payload.rejection_id.clone(),
+                    payload.rejection_handle.clone(),
                 );
                 if self.rejections.contains_key(&rejection_key) {
                     return Err(ErrorCode::DuplicateConflict);
                 }
-                let request_key = (owner_key, agent, payload.request_id.clone());
+                let request_key = (owner_key, agent, payload.request_id.to_string());
                 let Some(target) = self.requests.get_mut(&request_key) else {
                     return Err(ErrorCode::FailedPrecondition);
                 };
@@ -931,9 +931,9 @@ impl Station {
                     return Err(ErrorCode::FailedPrecondition);
                 }
                 target.state = RequestState::Rejected;
-                target.rejection_id = Some(payload.rejection_id.clone());
+                target.rejection_handle = Some(payload.rejection_handle.clone());
                 self.rejections
-                    .insert(rejection_key, payload.request_id.clone());
+                    .insert(rejection_key, payload.request_id.to_string());
                 ActorPrivateEventSubmitResponseBody::AgentActionReject {
                     accepted_event_id: event.event_id.clone(),
                 }
@@ -1248,8 +1248,8 @@ mod tests {
     #[test]
     fn a_draft_rejection_target_is_not_a_request_payload() {
         let without_request = json!({
-            "rejection_id": "rejection-001",
-            "draft_id": "draft-001",
+            "rejection_handle": "rejection-001",
+            "draft_handle": "draft-001",
             "agent_id": "ak:did_core:web:agent.example",
             "rejected_at": "2026-09-26T00:58:00.000Z"
         });

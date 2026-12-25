@@ -460,11 +460,7 @@ pub(super) fn commit_payload(
 }
 
 pub(super) fn public_material_ref(bytes: &[u8]) -> arkret_wire::BlobRef {
-    arkret_wire::BlobRef::new(format!(
-        "ak:blob:{}",
-        arkret_canonical::sha256_digest(bytes)
-    ))
-    .unwrap()
+    arkret_wire::BlobRef::from_bytes(bytes)
 }
 
 pub(super) async fn content_material(
@@ -1260,7 +1256,7 @@ pub(super) async fn verify_runtime_message(
         committed_event_ref.stream_position += 1;
     }
     let request = arkret_models_identity::signer_key_operations::SignerKeysQueryRequestBody {
-        known_endpoint_bundle_ids: Vec::new(),
+        known_endpoint_bundle_refs: Vec::new(),
         request_id: format!("ak:request:{}", uuid::Uuid::now_v7())
             .parse()
             .unwrap(),

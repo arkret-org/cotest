@@ -79,8 +79,8 @@ async fn websocket_window(
     .await?;
     let next = ws::until(&mut socket, |frame| {
         matches!(frame, WebSocketServerFrame::Data {
-        channel_id, payload: WebSocketDataPayload::Account(frame)
-    } if channel_id == channel && frame.sidecar_windows.as_ref().is_some_and(|windows| !windows.is_empty()))
+        channel_key, payload: WebSocketDataPayload::Account(frame)
+    } if channel_key == channel && frame.sidecar_windows.as_ref().is_some_and(|windows| !windows.is_empty()))
     })
     .await?;
     let WebSocketServerFrame::Data {
@@ -188,9 +188,9 @@ async fn resume_after_sibling_creation(
         loop {
             match ws::next(&mut socket).await? {
                 WebSocketServerFrame::Data {
-                    channel_id,
+                    channel_key,
                     payload: WebSocketDataPayload::Account(frame),
-                } if channel_id == channel => {
+                } if channel_key == channel => {
                     frame.validate()?;
                     ensure!(frame.realms_page.is_none());
                     for entry in frame.sidecar_windows.iter().flatten() {
@@ -206,10 +206,10 @@ async fn resume_after_sibling_creation(
                     }
                 }
                 WebSocketServerFrame::ChannelControl {
-                    channel_id,
+                    channel_key,
                     payload: WebSocketChannelControlPayload::Account(frame),
                     ..
-                } if channel_id == channel => {
+                } if channel_key == channel => {
                     frame.validate()?;
                     ensure!(frame.interrupt()?.is_none());
                     if frame.kind == AccountSubscribeFrameKind::CatchupComplete {
@@ -218,10 +218,10 @@ async fn resume_after_sibling_creation(
                     }
                 }
                 WebSocketServerFrame::ChannelControl {
-                    channel_id,
+                    channel_key,
                     payload: WebSocketChannelControlPayload::Heartbeat(_),
                     ..
-                } if channel_id == channel => {}
+                } if channel_key == channel => {}
                 WebSocketServerFrame::ChannelError { error, .. } => {
                     bail!("Agent continuation refused: {}", error.code)
                 }
@@ -408,7 +408,7 @@ fn signer_query(
         .account_device_producer()?
         .context("missing controller device")?;
     Ok(arkret::SignerKeysQueryRequestBody {
-        known_endpoint_bundle_ids: Vec::new(),
+        known_endpoint_bundle_refs: Vec::new(),
         request_id: RequestId::new(format!("ak:request:{}", unique_uuid7()))?,
         stream_ref: full.commit.stream_ref.clone(),
         recipient_account_id: Some(account.clone()),

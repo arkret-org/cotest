@@ -544,7 +544,7 @@ async fn run_at_accepted_mls(
         .join("/_arkret/self/calls/media-tokens/issue")?
         .to_string();
     let media: RealmMediaServiceValue = serde_json::from_value(
-        serde_json::json!({"service_id":holder.account.station_id,"foci":[{"focus_id":"consent-native","focus_kind":"arkret_native","token_endpoint":endpoint,"connect_url":holder.client.sdk().base_url().to_string()}]}),
+        serde_json::json!({"service_id":holder.account.station_id,"foci":[{"focus_handle":"consent-native","focus_kind":"arkret_native","token_endpoint":endpoint,"connect_url":holder.client.sdk().base_url().to_string()}]}),
     )?;
     media.validate()?;
     let event = sender
@@ -872,7 +872,7 @@ fn run_call_cases<'a>(
                     call_id: call.clone(),
                     actor_id: holder.actor.clone(),
                     endpoint: member_endpoint(holder),
-                    focus_id: "consent-native".into(),
+                    focus_handle: "consent-native".into(),
                     capability_refs: None,
                     desired_media: Some(
                         arkret_models_collaboration::objects::media::CallMediaDesiredMedia {
@@ -938,7 +938,7 @@ fn run_call_cases<'a>(
                             serde_json::to_value(&response.participant_binding)?)?),
                         media: Some(arkret_models_collaboration::events_payloads::call::CallParticipantMedia {
                             audio: Some(true), video: Some(video), screen: Some(false),
-                        }), focus_id: Some("consent-native".into()),
+                        }), focus_handle: Some("consent-native".into()),
                     },
                 }), moderation_delta: None,
             })?,
@@ -980,7 +980,7 @@ fn run_call_cases<'a>(
                                 "ak:rtc_participant:01964137-0000-7000-8000-00000000dead".into();
                         }
                     }
-                    "focus" => invalid.focus_id = "another-focus".into(),
+                    "focus" => invalid.focus_handle = "another-focus".into(),
                     "call" => {
                         invalid.call_id =
                             "ak:call:ARzVic5s2NUShp82C8GPo-shbkm7isUWyvILLThc3aNL".parse()?

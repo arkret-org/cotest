@@ -84,7 +84,7 @@ fn copy_endpoint_originals(src: &mut Transaction<'_>, dst: &mut Transaction<'_>)
         JOIN canonical_events e ON e.pk=c.event_pk WHERE k.commit_id IN ({ORIGINALS}) AND k.producer_source_fact IS NOT NULL").replace("@realm",REALM);
     for row in src.query(&originals, &[])? {
         let fact: Fact = serde_json::from_value(row.get(0))?;
-        let Some(id) = fact.user_bundle_id() else {
+        let Some(id) = fact.user_bundle_ref() else {
             continue;
         };
         let full = arkret_wire::CommittedEventFullView {
@@ -97,18 +97,18 @@ fn copy_endpoint_originals(src: &mut Transaction<'_>, dst: &mut Transaction<'_>)
             Fact::AgentRuntime(f) => &f.authorization_event_ref,
             _ => anyhow::bail!("unexpected user certificate source"),
         };
-        let original: serde_json::Value = src.query_one("SELECT original FROM endpoint_authority_bundles WHERE bundle_id=$1 UNION SELECT original FROM endpoint_remote_bundles WHERE bundle_id=$1", &[&id.as_str()])?.get(0);
+        let original: serde_json::Value = src.query_one("SELECT original FROM endpoint_authority_bundles WHERE endpoint_bundle_ref=$1 UNION SELECT original FROM endpoint_remote_bundles WHERE endpoint_bundle_ref=$1", &[&id.as_str()])?.get(0);
         let entry: arkret_wire::EndpointAuthBundleEntry = serde_json::from_value(original.clone())?;
         entry.validate_content_address()?;
         ensure!(
-            &entry.endpoint_bundle_id == id,
+            &entry.endpoint_bundle_ref == id,
             "frozen public endpoint certificate differs from the committed ID"
         );
         let account = arkret_canonical::canonical_json_string(&entry.bundle.account_id)?;
         let at: String = row.get(3);
-        let accepted = dst.execute("INSERT INTO endpoint_remote_bundles(bundle_id,account_key,authorization_ref,original,observed_at)
+        let accepted = dst.execute("INSERT INTO endpoint_remote_bundles(endpoint_bundle_ref,account_key,authorization_ref,original,observed_at)
             VALUES($1,$2,$3,$4,$5::text::timestamptz)
-            ON CONFLICT(bundle_id) DO UPDATE SET original=EXCLUDED.original
+            ON CONFLICT(endpoint_bundle_ref) DO UPDATE SET original=EXCLUDED.original
             WHERE endpoint_remote_bundles.original=EXCLUDED.original AND endpoint_remote_bundles.authorization_ref=EXCLUDED.authorization_ref",
             &[&id.as_str(),&account,&authorization.as_str(),&original,&at])?;
         ensure!(

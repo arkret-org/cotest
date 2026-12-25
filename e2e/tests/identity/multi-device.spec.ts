@@ -514,7 +514,7 @@ async function publishRecoveryAvatar(user: JointUserPage) {
   expect((await published.json()).commit?.event_id).toBe(event.event_id);
   const avatar = event.payload.patch.avatar_blob_ref;
   const blob = typeof avatar === "string" ? avatar : avatar?.$op === "set" ? avatar.value : undefined;
-  expect(blob).toMatch(/^ak:blob:sha256:[a-f0-9]{64}$/);
+  expect(blob).toMatch(/^ak:blob:[A-Za-z0-9_-]{44}$/);
   const image = user.page.locator(".settings-avatar-preview img");
   await expect(image).toHaveAttribute("src", /^data:image\//);
   return (await image.getAttribute("src"))!;

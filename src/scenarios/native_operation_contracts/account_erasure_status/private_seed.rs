@@ -47,7 +47,7 @@ pub(super) async fn seed(source: &mut Deployment) -> Result<Value> {
         &kek,
         vec![SecretStorageSecret {
             item_kind: SecretStorageItemKind::MlsGroupSecretsBackupKey,
-            secret_id: "mls_group_secrets_backup_key".into(),
+            secret_key: "mls_group_secrets_backup_key".into(),
             secret_base64url: arkret_wire::Base64UrlString::new(
                 arkret_canonical::base64url_encode(secret.as_ref()),
             )

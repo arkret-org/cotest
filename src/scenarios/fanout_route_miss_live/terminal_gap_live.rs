@@ -285,7 +285,7 @@ async fn closure_checks(
             serde_json::from_value(serde_json::to_value(&target.payload)?)?;
         ensure!(
             lifecycle["current_commit_id"] == commit.commit_id.as_str()
-                && lifecycle["value"] == payload.to_value()?
+                && lifecycle["value"] == serde_json::to_value(payload.to_current_value())?
         );
     }
     // The same member already completed a real signed join at this Origin.

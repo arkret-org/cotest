@@ -134,7 +134,7 @@ fn verify_security_evidence_mapping(fixture: &Value) -> Result<()> {
     );
     let evidence = &rows[0];
     ensure!(
-        required_str(evidence, "vector_id")? == VECTOR_ID_ACCOUNT_STATUS_ISSUER_LEDGER,
+        required_str(evidence, "vector")? == VECTOR_ID_ACCOUNT_STATUS_ISSUER_LEDGER,
         "issuer-ledger security evidence vector drifted"
     );
     ensure!(

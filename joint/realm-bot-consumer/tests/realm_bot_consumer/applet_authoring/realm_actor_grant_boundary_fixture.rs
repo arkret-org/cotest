@@ -227,7 +227,7 @@ async fn grant_boundary_historical_source(
         .unwrap();
     assert_eq!(expected.service_key(), Some(&source.key));
     let query = arkret_models_identity::SignerKeysQueryRequestBody {
-        known_endpoint_bundle_ids: Vec::new(),
+        known_endpoint_bundle_refs: Vec::new(),
         request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))
             .unwrap(),
         stream_ref: arkret_wire::StreamRef::Realm {

@@ -253,7 +253,7 @@ pub(super) async fn run() -> Result<()> {
         let empty: ProviderDirectory = serde_json::from_value(empty_directory.clone())?;
         empty.validate()?;
         ensure!(!empty.mimi.features.iter().any(|v|v == "proxy_download")
-            && !empty.mimi.endpoints.iter().any(|v|v.endpoint_id == "proxy_download"),
+            && !empty.mimi.endpoints.iter().any(|v|v.endpoint_kind == "proxy_download"),
             "empty public deployment advertised an unavailable download capability");
         let initial_room = format!("{}/rooms/{strand}",empty.mimi.provider_id);
         let initial_request: MimiProxyDownloadRequestBody = serde_json::from_value(json!({"asset_ref":refs[0],
@@ -266,7 +266,7 @@ pub(super) async fn run() -> Result<()> {
         directory.validate()?;
         ensure!(directory.service_id == *station.service_id() && directory.mimi.features.iter().any(|v|v == "proxy_download"),
             "configured facade did not advertise its actual proxy capability");
-        let endpoint = directory.mimi.endpoints.iter().filter(|row|row.endpoint_id == "proxy_download").collect::<Vec<_>>();
+        let endpoint = directory.mimi.endpoints.iter().filter(|row|row.endpoint_kind == "proxy_download").collect::<Vec<_>>();
         let [endpoint] = endpoint.as_slice() else {anyhow::bail!("signed proxy endpoint is not unique")};
         let path = endpoint.relative_path.as_str();
         let effective = reqwest::Url::parse(&directory.mimi.base_url)?.join(path)?;
@@ -353,7 +353,7 @@ pub(super) async fn run() -> Result<()> {
         let cold_directory: ProviderDirectory = serde_json::from_value(cold_directory_value.clone())?;
         cold_directory.validate()?;
         ensure!(!cold_directory.mimi.features.iter().any(|v|v == "proxy_download")
-            && !cold_directory.mimi.endpoints.iter().any(|v|v.endpoint_id == "proxy_download"),
+            && !cold_directory.mimi.endpoints.iter().any(|v|v.endpoint_kind == "proxy_download"),
             "withdrawn public deployment still advertised download");
         let cold_originals = effects::snapshot(station.owned_database_url().context("cold native asset database")?,&realm,&refs).await?;
         ensure!(cold_originals == final_originals,"configuration restart rewrote accepted asset originals");

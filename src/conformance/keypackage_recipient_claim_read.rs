@@ -377,7 +377,7 @@ impl World {
         };
         let leaf = arkret_mls::author_leaf_from_key_package_bytes(&bytes, 0)?;
         let mut proof = arkret_models_crypto::KeyPackageClaimAttestation {
-            endpoint_bundle_id: arkret_mls::endpoint_bundle_id_from_key_package_bytes(&bytes)?,
+            endpoint_bundle_ref: arkret_mls::endpoint_bundle_ref_from_key_package_bytes(&bytes)?,
             leaf_allocation_digest: None,
             issuer_station_id: self.station_id.clone(),
             source_station_id: self.station_id.clone(),

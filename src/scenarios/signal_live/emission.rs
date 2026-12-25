@@ -263,7 +263,8 @@ async fn transition(
             (
                 alice,
                 EventKind::RealmTombstone,
-                RealmTombstonePayload::new(RealmId::new(successor)?, "migration").to_value()?,
+                RealmTombstonePayload::new(None, RealmId::new(successor)?, "migration")
+                    .to_value()?,
             )
         }
     };

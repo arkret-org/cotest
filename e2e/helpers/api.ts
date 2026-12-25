@@ -38,6 +38,7 @@ export type ApiRealmOpts = {
 
 export type ApiMessage = {
   event_id: string;
+  commit_id: string;
   creation_context: {
     strand_id: string;
     created_by: SignedEvent["actor_id"];
@@ -203,12 +204,13 @@ export async function sendPlaintextMessageViaApi(
       },
     },
   });
-  await submitSignedEventApi(request, token, envelope, {
+  const outcome = await submitSignedEventApi(request, token, envelope, {
     server: opts.server,
     context: `send message ${body}`,
   });
   return {
     event_id: String(envelope.event_id),
+    commit_id: String((outcome.commit as Record<string, unknown>).commit_id),
     // A later revision signs these exact creation facts, never a new timestamp.
     creation_context: { strand_id: strandId, created_by: envelope.actor_id, created_at: envelope.created_at },
     realm_id: realmId,

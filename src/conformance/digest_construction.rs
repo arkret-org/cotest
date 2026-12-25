@@ -28,7 +28,7 @@ pub fn run_digest_construction_known_answers() -> Result<()> {
     )?;
     let construction_ids = constructions
         .iter()
-        .map(|row| required_str(row, "construction_id"))
+        .map(|row| required_str(row, "construction"))
         .collect::<Result<BTreeSet<_>>>()?;
 
     let kats = load_kats()?;

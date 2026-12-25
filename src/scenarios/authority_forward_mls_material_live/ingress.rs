@@ -44,7 +44,7 @@ impl Scene {
         // The owned origin signs each final candidate, including deliberate faults.
         let value: Value = tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-            Ok(db.query_one("SELECT jsonb_build_object('archive',e.evidence_json,'endpoint',b.original) FROM forwarded_producer_device_evidence e JOIN endpoint_remote_bundles b ON b.bundle_id=e.evidence_json #>> '{evidence,endpoint_liveness_attestation,endpoint_bundle_id}' WHERE e.device_id=$1 ORDER BY e.attested_at DESC LIMIT 1", &[&device])?.get(0))
+            Ok(db.query_one("SELECT jsonb_build_object('archive',e.evidence_json,'endpoint',b.original) FROM forwarded_producer_device_evidence e JOIN endpoint_remote_bundles b ON b.endpoint_bundle_ref=e.evidence_json #>> '{evidence,endpoint_liveness_attestation,endpoint_bundle_ref}' WHERE e.device_id=$1 ORDER BY e.attested_at DESC LIMIT 1", &[&device])?.get(0))
         }).await??;
         let mut evidence: ForwardAccountDeviceSignerEvidence =
             serde_json::from_value(value["archive"]["evidence"].clone())?;
@@ -79,7 +79,7 @@ impl Scene {
             arkret_signatures::device_projection::sign_endpoint_liveness_attestation(
                 evidence
                     .endpoint_liveness_attestation
-                    .endpoint_bundle_id
+                    .endpoint_bundle_ref
                     .clone(),
                 evidence
                     .endpoint_liveness_attestation
@@ -213,14 +213,18 @@ impl Scene {
 
     async fn readdress(&self, publication: &mut Publication, suite: &str) -> Result<()> {
         let mut payload = serde_json::to_value(&publication.event.payload)?;
-        payload["group_info_ref"] = json!(format!(
-            "ak:blob:{}",
-            arkret_canonical::digest_with_suite(suite, &publication.info)?
-        ));
-        payload["ratchet_tree_ref"] = json!(format!(
-            "ak:blob:{}",
-            arkret_canonical::digest_with_suite(suite, &publication.tree)?
-        ));
+        payload["group_info_ref"] = json!(arkret_wire::BlobRef::from_content_digest(
+            &arkret_wire::Hash::new(arkret_canonical::digest_with_suite(
+                suite,
+                &publication.info
+            )?)?
+        )?);
+        payload["ratchet_tree_ref"] = json!(arkret_wire::BlobRef::from_content_digest(
+            &arkret_wire::Hash::new(arkret_canonical::digest_with_suite(
+                suite,
+                &publication.tree
+            )?)?
+        )?);
         publication.event = self
             .publisher
             .client

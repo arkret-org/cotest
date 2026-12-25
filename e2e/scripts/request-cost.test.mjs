@@ -59,8 +59,8 @@ test("WebSocket byte counts retain operation coordinates but no authentication p
   page.emit("websocket", socket);
   const secret = JSON.stringify({ kind: "authenticate", session_grant: "private-grant" });
   socket.emit("framesent", { payload: secret });
-  const open = JSON.stringify({ kind: "open", channel_id: "account-1",
-    operation_id: "ak.self.account.stream.subscribe.v1" });
+  const open = JSON.stringify({ kind: "open", channel_key: "account-1",
+    operation: "ak.self.account.stream.subscribe.v1" });
   socket.emit("framesent", { payload: open });
   socket.emit("framereceived", { payload: Buffer.from("opaque-content") });
   const value = await cost.snapshot();
@@ -68,8 +68,7 @@ test("WebSocket byte counts retain operation coordinates but no authentication p
   assert.equal(value.websocket[0].received_bytes, 14);
   assert.equal(value.websocket[0].requested_channels.length, 1);
   assert.equal(value.websocket[0].opened_channels.length, 0);
-  const opened = JSON.stringify({ kind: "opened", channel_id: "account-1",
-    operation_id: "ak.self.account.stream.subscribe.v1" });
+  const opened = JSON.stringify({ kind: "opened", channel_key: "account-1" });
   socket.emit("framereceived", { payload: opened });
   const accepted = await cost.snapshot();
   assert.equal(accepted.websocket[0].opened_channels.length, 1);
@@ -86,12 +85,12 @@ test("channel discriminator counts distinguish idle transport from delivered Acc
   page.emit("websocket", socket);
   const send = frame => socket.emit("framesent", { payload: JSON.stringify(frame) });
   const receive = frame => socket.emit("framereceived", { payload: JSON.stringify(frame) });
-  send({ kind: "open", channel_id: "account-1", operation_id: "ak.self.account.stream.subscribe.v1" });
-  receive({ kind: "opened", channel_id: "account-1", operation_id: "ak.self.account.stream.subscribe.v1" });
-  receive({ kind: "data", channel_id: "account-1", payload: { kind: "delta", cursor: "private-cursor", contacts: ["private-content"] } });
-  receive({ kind: "control", frame_scope: "channel", channel_id: "account-1", payload: { kind: "heartbeat" } });
-  receive({ kind: "ping", nonce: "private-challenge" });
-  receive({ kind: "private-kind", channel_id: "account-1", payload: { kind: "private-payload-kind" } });
+  send({ kind: "open", channel_key: "account-1", operation: "ak.self.account.stream.subscribe.v1" });
+  receive({ kind: "opened", channel_key: "account-1" });
+  receive({ kind: "data", channel_key: "account-1", payload: { kind: "delta", cursor: "private-cursor", contacts: ["private-content"] } });
+  receive({ kind: "control", frame_scope: "channel", channel_key: "account-1", payload: { kind: "heartbeat" } });
+  receive({ kind: "ping", ping_nonce: "private-challenge" });
+  receive({ kind: "private-kind", channel_key: "account-1", payload: { kind: "private-payload-kind" } });
   socket.emit("socketerror", "private-error-message");
   socket.emit("close");
   const value = await cost.snapshot();

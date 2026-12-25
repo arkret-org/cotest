@@ -555,7 +555,7 @@ async fn ghost_external_uniqueness(
     );
     let external = GhostExternalRef {
         protocol: "fixture".into(),
-        instance_id: "bridge-native".into(),
+        external_instance_id: "bridge-native".into(),
         external_user_id: format!("external-{}", uuid::Uuid::now_v7()),
     };
     let create = |name: &str| {

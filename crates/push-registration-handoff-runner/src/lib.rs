@@ -180,7 +180,7 @@ async fn replay(h: &Harness) -> Result<usize> {
             .await?
             .is_some_and(|r| r.push_key.as_str() == "provider-replay")
     );
-    ensure!(count(h, &source, req.registration_id().as_str()).await? == 1);
+    ensure!(count(h, &source, req.push_registration_handle().as_str()).await? == 1);
     Ok(4)
 }
 
@@ -202,7 +202,7 @@ async fn conflict(h: &Harness) -> Result<usize> {
             .await?
             .is_some_and(|r| r.push_key.as_str() == "provider-original")
     );
-    ensure!(count(h, &source, a.registration_id().as_str()).await? == 1);
+    ensure!(count(h, &source, a.push_registration_handle().as_str()).await? == 1);
     Ok(4)
 }
 
@@ -212,7 +212,7 @@ async fn supersede(h: &Harness) -> Result<usize> {
     let new = active(
         "registration_successor_00000001",
         "provider-new",
-        Some(old.registration_id().as_str()),
+        Some(old.push_registration_handle().as_str()),
     )?;
     let mut new = new;
     if let PushRegistrationHandoffRequestBody::Active { push_target_id, .. } = &mut new {
@@ -233,7 +233,7 @@ async fn supersede(h: &Harness) -> Result<usize> {
         resolve(h, &source, &new)
             .await?
             .is_some_and(
-                |r| r.registration_id.as_str() == new.registration_id().as_str()
+                |r| r.push_registration_handle.as_str() == new.push_registration_handle().as_str()
                     && r.push_key.as_str() == "provider-new"
             )
     );
@@ -295,7 +295,7 @@ async fn identities(h: &Harness) -> Result<usize> {
         resolve(
             h,
             &source,
-            &variant(req.registration_id().as_str(), TARGET_B)?
+            &variant(req.push_registration_handle().as_str(), TARGET_B)?
         )
         .await?
         .is_none()
@@ -313,7 +313,7 @@ async fn identities(h: &Harness) -> Result<usize> {
     let cross = active(
         "registration_cross_station_00001",
         "provider-cross",
-        Some(req.registration_id().as_str()),
+        Some(req.push_registration_handle().as_str()),
     )?;
     must_conflict(
         h.store.apply(other, h.gateway.clone(), cross).await,
@@ -340,7 +340,7 @@ async fn tenants(h: &Harness) -> Result<usize> {
     ensure!(resolve(h, &a, &req).await?.is_some());
     ensure!(resolve(h, &b, &req).await?.is_some());
     ensure!(resolve(h, &c, &req).await?.is_none());
-    ensure!(total_count(h, req.registration_id().as_str()).await? == 2);
+    ensure!(total_count(h, req.push_registration_handle().as_str()).await? == 2);
     Ok(7)
 }
 
@@ -376,7 +376,7 @@ async fn resolve(
         .resolve(
             source,
             request.push_target_id(),
-            request.registration_id(),
+            request.push_registration_handle(),
             "https://gateway.example/",
         )
         .await
@@ -500,20 +500,20 @@ fn active(
     key: &str,
     supersedes: Option<&str>,
 ) -> Result<PushRegistrationHandoffRequestBody> {
-    let mut v = json!({"registration_id":id,"push_target_id":TARGET_A,"state":"active","push_key":key,"platform":"apns","app_id":"org.arkret.cotest","visible_notification_opted_in":false});
+    let mut v = json!({"push_registration_handle":id,"push_target_id":TARGET_A,"state":"active","push_key":key,"platform":"apns","app_id":"org.arkret.cotest","visible_notification_opted_in":false});
     if let Some(old) = supersedes {
-        v["supersedes_registration_id"] = json!(old);
+        v["supersedes_push_registration_handle"] = json!(old);
     }
     Ok(serde_json::from_value(v)?)
 }
 fn revoked(req: &PushRegistrationHandoffRequestBody) -> Result<PushRegistrationHandoffRequestBody> {
     Ok(serde_json::from_value(
-        json!({"registration_id":req.registration_id(),"push_target_id":req.push_target_id(),"state":"revoked"}),
+        json!({"push_registration_handle":req.push_registration_handle(),"push_target_id":req.push_target_id(),"state":"revoked"}),
     )?)
 }
 fn variant(installation: &str, target: &str) -> Result<PushRegistrationHandoffRequestBody> {
     Ok(serde_json::from_value(
-        json!({"registration_id":installation,"push_target_id":target,"state":"active","push_key":"unused","visible_notification_opted_in":false}),
+        json!({"push_registration_handle":installation,"push_target_id":target,"state":"active","push_key":"unused","visible_notification_opted_in":false}),
     )?)
 }
 fn core(value: &str) -> Result<DidCoreId> {
@@ -548,20 +548,20 @@ async fn query_count(h: &Harness, where_sql: String, values: Vec<String>) -> Res
 async fn count(h: &Harness, source: &DidCoreId, id: &str) -> Result<i64> {
     query_count(
         h,
-        "source_station_id=$1 AND registration_id=$2".into(),
+        "source_station_id=$1 AND push_registration_handle=$2".into(),
         vec![source.as_str().into(), id.into()],
     )
     .await
 }
 async fn total_count(h: &Harness, id: &str) -> Result<i64> {
-    query_count(h, "registration_id=$1".into(), vec![id.into()]).await
+    query_count(h, "push_registration_handle=$1".into(), vec![id.into()]).await
 }
 async fn active_count(
     h: &Harness,
     source: &DidCoreId,
     req: &PushRegistrationHandoffRequestBody,
 ) -> Result<i64> {
-    query_count(h, "source_station_id=$1 AND push_target_id=$2 AND registration_id=$3 AND state='active' AND successor_registration_id IS NULL".into(), vec![source.as_str().into(), req.push_target_id().as_str().into(), req.registration_id().as_str().into()]).await
+    query_count(h, "source_station_id=$1 AND push_target_id=$2 AND push_registration_handle=$3 AND state='active' AND successor_push_registration_handle IS NULL".into(), vec![source.as_str().into(), req.push_target_id().as_str().into(), req.push_registration_handle().as_str().into()]).await
 }
 
 fn fixture() -> Result<Vec<Case>> {

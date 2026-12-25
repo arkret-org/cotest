@@ -1279,8 +1279,8 @@ pub(crate) async fn assert_closed_upload_boundary(
         candidate,
     ));
     let mut mismatched = original.clone();
-    mismatched["endpoint_auth_bundles"][0]["endpoint_bundle_id"] =
-        json!(format!("ak:endpoint_bundle:sha256:{}", "0".repeat(64)));
+    mismatched["endpoint_auth_bundles"][0]["endpoint_bundle_ref"] =
+        json!("ak:endpoint_bundle:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
     negatives.push(("mismatched_endpoint_authorization".into(), mismatched));
     let mut duplicate = original.clone();
     let first = duplicate["endpoint_auth_bundles"][0].clone();
@@ -1408,7 +1408,7 @@ async fn expired_claim_recovery_matrix(
         serde_json::from_slice(&bytes)?;
     ensure!(
         status == StatusCode::OK
-            && revoked_result.revoked_keypackage_ids == unsigned_refs(&revoked)
+            && revoked_result.revoked_keypackage_digests == unsigned_refs(&revoked)
             && revoked_result.failures.is_empty(),
         "real target revoke failed: {status} {}",
         String::from_utf8_lossy(&bytes)

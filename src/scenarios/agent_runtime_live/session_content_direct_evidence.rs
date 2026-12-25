@@ -81,7 +81,7 @@ pub async fn run_agent_direct_content_session_boundary() -> Result<()> {
         &credential,
     )
     .await?;
-    ensure!(current.session_id != prior.session_id);
+    ensure!(current.session_chain_handle != prior.session_chain_handle);
     ensure!(
         current
             .scopes
@@ -137,7 +137,7 @@ pub async fn run_agent_direct_content_session_boundary() -> Result<()> {
     )
     .await?;
     ensure!(
-        claims.session_id == current.session_id
+        claims.session_chain_handle == current.session_chain_handle
             && claims.scopes == current.scopes
             && claims.scope_details == current.scope_details
     );

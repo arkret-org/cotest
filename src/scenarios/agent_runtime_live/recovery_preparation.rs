@@ -251,7 +251,7 @@ async fn exercise(
     let read = || replacement.get(&format!("/_arkret/self/blobs/{}", reference.as_str()));
     let bytes = read().send().await?.error_for_status()?.bytes().await?;
     ensure!(
-        reference.as_str() == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(&bytes)),
+        reference == &arkret_wire::BlobRef::from_bytes(&bytes),
         "replacement runtime received bytes outside its prepared inventory"
     );
     if current_endpoints_only {
@@ -391,8 +391,7 @@ async fn exercise(
             && inventory.pcr_cut == observed.pcr_cut
             && inventory.replacement.authorization_event_ref == event.event_id
             && arkret_canonical::canonical_json_bytes(&inventory)? == bytes
-            && reference.as_str()
-                == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(&bytes))
+            && reference == &arkret_wire::BlobRef::from_bytes(&bytes)
     );
     ensure!(
         observed

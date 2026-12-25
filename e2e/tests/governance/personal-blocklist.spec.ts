@@ -469,7 +469,7 @@ test.describe("personal blocklist", () => {
       {
         rules: [
           {
-            rule_id: `mute-${stamp}`,
+            rule_key: `mute-${stamp}`,
             enabled: true,
             actions: ["dont_notify"],
             conditions: { device_id: alice.deviceId, wakeup_kind: "message" },

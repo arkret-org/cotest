@@ -121,7 +121,10 @@ async fn verify_new_originals(
     patch.insert("display_name", "Recovered profile")?;
     let update = ActorProfileUpdatePayload {
         actor_profile_id: arkret_wire::ActorProfileId::from_event_id(&material.profile.event_id),
-        expected_commit_id:Some(Some(accepted_full_view(&member.client,&material.profile.event_id).await?.commit.commit_id)),
+        expected_commit_id: accepted_full_view(&member.client, &material.profile.event_id)
+            .await?
+            .commit
+            .commit_id,
         patch,
     };
     let event = private_event(

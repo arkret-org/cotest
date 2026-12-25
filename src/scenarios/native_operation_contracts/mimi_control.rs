@@ -166,7 +166,7 @@ pub(super) async fn exercise(
         &json!({"kind":"m.room.name","name":"native provider room update"}),
     )?;
     let receipt_request: MimiRoomUpdateRequestBody = serde_json::from_value(
-        json!({"mls_group_id":group,"update":{"kind":"m.room.name","payload":{"content_type":"application/json","payload_digest":arkret_canonical::sha256_digest(&bytes),"payload":arkret_canonical::base64url_encode(&bytes)}}}),
+        json!({"mls_group_id":group,"confirmed_transcript_digest":arkret_canonical::sha256_digest(&bytes),"update":{"kind":"m.room.name","payload":{"content_type":"application/json","payload_digest":arkret_canonical::sha256_digest(&bytes),"payload":arkret_canonical::base64url_encode(&bytes)}}}),
     )?;
     receipt_request.validate()?;
     let receipt = post(

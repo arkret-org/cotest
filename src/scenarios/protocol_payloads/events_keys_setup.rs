@@ -461,13 +461,13 @@ async fn inspect_device_directory(
         row_members,
         std::collections::BTreeSet::from([
             "device_projection".to_owned(),
-            "signer_evidence_id".to_owned(),
+            "signer_evidence_ref".to_owned(),
             "trust_algorithms".to_owned(),
         ]),
         "self keys/query row is not the closed client-facing shape: {queried_device}"
     );
     assert!(
-        queried_device["signer_evidence_id"]
+        queried_device["signer_evidence_ref"]
             .as_str()
             .is_some_and(|value| !value.is_empty()),
         "self row must keep the exact signer evidence reference it uses: {queried_device}"

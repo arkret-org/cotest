@@ -324,7 +324,7 @@ pub async fn run_agent_content_direct_production()
         "schema":"ak.schema.policy.v1","id":arkret_wire::PolicyId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64),
         "realm_id":unrelated,"policy_kind":"agent","default_effect":"allow",
         "created_by":ActorId::account(deployment.account.clone()),"created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
-        "rules":[{"rule_id":"unrelated_agent_read_deny","kind":"agent","effect":"deny",
+        "rules":[{"rule_key":"unrelated_agent_read_deny","kind":"agent","effect":"deny",
             "agent_target":{"kind":"agent","agent_account_id":agent.agent_account},"agent_operations":["read"]}]}),
     )?;
     policy.validate()?;

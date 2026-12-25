@@ -20,7 +20,7 @@ fn active_vector_with_missing_artifact_evidence_fails() -> Result<()> {
         &json!({
             "vectors": [
                 {
-                    "vector_id": "ak.vector.other.v1",
+                    "vector": "ak.vector.other.v1",
                     "expected_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
                 }
             ]
@@ -31,7 +31,7 @@ fn active_vector_with_missing_artifact_evidence_fails() -> Result<()> {
         &json!({
             "vectors": [
                 {
-                    "vector_id": "ak.vector.missing.v1",
+                    "vector": "ak.vector.missing.v1",
                     "status": "active",
                     "domain": "gate",
                     "source_refs": ["spec/v1/artifacts/fixtures/gate-fixture.json"]
@@ -65,7 +65,7 @@ fn active_doc_only_vector_is_lenient_only() -> Result<()> {
         &json!({
             "vectors": [
                 {
-                    "vector_id": "ak.vector.doc_only.v1",
+                    "vector": "ak.vector.doc_only.v1",
                     "status": "active",
                     "domain": "gate",
                     "source_refs": ["spec/v1/zh/conformance/conformance-vectors.md"]
@@ -116,7 +116,7 @@ fn fixture_backed_active_vector_is_certification_gate() -> Result<()> {
         &json!({
             "vectors": [
                 {
-                    "vector_id": "ak.vector.fixture_backed.v1",
+                    "vector": "ak.vector.fixture_backed.v1",
                     "status": "active",
                     "domain": "gate",
                     "source_refs": ["spec/v1/artifacts/fixtures/gate-fixture.json"]
@@ -155,7 +155,7 @@ fn fixture_evidence_tracks_current_bytes() -> Result<()> {
         &json!({
             "vectors": [
                 {
-                    "vector_id": "ak.vector.fixture_backed.v1",
+                    "vector": "ak.vector.fixture_backed.v1",
                     "expected_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
                 }
             ]
@@ -166,7 +166,7 @@ fn fixture_evidence_tracks_current_bytes() -> Result<()> {
         &json!({
             "vectors": [
                 {
-                    "vector_id": "ak.vector.fixture_backed.v1",
+                    "vector": "ak.vector.fixture_backed.v1",
                     "status": "active",
                     "domain": "gate",
                     "source_refs": ["spec/v1/artifacts/fixtures/gate-fixture.json"]
@@ -196,9 +196,9 @@ fn fixture_evidence_tracks_current_bytes() -> Result<()> {
 
 #[test]
 fn fixture_digest_normalizes_lf_crlf_and_cr() {
-    let lf = b"{\n  \"vector_id\": \"ak.vector.fixture_backed.v1\"\n}\n";
-    let crlf = b"{\r\n  \"vector_id\": \"ak.vector.fixture_backed.v1\"\r\n}\r\n";
-    let cr = b"{\r  \"vector_id\": \"ak.vector.fixture_backed.v1\"\r}\r";
+    let lf = b"{\n  \"vector\": \"ak.vector.fixture_backed.v1\"\n}\n";
+    let crlf = b"{\r\n  \"vector\": \"ak.vector.fixture_backed.v1\"\r\n}\r\n";
+    let cr = b"{\r  \"vector\": \"ak.vector.fixture_backed.v1\"\r}\r";
 
     assert_eq!(fixture_digest_hex(lf), fixture_digest_hex(crlf));
     assert_eq!(fixture_digest_hex(lf), fixture_digest_hex(cr));
@@ -216,7 +216,7 @@ fn reserved_vector_is_not_a_certification_gate() -> Result<()> {
         &json!({
             "vectors": [
                 {
-                    "vector_id": "ak.vector.reserved.v1",
+                    "vector": "ak.vector.reserved.v1",
                     "status": "reserved",
                     "domain": "gate",
                     "description": "Reserved until a machine fixture is published.",
@@ -248,7 +248,7 @@ fn unsupported_vector_with_reason_is_not_a_certification_gate() -> Result<()> {
         &json!({
             "vectors": [
                 {
-                    "vector_id": "ak.vector.unsupported.v1",
+                    "vector": "ak.vector.unsupported.v1",
                     "status": "unsupported",
                     "domain": "gate",
                     "description": "Unsupported until the corresponding feature profile exists.",

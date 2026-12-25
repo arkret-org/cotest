@@ -146,12 +146,15 @@ pub(super) async fn lifecycle(
     let scope = ScopeRef::Realm {
         realm_id: agent.agent_pcr.clone(),
     };
+    let expected_commit_id =
+        super::current_agent_status_commit_id(controller, &agent.agent_pcr).await?;
     let intent = match action {
         "pause" => arkret_event_draft::build_agent_pause_intent(
             actor,
             executor,
             scope,
             agent.delegation.clone(),
+            expected_commit_id,
             None,
             arkret_canonical::Timestamp::now(),
         )?,
@@ -160,6 +163,7 @@ pub(super) async fn lifecycle(
             executor,
             scope,
             agent.delegation.clone(),
+            expected_commit_id,
             arkret_canonical::Timestamp::now(),
         )?,
         "deactivate" => arkret_event_draft::build_agent_deactivate_intent(
@@ -167,6 +171,7 @@ pub(super) async fn lifecycle(
             executor,
             scope,
             agent.delegation.clone(),
+            expected_commit_id,
             arkret_event_draft::AgentLifecycleState::Active,
             None,
             arkret_canonical::Timestamp::now(),

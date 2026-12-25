@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
 use arkret_identifiers::{
-    AppletId, BackupId, BackupSeriesId, BlobId, BlockId, ConsentId, DeviceId, DeviceMessageId, Did,
+    AppletId, BackupId, BackupSeriesId, BlockId, ConsentId, DeviceId, DeviceMessageId, Did,
     InviteLocatorId, KeypackageClaimId, MessageStreamId, MlsWelcomeDeliveryId, PolicyId, ReceiptId,
     RecoverySessionId, RequestId, RtcParticipantId, ScheduledSendId, TransactionId,
 };
@@ -30,7 +30,7 @@ const OBJECT_IDENTITY_VECTOR_ID: &str = "ak.vector.object_identity.producer_allo
 struct FixtureRoot {
     runner: Runner,
 
-    vector_id: String,
+    vector: String,
     driver: Driver,
     parameters: Parameters,
     cases: Vec<Case>,
@@ -261,7 +261,6 @@ fn parse_typed_id(kind: &str, value: &str) -> Result<()> {
         "applet" => parse_id!(AppletId, value),
         "backup" => parse_id!(BackupId, value),
         "backup_series" => parse_id!(BackupSeriesId, value),
-        "blob" => parse_id!(BlobId, value),
         "block" => parse_id!(BlockId, value),
         "consent" => parse_id!(ConsentId, value),
         "device" => parse_id!(DeviceId, value),
@@ -418,7 +417,7 @@ pub fn run_producer_identity_suite() -> Result<ProducerIdentityExecution> {
     ensure!(fixture.runner.kind == "named_suite");
     ensure!(fixture.runner.entrypoint == PRODUCER_IDENTITY_ENTRYPOINT);
 
-    ensure!(fixture.vector_id == VECTOR_ID);
+    ensure!(fixture.vector == VECTOR_ID);
     validate_driver(&fixture)?;
 
     let mut stores = fixture
