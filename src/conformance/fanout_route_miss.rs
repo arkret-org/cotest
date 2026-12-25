@@ -63,12 +63,12 @@ pub fn run_fanout_route_miss_suite() -> Result<()> {
 fn validate_sdk_delivery_contract() -> Result<()> {
     let event_id = EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [0x42; 32]);
     let pending = EventDeliveryTargetStatus {
-        target_id: EventDeliveryTargetId::new("opaque-target-0001")?,
+        delivery_target_key: EventDeliveryTargetId::new("opaque-target-0001")?,
         status: EventDeliveryTargetState::PendingRoute,
         service_id: None,
     };
     let delivered = EventDeliveryTargetStatus {
-        target_id: EventDeliveryTargetId::new("opaque-target-0002")?,
+        delivery_target_key: EventDeliveryTargetId::new("opaque-target-0002")?,
         status: EventDeliveryTargetState::Delivered,
         service_id: Some(DidCoreId::new("ak:did_core:web:visible.example")?),
     };
@@ -98,7 +98,7 @@ fn validate_sdk_delivery_contract() -> Result<()> {
 
     let complete = EventDeliveryStatusResponseBody {
         targets: vec![EventDeliveryTargetStatus {
-            target_id: EventDeliveryTargetId::new("opaque-target-0003")?,
+            delivery_target_key: EventDeliveryTargetId::new("opaque-target-0003")?,
             status: EventDeliveryTargetState::CancelledAuthorityLost,
             service_id: None,
         }],

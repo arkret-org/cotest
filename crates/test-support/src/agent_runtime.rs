@@ -506,7 +506,7 @@ impl AgentRuntimeHandle {
             proof_kind: AgentSessionGrantProofKind::AgentKeyProof,
             holder_jkt: request.target.holder_jkt.clone(),
             issuer_id: request.target.issuer_id.clone(),
-            operation_id: ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1
+            operation: ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1
                 .to_owned(),
             http_method: "POST".into(),
             canonical_target_uri: request.target.canonical_target_uri.clone(),
@@ -645,7 +645,7 @@ impl AgentRuntimeHandle {
             proof_kind: AgentSessionGrantProofKind::AgentKeyProof,
             holder_jkt: request.target.holder_jkt.clone(),
             issuer_id: request.target.issuer_id.clone(),
-            operation_id: ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1
+            operation: ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1
                 .to_owned(),
             http_method: "POST".into(),
             canonical_target_uri: request.target.canonical_target_uri.clone(),

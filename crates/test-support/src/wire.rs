@@ -111,6 +111,36 @@ fn validate_applet_authoring_preview(
     Ok(Ok(request))
 }
 
+/// Validate a JSON value against a relative spec schema reference such as
+/// `"schemas/event-payload.schema.json#/$defs/call_state_payload"`.
+pub fn validate_spec_json_value(reference: &str, value: &Value) -> Result<()> {
+    let artifacts = arkret_schema_conformance::default_spec_artifacts_dir()
+        .context("spec schema artifacts directory is unavailable")?;
+    let (file, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+    ensure!(
+        file.starts_with("schemas/") && !file.split('/').any(|part| part == ".."),
+        "schema reference escapes the normative schema directory: {reference}"
+    );
+    let document: Value = serde_json::from_slice(&std::fs::read(artifacts.join(file))?)?;
+    let document_id = document["$id"]
+        .as_str()
+        .context("normative schema document has no $id")?
+        .to_owned();
+    let target_id = if fragment.is_empty() {
+        document_id.clone()
+    } else {
+        format!("{document_id}#{fragment}")
+    };
+    let mut registry = arkret_schema_conformance::schema_registry_from_default_spec_artifacts()?
+        .context("default spec schema registry is unavailable")?;
+    if registry.schema(&document_id).is_none() {
+        registry.register(document_id, document);
+    }
+    registry
+        .validate_value(&target_id, value)
+        .map_err(|error| anyhow::anyhow!("{error}"))
+}
+
 /// Validate a signed author request against a persisted original without reauthoring.
 pub fn applet_realm_actor_replay(input: Value) -> Result<Value> {
     let input: AppletAuthoringPreviewFixture = serde_json::from_value(input)?;
@@ -2468,7 +2498,9 @@ mod tests {
             "../../../../arkret/spec/v1/artifacts/fixtures/content-history-fixture.json"
         ))
         .unwrap();
-        let event = history["kat"]["source_event"].clone();
+        let mut event = history["attachment_key_receive"]["original"].clone();
+        event["payload"]["strand_id"] = history["local_message_authoring"]["strand_id"].clone();
+        event["payload"]["track_name"] = history["local_message_authoring"]["track_name"].clone();
         let backup = history["root_backup"]["envelope"].clone();
         let inspect = |backups: Vec<Value>| {
             content_backup_coverage(json!({"event": event, "backups": backups})).unwrap()
@@ -2482,8 +2514,12 @@ mod tests {
         changed["contents"][0]["root_context"]["epoch"] = json!("999");
         assert_eq!(inspect(vec![changed])["covered_slots"], 0);
         let mut changed = backup.clone();
-        changed["backup_id"] = json!("ak:backup:01904100-0000-7000-8000-000000000099");
+        changed["contents"][0]["root_context"]["group_state_event_id"] =
+            json!("ak:event:AUJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJC");
         assert_eq!(inspect(vec![changed])["covered_slots"], 0);
+        let mut changed = backup.clone();
+        changed["backup_id"] = json!("ak:backup:01904100-0000-7000-8000-000000000099");
+        assert!(content_backup_coverage(json!({"event": event, "backups": [changed]})).is_err());
         let mut changed = backup.clone();
         changed["contents"][0]["root_ref"] = json!(format!("sha256:{}", "00".repeat(32)));
         assert_eq!(inspect(vec![changed])["covered_slots"], 0);
@@ -3037,8 +3073,15 @@ mod tests {
 
         let mut bootstrap = stage_outcome;
         bootstrap["station_base_url"] = json!("https://station.example");
-        bootstrap["new_device_public_key"] = stage_request["new_device_public_key"].clone();
-        bootstrap["client_nonce"] = stage_request["client_nonce"].clone();
+        bootstrap["new_device_public_key"] = json!({
+            "kty": "OKP",
+            "device_id": device_id,
+            "algorithm": "Ed25519",
+            "key": canonical::base64url_encode(
+                SigningKey::from_bytes(&candidate_seed).verifying_key().to_bytes()
+            ),
+        });
+        bootstrap["client_nonce"] = proof["client_nonce"].clone();
         let candidate_pop = &stage_request["candidate_pop"];
         let approving_device = "ak:device:01904100-0000-7000-8000-000000000001";
         let approve = |approving_account: &AccountId| {

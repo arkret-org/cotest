@@ -11,7 +11,7 @@ use anyhow::{Result, anyhow, ensure};
 use arkret_crypto::sframe::MlsExporterSource;
 use arkret_models_crypto::MlsGovernanceBindingPayload;
 use arkret_models_kernel::governance::plaintext_visibility::{
-    PlaintextServiceVisibility, PlaintextVisibleService,
+    PlaintextServiceVisibility, PlaintextVisibleService, PlaintextVisibleServiceKind,
 };
 use arkret_wire::PlaintextDataClassKind;
 use inkson::media::rtc::{
@@ -229,7 +229,7 @@ fn media_join_request(
     let plaintext_visible_services = service_allowlisted.then(|| {
         vec![PlaintextVisibleService::new(
             media_service_id,
-            arkret_wire::ServiceKind::MediaService,
+            PlaintextVisibleServiceKind::MediaService,
             vec![PlaintextDataClassKind::MediaPlaintext],
             vec!["video_transcoding".to_owned()],
             PlaintextServiceVisibility::PrivatePlaintext,

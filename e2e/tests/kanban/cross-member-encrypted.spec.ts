@@ -17,7 +17,7 @@ import { installCardPlacementFault } from "../../helpers/card-placement-fault";
 import { readCreatorRecords } from "../../helpers/creator-bootstrap";
 import { expect, test, type Page } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
-import { accountActorId, assertAuthoritySubmitOutcome, authHeaders, canonicalJson, grantCapabilityEventApi, readCommitStreamHeadApi, retypeEventDerivedId, scanRealmStreamApi, sdkEventDerivedObjectId, signedEventEnvelope, submitSignedEventApi, wireErrCode } from "../../helpers/coland-api";
+import { accountActorId, assertAuthoritySubmitOutcome, authHeaders, canonicalJson, grantCapabilityEventApi, readCommitStreamHeadApi, readRealmSnapshotHead, retypeEventDerivedId, scanRealmStreamApi, sdkEventDerivedObjectId, signedEventEnvelope, submitSignedEventApi, wireErrCode } from "../../helpers/coland-api";
 import { grantInviteConsentArkret } from "../../helpers/contact-api";
 import { stepShot } from "../../helpers/screenshots";
 import { selfPathGrantHeaders } from "../../helpers/session-grant-dpop";
@@ -997,7 +997,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           await testInfo.attach("kanban-request-first.json", { contentType: "application/json", body: JSON.stringify(first) });
           if (fault === "requests-websocket") {
             expect(subscriptionCut!.proof().real_websocket_costs.some(socket => socket.opened_channels.some(channel =>
-              channel.operation_id === "ak.self.account.stream.subscribe.v1"))).toBe(true);
+              channel.operation === "ak.self.account.stream.subscribe.v1"))).toBe(true);
             const steadyStart = cost.mark("same-cut");
             // A real holder preference update wakes the Account channel while
             // leaving the Board's accepted Realm cut unchanged.

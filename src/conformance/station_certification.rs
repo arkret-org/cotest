@@ -134,7 +134,7 @@ fn certification_status(describe: &Value) -> Option<&str> {
     [
         "/certification/station/status",
         "/profile_status/station/status",
-        "/limits/profile_status/station/status",
+        "/x_coland/profile_status/station/status",
     ]
     .into_iter()
     .find_map(|pointer| describe.pointer(pointer).and_then(Value::as_str))

@@ -35,7 +35,7 @@ fn signature(
 #[serde(deny_unknown_fields)]
 struct GrantInput {
     event: Event,
-    admission_id: String,
+    admission_token: String,
     target: MlsJoinSigner,
     signing_seed_b64url: String,
 }
@@ -50,7 +50,7 @@ pub fn grant(input: Value) -> Result<Value> {
         signature: Base64UrlString::new("AA").map_err(anyhow::Error::msg)?,
     };
     let mut value = MlsJoinKeypackageGrant {
-        admission_id: input.admission_id,
+        admission_token: input.admission_token,
         join_event_ref: input.event.event_id.clone(),
         join_event_envelope_digest: Hash::new(arkret_canonical::canonical_sha256(&input.event)?)
             .map_err(anyhow::Error::msg)?,

@@ -17,7 +17,7 @@ export type KeyPackagesUploadResponseBody = {
 /** `applet-package.schema.json` — closed object schema. */
 export type AppletPackage = {
   "schema": "ak.schema.applet_package.v1";
-  "package_id": string;
+  "package_handle": string;
   "applet_id": string;
   "service_id": string;
   "controller_principal_id": string;
@@ -139,7 +139,7 @@ export type AppletPackage = {
 export type AppletInstallRequestBody = {
   "applet_package": {
     "schema": "ak.schema.applet_package.v1";
-    "package_id": string;
+    "package_handle": string;
     "applet_id": string;
     "service_id": string;
     "controller_principal_id": string;
@@ -372,9 +372,9 @@ export type AppletInstallRequestBody = {
       "external_ref"?: {
         "schema"?: string;
         "protocol"?: string;
-        "instance_id"?: string;
-        "location_id"?: string;
-        "event_id"?: string;
+        "external_instance_id"?: string;
+        "external_location_id"?: string;
+        "external_event_id"?: string;
         "external_id"?: string;
         "uri"?: string;
         [key: string]: unknown;
@@ -493,9 +493,9 @@ export type AppletInstallRequestBody = {
       "external_ref"?: {
         "schema"?: string;
         "protocol"?: string;
-        "instance_id"?: string;
-        "location_id"?: string;
-        "event_id"?: string;
+        "external_instance_id"?: string;
+        "external_location_id"?: string;
+        "external_event_id"?: string;
         "external_id"?: string;
         "uri"?: string;
         [key: string]: unknown;
@@ -533,7 +533,7 @@ export type AppletInstallRequestBody = {
 
 /** `applet-install-operations.schema.json#/$defs/applet_install_response_body` — closed object schema. */
 export type AppletInstallResponseBody = {
-  "install_id": string;
+  "install_handle": string;
   "applet_id": string;
   "service_id": string;
   "registration_event_id": string;
@@ -589,7 +589,10 @@ export type AppletRevokePlan = {
   }>;
   "widget_token_refs": string[];
   "registration_event_id": string;
-  "planned_fence_refs": string[];
+  "planned_fence_refs": Array<{
+    "registration_event_id": string;
+    "fence_scope": "runtime" | "widget";
+  }>;
 };
 
 /** `applet-install-operations.schema.json#/$defs/applet_revoke_response_body` — closed object schema. */
@@ -630,7 +633,11 @@ export type AppletRevokeResponseBody = {
     };
     "stream_position": number;
   }>;
-  "local_effect_refs": string[];
+  "applied_fence_refs": Array<{
+    "registration_event_id": string;
+    "fence_scope": "runtime" | "widget";
+  }>;
+  "revoked_widget_token_ids": string[];
 };
 
 /** `event-payload.schema.json#/$defs/mimi_room_binding_payload` — closed object schema. */
@@ -878,9 +885,9 @@ export type AppletAuthorityMaterialResponseBody = {
       "external_ref"?: {
         "schema"?: string;
         "protocol"?: string;
-        "instance_id"?: string;
-        "location_id"?: string;
-        "event_id"?: string;
+        "external_instance_id"?: string;
+        "external_location_id"?: string;
+        "external_event_id"?: string;
         "external_id"?: string;
         "uri"?: string;
         [key: string]: unknown;
@@ -907,7 +914,7 @@ export type AppletAuthorityMaterialResponseBody = {
     };
     "producer_device_evidence"?: {
       "endpoint_liveness_attestation": {
-        "endpoint_bundle_id": string;
+        "endpoint_bundle_ref": string;
         "device_authorize_event_id": string;
         "attested_at": string;
         "expires_at": string;
@@ -1170,7 +1177,7 @@ export type AppletAuthorityMaterialResponseBody = {
           "stream_position": number;
         };
         "protocol": string;
-        "instance_id": string;
+        "external_instance_id": string;
       };
     };
   };
@@ -1265,9 +1272,9 @@ export type AppletAuthorityMaterialResponseBody = {
       "external_ref"?: {
         "schema"?: string;
         "protocol"?: string;
-        "instance_id"?: string;
-        "location_id"?: string;
-        "event_id"?: string;
+        "external_instance_id"?: string;
+        "external_location_id"?: string;
+        "external_event_id"?: string;
         "external_id"?: string;
         "uri"?: string;
         [key: string]: unknown;
@@ -1294,7 +1301,7 @@ export type AppletAuthorityMaterialResponseBody = {
     };
     "producer_device_evidence"?: {
       "endpoint_liveness_attestation": {
-        "endpoint_bundle_id": string;
+        "endpoint_bundle_ref": string;
         "device_authorize_event_id": string;
         "attested_at": string;
         "expires_at": string;
@@ -1557,7 +1564,7 @@ export type AppletAuthorityMaterialResponseBody = {
           "stream_position": number;
         };
         "protocol": string;
-        "instance_id": string;
+        "external_instance_id": string;
       };
     };
   }>;
@@ -1770,7 +1777,6 @@ export type AppletAuthorityMaterialResponseBody = {
         } | {
           "kind": "condition";
           "required_claims": unknown[];
-          [key: string]: unknown;
         };
         "actions": Array<"ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.deactivate" | "ak.agent.join" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.pause" | "ak.agent.provision_identity" | "ak.agent.publish" | "ak.agent.replace_participation" | "ak.agent.resume" | "ak.applet.bot.provision" | "ak.applet.bridge_error" | "ak.applet.configure" | "ak.applet.join" | "ak.applet.publish" | "ak.audit.accessed" | "ak.call.join" | "ak.call.moderate" | "ak.call.record" | "ak.call.screen_share" | "ak.call.signal.send" | "ak.call.transcribe" | "ak.capability.grant" | "ak.capability.revoke" | "ak.contact.scope.update" | "ak.event.read" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.member.leave.own" | "ak.member.rejoin.own" | "ak.message.create" | "ak.message.mention.broadcast" | "ak.message.redact" | "ak.message.redact.own" | "ak.message.revise" | "ak.message.revise.own" | "ak.message.stream.send" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.object.archive" | "ak.object.read" | "ak.object.read_content" | "ak.object.read_history" | "ak.object.read_metadata" | "ak.object.restore" | "ak.object.stage.set" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.manage" | "ak.policy.set" | "ak.poll.close" | "ak.reaction.add" | "ak.reaction.remove" | "ak.reaction.remove.others" | "ak.read_cursor.advance" | "ak.realm.actor.audit" | "ak.realm.actor.manage" | "ak.realm.actor.update" | "ak.realm.admin" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.create" | "ak.realm.default_strand.set" | "ak.realm.discover" | "ak.realm.freeze" | "ak.realm.ghost.audit" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.resolve" | "ak.realm.ghost.status.set" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.member_origin.read" | "ak.realm.notification.audit" | "ak.realm.owner" | "ak.realm.plaintext_visible_services" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.search_policy" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.receipt.broadcast" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.sidecar.ensure" | "ak.sidecar.exchange.control" | "ak.sidecar.write" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.read" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set" | "ak.typing.broadcast">;
         "resources": Array<{
@@ -1816,7 +1822,7 @@ export type AppletAuthorityMaterialResponseBody = {
           };
         }>;
         "constraints"?: Array<{
-          "constraint_id"?: string;
+          "constraint_key"?: string;
           "constraint_kind": "temporal" | "field_access" | "kind_restriction" | "scope_limitation" | "authority_control" | "quota" | "claim_based" | "confidentiality";
           "effect": "allow" | "deny" | "quarantine" | "require_review";
           "constraint_subkind"?: "claim" | "approval" | "rate" | "resource" | "encryption" | "visibility" | "window" | "edit_window" | "redact_window" | "session" | "applet_authority";
@@ -1854,7 +1860,7 @@ export type AppletAuthorityMaterialResponseBody = {
           "denied_strand_ids"?: string[];
           "allowed_space_ids"?: string[];
           "denied_space_ids"?: string[];
-          "allowed_session_ids"?: string[];
+          "allowed_session_chain_handles"?: string[];
           "allowed_relation_kinds"?: string[];
           "allowed_from_container_refs"?: string[];
           "allowed_to_container_refs"?: string[];
@@ -1896,7 +1902,7 @@ export type AppletAuthorityMaterialResponseBody = {
           "registration_epoch"?: string;
           "ghost_external_namespace"?: {
             "protocol": string;
-            "instance_id": string;
+            "external_instance_id": string;
           };
           "blob_max_bytes"?: number;
           "blob_presign_max_ttl_ms"?: number;
@@ -1931,13 +1937,13 @@ export type AppletAuthorityMaterialResponseBody = {
           "grantee_join_commit_id"?: string;
           "allowed_channel_bindings"?: Array<{
             "protocol": string;
-            "instance_id": string;
-            "location_id": string;
+            "external_instance_id": string;
+            "external_location_id": string;
             "strand_id": string;
           }>;
           "ghost_lookup_namespaces"?: Array<{
             "protocol": string;
-            "instance_id": string;
+            "external_instance_id": string;
           }>;
         }>;
         "status": "active" | "revoked" | "relinquished";
@@ -2117,7 +2123,7 @@ export type AppletAuthorityMaterialResponseBody = {
         "realm_id"?: string;
         "policy_kind": "access" | "encryption" | "retention" | "federation" | "moderation" | "discoverability" | "join" | "history_access" | "plaintext_visibility" | "media" | "applet" | "agent";
         "rules": Array<{
-          "rule_id": string;
+          "rule_key": string;
           "kind": "action" | "resource" | "server" | "actor" | "temporal" | "rate_limit" | "crypto" | "moderation" | "extension" | "agent" | "applet";
           "effect": "allow" | "deny" | "quarantine" | "require_review";
           "priority"?: number;
@@ -2612,7 +2618,6 @@ export type AppletAuthorityMaterialResponseBody = {
                       "message_ref"?: string;
                       "sender_actor_id"?: unknown;
                       "excerpt"?: string;
-                      [key: string]: unknown;
                     };
                     [key: string]: unknown;
                   }>;
@@ -2649,7 +2654,6 @@ export type AppletAuthorityMaterialResponseBody = {
                       };
                     };
                     "excerpt"?: string;
-                    [key: string]: unknown;
                   };
                   [key: string]: unknown;
                 }>;
@@ -2686,7 +2690,6 @@ export type AppletAuthorityMaterialResponseBody = {
                     };
                   };
                   "excerpt"?: string;
-                  [key: string]: unknown;
                 };
                 [key: string]: unknown;
               }>;
@@ -2723,7 +2726,6 @@ export type AppletAuthorityMaterialResponseBody = {
                   };
                 };
                 "excerpt"?: string;
-                [key: string]: unknown;
               };
               [key: string]: unknown;
             }>;
@@ -2760,7 +2762,6 @@ export type AppletAuthorityMaterialResponseBody = {
                 };
               };
               "excerpt"?: string;
-              [key: string]: unknown;
             };
             [key: string]: unknown;
           }>;
@@ -2797,7 +2798,6 @@ export type AppletAuthorityMaterialResponseBody = {
               };
             };
             "excerpt"?: string;
-            [key: string]: unknown;
           };
           [key: string]: unknown;
         };
@@ -2825,7 +2825,7 @@ export type AppletAuthorityMaterialResponseBody = {
           "fields"?: Record<string, unknown>;
           "sidecar_exchange_binding"?: {
             "schema": "ak.schema.sidecar_event_exchange_binding.v1";
-            "exchange_id": string;
+            "exchange_handle": string;
             "role": "request" | "user_facing_response" | "internal";
             "request_event_id"?: string;
             "exchange_completed"?: true;
@@ -2876,6 +2876,7 @@ export type AppletAuthorityMaterialResponseBody = {
         }>;
       } | {
         "message_id": string;
+        "expected_commit_id": string;
         "creation_context": {
           "strand_id"?: string;
           "created_by": {
@@ -2952,7 +2953,6 @@ export type AppletAuthorityMaterialResponseBody = {
                       "message_ref"?: string;
                       "sender_actor_id"?: unknown;
                       "excerpt"?: string;
-                      [key: string]: unknown;
                     };
                     [key: string]: unknown;
                   }>;
@@ -2989,7 +2989,6 @@ export type AppletAuthorityMaterialResponseBody = {
                       };
                     };
                     "excerpt"?: string;
-                    [key: string]: unknown;
                   };
                   [key: string]: unknown;
                 }>;
@@ -3026,7 +3025,6 @@ export type AppletAuthorityMaterialResponseBody = {
                     };
                   };
                   "excerpt"?: string;
-                  [key: string]: unknown;
                 };
                 [key: string]: unknown;
               }>;
@@ -3063,7 +3061,6 @@ export type AppletAuthorityMaterialResponseBody = {
                   };
                 };
                 "excerpt"?: string;
-                [key: string]: unknown;
               };
               [key: string]: unknown;
             }>;
@@ -3100,7 +3097,6 @@ export type AppletAuthorityMaterialResponseBody = {
                 };
               };
               "excerpt"?: string;
-              [key: string]: unknown;
             };
             [key: string]: unknown;
           }>;
@@ -3137,7 +3133,6 @@ export type AppletAuthorityMaterialResponseBody = {
               };
             };
             "excerpt"?: string;
-            [key: string]: unknown;
           };
           [key: string]: unknown;
         };
@@ -3165,7 +3160,7 @@ export type AppletAuthorityMaterialResponseBody = {
           "fields"?: Record<string, unknown>;
           "sidecar_exchange_binding"?: {
             "schema": "ak.schema.sidecar_event_exchange_binding.v1";
-            "exchange_id": string;
+            "exchange_handle": string;
             "role": "request" | "user_facing_response" | "internal";
             "request_event_id"?: string;
             "exchange_completed"?: true;
@@ -3601,7 +3596,6 @@ export type MessageAuthoringIntent = {
                         "message_ref"?: string;
                         "sender_actor_id"?: unknown;
                         "excerpt"?: string;
-                        [key: string]: unknown;
                       };
                       [key: string]: unknown;
                     }>;
@@ -3638,7 +3632,6 @@ export type MessageAuthoringIntent = {
                         };
                       };
                       "excerpt"?: string;
-                      [key: string]: unknown;
                     };
                     [key: string]: unknown;
                   }>;
@@ -3675,7 +3668,6 @@ export type MessageAuthoringIntent = {
                       };
                     };
                     "excerpt"?: string;
-                    [key: string]: unknown;
                   };
                   [key: string]: unknown;
                 }>;
@@ -3712,7 +3704,6 @@ export type MessageAuthoringIntent = {
                     };
                   };
                   "excerpt"?: string;
-                  [key: string]: unknown;
                 };
                 [key: string]: unknown;
               }>;
@@ -3749,7 +3740,6 @@ export type MessageAuthoringIntent = {
                   };
                 };
                 "excerpt"?: string;
-                [key: string]: unknown;
               };
               [key: string]: unknown;
             }>;
@@ -3786,7 +3776,6 @@ export type MessageAuthoringIntent = {
                 };
               };
               "excerpt"?: string;
-              [key: string]: unknown;
             };
             [key: string]: unknown;
           }>;
@@ -3823,7 +3812,6 @@ export type MessageAuthoringIntent = {
               };
             };
             "excerpt"?: string;
-            [key: string]: unknown;
           };
           [key: string]: unknown;
         }>;
@@ -3860,7 +3848,6 @@ export type MessageAuthoringIntent = {
             };
           };
           "excerpt"?: string;
-          [key: string]: unknown;
         };
         [key: string]: unknown;
       }>;
@@ -3897,7 +3884,6 @@ export type MessageAuthoringIntent = {
           };
         };
         "excerpt"?: string;
-        [key: string]: unknown;
       };
       [key: string]: unknown;
     };
@@ -3905,7 +3891,7 @@ export type MessageAuthoringIntent = {
       "fields"?: Record<string, unknown>;
       "sidecar_exchange_binding"?: {
         "schema": "ak.schema.sidecar_event_exchange_binding.v1";
-        "exchange_id": string;
+        "exchange_handle": string;
         "role": "request" | "user_facing_response" | "internal";
         "request_event_id"?: string;
         "exchange_completed"?: true;
@@ -4026,7 +4012,7 @@ export type MessageAuthoringIntent = {
   };
   "sidecar_exchange_binding"?: {
     "schema": "ak.schema.sidecar_event_exchange_binding.v1";
-    "exchange_id": string;
+    "exchange_handle": string;
     "role": "request" | "user_facing_response" | "internal";
     "request_event_id"?: string;
     "exchange_completed"?: true;
@@ -4126,21 +4112,21 @@ export type StrandPatchPayload = {
   "strand_id": string;
   "patch": Record<string, unknown>;
   "expected_synthesis_commit_id"?: string | null;
-  "expected_commit_id"?: string | null;
+  "expected_commit_id"?: string;
 };
 
 /** `event-payload.schema.json#/$defs/strand_tracks_update_payload` — closed object schema. */
 export type StrandTracksUpdatePayload = {
   "strand_id": string;
+  "expected_commit_id": string;
   "patch": Record<string, unknown>;
-  "expected_commit_id"?: string | null;
 };
 
 /** `event-payload.schema.json#/$defs/actor_profile_update_payload` — closed object schema. */
 export type ActorProfileUpdatePayload = {
+  "expected_commit_id": string;
   "actor_profile_id": string;
   "patch": Record<string, unknown>;
-  "expected_commit_id"?: string | null;
 };
 
 /** `event-payload.schema.json#/$defs/profile_realm_override_payload` — closed object schema. */
@@ -4460,24 +4446,24 @@ export type ContactPrestateResponseBody = {
   "own_direction_head"?: {
     "revision": number;
     "head_event_id": string;
-    "first_round_id"?: string;
-    "current_round_id"?: string;
+    "first_contact_round_digest"?: string;
+    "current_contact_round_digest"?: string;
   };
   "inbound_pending_request"?: {
     "request_event_id": string;
     "acceptance_receipt_digest": string;
-    "peer_round_id"?: string;
+    "peer_contact_round_digest"?: string;
   };
   "active_relationship"?: {
-    "first_round_id": string;
-    "current_round_id": string;
+    "first_contact_round_digest": string;
+    "current_contact_round_digest": string;
     "granted_to_peer_scopes": Array<"invite" | "direct_message" | "voice_call" | "video_call" | "presence">;
     "granted_by_peer_scopes": Array<"invite" | "direct_message" | "voice_call" | "video_call" | "presence">;
   };
   "closed_fact"?: {
     "closed_at_revision": number;
     "closed_event_id": string;
-    "first_round_id"?: string;
+    "first_contact_round_digest"?: string;
   };
 };
 
@@ -4561,7 +4547,7 @@ export type ContactView = {
   "response_event_id"?: string;
   "tombstone_event_id"?: string;
   "next_prepare_input"?: {
-    "contact_round_id": string;
+    "contact_round_digest": string;
     "revision": number;
     "predecessor_event_id": string;
   };
@@ -4687,9 +4673,9 @@ export type ContactRequestBody = {
     "external_ref"?: {
       "schema"?: string;
       "protocol"?: string;
-      "instance_id"?: string;
-      "location_id"?: string;
-      "event_id"?: string;
+      "external_instance_id"?: string;
+      "external_location_id"?: string;
+      "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
       [key: string]: unknown;
@@ -5156,9 +5142,9 @@ export type ContactRespondRequestBody = {
     "external_ref"?: {
       "schema"?: string;
       "protocol"?: string;
-      "instance_id"?: string;
-      "location_id"?: string;
-      "event_id"?: string;
+      "external_instance_id"?: string;
+      "external_location_id"?: string;
+      "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
       [key: string]: unknown;
@@ -5258,9 +5244,9 @@ export type ContactRejectRequestBody = {
     "external_ref"?: {
       "schema"?: string;
       "protocol"?: string;
-      "instance_id"?: string;
-      "location_id"?: string;
-      "event_id"?: string;
+      "external_instance_id"?: string;
+      "external_location_id"?: string;
+      "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
       [key: string]: unknown;
@@ -5360,9 +5346,9 @@ export type ContactTombstoneRequestBody = {
     "external_ref"?: {
       "schema"?: string;
       "protocol"?: string;
-      "instance_id"?: string;
-      "location_id"?: string;
-      "event_id"?: string;
+      "external_instance_id"?: string;
+      "external_location_id"?: string;
+      "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
       [key: string]: unknown;
@@ -5567,7 +5553,7 @@ export type SidecarEnsureResponseBody = {
       };
     };
     "endpoint_auth_bundles"?: Array<{
-      "endpoint_bundle_id": string;
+      "endpoint_bundle_ref": string;
       "bundle": {
         "account_id": {
           "principal_id": string;
@@ -6055,7 +6041,7 @@ export type SidecarEnsureResponseBody = {
       };
     };
     "endpoint_auth_bundles"?: Array<{
-      "endpoint_bundle_id": string;
+      "endpoint_bundle_ref": string;
       "bundle": {
         "account_id": {
           "principal_id": string;
@@ -6622,7 +6608,7 @@ export type SidecarExchangeProjection = {
     "principal_id": string;
     "station_id": string;
   };
-  "exchange_id": string;
+  "exchange_handle": string;
   "source_track_ref"?: {
     "realm_id": string;
     "strand_id": string;
@@ -6718,7 +6704,7 @@ export type MembershipPayload = {
   };
   "membership": "join" | "knock" | "leave" | "ban";
   "gate_proofs"?: Array<{
-    "gate_id": string;
+    "gate_key": string;
     "kind": "challenge_response" | "claim_required";
     "realm_id": string;
     "applicant_actor_id": {
@@ -6784,6 +6770,11 @@ export type RealmObject = {
   "summary"?: string;
   "security_class"?: "standard" | "high_assurance";
   "trust_domain": string;
+  "historical_predecessor_ref"?: {
+    "predecessor_realm_id": string;
+    "frozen_at_commit_id": string;
+    "predecessor_snapshot_id"?: string;
+  };
   "owning_organization_ids"?: string[];
   "schema_refs": string[];
   "fields"?: Record<string, unknown>;
@@ -6885,6 +6876,11 @@ export type RealmGenesisObject = {
   "initial_encryption_backup_policy": "ak.encryption_backup.epoch_content_roots.v1";
   "initial_discoverability": "public" | "listed" | "restricted" | "unlisted" | "invite_only" | "secret";
   "source_realm_id"?: string;
+  "historical_predecessor_ref"?: {
+    "predecessor_realm_id": string;
+    "frozen_at_commit_id": string;
+    "predecessor_snapshot_id"?: string;
+  };
 };
 
 /** `space.schema.json` — closed object schema. */
@@ -6947,7 +6943,6 @@ export type CapabilityGrantObject = {
   } | {
     "kind": "condition";
     "required_claims": unknown[];
-    [key: string]: unknown;
   };
   "actions": Array<"ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.deactivate" | "ak.agent.join" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.pause" | "ak.agent.provision_identity" | "ak.agent.publish" | "ak.agent.replace_participation" | "ak.agent.resume" | "ak.applet.bot.provision" | "ak.applet.bridge_error" | "ak.applet.configure" | "ak.applet.join" | "ak.applet.publish" | "ak.audit.accessed" | "ak.call.join" | "ak.call.moderate" | "ak.call.record" | "ak.call.screen_share" | "ak.call.signal.send" | "ak.call.transcribe" | "ak.capability.grant" | "ak.capability.revoke" | "ak.contact.scope.update" | "ak.event.read" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.member.leave.own" | "ak.member.rejoin.own" | "ak.message.create" | "ak.message.mention.broadcast" | "ak.message.redact" | "ak.message.redact.own" | "ak.message.revise" | "ak.message.revise.own" | "ak.message.stream.send" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.object.archive" | "ak.object.read" | "ak.object.read_content" | "ak.object.read_history" | "ak.object.read_metadata" | "ak.object.restore" | "ak.object.stage.set" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.manage" | "ak.policy.set" | "ak.poll.close" | "ak.reaction.add" | "ak.reaction.remove" | "ak.reaction.remove.others" | "ak.read_cursor.advance" | "ak.realm.actor.audit" | "ak.realm.actor.manage" | "ak.realm.actor.update" | "ak.realm.admin" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.create" | "ak.realm.default_strand.set" | "ak.realm.discover" | "ak.realm.freeze" | "ak.realm.ghost.audit" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.resolve" | "ak.realm.ghost.status.set" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.member_origin.read" | "ak.realm.notification.audit" | "ak.realm.owner" | "ak.realm.plaintext_visible_services" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.search_policy" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.receipt.broadcast" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.sidecar.ensure" | "ak.sidecar.exchange.control" | "ak.sidecar.write" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.read" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set" | "ak.typing.broadcast">;
   "resources": Array<{
@@ -6993,7 +6988,7 @@ export type CapabilityGrantObject = {
     };
   }>;
   "constraints"?: Array<{
-    "constraint_id"?: string;
+    "constraint_key"?: string;
     "constraint_kind": "temporal" | "field_access" | "kind_restriction" | "scope_limitation" | "authority_control" | "quota" | "claim_based" | "confidentiality";
     "effect": "allow" | "deny" | "quarantine" | "require_review";
     "constraint_subkind"?: "claim" | "approval" | "rate" | "resource" | "encryption" | "visibility" | "window" | "edit_window" | "redact_window" | "session" | "applet_authority";
@@ -7031,7 +7026,7 @@ export type CapabilityGrantObject = {
     "denied_strand_ids"?: string[];
     "allowed_space_ids"?: string[];
     "denied_space_ids"?: string[];
-    "allowed_session_ids"?: string[];
+    "allowed_session_chain_handles"?: string[];
     "allowed_relation_kinds"?: string[];
     "allowed_from_container_refs"?: string[];
     "allowed_to_container_refs"?: string[];
@@ -7073,7 +7068,7 @@ export type CapabilityGrantObject = {
     "registration_epoch"?: string;
     "ghost_external_namespace"?: {
       "protocol": string;
-      "instance_id": string;
+      "external_instance_id": string;
     };
     "blob_max_bytes"?: number;
     "blob_presign_max_ttl_ms"?: number;
@@ -7108,13 +7103,13 @@ export type CapabilityGrantObject = {
     "grantee_join_commit_id"?: string;
     "allowed_channel_bindings"?: Array<{
       "protocol": string;
-      "instance_id": string;
-      "location_id": string;
+      "external_instance_id": string;
+      "external_location_id": string;
       "strand_id": string;
     }>;
     "ghost_lookup_namespaces"?: Array<{
       "protocol": string;
-      "instance_id": string;
+      "external_instance_id": string;
     }>;
   }>;
   "status": "active" | "revoked" | "relinquished";
@@ -7252,7 +7247,6 @@ export type CapabilityGrantPayload = {
     } | {
       "kind": "condition";
       "required_claims": unknown[];
-      [key: string]: unknown;
     };
     "actions": Array<"ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.deactivate" | "ak.agent.join" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.pause" | "ak.agent.provision_identity" | "ak.agent.publish" | "ak.agent.replace_participation" | "ak.agent.resume" | "ak.applet.bot.provision" | "ak.applet.bridge_error" | "ak.applet.configure" | "ak.applet.join" | "ak.applet.publish" | "ak.audit.accessed" | "ak.call.join" | "ak.call.moderate" | "ak.call.record" | "ak.call.screen_share" | "ak.call.signal.send" | "ak.call.transcribe" | "ak.capability.grant" | "ak.capability.revoke" | "ak.contact.scope.update" | "ak.event.read" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.member.leave.own" | "ak.member.rejoin.own" | "ak.message.create" | "ak.message.mention.broadcast" | "ak.message.redact" | "ak.message.redact.own" | "ak.message.revise" | "ak.message.revise.own" | "ak.message.stream.send" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.object.archive" | "ak.object.read" | "ak.object.read_content" | "ak.object.read_history" | "ak.object.read_metadata" | "ak.object.restore" | "ak.object.stage.set" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.manage" | "ak.policy.set" | "ak.poll.close" | "ak.reaction.add" | "ak.reaction.remove" | "ak.reaction.remove.others" | "ak.read_cursor.advance" | "ak.realm.actor.audit" | "ak.realm.actor.manage" | "ak.realm.actor.update" | "ak.realm.admin" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.create" | "ak.realm.default_strand.set" | "ak.realm.discover" | "ak.realm.freeze" | "ak.realm.ghost.audit" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.resolve" | "ak.realm.ghost.status.set" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.member_origin.read" | "ak.realm.notification.audit" | "ak.realm.owner" | "ak.realm.plaintext_visible_services" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.search_policy" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.receipt.broadcast" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.sidecar.ensure" | "ak.sidecar.exchange.control" | "ak.sidecar.write" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.read" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set" | "ak.typing.broadcast">;
     "resources": Array<{
@@ -7298,7 +7292,7 @@ export type CapabilityGrantPayload = {
       };
     }>;
     "constraints"?: Array<{
-      "constraint_id"?: string;
+      "constraint_key"?: string;
       "constraint_kind": "temporal" | "field_access" | "kind_restriction" | "scope_limitation" | "authority_control" | "quota" | "claim_based" | "confidentiality";
       "effect": "allow" | "deny" | "quarantine" | "require_review";
       "constraint_subkind"?: "claim" | "approval" | "rate" | "resource" | "encryption" | "visibility" | "window" | "edit_window" | "redact_window" | "session" | "applet_authority";
@@ -7336,7 +7330,7 @@ export type CapabilityGrantPayload = {
       "denied_strand_ids"?: string[];
       "allowed_space_ids"?: string[];
       "denied_space_ids"?: string[];
-      "allowed_session_ids"?: string[];
+      "allowed_session_chain_handles"?: string[];
       "allowed_relation_kinds"?: string[];
       "allowed_from_container_refs"?: string[];
       "allowed_to_container_refs"?: string[];
@@ -7378,7 +7372,7 @@ export type CapabilityGrantPayload = {
       "registration_epoch"?: string;
       "ghost_external_namespace"?: {
         "protocol": string;
-        "instance_id": string;
+        "external_instance_id": string;
       };
       "blob_max_bytes"?: number;
       "blob_presign_max_ttl_ms"?: number;
@@ -7413,13 +7407,13 @@ export type CapabilityGrantPayload = {
       "grantee_join_commit_id"?: string;
       "allowed_channel_bindings"?: Array<{
         "protocol": string;
-        "instance_id": string;
-        "location_id": string;
+        "external_instance_id": string;
+        "external_location_id": string;
         "strand_id": string;
       }>;
       "ghost_lookup_namespaces"?: Array<{
         "protocol": string;
-        "instance_id": string;
+        "external_instance_id": string;
       }>;
     }>;
     "issued_at": string;
@@ -7515,9 +7509,9 @@ export type InviteDeliveryRequestBody = {
     "external_ref"?: {
       "schema"?: string;
       "protocol"?: string;
-      "instance_id"?: string;
-      "location_id"?: string;
-      "event_id"?: string;
+      "external_instance_id"?: string;
+      "external_location_id"?: string;
+      "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
       [key: string]: unknown;
@@ -7596,7 +7590,7 @@ export type InviteDeliveryRequestBody = {
       "governance_generation": string;
     };
     "accepted_at": string;
-    "endpoint_bundle_id": string;
+    "endpoint_bundle_ref": string;
   };
   "authority_locator_hints": Array<{
     "service_kind": "station";
@@ -8155,9 +8149,9 @@ export type SelfInviteDispatchRequestBody = {
     "external_ref"?: {
       "schema"?: string;
       "protocol"?: string;
-      "instance_id"?: string;
-      "location_id"?: string;
-      "event_id"?: string;
+      "external_instance_id"?: string;
+      "external_location_id"?: string;
+      "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
       [key: string]: unknown;
@@ -8894,9 +8888,9 @@ export type EventAdmissionSubmission = {
     "external_ref"?: {
       "schema"?: string;
       "protocol"?: string;
-      "instance_id"?: string;
-      "location_id"?: string;
-      "event_id"?: string;
+      "external_instance_id"?: string;
+      "external_location_id"?: string;
+      "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
       [key: string]: unknown;
@@ -8988,7 +8982,7 @@ export type EventAdmissionSubmission = {
     };
   }>;
   "mls_join_keypackage_grant"?: {
-    "admission_id": string;
+    "admission_token": string;
     "join_event_id": string;
     "join_event_envelope_digest": string;
     "realm_id": string;
@@ -9042,7 +9036,7 @@ export type EventAdmissionSubmission = {
   };
   "recovery_policy_approval"?: {
     "core": {
-      "approval_id": string;
+      "approval_nonce": string;
       "account_id": {
         "principal_id": string;
         "station_id": string;

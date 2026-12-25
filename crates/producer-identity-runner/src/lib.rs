@@ -585,7 +585,7 @@ mod tests {
     fn executes_all_cases_for_every_registry_selected_id_kind() {
         let execution = run_producer_identity_suite().unwrap();
         assert_eq!(execution.cases.len(), 5);
-        assert_eq!(execution.id_kinds_executed, 19);
+        assert_eq!(execution.id_kinds_executed, 18);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 
@@ -616,7 +616,7 @@ mod tests {
     fn executes_all_object_identity_cases_for_every_producer_kind() {
         let execution = run_object_identity_collision_suite().unwrap();
         assert_eq!(execution.cases.len(), 6);
-        assert_eq!(execution.id_kinds_executed, 19);
+        assert_eq!(execution.id_kinds_executed, 18);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 }

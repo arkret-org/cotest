@@ -2,8 +2,9 @@
 
 use anyhow::{Context as _, Result, ensure};
 use arkret_models_collaboration::events_payloads::strand::{
-    StrandPatchPayload, StrandStageSetPayload, StrandStateTransitionPayload,
+    StrandPatchPayload, StrandStageSetPayload,
 };
+use arkret_models_kernel::governance::realm_lifecycle::StrandStateTransitionPayload;
 use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CurrentSelector,

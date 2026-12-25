@@ -93,7 +93,7 @@ export async function prepareFixtureMlsMembership(request: APIRequestContext, ev
     endpoint: { kind: "device", device_id: device.deviceId }, authorization_event_id: authorization,
     verification_method: deviceSigner(device).verificationMethod });
   const grant = cotestWire<Record<string, any>>("mls-join-grant", {
-    event, admission_id: uuidV7(), target: signer(target, await deviceAuthorizeEventId(request, target)),
+    event, admission_token: uuidV7(), target: signer(target, await deviceAuthorizeEventId(request, target)),
     signing_seed_b64url: deviceSigner(target).signingSeedB64url,
   });
   const submission = cotestWire<Record<string, any>>("mls-join-membership", {

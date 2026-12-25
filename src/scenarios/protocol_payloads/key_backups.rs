@@ -200,7 +200,6 @@ fn signed_backup_envelope(
         retention: Some(KeyBackupRetention {
             deletion_eligible_at: Some(ts("2020-01-01T00:00:00.000Z")?),
             legal_hold: Some(false),
-            extra: BTreeMap::new(),
         }),
         series_id: backup_series_id(SERIES_ID)?,
         series_sequence: 0,
@@ -292,14 +291,12 @@ pub(super) async fn list_backups(
         summary.encryption.recipient_method == KeyBackupRecipientMethod::SecretStorageKey
     );
     anyhow::ensure!(
-        summary
-            .retention
-            .as_ref()
-            .is_some_and(
-                |retention| retention.get("legal_hold_active") == Some(&false.into())
-                    && retention.get("deletion_eligible_at")
-                        == Some(&serde_json::json!("2020-01-01T00:00:00.000Z"))
-            ),
+        summary.retention.as_ref().is_some_and(|retention| {
+            retention.legal_hold == Some(false)
+                && retention
+                    .deletion_eligible_at
+                    .is_some_and(|at| arkret_canonical::format_timestamp_canonical(at) == "2020-01-01T00:00:00.000Z")
+        }),
         "retention is listed verbatim: {row}"
     );
     anyhow::ensure!(listing.next_cursor.is_none() && !listing.has_more);

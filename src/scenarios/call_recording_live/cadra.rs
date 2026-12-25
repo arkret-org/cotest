@@ -411,7 +411,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     }
     let visible = Vec::<PlaintextVisibleService>::from(vec![PlaintextVisibleService::new(
         source.clone(),
-        arkret_wire::ServiceKind::MediaService,
+        arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServiceKind::MediaService,
         vec![arkret_wire::PlaintextDataClassKind::MediaPlaintext],
         vec![
             if transcript {

@@ -152,24 +152,14 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
     let mut value = original.clone();
     value.mimi.base_url = "https://other.example/_arkret/open/mimi".into();
     refuse(sign(value)?)?;
-    let mut value = original.clone();
-    value.mimi.extra.insert(
-        "endpoint_override".into(),
-        json!({"consent":"https://other.example"}),
-    );
-    let inert = authority.verify(
-        value,
-        Some(&provider),
-        &[],
-        arkret_canonical::Timestamp::now(),
-    )?;
+    let mut raw = serde_json::to_value(&original)?;
+    raw["mimi"]["endpoint_override"] = json!({"consent":"https://other.example"});
     ensure!(
-        inert.directory().mimi.extra.is_empty()
-            && inert.endpoint("consent") == direct.endpoint("consent"),
-        "unsigned extension changed a verified route"
+        serde_json::from_value::<ProviderDirectory>(raw).is_err(),
+        "unknown mimi directory field must fail closed"
     );
     eprintln!(
-        "MIMI directory: real TLS producer/SDK receiver and own-Station read verified; 20 signed/proof/path refusals; unknown extensions inert; root-relative routes bound"
+        "MIMI directory: real TLS producer/SDK receiver and own-Station read verified; 20 signed/proof/path refusals; unknown extensions rejected; root-relative routes bound"
     );
     Ok(verified)
 }

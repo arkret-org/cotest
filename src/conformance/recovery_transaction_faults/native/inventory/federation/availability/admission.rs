@@ -108,7 +108,7 @@ pub(super) fn prepare_grant(
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let id = uuid::Uuid::parse_str(&lifecycle::fresh_uuid_v7())?;
     let mut r = MlsJoinKeypackageGrant {
-        admission_id: id.to_string(),
+        admission_token: id.to_string(),
         join_event_ref: event.event_id.clone(),
         join_event_envelope_digest: Hash::new(arkret_canonical::canonical_sha256(&event)?)
             .map_err(anyhow::Error::msg)?,

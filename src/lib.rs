@@ -214,5 +214,5 @@ pub fn fixture_did_url(value: impl Into<String>) -> arkret_wire::DidUrl {
 /// Event fixtures whose sole producer proof needs portable signer evidence.
 #[track_caller]
 pub fn fixture_signer_evidence_ref(label: impl AsRef<[u8]>) -> arkret_wire::SignerEvidenceRef {
-    arkret_wire::SignerEvidenceRef::from_bytes(label.as_ref())
+    arkret_wire::SignerEvidenceRef::from_sha256_bytes(label.as_ref())
 }

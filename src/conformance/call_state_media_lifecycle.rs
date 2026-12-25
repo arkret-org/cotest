@@ -309,7 +309,7 @@ fn ready_call_state_payload(artifact: Option<CallRecordingArtifact>) -> CallStat
                 "rtc-recording-019a7360-0000-7000-8000-000000000002",
             )
             .unwrap(),
-            from: CallRecordingState::Stopped,
+            from: arkret_models_collaboration::events_payloads::call::CallRecordingTransitionFrom::Stopped,
             to: CallRecordingState::Ready,
             expected_commit_id: Some(pending_artifact_commit_id()),
             timeout_basis: None,
@@ -634,7 +634,7 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
         transcript_transition: Some(CallTranscriptTransition {
             recording_id: CallRecordingId::new("transcript-019a7360-0000-7000-8000-000000000002")
                 .unwrap(),
-            from: CallTranscriptState::Stopped,
+            from: arkret_models_collaboration::events_payloads::call::CallTranscriptTransitionFrom::Stopped,
             to: CallTranscriptState::Ready,
             expected_commit_id: Some(pending_artifact_commit_id()),
             timeout_basis: None,

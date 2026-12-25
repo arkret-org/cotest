@@ -103,7 +103,7 @@ fn run_signal(case: &Value) -> Result<()> {
         "verified_sender_domain_hex",
     )?;
     let info =
-        arkret_crypto::mls_exporter::mls_kdf_label(key_len, ExporterLabelId::SIGNAL_V1, sender)?;
+        arkret_crypto::mls_exporter::mls_kdf_label(key_len, ExporterLabelId::SIGNAL_KEY_V1, sender)?;
     assert_hex(
         "Signal label info",
         &info,
@@ -112,14 +112,14 @@ fn run_signal(case: &Value) -> Result<()> {
     )?;
     let key = arkret::mls::expand_with_registered_label(
         &root,
-        ExporterLabelId::SignalV1,
+        ExporterLabelId::SignalKeyV1,
         sender,
         key_len,
     )?;
     assert_hex("Signal sender key", &key, expected, "signal_key_hex")?;
     let peer = required_str(expected, "peer_verified_sender_domain_utf8")?.as_bytes();
     let peer_key =
-        arkret::mls::expand_with_registered_label(&root, ExporterLabelId::SignalV1, peer, key_len)?;
+        arkret::mls::expand_with_registered_label(&root, ExporterLabelId::SignalKeyV1, peer, key_len)?;
     assert_hex(
         "peer Signal key",
         &peer_key,
@@ -137,7 +137,7 @@ fn run_signal(case: &Value) -> Result<()> {
     )?;
     let empty_context = arkret_crypto::mls_exporter::mls_expand_with_label(
         &root,
-        ExporterLabelId::SIGNAL_V1,
+        ExporterLabelId::SIGNAL_KEY_V1,
         b"",
         key_len,
     )?;
@@ -151,7 +151,7 @@ fn run_signal(case: &Value) -> Result<()> {
     )?;
     let next_epoch_key = arkret::mls::expand_with_registered_label(
         &next_epoch_root,
-        ExporterLabelId::SignalV1,
+        ExporterLabelId::SignalKeyV1,
         sender,
         key_len,
     )?;
@@ -203,7 +203,7 @@ fn run_signal_endpoints(fixture: &Value, case: &Value) -> Result<()> {
         )?;
         let key = arkret::mls::expand_with_registered_label(
             &root,
-            ExporterLabelId::SignalV1,
+            ExporterLabelId::SignalKeyV1,
             &context,
             16,
         )?;
@@ -287,7 +287,7 @@ fn run_reaction(case: &Value) -> Result<()> {
     let scope: ScopeRef = serde_json::from_value(input["effective_scope"].clone())?;
     let scope_context = scope.canonical_effective_scope_key_bytes()?;
     if required_str(input, "routing_root_label")? != ExporterLabelId::REACTION_ROUTING_ROOT_V1
-        || required_str(input, "expand_with_label")? != ExporterLabelId::REACTION_ROUTING_V1
+        || required_str(input, "expand_with_label")? != ExporterLabelId::REACTION_ROUTING_KEY_V1
     {
         bail!("reaction routing labels drifted");
     }

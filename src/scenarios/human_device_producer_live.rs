@@ -1433,8 +1433,8 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
                 "strand_id":strand, "track_name":"discussion",
                 "content":{"kind":"ak.content.poll","body":"Choose one",
                     "poll":{"kind":"disclosed","max_selection_count":1,
-                        "answers":[{"id":"a","text":{"kind":"ak.content.text","body":"A"}},
-                            {"id":"b","text":{"kind":"ak.content.text","body":"B"}}]}},
+                        "answers":[{"option_key":"a","text":{"kind":"ak.content.text","body":"A"}},
+                            {"option_key":"b","text":{"kind":"ak.content.text","body":"B"}}]}},
             }),
         )
         .await?;

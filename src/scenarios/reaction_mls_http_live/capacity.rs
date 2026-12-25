@@ -120,7 +120,7 @@ fn request(transaction: coland_storage::AuthorityCommitTransaction) -> Result<Ev
         actor_id: event.actor_id.to_string(),
         realm_id: Some(event.require_realm_id()?.to_string()),
         kind: event.kind.as_str().into(),
-        schema_id: arkret_wire::SchemaId::EVENT_V1.into(),
+        schema: arkret_wire::SchemaId::EVENT_V1.into(),
         digest_suite: suite,
         canonical_digest: event.event_digest_with_digest_suite(suite)?,
         canonical_bytes,

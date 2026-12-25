@@ -248,7 +248,7 @@ pub async fn run_federation_ordered_items_replay_live() -> Result<()> {
         .map(|index| {
             PlaintextVisibleService::new(
                 fixture.group.server(index).service_id().clone(),
-                arkret_wire::ServiceKind::Station,
+                arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServiceKind::Station,
                 vec![arkret_wire::PlaintextDataClassKind::MessageContent],
                 vec!["updated but still authorized message policy".to_owned()],
                 PlaintextServiceVisibility::PrivatePlaintext,
@@ -540,7 +540,7 @@ pub async fn run_federation_changed_basis_replay_live() -> Result<()> {
     let (request, event, commit) = first_stored_request(&fixture, "changed-basis-replay").await?;
     let policy = Vec::<PlaintextVisibleService>::from(vec![PlaintextVisibleService::new(
         fixture.group.server(0).service_id().clone(),
-        arkret_wire::ServiceKind::Station,
+        arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServiceKind::Station,
         vec![arkret_wire::PlaintextDataClassKind::MessageContent],
         vec!["Realm messages".to_owned()],
         PlaintextServiceVisibility::PrivatePlaintext,

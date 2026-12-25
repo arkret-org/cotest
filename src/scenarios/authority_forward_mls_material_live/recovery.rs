@@ -43,7 +43,7 @@ async fn inventory(
         .error_for_status()?
         .bytes()
         .await?;
-    arkret_canonical::verify_digest(&bytes, reference.content_digest()?.as_str())?;
+    arkret_canonical::verify_digest(&bytes, reference.content_digest().as_str())?;
     let inventory: ContentRecoveryInventory = serde_json::from_slice(&bytes)?;
     ensure!(
         inventory.replacement.authorization_event_ref == *cut

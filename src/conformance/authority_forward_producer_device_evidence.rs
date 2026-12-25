@@ -1314,7 +1314,7 @@ fn evidence_digest(
         producer_service_resolution: resolutions.clone(),
     };
     let original = arkret_canonical::canonical_json_bytes(&archive)?;
-    let reference = SignerEvidenceRef::from_bytes(&original);
+    let reference = SignerEvidenceRef::from_sha256_bytes(&original);
     ensure!(
         coland_storage::forwarded_producer_device_evidence_ref(evidence, resolutions)? == reference
     );
