@@ -10,26 +10,12 @@ const PROFILE_LIST_FIELDS: &[&str] = &[
     "identity_extension_profiles",
     "deployment_profiles",
     "constraint_extension_profiles",
-    "lattice_extension_profiles",
-    "interop_compat_profiles",
     "encoding_extension_profiles",
     "hash_extension_profiles",
     "signature_extension_profiles",
     "mls_ciphersuite_extension_profiles",
-    // 2026-06: the spec's conformance-profiles.json added a
-    // `kem_extension_profiles` catalog group (e.g. `ak.profile.hpke.p256.v1`,
-    // `ak.profile.kem.hybrid_xwing.v1`). Without it the dependency-graph node
-    // for those KEM profiles trips `not_declared_in_any_profile_catalog`.
     "kem_extension_profiles",
     "hardening_profiles",
-    // 2026-05-20: the spec's conformance-profiles.json now
-    // declares a `candidate_profiles` group for unregistered workflow
-    // concept/action profiles gated fail-closed (see
-    // `candidate_profiles_tier_rule` in the spec). Candidate profiles
-    // MUST be recognised by the matrix loader so their
-    // `profile_requirements` entries don't trigger
-    // `not_declared_in_any_profile_catalog`.
-    "candidate_profiles",
 ];
 
 const MIXED_PROFILE_FIELDS: &[&str] = &[
@@ -61,6 +47,7 @@ struct ProfileRequirement {
 #[derive(Debug)]
 struct ProfileMatrix {
     declared_profiles: BTreeSet<String>,
+    candidate_profiles: BTreeSet<String>,
     requirements: BTreeMap<String, ProfileRequirement>,
 }
 
@@ -136,6 +123,20 @@ fn load_profile_matrix() -> Result<ProfileMatrix> {
         "schema",
     )?;
     let declared_profiles = collect_declared_profiles(&profiles)?;
+    let candidate_profiles = string_array_field(&profiles, "candidate_profiles")?
+        .into_iter()
+        .map(ToOwned::to_owned)
+        .collect::<BTreeSet<_>>();
+    let overlap: Vec<String> = declared_profiles
+        .intersection(&candidate_profiles)
+        .cloned()
+        .collect();
+    if !overlap.is_empty() {
+        bail!(
+            "candidate_profiles must be disjoint from active conformance profiles: {}",
+            overlap.join(", ")
+        );
+    }
     let graph = load_profile_dependency_graph(&profiles, &declared_profiles)?;
     let requirements = collect_profile_requirements(
         &profiles,
@@ -148,6 +149,7 @@ fn load_profile_matrix() -> Result<ProfileMatrix> {
 
     Ok(ProfileMatrix {
         declared_profiles,
+        candidate_profiles,
         requirements,
     })
 }
@@ -416,7 +418,7 @@ fn required_provider_operations(
     let mut actual = BTreeSet::new();
     let mut providers = BTreeSet::new();
     for row in rows {
-        let op = required_str(row, "operation_id")?;
+        let op = required_str(row, "operation")?;
         let binding = required_str(row, "binding_kind")?;
         let direction = required_str(row, "direction")?;
         if !known.contains(op) || !actual.insert((op, binding, direction)) {
@@ -528,7 +530,7 @@ fn validate_must_requirement_blocks(requirement: &Value, profile: &str) -> Resul
     for (id, value) in blocks {
         if profile == "ak.profile.media_service_binding.v1" && id == "capture_blob" {
             let bundle = required_str(value, "operation_bundle_id")?;
-            let operation = required_str(value, "operation_id")?;
+            let operation = required_str(value, "operation")?;
             if bundle != "ak.operation_bundle.station.capture_blob.v1"
                 || operation != "ak.edge.capture_blob.command.upload.v1"
                 || !arkret_wire::operation_bundle_descriptor(bundle).is_some_and(|descriptor| {
@@ -620,6 +622,13 @@ fn validate_server_claims_against_matrix(describe: &Value, matrix: &ProfileMatri
     let verified_fixtures =
         optional_string_set_field_any(describe, &["verified_fixtures", "supported_fixtures"])?;
     ensure_limited_profiles_are_not_supported(&supported_profiles)?;
+    for candidate in &matrix.candidate_profiles {
+        if supported_profiles.contains(candidate) {
+            bail!(
+                "candidate profile {candidate} is forbidden from active supported_profiles claims"
+            );
+        }
+    }
     validate_explicit_unsupported_limited_profiles(describe)?;
     validate_profile_dependency_claims(&supported_profiles, matrix)?;
     validate_mutually_exclusive_claims(&supported_profiles, matrix)?;
@@ -924,4 +933,67 @@ fn validate_profile_id(profile: &str) -> Result<()> {
         bail!("invalid profile id {profile}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn active_matrix_includes_optional_websocket_and_rejects_candidate_claims() {
+        let matrix = load_profile_matrix().expect("load current profile matrix");
+        assert!(
+            matrix
+                .declared_profiles
+                .contains("ak.profile.binding.websocket.v1"),
+            "websocket binding must belong to active conformance profiles"
+        );
+        assert!(
+            !matrix
+                .candidate_profiles
+                .contains("ak.profile.binding.websocket.v1"),
+            "websocket binding must not remain in candidate_profiles"
+        );
+        for candidate in [
+            "ak.profile.search.blind_index.v1",
+            "ak.profile.search.forward_private.v1",
+        ] {
+            assert!(matrix.candidate_profiles.contains(candidate));
+            assert!(!matrix.declared_profiles.contains(candidate));
+            let err = validate_server_claims_against_matrix(
+                &json!({
+                    "supported_profiles": [candidate],
+                    "supported_operation_bundles": []
+                }),
+                &matrix,
+            )
+            .unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("forbidden from active supported_profiles claims"),
+                "unexpected candidate rejection error: {err}"
+            );
+        }
+
+        // Omitting optional `ak.profile.binding.websocket.v1` is valid, and declaring it with its
+        // required operation bundle is also valid.
+        validate_server_claims_against_matrix(
+            &json!({
+                "supported_profiles": [],
+                "supported_operation_bundles": []
+            }),
+            &matrix,
+        )
+        .expect("omitting optional websocket profile must pass");
+        validate_server_claims_against_matrix(
+            &json!({
+                "supported_profiles": ["ak.profile.binding.websocket.v1"],
+                "supported_operation_bundles": ["ak.operation_bundle.station.websocket.v1"]
+            }),
+            &matrix,
+        )
+        .expect("declaring optional websocket profile with its operation bundle must pass");
+    }
 }

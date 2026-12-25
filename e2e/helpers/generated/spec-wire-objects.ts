@@ -122,6 +122,88 @@ export type AppletPackage = {
     };
     "consent_required": boolean;
   };
+  "command_catalog"?: {
+    "commands": Array<{
+      "command_key": string;
+      "title": string;
+      "description"?: string;
+      "contexts": Array<"composer" | "message" | "strand">;
+      "binding": {
+        "kind": "bot_message";
+      } | {
+        "kind": "widget";
+        "external_disclosure_required": boolean;
+      };
+      "parameters"?: Array<{
+        "parameter_key": string;
+        "title": string;
+        "description"?: string;
+        "parameter_kind": "string";
+        "parameter_required": boolean;
+        "max_code_point_count": number;
+        "default_value"?: string;
+      } | {
+        "parameter_key": string;
+        "title": string;
+        "description"?: string;
+        "parameter_kind": "integer";
+        "parameter_required": boolean;
+        "min_value": number;
+        "max_value": number;
+        "default_value"?: number;
+      } | {
+        "parameter_key": string;
+        "title": string;
+        "description"?: string;
+        "parameter_kind": "boolean";
+        "parameter_required": boolean;
+        "default_value"?: boolean;
+      } | {
+        "parameter_key": string;
+        "title": string;
+        "description"?: string;
+        "parameter_kind": "enum";
+        "parameter_required": boolean;
+        "options": Array<{
+          "option_key": string;
+          "title": string;
+        }>;
+        "default_value"?: string;
+      } | {
+        "parameter_key": string;
+        "title": string;
+        "description"?: string;
+        "parameter_kind": "string_list";
+        "parameter_required": boolean;
+        "max_item_count": number;
+        "max_code_point_count": number;
+      } | {
+        "parameter_key": string;
+        "title": string;
+        "description"?: string;
+        "parameter_kind": "actor_ref";
+        "parameter_required": boolean;
+      } | {
+        "parameter_key": string;
+        "title": string;
+        "description"?: string;
+        "parameter_kind": "strand_ref";
+        "parameter_required": boolean;
+      } | {
+        "parameter_key": string;
+        "title": string;
+        "description"?: string;
+        "parameter_kind": "context_strand_ref";
+        "parameter_required": true;
+      } | {
+        "parameter_key": string;
+        "title": string;
+        "description"?: string;
+        "parameter_kind": "context_message_ref";
+        "parameter_required": true;
+      }>;
+    }>;
+  };
   "package_digest": string;
   "registration_epoch": string;
   "expires_at"?: string;
@@ -243,6 +325,88 @@ export type AppletInstallRequestBody = {
         "max_ttl_ms"?: number;
       };
       "consent_required": boolean;
+    };
+    "command_catalog"?: {
+      "commands": Array<{
+        "command_key": string;
+        "title": string;
+        "description"?: string;
+        "contexts": Array<"composer" | "message" | "strand">;
+        "binding": {
+          "kind": "bot_message";
+        } | {
+          "kind": "widget";
+          "external_disclosure_required": boolean;
+        };
+        "parameters"?: Array<{
+          "parameter_key": string;
+          "title": string;
+          "description"?: string;
+          "parameter_kind": "string";
+          "parameter_required": boolean;
+          "max_code_point_count": number;
+          "default_value"?: string;
+        } | {
+          "parameter_key": string;
+          "title": string;
+          "description"?: string;
+          "parameter_kind": "integer";
+          "parameter_required": boolean;
+          "min_value": number;
+          "max_value": number;
+          "default_value"?: number;
+        } | {
+          "parameter_key": string;
+          "title": string;
+          "description"?: string;
+          "parameter_kind": "boolean";
+          "parameter_required": boolean;
+          "default_value"?: boolean;
+        } | {
+          "parameter_key": string;
+          "title": string;
+          "description"?: string;
+          "parameter_kind": "enum";
+          "parameter_required": boolean;
+          "options": Array<{
+            "option_key": string;
+            "title": string;
+          }>;
+          "default_value"?: string;
+        } | {
+          "parameter_key": string;
+          "title": string;
+          "description"?: string;
+          "parameter_kind": "string_list";
+          "parameter_required": boolean;
+          "max_item_count": number;
+          "max_code_point_count": number;
+        } | {
+          "parameter_key": string;
+          "title": string;
+          "description"?: string;
+          "parameter_kind": "actor_ref";
+          "parameter_required": boolean;
+        } | {
+          "parameter_key": string;
+          "title": string;
+          "description"?: string;
+          "parameter_kind": "strand_ref";
+          "parameter_required": boolean;
+        } | {
+          "parameter_key": string;
+          "title": string;
+          "description"?: string;
+          "parameter_kind": "context_strand_ref";
+          "parameter_required": true;
+        } | {
+          "parameter_key": string;
+          "title": string;
+          "description"?: string;
+          "parameter_kind": "context_message_ref";
+          "parameter_required": true;
+        }>;
+      }>;
     };
     "package_digest": string;
     "registration_epoch": string;
@@ -377,7 +541,6 @@ export type AppletInstallRequestBody = {
         "external_event_id"?: string;
         "external_id"?: string;
         "uri"?: string;
-        [key: string]: unknown;
       };
       "created_at": string;
       "semantic_refs"?: Array<{
@@ -498,7 +661,6 @@ export type AppletInstallRequestBody = {
         "external_event_id"?: string;
         "external_id"?: string;
         "uri"?: string;
-        [key: string]: unknown;
       };
       "created_at": string;
       "semantic_refs"?: Array<{
@@ -890,7 +1052,6 @@ export type AppletAuthorityMaterialResponseBody = {
         "external_event_id"?: string;
         "external_id"?: string;
         "uri"?: string;
-        [key: string]: unknown;
       };
       "created_at": string;
       "semantic_refs"?: Array<{
@@ -1277,7 +1438,6 @@ export type AppletAuthorityMaterialResponseBody = {
         "external_event_id"?: string;
         "external_id"?: string;
         "uri"?: string;
-        [key: string]: unknown;
       };
       "created_at": string;
       "semantic_refs"?: Array<{
@@ -2434,6 +2594,88 @@ export type AppletAuthorityMaterialResponseBody = {
             };
             "consent_required": boolean;
           };
+          "command_catalog"?: {
+            "commands": Array<{
+              "command_key": string;
+              "title": string;
+              "description"?: string;
+              "contexts": Array<"composer" | "message" | "strand">;
+              "binding": {
+                "kind": "bot_message";
+              } | {
+                "kind": "widget";
+                "external_disclosure_required": boolean;
+              };
+              "parameters"?: Array<{
+                "parameter_key": string;
+                "title": string;
+                "description"?: string;
+                "parameter_kind": "string";
+                "parameter_required": boolean;
+                "max_code_point_count": number;
+                "default_value"?: string;
+              } | {
+                "parameter_key": string;
+                "title": string;
+                "description"?: string;
+                "parameter_kind": "integer";
+                "parameter_required": boolean;
+                "min_value": number;
+                "max_value": number;
+                "default_value"?: number;
+              } | {
+                "parameter_key": string;
+                "title": string;
+                "description"?: string;
+                "parameter_kind": "boolean";
+                "parameter_required": boolean;
+                "default_value"?: boolean;
+              } | {
+                "parameter_key": string;
+                "title": string;
+                "description"?: string;
+                "parameter_kind": "enum";
+                "parameter_required": boolean;
+                "options": Array<{
+                  "option_key": string;
+                  "title": string;
+                }>;
+                "default_value"?: string;
+              } | {
+                "parameter_key": string;
+                "title": string;
+                "description"?: string;
+                "parameter_kind": "string_list";
+                "parameter_required": boolean;
+                "max_item_count": number;
+                "max_code_point_count": number;
+              } | {
+                "parameter_key": string;
+                "title": string;
+                "description"?: string;
+                "parameter_kind": "actor_ref";
+                "parameter_required": boolean;
+              } | {
+                "parameter_key": string;
+                "title": string;
+                "description"?: string;
+                "parameter_kind": "strand_ref";
+                "parameter_required": boolean;
+              } | {
+                "parameter_key": string;
+                "title": string;
+                "description"?: string;
+                "parameter_kind": "context_strand_ref";
+                "parameter_required": true;
+              } | {
+                "parameter_key": string;
+                "title": string;
+                "description"?: string;
+                "parameter_kind": "context_message_ref";
+                "parameter_required": true;
+              }>;
+            }>;
+          };
           "registration_epoch_evidence": {
             "did": string;
             "document_digest": string;
@@ -2570,32 +2812,32 @@ export type AppletAuthorityMaterialResponseBody = {
         "strand_id": string;
         "track_name": "discussion";
         "content"?: {
-          "kind": string;
+          "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
           "body": string;
           "format"?: "plain" | "markdown" | "prosemirror_json";
           "formatted_body"?: string | Record<string, unknown>;
           "parts"?: Array<{
-            "kind": string;
+            "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
             "body": string;
             "format"?: "plain" | "markdown" | "prosemirror_json";
             "formatted_body"?: string | Record<string, unknown>;
             "parts"?: Array<{
-              "kind": string;
+              "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
               "body": string;
               "format"?: "plain" | "markdown" | "prosemirror_json";
               "formatted_body"?: string | Record<string, unknown>;
               "parts"?: Array<{
-                "kind": string;
+                "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
                 "body": string;
                 "format"?: "plain" | "markdown" | "prosemirror_json";
                 "formatted_body"?: string | Record<string, unknown>;
                 "parts"?: Array<{
-                  "kind": string;
+                  "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
                   "body": string;
                   "format"?: "plain" | "markdown" | "prosemirror_json";
                   "formatted_body"?: string | Record<string, unknown>;
                   "parts"?: Array<{
-                    "kind": string;
+                    "kind": unknown;
                     "body": string;
                     "format"?: "plain" | "markdown" | "prosemirror_json";
                     "formatted_body"?: string | Record<string, unknown>;
@@ -2609,7 +2851,6 @@ export type AppletAuthorityMaterialResponseBody = {
                       "audience_mentions"?: unknown;
                       "attachments"?: unknown;
                       "reply_context"?: unknown;
-                      [key: string]: unknown;
                     }>;
                     "mentions"?: unknown[];
                     "audience_mentions"?: unknown[];
@@ -2619,7 +2860,6 @@ export type AppletAuthorityMaterialResponseBody = {
                       "sender_actor_id"?: unknown;
                       "excerpt"?: string;
                     };
-                    [key: string]: unknown;
                   }>;
                   "mentions"?: unknown[];
                   "audience_mentions"?: Array<{
@@ -2655,7 +2895,6 @@ export type AppletAuthorityMaterialResponseBody = {
                     };
                     "excerpt"?: string;
                   };
-                  [key: string]: unknown;
                 }>;
                 "mentions"?: unknown[];
                 "audience_mentions"?: Array<{
@@ -2691,7 +2930,6 @@ export type AppletAuthorityMaterialResponseBody = {
                   };
                   "excerpt"?: string;
                 };
-                [key: string]: unknown;
               }>;
               "mentions"?: unknown[];
               "audience_mentions"?: Array<{
@@ -2727,7 +2965,6 @@ export type AppletAuthorityMaterialResponseBody = {
                 };
                 "excerpt"?: string;
               };
-              [key: string]: unknown;
             }>;
             "mentions"?: unknown[];
             "audience_mentions"?: Array<{
@@ -2763,7 +3000,6 @@ export type AppletAuthorityMaterialResponseBody = {
               };
               "excerpt"?: string;
             };
-            [key: string]: unknown;
           }>;
           "mentions"?: unknown[];
           "audience_mentions"?: Array<{
@@ -2799,7 +3035,6 @@ export type AppletAuthorityMaterialResponseBody = {
             };
             "excerpt"?: string;
           };
-          [key: string]: unknown;
         };
         "encrypted_content"?: {
           "version": "1.0";
@@ -2822,7 +3057,7 @@ export type AppletAuthorityMaterialResponseBody = {
           [key: string]: unknown;
         };
         "metadata"?: {
-          "fields"?: Record<string, unknown>;
+          "fields"?: Record<string, never>;
           "sidecar_exchange_binding"?: {
             "schema": "ak.schema.sidecar_event_exchange_binding.v1";
             "exchange_handle": string;
@@ -2846,7 +3081,6 @@ export type AppletAuthorityMaterialResponseBody = {
           "sidecar_exchange_ref"?: {
             "request_event_id": string;
           };
-          [key: string]: unknown;
         };
         "encrypted_metadata"?: {
           "version": "1.0";
@@ -2905,32 +3139,32 @@ export type AppletAuthorityMaterialResponseBody = {
         };
         "track_name"?: "discussion";
         "content"?: {
-          "kind": string;
+          "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
           "body": string;
           "format"?: "plain" | "markdown" | "prosemirror_json";
           "formatted_body"?: string | Record<string, unknown>;
           "parts"?: Array<{
-            "kind": string;
+            "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
             "body": string;
             "format"?: "plain" | "markdown" | "prosemirror_json";
             "formatted_body"?: string | Record<string, unknown>;
             "parts"?: Array<{
-              "kind": string;
+              "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
               "body": string;
               "format"?: "plain" | "markdown" | "prosemirror_json";
               "formatted_body"?: string | Record<string, unknown>;
               "parts"?: Array<{
-                "kind": string;
+                "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
                 "body": string;
                 "format"?: "plain" | "markdown" | "prosemirror_json";
                 "formatted_body"?: string | Record<string, unknown>;
                 "parts"?: Array<{
-                  "kind": string;
+                  "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
                   "body": string;
                   "format"?: "plain" | "markdown" | "prosemirror_json";
                   "formatted_body"?: string | Record<string, unknown>;
                   "parts"?: Array<{
-                    "kind": string;
+                    "kind": unknown;
                     "body": string;
                     "format"?: "plain" | "markdown" | "prosemirror_json";
                     "formatted_body"?: string | Record<string, unknown>;
@@ -2944,7 +3178,6 @@ export type AppletAuthorityMaterialResponseBody = {
                       "audience_mentions"?: unknown;
                       "attachments"?: unknown;
                       "reply_context"?: unknown;
-                      [key: string]: unknown;
                     }>;
                     "mentions"?: unknown[];
                     "audience_mentions"?: unknown[];
@@ -2954,7 +3187,6 @@ export type AppletAuthorityMaterialResponseBody = {
                       "sender_actor_id"?: unknown;
                       "excerpt"?: string;
                     };
-                    [key: string]: unknown;
                   }>;
                   "mentions"?: unknown[];
                   "audience_mentions"?: Array<{
@@ -2990,7 +3222,6 @@ export type AppletAuthorityMaterialResponseBody = {
                     };
                     "excerpt"?: string;
                   };
-                  [key: string]: unknown;
                 }>;
                 "mentions"?: unknown[];
                 "audience_mentions"?: Array<{
@@ -3026,7 +3257,6 @@ export type AppletAuthorityMaterialResponseBody = {
                   };
                   "excerpt"?: string;
                 };
-                [key: string]: unknown;
               }>;
               "mentions"?: unknown[];
               "audience_mentions"?: Array<{
@@ -3062,7 +3292,6 @@ export type AppletAuthorityMaterialResponseBody = {
                 };
                 "excerpt"?: string;
               };
-              [key: string]: unknown;
             }>;
             "mentions"?: unknown[];
             "audience_mentions"?: Array<{
@@ -3098,7 +3327,6 @@ export type AppletAuthorityMaterialResponseBody = {
               };
               "excerpt"?: string;
             };
-            [key: string]: unknown;
           }>;
           "mentions"?: unknown[];
           "audience_mentions"?: Array<{
@@ -3134,7 +3362,6 @@ export type AppletAuthorityMaterialResponseBody = {
             };
             "excerpt"?: string;
           };
-          [key: string]: unknown;
         };
         "encrypted_content"?: {
           "version": "1.0";
@@ -3157,7 +3384,7 @@ export type AppletAuthorityMaterialResponseBody = {
           [key: string]: unknown;
         };
         "metadata"?: {
-          "fields"?: Record<string, unknown>;
+          "fields"?: Record<string, never>;
           "sidecar_exchange_binding"?: {
             "schema": "ak.schema.sidecar_event_exchange_binding.v1";
             "exchange_handle": string;
@@ -3181,7 +3408,6 @@ export type AppletAuthorityMaterialResponseBody = {
           "sidecar_exchange_ref"?: {
             "request_event_id": string;
           };
-          [key: string]: unknown;
         };
         "encrypted_metadata"?: {
           "version": "1.0";
@@ -3533,47 +3759,47 @@ export type MessageAuthoringIntent = {
   "content": {
     "kind": "plaintext";
     "content": {
-      "kind": string;
+      "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
       "body": string;
       "format"?: "plain" | "markdown" | "prosemirror_json";
       "formatted_body"?: string | Record<string, unknown>;
       "parts"?: Array<{
-        "kind": string;
+        "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
         "body": string;
         "format"?: "plain" | "markdown" | "prosemirror_json";
         "formatted_body"?: string | Record<string, unknown>;
         "parts"?: Array<{
-          "kind": string;
+          "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
           "body": string;
           "format"?: "plain" | "markdown" | "prosemirror_json";
           "formatted_body"?: string | Record<string, unknown>;
           "parts"?: Array<{
-            "kind": string;
+            "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
             "body": string;
             "format"?: "plain" | "markdown" | "prosemirror_json";
             "formatted_body"?: string | Record<string, unknown>;
             "parts"?: Array<{
-              "kind": string;
+              "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
               "body": string;
               "format"?: "plain" | "markdown" | "prosemirror_json";
               "formatted_body"?: string | Record<string, unknown>;
               "parts"?: Array<{
-                "kind": string;
+                "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
                 "body": string;
                 "format"?: "plain" | "markdown" | "prosemirror_json";
                 "formatted_body"?: string | Record<string, unknown>;
                 "parts"?: Array<{
-                  "kind": string;
+                  "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
                   "body": string;
                   "format"?: "plain" | "markdown" | "prosemirror_json";
                   "formatted_body"?: string | Record<string, unknown>;
                   "parts"?: Array<{
-                    "kind": string;
+                    "kind": "ak.content.text" | "ak.content.code" | "ak.content.location" | "ak.content.composite" | "ak.content.long_text" | "ak.content.forwarded" | "ak.content.poll" | "ak.content.poll.response" | "ak.content.contact_verification" | "ak.content.image" | "ak.content.video" | "ak.content.audio" | "ak.content.file" | string;
                     "body": string;
                     "format"?: "plain" | "markdown" | "prosemirror_json";
                     "formatted_body"?: string | Record<string, unknown>;
                     "parts"?: Array<{
-                      "kind": string;
+                      "kind": unknown;
                       "body": string;
                       "format"?: "plain" | "markdown" | "prosemirror_json";
                       "formatted_body"?: string | Record<string, unknown>;
@@ -3587,7 +3813,6 @@ export type MessageAuthoringIntent = {
                         "audience_mentions"?: unknown;
                         "attachments"?: unknown;
                         "reply_context"?: unknown;
-                        [key: string]: unknown;
                       }>;
                       "mentions"?: unknown[];
                       "audience_mentions"?: unknown[];
@@ -3597,7 +3822,6 @@ export type MessageAuthoringIntent = {
                         "sender_actor_id"?: unknown;
                         "excerpt"?: string;
                       };
-                      [key: string]: unknown;
                     }>;
                     "mentions"?: unknown[];
                     "audience_mentions"?: Array<{
@@ -3633,7 +3857,6 @@ export type MessageAuthoringIntent = {
                       };
                       "excerpt"?: string;
                     };
-                    [key: string]: unknown;
                   }>;
                   "mentions"?: unknown[];
                   "audience_mentions"?: Array<{
@@ -3669,7 +3892,6 @@ export type MessageAuthoringIntent = {
                     };
                     "excerpt"?: string;
                   };
-                  [key: string]: unknown;
                 }>;
                 "mentions"?: unknown[];
                 "audience_mentions"?: Array<{
@@ -3705,7 +3927,6 @@ export type MessageAuthoringIntent = {
                   };
                   "excerpt"?: string;
                 };
-                [key: string]: unknown;
               }>;
               "mentions"?: unknown[];
               "audience_mentions"?: Array<{
@@ -3741,7 +3962,6 @@ export type MessageAuthoringIntent = {
                 };
                 "excerpt"?: string;
               };
-              [key: string]: unknown;
             }>;
             "mentions"?: unknown[];
             "audience_mentions"?: Array<{
@@ -3777,7 +3997,6 @@ export type MessageAuthoringIntent = {
               };
               "excerpt"?: string;
             };
-            [key: string]: unknown;
           }>;
           "mentions"?: unknown[];
           "audience_mentions"?: Array<{
@@ -3813,7 +4032,6 @@ export type MessageAuthoringIntent = {
             };
             "excerpt"?: string;
           };
-          [key: string]: unknown;
         }>;
         "mentions"?: unknown[];
         "audience_mentions"?: Array<{
@@ -3849,7 +4067,6 @@ export type MessageAuthoringIntent = {
           };
           "excerpt"?: string;
         };
-        [key: string]: unknown;
       }>;
       "mentions"?: unknown[];
       "audience_mentions"?: Array<{
@@ -3885,10 +4102,9 @@ export type MessageAuthoringIntent = {
         };
         "excerpt"?: string;
       };
-      [key: string]: unknown;
     };
     "metadata"?: {
-      "fields"?: Record<string, unknown>;
+      "fields"?: Record<string, never>;
       "sidecar_exchange_binding"?: {
         "schema": "ak.schema.sidecar_event_exchange_binding.v1";
         "exchange_handle": string;
@@ -3912,7 +4128,6 @@ export type MessageAuthoringIntent = {
       "sidecar_exchange_ref"?: {
         "request_event_id": string;
       };
-      [key: string]: unknown;
     };
   } | {
     "kind": "mls";
@@ -4678,7 +4893,6 @@ export type ContactRequestBody = {
       "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
-      [key: string]: unknown;
     };
     "created_at": string;
     "semantic_refs"?: Array<{
@@ -5147,7 +5361,6 @@ export type ContactRespondRequestBody = {
       "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
-      [key: string]: unknown;
     };
     "created_at": string;
     "semantic_refs"?: Array<{
@@ -5249,7 +5462,6 @@ export type ContactRejectRequestBody = {
       "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
-      [key: string]: unknown;
     };
     "created_at": string;
     "semantic_refs"?: Array<{
@@ -5351,7 +5563,6 @@ export type ContactTombstoneRequestBody = {
       "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
-      [key: string]: unknown;
     };
     "created_at": string;
     "semantic_refs"?: Array<{
@@ -7514,7 +7725,6 @@ export type InviteDeliveryRequestBody = {
       "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
-      [key: string]: unknown;
     };
     "created_at": string;
     "semantic_refs"?: Array<{
@@ -8154,7 +8364,6 @@ export type SelfInviteDispatchRequestBody = {
       "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
-      [key: string]: unknown;
     };
     "created_at": string;
     "semantic_refs"?: Array<{
@@ -8893,7 +9102,6 @@ export type EventAdmissionSubmission = {
       "external_event_id"?: string;
       "external_id"?: string;
       "uri"?: string;
-      [key: string]: unknown;
     };
     "created_at": string;
     "semantic_refs"?: Array<{

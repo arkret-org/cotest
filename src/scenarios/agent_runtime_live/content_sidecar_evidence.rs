@@ -147,7 +147,8 @@ async fn diagnose_first_mode_failure(
     .await
     {
         let (kind, head) = match outcome {
-            ExactCurrentStateReadResponseBody::MemberCleanupBasis { .. } => return,
+            ExactCurrentStateReadResponseBody::MemberCleanupBasis { .. }
+            | ExactCurrentStateReadResponseBody::AppletPublicBotSurface { .. } => return,
             ExactCurrentStateReadResponseBody::Present {
                 effective_stream_head,
                 ..

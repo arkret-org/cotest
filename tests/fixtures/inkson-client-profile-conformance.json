@@ -54,7 +54,7 @@
   },
   "cases": [
     {
-      "name": "oidc_callback_exchanges_account_handoff_then_issues_human_session_grant",
+      "case_id": "oidc_callback_exchanges_account_handoff_then_issues_human_session_grant",
       "strand": "oidc_account_handoff_session_grant",
       "profile": "ak.profile.full_client.v1",
       "expect": "pass",
@@ -94,7 +94,7 @@
       }
     },
     {
-      "name": "secure_store_handoff_keeps_session_material_out_of_dom_storage",
+      "case_id": "secure_store_handoff_keeps_session_material_out_of_dom_storage",
       "strand": "secure_store_handoff",
       "profile": "ak.profile.full_client.v1",
       "expect": "pass",
@@ -114,7 +114,7 @@
       }
     },
     {
-      "name": "device_verification_promotes_authorized_sas_device_to_trusted",
+      "case_id": "device_verification_promotes_authorized_sas_device_to_trusted",
       "strand": "device_verification",
       "profile": "ak.profile.e2ee_client.v1",
       "expect": "pass",
@@ -138,7 +138,7 @@
       }
     },
     {
-      "name": "e2ee_missing_room_key_blocks_plaintext_render_and_write",
+      "case_id": "e2ee_missing_room_key_blocks_plaintext_render_and_write",
       "strand": "e2ee_fail_closed",
       "profile": "ak.profile.e2ee_client.v1",
       "expect": "fail",
@@ -163,7 +163,7 @@
       }
     },
     {
-      "name": "native_secure_enclave_absence_is_explicit_unsupported_not_fallback",
+      "case_id": "native_secure_enclave_absence_is_explicit_unsupported_not_fallback",
       "strand": "platform_secure_enclave",
       "profile": "ak.profile.e2ee_client.v1",
       "expect": "unsupported",

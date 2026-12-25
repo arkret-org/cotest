@@ -2,7 +2,7 @@
   "profile": "ak.vector_group.privacy_security.v1",
   "cases": [
     {
-      "name": "coauth_admin_full_claim_with_501_is_rejected",
+      "case_id": "coauth_admin_full_claim_with_501_is_rejected",
       "expect": "reject",
       "describe": {
         "service": "coauth",
@@ -19,7 +19,7 @@
       }
     },
     {
-      "name": "inkson_full_e2ee_claim_with_placeholder_crypto_is_rejected",
+      "case_id": "inkson_full_e2ee_claim_with_placeholder_crypto_is_rejected",
       "expect": "reject",
       "describe": {
         "service": "inkson",
@@ -36,7 +36,7 @@
       }
     },
     {
-      "name": "coland_principal_claim_with_outbound_push_scaffold_is_rejected",
+      "case_id": "coland_principal_claim_with_outbound_push_scaffold_is_rejected",
       "expect": "reject",
       "describe": {
         "service": "coland",
@@ -57,7 +57,7 @@
       }
     },
     {
-      "name": "coland_limited_profile_in_unsupported_with_limitation_is_allowed",
+      "case_id": "coland_limited_profile_in_unsupported_with_limitation_is_allowed",
       "expect": "pass",
       "describe": {
         "service": "coland",

@@ -33,7 +33,7 @@ COT-ORG-05 回答:“**没有共享账号时,谁控制了组织 principal?**”
 ### Case C — expired / revoked delegation 不能继续签发,且不被 coland 接受
 
 7. delegation 过期或被 revoke。
-8. 断言:coauth 不再用它签发;即便强行构造携带该 delegation_ref 的声明,coland 也拒(`grant_revoked_upstream`)。
+8. 断言:coauth 不再用它签发;即便强行构造携带该 delegation_ref 的声明,coland 也拒(`failed_precondition` / `capability_denied`,不发射保留码 `grant_revoked_upstream`)。
 
 ## 验收
 

@@ -13,7 +13,7 @@ operation）。用 `GET /_arkret/self/authz/effective-grants`（`ak.self.authz.g
 ## Spec 锚点
 
 - `authz/capabilities.md` §3 — Grant 对象与事件铸造;§3.1a 首发 grant 的 issuer 自身权限上界(`grant_exceeds_issuer_authority`)
-- `authz/capabilities.md` §10 — Authority chain；§10.1 收窄不变量（actions ⊆ issuer authority、resources 收窄、`effective_expires_at` ≤ issuer authority，违反 → `failed_precondition` reason=`authority_expiry_widening`（窗口）或 `schema_violation`（actions/resources 越界））；§10.3 revoke 因果传播（`grant_revoked_upstream`）
+- `authz/capabilities.md` §10 — Authority chain；§10.1 收窄不变量（actions ⊆ issuer authority、resources 收窄、`effective_expires_at` ≤ issuer authority，违反 → `failed_precondition` reason=`authority_expiry_widening`（窗口）或 `schema_violation`（actions/resources 越界））；§10.3 revoke 因果传播（首发 `ak.capability.grant` 上界祖先关闭返回 `grant_exceeds_issuer_authority`，依赖操作返回 `capability_denied`）
 - `authz/capabilities.md` §12 — Revocation 必须显式事件,不是删除记录
 - `authz/event-auth-state-resolution.md` §6 — authority chain revocation 传播
 - OpenAPI 的 `ak.self.authz.grants.read.effective.v1`（EffectiveGrantSnapshot）
@@ -63,7 +63,7 @@ operation）。用 `GET /_arkret/self/authz/effective-grants`（`ak.self.authz.g
 15. alice 提交 `ak.capability.revoke { grant_id: <parent> }`
 16. 验证 Bob 与 Carol 的有效授权快照分别移除父授权和子授权
 17. bob 再以已 revoke 的 grant 为 issuer authority 发起新 grant
-18. 断言:拒绝(code ∈ {`failed_precondition`,`grant_revoked_upstream`})——上游 revoke 的本地可见性优先于 child 的 causal 视图
+18. 断言:拒绝(code ∈ {`failed_precondition`,`grant_exceeds_issuer_authority`})——上游 revoke 的本地可见性优先于 child 的 causal 视图
 
 ## Edge cases(后续扩展,当前未覆盖)
 
@@ -75,7 +75,7 @@ operation）。用 `GET /_arkret/self/authz/effective-grants`（`ak.self.authz.g
 ## Implementation notes
 
 - 事件面 helper:`grantCapabilityEventApi` / `buildCapabilityGrantEnvelope`(负例 raw 提交)/ `revokeCapabilityApi`(`e2e/helpers/coland-api.ts`)
-- coland 的 child grant 校验在 reducer（`apply_capability.rs`）：issuer 必须是 referenced grant 的 subject、realm 一致、actions/resources 不超过 issuer authority union、expiry 不得晚于对应 authority、ancestor 被 revoke → `grant_revoked_upstream`
+- coland 的 child grant 校验在 reducer（`apply_capability.rs`）：issuer 必须是 referenced grant 的 subject、realm 一致、actions/resources 不超过 issuer authority union、expiry 不得晚于对应 authority、ancestor 被 revoke → `grant_exceeds_issuer_authority`（依赖操作 → `capability_denied`）
 - 高层写事件引用授权走信封 `refs[role="authorized_by"]` 直接指向不可变 grant（`ak:grant:` id），不得使用承载 Event id alias。
 
 ## 总耗时预估

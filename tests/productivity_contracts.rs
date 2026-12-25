@@ -190,6 +190,37 @@ fn productivity_payload_validator_accepts_current_fields_and_rejects_drafts() {
         .validate_payload(arkret_wire::event_kind_str::REALM_SETTINGS_UPDATE, &payload)
         .unwrap();
     payload["settings"]["search_policy"] = json!({
+        "enabled_profile_refs": ["ak.profile.search.authorized_plaintext.v1"],
+        "allowed_service_ids": [],
+        "data_classes": ["search_snippet"],
+        "revocation_behavior": "fail_closed"
+    });
+    catalog
+        .validate_payload(arkret_wire::event_kind_str::REALM_SETTINGS_UPDATE, &payload)
+        .unwrap();
+    payload["settings"]["search_policy"] = json!({
+        "enabled_profile_refs": ["ak.profile.search.authorized_plaintext.v1"],
+        "allowed_service_ids": [],
+        "data_classes": ["search_snippet", "search_snippet"]
+    });
+    assert!(
+        catalog
+            .validate_payload(arkret_wire::event_kind_str::REALM_SETTINGS_UPDATE, &payload)
+            .is_err(),
+        "duplicate search_policy.data_classes must be rejected"
+    );
+    payload["settings"]["search_policy"] = json!({
+        "enabled_profile_refs": ["ak.profile.search.authorized_plaintext.v1"],
+        "allowed_service_ids": [],
+        "data_classes": ["message_content"]
+    });
+    assert!(
+        catalog
+            .validate_payload(arkret_wire::event_kind_str::REALM_SETTINGS_UPDATE, &payload)
+            .is_err(),
+        "unrelated plaintext data classes must be rejected from search_policy"
+    );
+    payload["settings"]["search_policy"] = json!({
         "profile_refs": ["ak.profile.search.blind_index.v1"],
         "service_ids": ["did:web:search.example"],
         "data_classes": ["encrypted_index"],
@@ -201,6 +232,111 @@ fn productivity_payload_validator_accepts_current_fields_and_rejects_drafts() {
             .is_err(),
         "old search policy field names must not validate"
     );
+}
+
+#[test]
+fn encrypted_index_manifest_and_productivity_objects_enforce_canonical_hlc_nonce_and_scope() {
+    use arkret_models_collaboration::objects::productivity::{
+        DraftSyncValue, EncryptedIndexManifest, ReminderValue, SavedItemValue, SnoozeValue,
+    };
+
+    let ns = [0x42u8; 32];
+    let collab_realm =
+        RealmId::new("ak:realm:AT1FV5Oc-IicigRsbtaKiJcXWc0f4WBgwlQTJk_XFuyQ").unwrap();
+    let sidecar_realm =
+        RealmId::new("ak:realm:AY6DJbBwavsGTQuBZZiqqw9MVcqPZ8QX8invQ3i2kpi7").unwrap();
+    let valid_hlc = "000001900000-0000-00000001";
+
+    let manifest_json = json!({
+        "scope_ref": {"kind": "realm", "realm_id": sidecar_realm},
+        "index_generation": 2,
+        "updated_hlc": valid_hlc,
+        "shards": [{
+            "shard_key": "0011223344556677",
+            "format_name": "tantivy.v1",
+            "key_base64url": "A".repeat(43),
+            "nonce_base64url": "B".repeat(32),
+            "blob_ref": arkret_wire::BlobRef::from_sha256([0x33; 32])
+        }]
+    });
+    let manifest: EncryptedIndexManifest = serde_json::from_value(manifest_json.clone()).unwrap();
+    let sidecar_key = search_index_manifest_account_data_key(
+        &ns,
+        &arkret_wire::ScopeRef::realm(sidecar_realm.clone()),
+    )
+    .unwrap();
+    manifest
+        .validate_for_known_chat_scope(&ns, &sidecar_key, &sidecar_realm, false)
+        .unwrap();
+
+    assert!(
+        manifest
+            .validate_for_known_chat_scope(&ns, &sidecar_key, &collab_realm, false)
+            .is_err(),
+        "Sidecar manifest must never borrow or match parent project Realm coordinate"
+    );
+    assert!(
+        manifest
+            .validate_for_known_chat_scope(&ns, &sidecar_key, &sidecar_realm, true)
+            .is_err(),
+        "PCR scope must never accept a search index manifest"
+    );
+
+    for invalid_scope in [
+        json!({"kind": "realm_control", "realm_id": sidecar_realm}),
+        json!({"kind": "realm_genesis"}),
+    ] {
+        let mut bad_scope = manifest_json.clone();
+        bad_scope["scope_ref"] = invalid_scope;
+        assert!(serde_json::from_value::<EncryptedIndexManifest>(bad_scope).is_err());
+    }
+
+    for invalid_hlc in [
+        "fixture-1",
+        "1770000000000:1:test",
+        "000001900000-0000-0000000G",
+    ] {
+        let mut bad = manifest_json.clone();
+        bad["updated_hlc"] = json!(invalid_hlc);
+        assert!(serde_json::from_value::<EncryptedIndexManifest>(bad).is_err());
+
+        assert!(
+            serde_json::from_value::<ReminderValue>(json!({
+                "target_ref": "ak:message:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+                "due_at": "2026-12-30T00:00:00.000Z",
+                "updated_hlc": invalid_hlc
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<SnoozeValue>(json!({
+                "target_ref": "ak:message:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+                "snooze_expires_at": "2026-12-30T00:00:00.000Z",
+                "updated_hlc": invalid_hlc
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<SavedItemValue>(json!({
+                "collection_title": "Inbox",
+                "target_ref": "ak:message:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+                "updated_hlc": invalid_hlc
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<DraftSyncValue>(json!({
+                "kind": "message",
+                "target_ref": "ak:strand:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
+                "draft_slot": "main",
+                "content": {"kind": "ak.content.text", "body": "draft"},
+                "updated_hlc": invalid_hlc,
+                "origin_device_id": "ak:device:01904100-0000-7000-8000-000000000009",
+                "retention_expires_at": "2026-12-30T00:00:00.000Z"
+            }))
+            .is_err()
+        );
+    }
 }
 
 #[test]

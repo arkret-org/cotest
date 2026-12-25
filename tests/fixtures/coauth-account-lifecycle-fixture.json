@@ -3,7 +3,7 @@
   "service": "coauth",
   "cases": [
     {
-      "name": "local_oidc_provider_callback_issues_account_handoff",
+      "case_id": "local_oidc_provider_callback_issues_account_handoff",
       "phase": "oidc_callback_account_handoff",
       "expect": "pass",
       "idp": {
@@ -56,7 +56,7 @@
       }
     },
     {
-      "name": "account_did_binding_records_proof",
+      "case_id": "account_did_binding_records_proof",
       "phase": "account_did_binding",
       "expect": "pass",
       "operations": [
@@ -79,7 +79,7 @@
       }
     },
     {
-      "name": "device_revoke_and_account_status_lifecycle_are_auditable",
+      "case_id": "device_revoke_and_account_status_lifecycle_are_auditable",
       "phase": "device_revoke_account_status_lifecycle",
       "expect": "pass",
       "operations": [
@@ -110,7 +110,7 @@
       }
     },
     {
-      "name": "policy_dry_run_emits_audit_without_persisted_effect",
+      "case_id": "policy_dry_run_emits_audit_without_persisted_effect",
       "phase": "policy_dry_run_audit",
       "expect": "pass",
       "operations": [
@@ -134,7 +134,7 @@
       }
     },
     {
-      "name": "production_oidc_outage_rejects_without_local_password_or_dev_fallback",
+      "case_id": "production_oidc_outage_rejects_without_local_password_or_dev_fallback",
       "phase": "production_no_silent_fallback",
       "expect": "reject",
       "environment": {

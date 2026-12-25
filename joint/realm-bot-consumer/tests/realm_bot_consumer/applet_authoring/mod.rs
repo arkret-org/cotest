@@ -2187,6 +2187,7 @@ mod realm_native_fixture {
             profile: arkret_models_applet::RealmActorProfile {
                 display_name: "Bot".into(),
                 avatar_blob_ref: None,
+                applet_interaction: None,
             },
             active_endpoint_keys: vec![],
         };

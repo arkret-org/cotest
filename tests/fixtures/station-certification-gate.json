@@ -2,7 +2,7 @@
   "profile": "ak.profile.station_certification_gate.v1",
   "cases": [
     {
-      "name": "coland_reports_station_not_certified_with_signed_retry_boundary",
+      "case_id": "coland_reports_station_not_certified_with_signed_retry_boundary",
       "expect": "not_certified",
       "describe": {
         "service": "coland",
@@ -33,7 +33,7 @@
       }
     },
     {
-      "name": "full_station_claim_without_durable_federation_is_rejected",
+      "case_id": "full_station_claim_without_durable_federation_is_rejected",
       "expect": "reject",
       "describe": {
         "service": "candidate",
@@ -87,7 +87,7 @@
       }
     },
     {
-      "name": "full_station_claim_requires_all_minimum_surfaces",
+      "case_id": "full_station_claim_requires_all_minimum_surfaces",
       "expect": "certified",
       "describe": {
         "service": "certified-reference",
