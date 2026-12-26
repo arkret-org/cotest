@@ -232,7 +232,7 @@ async fn counts(url: &str, realm: &RealmId) -> Result<[i64; 3]> {
 pub(crate) async fn expect_signal_rejection(
     client: &crate::harness::TestActorClient,
     signal: &SignalEnvelope,
-    code: &str,
+    expected_reason: &str,
 ) -> Result<()> {
     let batch = SignalBatchSubmitRequestBody {
         signals: vec![signal.clone()],
@@ -244,13 +244,14 @@ pub(crate) async fn expect_signal_rejection(
         )
         .await?,
     )?;
+    response.validate_for(&batch)?;
     let [
         SignalBatchItemOutcome::Rejected {
             accepted: false,
             scope_ref,
             envelope_digest,
             error_code,
-            ..
+            reason_code,
         },
     ] = response.outcomes.as_slice()
     else {
@@ -264,8 +265,9 @@ pub(crate) async fn expect_signal_rejection(
         "Signal rejection did not identify the exact submitted envelope"
     );
     ensure!(
-        error_code == code,
-        "expected Signal rejection {code}, got {error_code}"
+        reason_code.reason_code().as_str() == expected_reason
+            && error_code == reason_code.error_code().as_str(),
+        "expected Signal rejection {expected_reason}, got {error_code} / {reason_code:?}"
     );
     Ok(())
 }

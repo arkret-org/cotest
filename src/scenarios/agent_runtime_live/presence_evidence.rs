@@ -538,7 +538,7 @@ pub(super) async fn unmapped_ordinary(
     crate::scenarios::signal_live::expect_signal_rejection(
         runtime,
         &signal,
-        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+        arkret_wire::ReasonCode::SIGNAL_CLASS_DENIED,
     )
     .await?;
     ensure!(

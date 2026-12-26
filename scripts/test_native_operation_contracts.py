@@ -350,6 +350,7 @@ class NativeOperationContractGates(unittest.TestCase):
         receipt={"issuer_id":"component-source","outcome":"completed",
                  "trigger":{"kind":"account_status_record","account_status_record_id":"component-trigger"},
                  "subject":{"kind":"principal","subject_ref":account["principal_id"]},
+                 "applicable_storage_boundaries":["account_private_store"],
                  "scope":{"storage_boundary":"account_private_store","service_scope":"account_status.erasure_execution"},
                  "erased_classes":["account_private_state","push_routes","device_secrets","projection_rows"],
                  "proofs":[{"verification_method":"component-only","signature":"unsigned-component-marker"}]}

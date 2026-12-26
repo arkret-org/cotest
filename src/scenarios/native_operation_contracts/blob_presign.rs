@@ -348,6 +348,7 @@ async fn seed_verified_receipt(
     let mut draft = json!({
         "schema":ErasureReceipt::SCHEMA,"receipt_id":id,"issuer_id":station.service_id(),
         "trigger":trigger,"subject":subject,"scope":scope,"completed_at":now,
+        "applicable_storage_boundaries":[storage_boundary],
         "outcome":outcome,"erased_classes":erased_classes,"proofs":[]
     });
     if outcome == "blocked_by_legal_hold" {
@@ -376,15 +377,17 @@ async fn seed_verified_receipt(
     let actor = arkret_wire::ActorId::service(station.service_id().clone());
     let actor_key = actor.canonical_key()?;
     let actor_value = serde_json::to_value(&actor)?;
-    let lookup = format!("erasure-receipt:lookup:{id}");
+    let lookup = format!("erasure-receipt:lookup:{}:{id}", receipt.issuer_id);
     let body = json!({"package":receipt,"acceptance":{"status":"accepted","receipt_id":id}});
-    let digest = arkret_canonical::canonical_sha256(&body)?;
+    let digest = arkret_models_kernel::governance::erasure::ErasureReceiptPackage { receipt }
+        .computed_receipt_digest()?
+        .to_string();
     // Fault fixture: retain live object bytes while installing the durable,
     // locally verified issuer record. Only the delivery decision can withhold them.
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         ensure!(db.execute("INSERT INTO idempotency_keys \
-            (actor_key, authenticated_actor, operation_id, idempotency_key, request_hash, response_status, response_body, expires_at, created_at) \
+            (actor_key, authenticated_actor, operation, idempotency_key, request_hash, response_status, response_body, expires_at, created_at) \
             VALUES ($1,$2,'coland://internal/idempotency',$3,$4,200,$5,now()+interval '1 day',now())",
             &[&actor_key,&actor_value,&lookup,&digest,&body])? == 1);
         Ok(())

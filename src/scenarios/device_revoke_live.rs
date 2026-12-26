@@ -1618,13 +1618,12 @@ pub(crate) async fn create_verified_recovery_unlock_session_bound(
         recovery_proof: None,
         expected_recovery_policy_ref: None,
     };
-    let session: RecoverySession = serde_json::from_value(
-        expect_json(
-            canonical_post(client, "/_arkret/self/recovery-sessions", &create)?,
-            StatusCode::CREATED,
-        )
-        .await?,
-    )?;
+    let initial = expect_json(
+        canonical_post(client, "/_arkret/self/recovery-sessions", &create)?,
+        StatusCode::OK,
+    )
+    .await?;
+    let session: RecoverySession = serde_json::from_value(initial.clone())?;
     let proof_body = RecoveryUnlockProofBody {
         kind: RecoveryUnlockProofKind::RecoveryUnlock,
         challenge: session.challenge.clone(),
@@ -1687,6 +1686,15 @@ pub(crate) async fn create_verified_recovery_unlock_session_bound(
             && outcome.proof_summary.proof_digest.as_str()
                 == arkret_canonical::canonical_sha256(&transcript)?,
         "the recovery session did not record the recovery_unlock proof"
+    );
+    let replay = expect_json(
+        canonical_post(client, "/_arkret/self/recovery-sessions", &create)?,
+        StatusCode::OK,
+    )
+    .await?;
+    ensure!(
+        replay == initial,
+        "recovery creation replay did not return the frozen initial snapshot"
     );
     let verified: RecoverySession = serde_json::from_value(
         expect_json(

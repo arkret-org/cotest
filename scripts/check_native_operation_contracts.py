@@ -1567,6 +1567,7 @@ def native_erasure_receipts(evidence, terminal, observations):
             receipt["issuer_id"]==evidence["source_id"] and receipt["outcome"]=="completed" and
             receipt["trigger"]=={"kind":"account_status_record","account_status_record_id":terminal["account_status_record_id"]} and
             receipt["subject"]=={"kind":"principal","subject_ref":account["principal_id"]} and
+            receipt["applicable_storage_boundaries"]==["account_private_store"] and "supersedes_receipt_id" not in receipt and
             receipt["scope"]=={"storage_boundary":"account_private_store","service_scope":"account_status.erasure_execution"},
             "receipt did not originate from the exact native terminal Account execution")
     require(set(receipt["erased_classes"])=={"account_private_state","push_routes","device_secrets","projection_rows"} and
@@ -1588,6 +1589,17 @@ def native_erasure_receipts(evidence, terminal, observations):
             after["completions"][0]["account_id"]==account and
             after["completions"][0]["triggering_status_record_id"]==terminal["account_status_record_id"],
             "receipt has no exact atomic native completion original")
+    receiver=evidence["receiver_trigger"]
+    require(receiver["record"]==terminal and receiver["receipt"]["receiver_id"]==evidence["receiver_id"]
+            and receiver["receipt"]["account_status_record_id"]==terminal["account_status_record_id"]
+            and receiver["receipt"]["account_id"]==account,
+            "receiver did not accept the exact authoritative terminal record before the receipt")
+    membership=evidence["relationship"]["membership"]
+    require(membership["event"]["event_id"]==membership["commit"]["event_ref"]
+            and membership["event"]["payload"]["membership"]=="join"
+            and membership["event"]["payload"]["member_actor_id"]["account_id"]==account
+            and membership["event"]["scope_ref"]["realm_id"]==evidence["relationship"]["realm_id"],
+            "receipt recipient has no exact cross-Station membership")
     acknowledgement=evidence["accepted"]
     require(acknowledgement==evidence["replay"] and evidence["fetched"]==package and
             acknowledgement=={"status":"accepted","receipt_id":receipt["receipt_id"]},
@@ -1595,11 +1607,33 @@ def native_erasure_receipts(evidence, terminal, observations):
     duplicate=evidence["duplicate"]
     require(duplicate=={"status":"duplicate","receipt_id":receipt["receipt_id"]},
             "new-key receipt retry lost its truthful duplicate status or receipt identity")
-    require(evidence["invalid"]["status"]==400 and evidence["invalid"]["originals_before"]==evidence["invalid"]["originals_after"],
-            "forged receipt changed original durable custody")
+    invalid=evidence["invalid"]
+    rejected=invalid["body"]
+    require(invalid["status"]==200 and rejected=={
+            "status":"rejected","receipt_id":rejected["receipt_id"],"reason_code":"erasure_receipt_proof_invalid"}
+            and rejected["receipt_id"]!=receipt["receipt_id"]
+            and invalid["originals_before"]==invalid["originals_after"]==evidence["receiver_originals"]
+            and len(invalid["slots"])==1 and invalid["slots"][0]["response_body"]==rejected
+            and invalid["slots"][0]["operation"]=="ak.peer.erasure_receipt.command.submit.v1",
+            "invalid proof was not isolated in its caller's frozen rejection")
+    require([p["reason_code"] for p in evidence["refused_reads"]]==["param_missing","param_invalid","query_invalid"]
+            and all(p["status"]==400 for p in evidence["refused_reads"]),
+            "receipt GET did not enforce its unique required issuer selector")
+    hidden=evidence["hidden"]
+    require(hidden["status"]==404 and hidden["type"]=="https://arkret.org/problems/not_found"
+            and not {"instance","receipt_id","issuer_id","package"}.intersection(hidden),
+            "receipt GET revealed a rejected or unrelated partition")
     originals=evidence["receiver_originals"]
-    replies=[row for row in originals if row["operation_id"]=="ak.peer.erasure_receipt.command.submit.v1"]
-    lookups=[row for row in originals if row["idempotency_key"]=="erasure-receipt:lookup:"+receipt["receipt_id"]]
+    replies=[row for row in originals if row["operation"]=="ak.peer.erasure_receipt.command.submit.v1"]
+    lookup_key=f"erasure-receipt:lookup:{receipt['issuer_id']}:{receipt['receipt_id']}"
+    lookups=[row for row in originals if row["idempotency_key"]==lookup_key]
+    conflicts=evidence["conflicts"]
+    require(len(conflicts)==2 and conflicts[0]["key"]!=conflicts[1]["key"]
+            and any(row["response_body"]==acknowledgement and row["idempotency_key"]==conflicts[0]["key"] for row in replies)
+            and conflicts[1]["key"]==invalid["slots"][0]["idempotency_key"]
+            and all(row["body"]["status"]==409 and row["body"]["type"]=="https://arkret.org/problems/duplicate_conflict"
+                    for row in conflicts),
+            "changed receipt bytes did not conflict under both original and fresh keys")
     require(len(replies)==2 and {row["response_body"]["status"] for row in replies}=={"accepted","duplicate"} and
             any(row["response_body"]==acknowledgement for row in replies) and any(row["response_body"]==duplicate for row in replies) and
             len(lookups)==1 and lookups[0]["response_body"]["package"]==package and

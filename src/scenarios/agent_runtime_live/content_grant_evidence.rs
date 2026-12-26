@@ -27,18 +27,26 @@ pub(super) struct GrantFixture {
 
 impl GrantFixture {
     pub(super) async fn establish() -> Result<Self> {
-        Self::establish_scoped(false).await
+        Self::establish_scoped(false, &[]).await
     }
 
     pub(super) async fn establish_with_mls() -> Result<Self> {
-        Self::establish_scoped(true).await
+        Self::establish_scoped(true, &[]).await
     }
 
-    async fn establish_scoped(mls: bool) -> Result<Self> {
-        let deployment = crate::harness::deployment::actual_agent_deployment(if mls {
+    async fn establish_scoped(mls: bool, station_env: &[(String, String)]) -> Result<Self> {
+        let label = if mls {
             "agent-content-mls"
         } else {
             "agent-content-grants"
+        };
+        let deployment = crate::harness::heap_future(|| {
+            crate::harness::deployment::actual_agent_deployment_configured(
+                label,
+                false,
+                None,
+                station_env,
+            )
         })
         .await?;
         let station = &deployment.station;
@@ -679,7 +687,13 @@ pub async fn run_agent_content_grant_production() -> Result<crate::conformance::
 #[ignore = "requires independent Coland and Coauth processes and a authorized Agent"]
 async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()> {
     use crate::scenarios::session_budget_live::{SessionBudgetOperation, observation};
-    let scene = GrantFixture::establish().await?;
+    // As in session_budget_live, both processes run on this host. A session
+    // duration can only be checked against a bounded, authenticated issuer sample.
+    let bounds = [
+        ("COLAND_ISSUER_RATE_ERROR_PPM".to_owned(), "100".to_owned()),
+        ("COLAND_ISSUER_SAMPLE_ERROR_MS".to_owned(), "2".to_owned()),
+    ];
+    let scene = GrantFixture::establish_scoped(false, &bounds).await?;
     let limit = serde_json::from_value(
         json!({"constraint_kind":"temporal","effect":"allow","max_session_duration_ms":60000}),
     )?;

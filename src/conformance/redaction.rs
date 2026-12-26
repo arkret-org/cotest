@@ -618,26 +618,41 @@ fn project_policy_scope_timeline(timeline: &Value) -> Result<Value> {
 fn assert_hard_erasure_receipt() -> Result<()> {
     let env = SchemaEnv::load()?;
     let receipt_validator = env.compile("schemas/erasure-receipt.schema.json")?;
-    let original_event_id = "ak:event:AagGd6PB1SqZp__DzubMh3BTpUU-oWosY3NoR_k38pxq";
-    let redaction_event_id = "ak:event:AVT646YSuJEmqd74GGTJeNPstd7RiLkX4UvuFWM_F23V";
-    let receipt_id = "ak:receipt:01970e58-0004-7000-8000-000000000010";
-
-    let mut receipt = json!({
-        "schema": "ak.schema.erasure_receipt.v1",
-        "receipt_id": receipt_id,
-        "trigger": {"kind": "event", "event_id": redaction_event_id},
-        "issuer_id": "ak:did_core:web:erasure.example.com",
-        "subject": {"kind": "event", "subject_ref": original_event_id},
-        "scope": {"storage_boundary": "canonical_log_minimization"},
-        "outcome": "completed",
-        "erased_classes": ["canonical_payload_bytes", "derived_plaintext"],
-        "verification_linkage":{"redaction_authorization_ref":redaction_event_id},
-        "completed_at": "2026-04-29T00:00:00.000Z",
-    });
+    let fixture = load_artifact_json("fixtures/redaction-fixture.json")?;
+    let case = fixture["cases"]
+        .as_array()
+        .and_then(|cases| {
+            cases
+                .iter()
+                .find(|case| case["case_id"] == "hard_erasure_receipt")
+        })
+        .ok_or_else(|| anyhow!("canonical hard erasure case missing"))?;
+    let original_event_id = case["event"]["event_id"]
+        .as_str()
+        .ok_or_else(|| anyhow!("missing target event id"))?;
+    let mut receipt = case["redaction_receipt"].clone();
+    let projection = &case["expected_projection"];
+    anyhow::ensure!(
+        receipt_validator.is_valid(&receipt)
+            && receipt["subject"] == json!({"kind":"event","subject_ref":original_event_id})
+            && receipt["scope"]["target_refs"] == json!([original_event_id])
+            && receipt["scope"]["realm_id"] == case["event"]["scope_ref"]["realm_id"]
+            && receipt["applicable_storage_boundaries"] == json!(["canonical_log_minimization"])
+            && receipt["scope"]["storage_boundary"] == "canonical_log_minimization"
+            && receipt["receipt_id"] == projection["redacted_because"]["receipt_id"]
+            && receipt["outcome"] == "completed"
+            && projection["original_preimage_verified"] == false
+            && projection["plaintext_fingerprint_present"] == false,
+        "hard erasure receipt differs from its retained Event projection"
+    );
+    // The fixture supplies a symbolic signature. Exercise the detached
+    // signature with a local test key and the complete original payload.
     let key = ed25519_dalek::SigningKey::from_bytes(&[47; 32]);
-    let unsigned = arkret_canonical::canonical_json_bytes(&receipt)?;
+    let unsigned_value = arkret_canonical::canonical::unsigned_value(&receipt, &["proofs"])?;
+    let mut unsigned = b"ak.erasure_receipt.payload.v1\n".to_vec();
+    unsigned.extend(arkret_canonical::canonical_json_bytes(&unsigned_value)?);
     let signature = arkret_signatures::sign_native_ed25519(&key, &unsigned);
-    receipt["proofs"] = json!([{"verification_method":"did:web:erasure.example.com#erasure-key-1","signature":signature}]);
+    receipt["proofs"][0]["signature"] = json!(signature);
     if !receipt_validator.is_valid(&receipt) {
         let detail = receipt_validator
             .iter_errors(&receipt)
@@ -661,6 +676,92 @@ fn assert_hard_erasure_receipt() -> Result<()> {
     anyhow::ensure!(input == unsigned, "signed projection mismatch");
     arkret_signatures::verify_ed25519_raw_transcript_signature(&input, &signature, &public)?;
     assert_erasure_receipt_operations_registered()?;
+    let checks = case["verification_cases"]
+        .as_array()
+        .ok_or_else(|| anyhow!("missing hard erasure binding cases"))?;
+    anyhow::ensure!(checks.len() == 4, "hard erasure case inventory changed");
+    for check in checks {
+        let mut candidate = receipt.clone();
+        candidate["subject"] = check["subject"].clone();
+        let result = if check["subject"]["kind"] != "event" {
+            anyhow::ensure!(
+                !receipt_validator.is_valid(&candidate),
+                "wrong subject namespace passed schema validation"
+            );
+            "schema_violation"
+        } else {
+            let reference = check["subject"]["subject_ref"]
+                .as_str()
+                .ok_or_else(|| anyhow!("missing hard erasure subject"))?;
+            match arkret_wire::EventId::new(reference.to_owned()) {
+                Err(error) if error.to_string().contains("unsupported_digest_algorithm") => {
+                    "unsupported_digest_algorithm"
+                }
+                Err(error) => bail!("unexpected erasure EventId error: {error}"),
+                Ok(id) => {
+                    let digest = id
+                        .digest_bytes()
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>();
+                    if check["event_digest"] != format!("sha256:{digest}") {
+                        "event_id_digest_mismatch"
+                    } else {
+                        anyhow::ensure!(
+                            reference == original_event_id
+                                && check["original_preimage_verified"] == false,
+                            "a retained ID cannot establish the erased preimage"
+                        );
+                        "accepted"
+                    }
+                }
+            }
+        };
+        anyhow::ensure!(
+            check["expected"] == result,
+            "hard erasure binding result differs: {check}"
+        );
+    }
+    let invalid_package = |candidate: Value| {
+        serde_json::from_value::<ErasureReceiptPackage>(candidate)
+            .map_or(true, |package| package.validate_bindings().is_err())
+    };
+    let mut missing = receipt.clone();
+    missing
+        .as_object_mut()
+        .unwrap()
+        .remove("applicable_storage_boundaries");
+    anyhow::ensure!(
+        !receipt_validator.is_valid(&missing) && invalid_package(missing),
+        "accepted an unsigned boundary inventory"
+    );
+    for invalid in [
+        json!([]),
+        json!(["projection_store"]),
+        json!(["canonical_log_minimization", "canonical_log_minimization"]),
+        json!(["projection_store", "canonical_log_minimization"]),
+    ] {
+        let mut candidate = receipt.clone();
+        candidate["applicable_storage_boundaries"] = invalid;
+        anyhow::ensure!(
+            invalid_package(candidate),
+            "invalid boundary inventory accepted"
+        );
+    }
+    let mut altered = receipt.clone();
+    altered["applicable_storage_boundaries"] =
+        json!(["canonical_log_minimization", "projection_store"]);
+    let altered: ErasureReceiptPackage = serde_json::from_value(altered)?;
+    altered.validate_bindings()?;
+    anyhow::ensure!(
+        arkret_signatures::verify_ed25519_raw_transcript_signature(
+            &altered.receipt.canonical_proof_input()?,
+            &signature,
+            &public,
+        )
+        .is_err(),
+        "the signature did not cover the boundary inventory"
+    );
     let mut tampered = receipt.clone();
     tampered["verification_linkage"]["redaction_authorization_ref"] = json!(original_event_id);
     let forged: ErasureReceiptPackage = serde_json::from_value(tampered)?;
@@ -694,15 +795,13 @@ fn assert_hard_erasure_receipt() -> Result<()> {
     let mut without_proofs = receipt.clone();
     without_proofs["proofs"] = json!([]);
     anyhow::ensure!(
-        !receipt_validator.is_valid(&without_proofs)
-            && serde_json::from_value::<ErasureReceiptPackage>(without_proofs)?
-                .validate_bindings()
-                .is_err(),
+        !receipt_validator.is_valid(&without_proofs) && invalid_package(without_proofs),
         "accepted receipt without proofs"
     );
 
     let mut blocked = receipt.clone();
     blocked["outcome"] = json!("blocked_by_legal_hold");
+    blocked["erased_classes"] = json!([]);
     if receipt_validator.is_valid(&blocked) {
         bail!(
             "hard_erasure_receipt: blocked_by_legal_hold receipt without legal_hold_ref was accepted (legal hold must be evidenced)"
@@ -720,6 +819,39 @@ fn assert_hard_erasure_receipt() -> Result<()> {
         );
     }
 
+    let blocked_package: ErasureReceiptPackage = serde_json::from_value(blocked.clone())?;
+    blocked_package.validate_bindings()?;
+    blocked["supersedes_receipt_id"] = json!("ak:receipt:01970e58-0004-7000-8000-000000000010");
+    anyhow::ensure!(
+        !receipt_validator.is_valid(&blocked) && invalid_package(blocked),
+        "a blocked receipt cannot supersede another receipt"
+    );
+    let mut empty = receipt.clone();
+    empty["applicable_storage_boundaries"] = json!([]);
+    empty["outcome"] = json!("no_applicable_boundaries");
+    for field in ["scope", "erased_classes", "verification_linkage"] {
+        empty.as_object_mut().unwrap().remove(field);
+    }
+    let empty_package: ErasureReceiptPackage = serde_json::from_value(empty.clone())?;
+    empty_package.validate_bindings()?;
+    anyhow::ensure!(
+        receipt_validator.is_valid(&empty) && serde_json::to_value(empty_package)? == empty,
+        "empty signed inventory is not a distinct closed branch"
+    );
+    for field in [
+        "scope",
+        "erased_classes",
+        "supersedes_receipt_id",
+        "legal_hold_ref",
+        "verification_linkage",
+    ] {
+        let mut leaky = empty.clone();
+        leaky[field] = Value::Null;
+        anyhow::ensure!(
+            invalid_package(leaky),
+            "empty receipt admitted null {field}"
+        );
+    }
     Ok(())
 }
 

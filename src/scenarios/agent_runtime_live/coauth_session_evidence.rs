@@ -386,8 +386,8 @@ pub(super) async fn issue_runtime_session_outcome(
         ),
         (
             "wrong_principal",
-            arkret_wire::ErrorCode::FAILED_PRECONDITION,
-            Some(arkret_wire::ReasonCode::VERIFICATION_METHOD_PRINCIPAL_MISMATCH),
+            arkret_wire::ErrorCode::SIGNATURE_INVALID,
+            Some(arkret_wire::ReasonCode::PROOF_INVALID),
         ),
     ] {
         let mut body = original.clone();

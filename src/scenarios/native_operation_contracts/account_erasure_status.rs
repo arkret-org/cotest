@@ -181,6 +181,8 @@ async fn exercise() -> Result<Value> {
         serde_json::from_value(source_binding["resolution"].clone())?;
     let target_resolution: arkret_models_identity::AuthenticatedServiceResolution =
         serde_json::from_value(target_binding["resolution"].clone())?;
+    let relationship =
+        crate::harness::heap_future(|| receipts::qualify_receiver(&source, &target)).await?;
     let mut live_gateway = active_gateway::register(&mut source).await?;
     let mut seed = private_seed::seed(&mut source).await?;
     seed["before"] = originals::station(&source).await?;
@@ -513,6 +515,12 @@ async fn exercise() -> Result<Value> {
             && resolved_typed.records.len() == originals["records"].as_array().unwrap().len(),
         "qualified resolve omitted original issuer chain"
     );
+    let terminal = resolved_typed
+        .records
+        .last()
+        .context("missing signed terminal record")?;
+    let receiver_trigger =
+        receipts::verified_receiver_trigger(&target, terminal, &target_resolution).await?;
     let mut receipt_evidence = receipts::exercise(
         &mut source,
         &mut target,
@@ -521,6 +529,8 @@ async fn exercise() -> Result<Value> {
         &target_resolution,
     )
     .await?;
+    receipt_evidence["relationship"] = relationship;
+    receipt_evidence["receiver_trigger"] = receiver_trigger;
     receipt_evidence["seed"] = seed;
     receipt_evidence["completion"] = json!({"package":package,"after":completion});
     Ok(

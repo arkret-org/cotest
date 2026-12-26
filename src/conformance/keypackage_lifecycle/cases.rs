@@ -716,7 +716,16 @@ fn peer_claim_double_authorization_privacy_case(case: &Value, tally: &mut Tally)
             .is_ok(),
         || "the participant signature does not verify over its own transcript".to_owned(),
     )?;
-    let forwarded = body("ak:did_core:web:another-deployment.example", None)?;
+    let other_station = "ak:did_core:web:another-deployment.example";
+    let mut forwarded = body(other_station, None)?;
+    tally.check(transcript(&forwarded).is_err(), || {
+        "a service binding inconsistent with the target account was signable".to_owned()
+    })?;
+    forwarded
+        .target_account_id
+        .as_mut()
+        .context("fixture target account")?
+        .station_id = other_station.parse()?;
     tally.check(
         requester
             .key

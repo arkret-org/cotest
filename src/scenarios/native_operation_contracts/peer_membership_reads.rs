@@ -100,6 +100,7 @@ pub(super) async fn exercise(
     let shown: PeerRealmJoinPreviewResponseBody = serde_json::from_value(preview.clone())?;
     shown.validate_for_request(&preview_request)?;
     let bootstrap_request = PeerRealmJoinBootstrapRequestBody {
+        known_endpoint_bundle_refs: Vec::new(),
         cursor: None,
         snapshot_id: None,
         governance_generation: None,
@@ -123,6 +124,7 @@ pub(super) async fn exercise(
             && &first.snapshot.manifest.realm_id == realm,
         "bootstrap manifest did not bind the original request"
     );
+    first.validate_genesis_endpoint_evidence(&bootstrap_request.known_endpoint_bundle_refs)?;
     let generation = first.snapshot.manifest.governance_generation;
     let mut assembly = first.snapshot.start()?;
     while let Some((id, token)) = assembly.continuation()? {
@@ -145,9 +147,35 @@ pub(super) async fn exercise(
         request_id: first.request_id,
         authority_bundle: first.authority_bundle,
         producer_signer_fact: first.producer_signer_fact,
+        endpoint_auth_bundles: first.endpoint_auth_bundles,
         snapshot: assembly.finish()?,
     };
-    answer.validate_genesis_producer_fact()?;
+    if let Some(entry) = answer.validate_genesis_endpoint_evidence(&[])? {
+        let mut cached_request = bootstrap_request.clone();
+        cached_request.request_id =
+            arkret_wire::RequestId::new(arkret_identifiers::new_prefixed_uuid7("ak:request:"))?;
+        cached_request
+            .known_endpoint_bundle_refs
+            .push(entry.endpoint_bundle_ref.clone());
+        cached_request.validate_selectors()?;
+        let cached: PeerBootstrapFirst = serde_json::from_value(
+            peer(
+                station,
+                "/_arkret/peer/realm-joins/bootstrap",
+                &cached_request,
+            )
+            .await?,
+        )?;
+        cached.validate_genesis_endpoint_evidence(&cached_request.known_endpoint_bundle_refs)?;
+        ensure!(
+            cached.request_id == cached_request.request_id
+                && cached.snapshot.manifest.realm_id == bootstrap_request.realm_id
+                && cached.producer_signer_fact == answer.producer_signer_fact
+                && cached.authority_bundle.genesis_commit == answer.authority_bundle.genesis_commit
+                && cached.endpoint_auth_bundles.is_empty(),
+            "explicit endpoint cache changed genesis evidence or repeated the bundle"
+        );
+    }
     let bootstrap = serde_json::to_value(&answer)?;
     ensure!(
         answer.request_id == bootstrap_request.request_id
@@ -215,6 +243,11 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
     let policy: arkret_wire::CommittedEventFullView =
         serde_json::from_value(artifact["preview_policy"].clone())?;
     verify_native_station_commits(observations, &[membership.clone(), policy])?;
+    ensure!(
+        request.known_endpoint_bundle_refs.is_empty(),
+        "expected a cold bootstrap"
+    );
+    bootstrap.validate_genesis_endpoint_evidence(&request.known_endpoint_bundle_refs)?;
     let bundle = &bootstrap.authority_bundle;
     let at = bundle.current_assertion.signature.created_at;
     let nonce = arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(

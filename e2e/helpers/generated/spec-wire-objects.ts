@@ -2360,7 +2360,10 @@ export type AppletAuthorityMaterialResponseBody = {
           } | {
             "kind": "managed_actor";
             "actor_id": {
-              "kind"?: "account";
+              "kind": "realm";
+              [key: string]: unknown;
+            } | {
+              "kind": "ghost";
               [key: string]: unknown;
             };
           };

@@ -12,7 +12,7 @@ async fn rows(url: &str) -> Result<Value> {
     let url = url.to_owned();
     rows["idempotency_keys"] = tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut connection = postgres::Client::connect(&url, postgres::NoTls)?;
-        Ok(connection.query_one("SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY actor_key,operation_id,idempotency_key),'[]'::jsonb) FROM idempotency_keys r", &[])?.get(0))
+        Ok(connection.query_one("SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY actor_key,operation,idempotency_key),'[]'::jsonb) FROM idempotency_keys r", &[])?.get(0))
     }).await??;
     Ok(rows)
 }
@@ -63,9 +63,11 @@ fn package(
                 kind: ErasureSubjectKind::Event,
                 subject_ref: message.event_id.to_string(),
             },
-            scope,
+            applicable_storage_boundaries: vec![scope.storage_boundary],
+            supersedes_receipt_id: None,
+            scope: Some(scope),
             outcome: ErasureAttemptOutcome::PartiallyCompleted,
-            erased_classes: Vec::new(),
+            erased_classes: Some(Vec::new()),
             verification_linkage: Some(ErasureVerificationLinkage {
                 retained_digests: None,
                 commit_inclusion: None,
@@ -243,7 +245,8 @@ pub async fn run(ban: bool) -> Result<()> {
         ensure!(rows(&receiver_url).await? == accepted);
     }
     let mut different = package.clone();
-    different.receipt.scope.service_scope = Some("different erasure boundary".into());
+    different.receipt.scope.as_mut().unwrap().service_scope =
+        Some("different erasure boundary".into());
     sign(fixture.group.server(0), &mut different)?;
     let different = arkret_canonical::canonical_json_bytes(&different)?;
     let (status, answer) = fixture
@@ -278,8 +281,10 @@ pub async fn run(ban: bool) -> Result<()> {
         )
         .await?;
     ensure!(
-        status == StatusCode::BAD_REQUEST,
-        "invalid receipt proof: {status} {}",
+        status == StatusCode::CONFLICT
+            && serde_json::from_slice::<Value>(&answer)?["type"]
+                == "https://arkret.org/problems/duplicate_conflict",
+        "changed bytes for the accepted receipt: {status} {}",
         String::from_utf8_lossy(&answer)
     );
     ensure!(rows(&receiver_url).await? == accepted);

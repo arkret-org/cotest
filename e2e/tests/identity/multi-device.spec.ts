@@ -310,11 +310,11 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       );
       await expect(replacement.page.locator(".auth-panel")).toHaveCount(0);
 
-      expectSuccessfulOperation(
-        responses,
-        "POST",
-        "/_arkret/self/recovery-sessions",
+      const created = responses.filter(
+        (hit) => hit.method === "POST" && hit.pathname === "/_arkret/self/recovery-sessions",
       );
+      expect(created.some((hit) => hit.status === 200)).toBe(true);
+      expect(created.filter((hit) => hit.status >= 200 && hit.status < 300 && hit.status !== 200)).toEqual([]);
       expectSuccessfulPathMatch(
         responses,
         "POST",

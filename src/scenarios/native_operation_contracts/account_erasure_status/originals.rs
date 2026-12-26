@@ -73,16 +73,27 @@ pub(super) async fn station(source: &Deployment) -> Result<Value> {
 
 pub(super) async fn receiver(
     station: &crate::harness::ArkretServer,
+    issuer: &arkret_wire::DidCoreId,
     receipt_id: &str,
 ) -> Result<Value> {
     let url = station
         .owned_database_url()
         .context("native receipt receiver store")?
         .to_owned();
-    let receipt_id = receipt_id.to_owned();
-    tokio::task::spawn_blocking(move ||->Result<Value> {
-        let mut db=postgres::Client::connect(&url,postgres::NoTls)?;
-        let rows=db.query("SELECT to_jsonb(r) FROM idempotency_keys r WHERE operation_id='ak.peer.erasure_receipt.command.submit.v1' OR idempotency_key=$1 ORDER BY operation_id,idempotency_key",&[&format!("erasure-receipt:lookup:{receipt_id}")])?;
+    let key = format!("erasure-receipt:lookup:{issuer}:{receipt_id}");
+    let actor = json!(arkret_wire::ActorId::service(issuer.clone()));
+    let receiver = json!(arkret_wire::ActorId::service(station.service_id().clone()));
+    let id = receipt_id.to_owned();
+    tokio::task::spawn_blocking(move || -> Result<Value> {
+        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+        let rows = db.query(
+            "SELECT to_jsonb(r) FROM idempotency_keys r
+             WHERE (operation='ak.peer.erasure_receipt.command.submit.v1'
+               AND authenticated_actor=$1 AND response_body->>'receipt_id'=$2)
+             OR (operation='coland://internal/idempotency' AND authenticated_actor=$3 AND idempotency_key=$4)
+             ORDER BY operation,idempotency_key",
+            &[&actor,&id,&receiver,&key],
+        )?;
         Ok(json!(rows.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>()))
     }).await?
 }

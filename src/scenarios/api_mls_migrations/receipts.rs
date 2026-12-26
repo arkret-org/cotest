@@ -366,7 +366,7 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         &message.event_ref,
         4,
     )?;
-    refused(&ctx.source.client, &mismatched, "capability_denied").await?;
+    refused(&ctx.source.client, &mismatched, "signal_class_denied").await?;
     let outsider_device = arkret_identifiers::new_prefixed_uuid7("ak:device:");
     let outsider = crate::harness::heap_future(|| {
         Member::provision_native(

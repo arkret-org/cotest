@@ -6,7 +6,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail, ensure};
 use arkret_models_collaboration::sync_frames::websocket::*;
 use arkret_signatures::websocket_auth::{WebSocketAuthProofRequest, build_websocket_auth_proof};
-use arkret_wire::websocket_binding::{WEBSOCKET_SUBPROTOCOL, WebSocketOperationId};
+use arkret_wire::websocket_binding::{
+    WEBSOCKET_SUBPROTOCOL, WebSocketChannelErrorCode as ChannelCode, WebSocketOperationId,
+};
 use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
@@ -195,6 +197,9 @@ pub async fn until(
             let frame = next(socket).await?;
             if predicate(&frame) {
                 return Ok(frame);
+            }
+            if let WebSocketServerFrame::Closed { channel_key, .. } = &frame {
+                bail!("unexpected closed frame on {channel_key}");
             }
             if let WebSocketServerFrame::ChannelError {
                 channel_key, error, ..
@@ -675,10 +680,21 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
     .await?;
     until(&mut socket, |frame| {
         matches!(frame,WebSocketServerFrame::ChannelError {channel_key,error,..}
-        if channel_key=="over-capacity" && error.code==arkret_wire::ErrorCode::RateLimited)
+        if channel_key=="over-capacity" && error.code==ChannelCode::Base(arkret_wire::ErrorCode::RateLimited))
     })
     .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_key,..} if channel_key=="over-capacity")).await?;
+    // Reuse outranks both capacity and the absent selector. Neither the
+    // existing subscription nor the failed key may be opened or closed.
+    for key in ["events-1", "over-capacity"] {
+        socket
+            .send(Message::Text(
+                serde_json::json!({"kind":"open","channel_key":key})
+                    .to_string()
+                    .into(),
+            ))
+            .await?;
+        until(&mut socket, |frame| matches!(frame, WebSocketServerFrame::ChannelError {channel_key,error} if channel_key==key && error.code==ChannelCode::ChannelKeyReused)).await?;
+    }
     for index in 0..13 {
         let id = format!("capacity-{index}");
         send(
@@ -706,10 +722,9 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
     .await?;
     until(&mut socket, |frame| {
         matches!(frame,WebSocketServerFrame::ChannelError {channel_key,error,..}
-        if channel_key=="bad-cursor" && error.code==arkret_wire::ErrorCode::InvalidRequest)
+        if channel_key=="bad-cursor" && error.code==ChannelCode::CursorInvalid)
     })
     .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_key,..} if channel_key=="bad-cursor")).await?;
     eprintln!(
         "[websocket-live] channel_limit_16=1 refused_17th_isolated=1 invalid_cursor_isolated=1"
     );
@@ -719,8 +734,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
                 .into(),
         ))
         .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError {channel_key,error,..} if channel_key=="missing-selector" && error.code==arkret_wire::ErrorCode::InvalidRequest)).await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::Closed {channel_key,..} if channel_key=="missing-selector")).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError {channel_key,error,..} if channel_key=="missing-selector" && error.code==ChannelCode::OperationSelectorRequired)).await?;
     send(
         &mut socket,
         &WebSocketClientFrame::Close {
@@ -739,7 +753,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
         },
     )
     .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError {channel_key,error,..} if channel_key=="events-1" && error.code==arkret_wire::ErrorCode::FailedPrecondition)).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError {channel_key,error,..} if channel_key=="events-1" && error.code==ChannelCode::ChannelKeyReused)).await?;
     open(
         &mut socket,
         "events-2",

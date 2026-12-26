@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::sync_frames::websocket::*;
-use arkret_wire::websocket_binding::WebSocketOperationId;
+use arkret_wire::websocket_binding::{
+    WebSocketChannelErrorCode as ChannelCode, WebSocketOperationId,
+};
 use cotest::scenarios::websocket_live::*;
 
 use crate::harness::{ArkretServer, TestActorClient};
@@ -128,8 +130,8 @@ async fn follower_socket_pump(
             frame = next(&mut socket) => {
                 let frame = frame?;
                 match &frame {
-                    WebSocketServerFrame::ChannelError { error, .. } if recovery.load(Ordering::SeqCst) == 3 => {
-                        ensure!(error.code == arkret_wire::ErrorCode::StreamResyncRequired, "real SUT rejects the unrecognized typed cursor");
+                    WebSocketServerFrame::ChannelError { channel_key, error } if recovery.load(Ordering::SeqCst) == 3 && active_events.as_ref() == Some(channel_key) => {
+                        ensure!(error.code == ChannelCode::CursorIntegrityInvalid, "real SUT rejects the unrecognized typed cursor");
                         recovery.store(4, Ordering::SeqCst);
                     }
                     WebSocketServerFrame::ChannelControl { payload: WebSocketChannelControlPayload::Events(control), .. }
@@ -189,6 +191,44 @@ async fn observe_follower(
     let metrics = server
         .did_boundary_metrics()?
         .context("live scan/request counters required")?;
+    // A durable coordinate is not a signed original. On reload the follower
+    // must re-admit exactly one head, including its endpoint evidence. Measure
+    // that exact response outside the observation window, never a fixed-size
+    // allowance for history or a guessed serialized proof size.
+    let expected_anchor_bytes = if let Some(saved) = &before_head {
+        ensure!(
+            saved == &expected,
+            "reload must start at the exact signed head"
+        );
+        let start = metrics.snapshot().await?;
+        let page = alice
+            .sdk()
+            .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
+                stream_ref: saved.stream_ref.clone(),
+                direction: garth::own_station_results::exact_row_direction(saved.stream_position)?,
+                limit: 1,
+            })
+            .await?;
+        let [row] = page.committed_events.as_slice() else {
+            anyhow::bail!("expected one original for the signed reload anchor");
+        };
+        let commit = row.commit();
+        ensure!(
+            commit.stream_ref == saved.stream_ref
+                && commit.stream_position == saved.stream_position
+                && commit.commit_id == saved.commit_id,
+            "reload anchor original differs from saved head"
+        );
+        let end = metrics.snapshot().await?;
+        let bytes = end.sum(SCAN_BYTES, &[]) - start.sum(SCAN_BYTES, &[]);
+        ensure!(
+            requests(&end, SCAN_OP) == requests(&start, SCAN_OP) + 1 && bytes > 0.0,
+            "reload anchor measurement was not isolated"
+        );
+        Some(bytes)
+    } else {
+        None
+    };
     let before = metrics.snapshot().await?;
     let rail = WebSocketRail::default();
     let recovery = Arc::new(std::sync::atomic::AtomicU8::new(0));
@@ -372,14 +412,15 @@ async fn observe_follower(
             }
         }
         let baseline_bytes = baseline.sum(SCAN_BYTES, &[]) - before.sum(SCAN_BYTES, &[]);
-        if before_head.is_some() {
+        if let Some(anchor_bytes) = expected_anchor_bytes {
+            let scans = requests(&baseline, SCAN_OP) - requests(&before, SCAN_OP);
             ensure!(
-                baseline_bytes < 4096.0,
-                "reload empty tail is bounded, bytes={baseline_bytes}"
+                scans == 1 && baseline_bytes == anchor_bytes,
+                "reload reads only the signed anchor: scans={scans}, bytes={baseline_bytes}, anchor={anchor_bytes}"
             );
         }
         eprintln!(
-            "[follower-live] mode={mode} reload={} base_url={} idle_start={} idle_end={} idle_seconds={} scan_method=POST scan_path=/_arkret/self/streams/scan bundle_method=POST bundle_path=/_arkret/open/realm-authority-bundles/resolve subscribe_method=GET subscribe_path=/_arkret/self/committed-events/subscribe physical_connections={} baseline_scan_bytes={} idle_scans={scan_count} idle_bundles={bundle_count} idle_scan_bytes={scan_bytes} idle_http_subscribes={subscribe_count} cursor_advanced=false",
+            "[follower-live] mode={mode} reload={} base_url={} idle_start={} idle_end={} idle_seconds={} scan_method=POST scan_path=/_arkret/self/streams/scan bundle_method=POST bundle_path=/_arkret/open/realm-authority-bundles/resolve subscribe_method=POST subscribe_path=/_arkret/self/committed-events/subscribe physical_connections={} baseline_scan_bytes={} idle_scans={scan_count} idle_bundles={bundle_count} idle_scan_bytes={scan_bytes} idle_http_subscribes={subscribe_count} cursor_advanced=false",
             before_head.is_some(),
             server.base_url(),
             start.format_rfc3339(false),
@@ -597,7 +638,7 @@ pub async fn run_bounded_drain() -> Result<()> {
         },
     )
     .await?;
-    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError { channel_key,error,.. } if channel_key=="drain-new" && error.code==arkret_wire::ErrorCode::TemporarilyUnavailable)).await?;
+    until(&mut socket,|frame|matches!(frame,WebSocketServerFrame::ChannelError { channel_key,error,.. } if channel_key=="drain-new" && error.code==ChannelCode::Base(arkret_wire::ErrorCode::TemporarilyUnavailable))).await?;
     closed(&mut socket, 1001).await?;
     eprintln!(
         "[websocket-live] bounded_lifetime_drain=1 stops_new_opens=1 reconnect_delay=1 close_1001=1"

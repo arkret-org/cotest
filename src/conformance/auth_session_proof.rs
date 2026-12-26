@@ -1,6 +1,6 @@
 //! Auth, DID-proof, and sender-constrained session proof conformance vectors.
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use arkret_canonical as canonical;
 use arkret_canonical::Timestamp;
 use arkret_identifiers::{DeviceId, DidCoreId, Hash, SessionGrantId};
@@ -58,7 +58,178 @@ struct AuthSessionProofFixture {
     runner: Value,
     covers_vectors: Vec<String>,
     security_evidence: Vec<super::SecurityEvidenceRow>,
+    refresh_dispatch: Value,
+    signature_recovery: Vec<Value>,
+    runtime_authorization: Value,
+    issuer_projection: Value,
     cases: Vec<Value>,
+}
+
+fn validate_authorization_dispatch(fixture: &AuthSessionProofFixture) -> Result<()> {
+    let dispatch = &fixture.refresh_dispatch;
+    if dispatch
+        != &json!({
+            "new_dpop_same_body": "replay",
+            "station_changed": "proof_invalid",
+            "expired_uncommitted": "proof_invalid",
+            "resigned_after_consumption": "grant_already_consumed",
+            "successor_with_old_proof": "proof_invalid",
+            "successor_with_bound_proof": "rotate"
+        })
+    {
+        bail!("refresh proof binding or consumed-grant dispatch drifted");
+    }
+    let runtime = &fixture.runtime_authorization;
+    let facts = &runtime["facts"];
+    let account: AccountId = serde_json::from_value(facts["account_id"].clone())?;
+    let issuer = &fixture.issuer_projection;
+    let authority: DidCoreId = serde_json::from_value(issuer["authority"].clone())?;
+    if account.station_id == authority
+        || account.station_id.as_str() != required_str(issuer, "home")?
+        || facts["endpoint"]["kind"] != "agent_runtime"
+        || facts["event_id"] == runtime["replacement_event_id"]
+    {
+        bail!("issuer authority, account home or runtime event binding drifted");
+    }
+    let deadline: Timestamp = serde_json::from_value(facts["certificate_expires_at"].clone())?;
+    let cuts = runtime["cuts"]
+        .as_array()
+        .context("runtime authorization cuts")?;
+    let denials = runtime["denials"]
+        .as_object()
+        .context("runtime authorization denials")?;
+    let mut seen = std::collections::BTreeSet::new();
+    for cut in cuts {
+        let now: Timestamp = serde_json::from_value(cut["now"].clone())?;
+        let (gate, resource) = match required_str(cut, "state")? {
+            "current" if now < deadline => ("allow", "allow"),
+            "current" => ("expired", "expired"),
+            "replaced" => ("unknown", "unknown"),
+            state @ ("revoked" | "fenced") => (state, "unknown"),
+            state @ ("paused" | "deactivated") => (state, state),
+            other => bail!("unknown runtime state {other}"),
+        };
+        if cut["gate"] != gate || cut["resource"] != resource {
+            bail!("runtime expiry precedence drifted at {now:?}");
+        }
+        for key in [gate, resource] {
+            if key == "allow" {
+                continue;
+            }
+            let expected = denials.get(key).context("missing runtime denial")?;
+            let reason = match key {
+                "expired" => "agent_key_authorization_expired",
+                "fenced" => "device_generation_fenced",
+                "revoked" => "device_revoked",
+                "paused" => "agent_paused",
+                "deactivated" => "agent_deactivated",
+                "unknown" => "device_unauthorized",
+                _ => bail!("unknown denial {key}"),
+            };
+            let problem = arkret_wire::Problem::from_code(reason, "runtime authorization");
+            problem.validate()?;
+            let wire = serde_json::to_value(problem)?;
+            if expected
+                != &json!([
+                    wire["status"],
+                    wire["type"],
+                    wire["reason_code"],
+                    wire["recovery_class"],
+                    0
+                ])
+            {
+                bail!("runtime Problem projection drifted for {key}");
+            }
+            seen.insert(key);
+        }
+    }
+    if seen.len() != 6 || seen.len() != denials.len() || cuts.len() != 8 {
+        bail!("incomplete runtime authorization coverage");
+    }
+    let rows = issuer["dispatch"].as_array().context("issuer dispatch")?;
+    let mut statuses = std::collections::BTreeSet::new();
+    for row in rows {
+        let status = required_str(row, "status")?;
+        let (issue, refresh) = match status {
+            "current" => ("issued", "rotated"),
+            "revoked" => ("device_revoked", "device_revoked"),
+            "generation_fenced" => ("device_generation_fenced", "device_generation_fenced"),
+            "superseded" => ("device_unauthorized", "device_unauthorized"),
+            "expired" => (
+                "agent_key_authorization_expired",
+                "agent_key_authorization_expired",
+            ),
+            "unknown" | "not_found" => ("proof_invalid", "device_unauthorized"),
+            "revision_unavailable" => ("temporarily_unavailable", "temporarily_unavailable"),
+            other => bail!("unknown issuer status {other}"),
+        };
+        if row["issue"] != issue || row["refresh"] != refresh || !statuses.insert(status) {
+            bail!("issuer dispatch drifted for {status}");
+        }
+    }
+    let issuance = super::load_fixture_value("session-grant-issuance-fixture.json")?;
+    let grants = issuance["accepted_vectors"]
+        .as_array()
+        .context("session grant vectors")?;
+    let standard = grants
+        .iter()
+        .find(|row| row["case_id"] == "issuer_a_standard")
+        .context("missing issuer grant for signature recovery")?;
+    let expiry: Timestamp = serde_json::from_value(standard["metadata"]["expires_at"].clone())?;
+    let refresh = &issuance["agent_refresh"];
+    let predecessor = grants
+        .iter()
+        .find(|row| row["case_id"] == refresh["predecessor"])
+        .context("missing Agent predecessor")?;
+    let secret = serde_json::from_value(predecessor["session_grant"].clone())?;
+    let body: SessionGrantRefreshRequestBody = serde_json::from_value(refresh["body"].clone())?;
+    body.validate(&secret)?;
+    let original = body.refresh_request_digest()?;
+    if original.as_str() != required_str(refresh, "refresh_request_digest")? {
+        bail!("refresh replay digest changed for the same body");
+    }
+    let mut resigned = refresh["body"].clone();
+    resigned["agent_session_refresh_proof"]["signature"] =
+        json!(canonical::base64url_encode([0x55; 64]));
+    let resigned: SessionGrantRefreshRequestBody = serde_json::from_value(resigned)?;
+    if resigned.refresh_request_digest()? == original {
+        bail!("a new inner signature reused the consumed grant replay digest");
+    }
+    let successor = arkret_wire::SessionGrantSecret::from_bytes([0x55; 32]);
+    if body.validate(&successor).is_ok() {
+        bail!("a predecessor proof was accepted for a different grant");
+    }
+    let mut windows = std::collections::BTreeSet::new();
+    for row in &fixture.signature_recovery {
+        let now: Timestamp = serde_json::from_value(row["now"].clone())?;
+        let cut = required_str(row, "cut")?;
+        let rotated = cut == "rotated";
+        if !matches!(
+            (cut, now.cmp(&expiry)),
+            ("active", std::cmp::Ordering::Less)
+                | ("expiry", std::cmp::Ordering::Equal)
+                | ("elapsed" | "rotated", std::cmp::Ordering::Greater)
+        ) {
+            bail!("signature recovery cut {cut} is not bound to credential expiry");
+        }
+        let live = now < expiry || rotated;
+        if !windows.insert(cut)
+            || required_u64(row, "signatures")? != 1 + u64::from(live)
+            || required_u64(row, "accepted")? != u64::from(live)
+            || required_u64(row, "records")? != 1 + u64::from(rotated)
+        {
+            bail!("credential expiry retry budget drifted for {cut}");
+        }
+    }
+    if statuses.len() != 8
+        || windows
+            != ["active", "expiry", "elapsed", "rotated"]
+                .into_iter()
+                .collect()
+    {
+        bail!("incomplete issuer or signature recovery coverage");
+    }
+    Ok(())
 }
 
 fn auth_session_proof_fixture() -> Result<AuthSessionProofFixture> {
@@ -1065,6 +1236,7 @@ pub fn run_auth_session_proof_suite() -> Result<SuiteExecutionResult> {
 
     run_auth_session_grant_audience_binding_vector()?;
     validate_closed_human_session_shapes()?;
+    validate_authorization_dispatch(&fixture)?;
     run_session_pop_presentation_vector()?;
     run_session_bare_bearer_rejected_protected_vector()?;
     run_session_and_device_identity_key_separation_vector()?;

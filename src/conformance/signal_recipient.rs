@@ -494,6 +494,7 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
         owner_actions: vec![],
         profile_actions: vec![],
         agent: None,
+        applet: None,
     };
     for mutation in matrix["input"]["generator"]["mutations"]
         .as_array()

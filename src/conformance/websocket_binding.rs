@@ -69,6 +69,8 @@ const MULTIPLEX_STEPS: &[&str] = &[
     "reusing events-1 returns conflict and never reopens it",
 ];
 
+mod admission;
+
 pub fn run_websocket_binding_suite() -> Result<()> {
     let fixture: WebSocketBindingFixture = serde_json::from_value(load_fixture_value(FIXTURE)?)
         .map_err(|error| anyhow!("{FIXTURE} did not parse: {error}"))?;
@@ -81,6 +83,7 @@ pub fn run_websocket_binding_suite() -> Result<()> {
     let negatives = run_dpop_negative_cases(&fixture, kat)?;
     let frames = run_frame_schema_cases(&fixture, &env)?;
     let wire_negatives = run_wire_negative_cases(&fixture, &env, &limits)?;
+    admission::run(&fixture, &limits)?;
     run_multiplex_trace(&fixture, frames, &limits)?;
     run_reauth_trace(&fixture, kat)?;
     run_drain_and_close_traces(&fixture, &limits)?;
@@ -120,6 +123,8 @@ struct WebSocketBindingFixture {
     wire_negative_cases: Vec<WireNegativeCase>,
     event_filter_basis: EventFilterBasis,
     multiplex_trace: MultiplexTrace,
+    open_trace: admission::OpenTrace,
+    open_admission: Vec<admission::OpenCase>,
     reauth_trace: Vec<ReauthCase>,
     drain_and_close_traces: Vec<DrainCase>,
     fallback_cases: Vec<FallbackCase>,
@@ -1439,7 +1444,7 @@ struct MultiplexExpectation {
     events_cursor: String,
     signal_cursor: Option<String>,
     signal_catchup: bool,
-    channel_id_reuse: String,
+    channel_key_reuse: String,
     physical_connection_open: bool,
 }
 
@@ -1455,8 +1460,8 @@ fn run_multiplex_trace(
     if trace.expected.signal_cursor.is_some() || trace.expected.signal_catchup {
         bail!("the Signal channel has no cursor and no catch-up (§6.2)");
     }
-    if trace.expected.channel_id_reuse != "conflict" {
-        bail!("a reused channel_id must conflict (§5)");
+    if trace.expected.channel_key_reuse != "channel_key_reused" {
+        bail!("a reused channel_key must be rejected (§5)");
     }
 
     let codec = WebSocketFrameIngress::new(limits.fixture_advertised_max_frame_bytes, None);
@@ -1544,7 +1549,7 @@ fn run_multiplex_trace(
         .ok_or_else(|| anyhow!("the trace never opened events-1"))?
         .clone();
     if state.observe_client(&reused).is_ok() {
-        bail!("a reused channel_id must conflict");
+        bail!("a reused channel_key must be rejected");
     }
     if state
         .channel("events-1")
