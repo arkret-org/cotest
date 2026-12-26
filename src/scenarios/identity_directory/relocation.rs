@@ -11,7 +11,7 @@ use jiff::SignedDuration;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::harness::{ArkretServer, CanonicalJsonBody, expect_api_error, expect_json, expect_text};
+use crate::harness::{ArkretServer, expect_api_error, expect_json, expect_text};
 
 fn public(seed: &[u8; 32]) -> String {
     arkret_canonical::ed25519_pubkey_to_did_key_multibase(
@@ -49,14 +49,7 @@ async fn submit(
     body: &DidOperationSubmitRequestBody,
     status: &str,
 ) -> Result<Value> {
-    let outcome = expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/root/identity/did-operations"))
-            .canonical_json(body)?,
-        StatusCode::OK,
-    )
-    .await?;
+    let outcome = expect_json(server.submit_identity_operation(body)?, StatusCode::OK).await?;
     ensure!(
         outcome["status"] == status,
         "unexpected submit outcome: {outcome}"
@@ -72,13 +65,10 @@ async fn assert_current(
     let current = &entries.last().unwrap()["state"];
     for alias in aliases {
         let value = expect_json(
-            server
-                .http()
-                .post(server.url("/_arkret/root/identity/resolve"))
-                .canonical_json(&IdentityResolveRequestBody {
-                    did: alias.parse()?,
-                    requested_evidence_kinds: Default::default(),
-                })?,
+            server.resolve_identity(&IdentityResolveRequestBody {
+                did: alias.parse()?,
+                requested_evidence_kinds: Default::default(),
+            })?,
             StatusCode::OK,
         )
         .await?;
@@ -172,9 +162,7 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
         &late.operation,
     )?)?;
     let refusal = expect_api_error(
-        a.http()
-            .post(a.url("/_arkret/root/identity/did-operations"))
-            .canonical_json(&late)?,
+        a.submit_identity_operation(&late)?,
         StatusCode::CONFLICT,
         "did_method_successor_invalid",
     )
@@ -184,12 +172,10 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
         "relocation was refused for a different reason: {refusal:?}"
     );
     let still_original = expect_json(
-        a.http()
-            .post(a.url("/_arkret/root/identity/resolve"))
-            .canonical_json(&IdentityResolveRequestBody {
-                did: inception.did.parse()?,
-                requested_evidence_kinds: Default::default(),
-            })?,
+        a.resolve_identity(&IdentityResolveRequestBody {
+            did: inception.did.parse()?,
+            requested_evidence_kinds: Default::default(),
+        })?,
         StatusCode::OK,
     )
     .await?;
@@ -211,9 +197,7 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
         true,
     )?;
     expect_api_error(
-        c.http()
-            .post(c.url("/_arkret/root/identity/did-operations"))
-            .canonical_json(&enabled.submit_body)?,
+        c.submit_identity_operation(&enabled.submit_body)?,
         StatusCode::CONFLICT,
         "cas_conflict",
     )
@@ -264,9 +248,7 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
     }
     a.start_external_process().await?;
     expect_api_error(
-        a.http()
-            .post(a.url("/_arkret/root/identity/did-operations"))
-            .canonical_json(missed.last().unwrap())?,
+        a.submit_identity_operation(missed.last().unwrap())?,
         StatusCode::CONFLICT,
         "cas_conflict",
     )
@@ -293,9 +275,7 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
     fork.operation
         .insert("state".into(), json!({"id": inception.did}));
     expect_api_error(
-        a.http()
-            .post(a.url("/_arkret/root/identity/did-operations"))
-            .canonical_json(&fork)?,
+        a.submit_identity_operation(&fork)?,
         StatusCode::CONFLICT,
         "cas_conflict",
     )
@@ -316,9 +296,7 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
         witness_policy: Some(&witness_policy),
     })?;
     let witness_refusal = expect_api_error(
-        a.http()
-            .post(a.url("/_arkret/root/identity/did-operations"))
-            .canonical_json(&unwitnessed.submit_body)?,
+        a.submit_identity_operation(&unwitnessed.submit_body)?,
         StatusCode::UNPROCESSABLE_ENTITY,
         "schema_violation",
     )

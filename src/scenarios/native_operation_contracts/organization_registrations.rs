@@ -117,15 +117,10 @@ async fn method_entries(database: &str, did: &Did) -> Result<Vec<Value>> {
 }
 async fn publish(
     provider: &ArkretServer,
-    operator: &str,
     request: &DidOperationSubmitRequestBody,
 ) -> Result<DidOperationSubmitResponseBody> {
     let value = expect_json(
-        provider
-            .http()
-            .post(provider.url("/_arkret/root/identity/did-operations"))
-            .bearer_auth(operator)
-            .json(request),
+        provider.submit_identity_operation(request)?,
         reqwest::StatusCode::OK,
     )
     .await?;
@@ -140,13 +135,12 @@ pub(super) async fn run() -> Result<()> {
         let administrator=deployment.account.principal_id.clone();
         deployment.station.restart_with_registry_administrators(std::slice::from_ref(&administrator)).await?;
         let external=crate::harness::deployment::actual_agent_deployment("native-organization-provider").await?;
-        let operator=external.webvh_registration_bearer.as_str();
         let provider=&external.station;
         let root=secret()?;let next=secret()?;let future=secret()?;let control_seed=secret()?;
         let control_key=SigningKey::from_bytes(&control_seed);let next_key=multikey(&next);
         let local_id=format!("org-{}",arkret_identifiers::new_prefixed_uuid7(""));
         let inception=arkret_signatures::webvh::prepare_organization_inception(&OrganizationInceptionInput {provider_endpoint:&provider.base_url(),local_id:&local_id,version_created_at:arkret_canonical::Timestamp::now()-jiff::SignedDuration::from_secs(2),root_seed:&root,next_root_public_key_multibase:&next_key,control_public_key:&public(&control_seed)})?;
-        let accepted_inception=publish(provider,operator,&inception.submit_body).await?;
+        let accepted_inception=publish(provider,&inception.submit_body).await?;
         let did=Did::new(&inception.did)?;let organization=arkret_wire::project_did_to_core_id(&did)?;
         let database=deployment.station.owned_database_url().context("registry native database")?;
         let provider_database=provider.owned_database_url().context("provider native database")?;
@@ -167,7 +161,7 @@ pub(super) async fn run() -> Result<()> {
         let after_ensure=ledger(database,&organization).await?;
         let future_key=multikey(&future);
         let rotation=arkret_signatures::webvh::prepare_organization_rotation(&PrincipalRotationInput {did:did.as_str(),local_id:&local_id,previous_entries:&external_before,version_created_at:arkret_canonical::Timestamp::now(),current_root_seed:&next,next_root_public_key_multibase:&future_key,state:&inception.log_entry["state"]})?;
-        let accepted_rotation=publish(provider,operator,&rotation.submit_body).await?;
+        let accepted_rotation=publish(provider,&rotation.submit_body).await?;
         let refresh_challenge=prepare(&deployment.controller,&request).await?;
         let refresh_head=Hash::new(arkret_canonical::canonical_sha256(&rotation.log_entry)?)?;
         let refresh_request=OrganizationRegistrationEnsureRequestBody {local_admin_subject_id:administrator.clone(),requested_scopes:request.requested_scopes.clone(),handle_attestation:None,organization_id:organization.clone(),organization_did:did.clone(),challenge_id:refresh_challenge.challenge_id.clone(),version_id:rotation.version_id.clone(),log_head_digest:refresh_head.clone(),control_proof:control(&refresh_challenge,&rotation.version_id,&refresh_head,&control_key)?};
@@ -190,7 +184,7 @@ pub(super) async fn run() -> Result<()> {
         let after_revoke=ledger(database,&organization).await?;
         let external_after=method_entries(provider_database,&did).await?;
         ensure!(external_after==vec![inception.log_entry.clone(),rotation.log_entry.clone()] && method_entries(database,&did).await?.is_empty(),"local registration changed or hosted external method history");
-        let public_history:IdentityLogListResponseBody=serde_json::from_value(expect_json(provider.http().get(provider.url("/_arkret/root/identity/logs")).query(&[("did",did.as_str())]),reqwest::StatusCode::OK).await?)?;
+        let public_history:IdentityLogListResponseBody=serde_json::from_value(expect_json(provider.identity_history(did.as_str(),None)?,reqwest::StatusCode::OK).await?)?;
         ensure!(public_history.entries==external_after && public_history.did==did,"public organization history differs from accepted provider originals");
         arkret_signatures::webvh::validate_webvh_history_at(&did,&public_history.entries,arkret_canonical::Timestamp::now())?;
         Ok::<_,anyhow::Error>(json!({"organization_id":organization,"administrator":administrator,"challenge_request":request,"challenge":challenge,"ensure_request":ensure_request,"issued":issued,"ensure_replay":replay,"first_get":first_get,"after_ensure":after_ensure,"refresh_challenge":refresh_challenge,"refresh_request":refresh_request,"refreshed":refreshed,"refresh_replay":refresh_replay,"after_refresh":after_refresh,"revoke_request":revoke_request,"revoked":revoked,"revoke_replay":revoke_replay,"final_get":final_get,"after_revoke":after_revoke,"external_before":external_before,"external_after":external_after,"public_history":public_history,"accepted_inception":accepted_inception,"accepted_rotation":accepted_rotation,"registry_native_history":[],"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?,provider.native_process_identity()?,external.coauth.server.native_process_identity()?]}))

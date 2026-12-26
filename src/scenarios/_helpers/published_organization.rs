@@ -45,12 +45,7 @@ pub(crate) async fn publish(
         })?;
     let publication: DidOperationSubmitResponseBody = serde_json::from_value(
         expect_json(
-            hosting
-                .station
-                .http()
-                .post(hosting.station.url("/_arkret/root/identity/did-operations"))
-                .bearer_auth(&hosting.webvh_registration_bearer)
-                .json(&inception.submit_body),
+            hosting.station.submit_identity_operation(&inception.submit_body)?,
             reqwest::StatusCode::OK,
         )
         .await?,

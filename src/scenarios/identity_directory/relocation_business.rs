@@ -29,14 +29,7 @@ fn public(seed: &[u8; 32]) -> String {
 }
 
 async fn publish(server: &ArkretServer, body: &DidOperationSubmitRequestBody) -> Result<()> {
-    let outcome = expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/root/identity/did-operations"))
-            .canonical_json(body)?,
-        StatusCode::OK,
-    )
-    .await?;
+    let outcome = expect_json(server.submit_identity_operation(body)?, StatusCode::OK).await?;
     ensure!(
         matches!(outcome["status"].as_str(), Some("accepted" | "duplicate")),
         "native publication: {outcome}"

@@ -194,10 +194,7 @@ async fn install_test_principal_control_document(
         "deterministic native inception does not reproduce test principal DID"
     );
     let accepted = expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/root/identity/did-operations"))
-            .json(&prepared.submit_body),
+        server.submit_identity_operation(&prepared.submit_body)?,
         StatusCode::OK,
     )
     .await?;
@@ -206,15 +203,10 @@ async fn install_test_principal_control_document(
         "principal inception was not accepted idempotently: {accepted}"
     );
     let resolved = expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/root/identity/resolve"))
-            .json(
-                &arkret_models_identity::identity::IdentityResolveRequestBody {
-                    did: arkret_wire::Did::new(actor)?,
-                    requested_evidence_kinds: Default::default(),
-                },
-            ),
+        server.resolve_identity(&arkret_models_identity::identity::IdentityResolveRequestBody {
+            did: arkret_wire::Did::new(actor)?,
+            requested_evidence_kinds: Default::default(),
+        })?,
         StatusCode::OK,
     )
     .await?;

@@ -150,15 +150,12 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     let resolved: arkret_models_identity::identity::IdentityResolveResponseBody =
         serde_json::from_value(
             expect_json(
-                station
-                    .http()
-                    .post(station.url("/_arkret/root/identity/resolve"))
-                    .json(
-                        &arkret_models_identity::identity::IdentityResolveRequestBody {
-                            did: agent.agent_did.clone(),
-                            requested_evidence_kinds: Default::default(),
-                        },
-                    ),
+                station.resolve_identity(
+                    &arkret_models_identity::identity::IdentityResolveRequestBody {
+                        did: agent.agent_did.clone(),
+                        requested_evidence_kinds: Default::default(),
+                    },
+                )?,
                 StatusCode::OK,
             )
             .await?,

@@ -85,6 +85,58 @@ impl ArkretServer {
         self.signed_peer_request("POST", source, path, body, destination, idempotency_key)
     }
 
+    /// The Station forwards the signed native operation verbatim. Replaying
+    /// it signs a fresh envelope, including a new transport nonce.
+    pub(crate) fn submit_identity_operation(
+        &self,
+        body: &arkret_models_identity::DidOperationSubmitRequestBody,
+    ) -> Result<reqwest::RequestBuilder> {
+        self.identity_post("/_arkret/root/identity/did-operations", body)
+    }
+
+    pub(crate) fn resolve_identity(
+        &self,
+        body: &arkret_models_identity::IdentityResolveRequestBody,
+    ) -> Result<reqwest::RequestBuilder> {
+        self.identity_post("/_arkret/root/identity/resolve", body)
+    }
+
+    fn identity_post(
+        &self,
+        path: &str,
+        body: &impl serde::Serialize,
+    ) -> Result<reqwest::RequestBuilder> {
+        let canonical = arkret_canonical::canonical_json_bytes(body)?;
+        let request = self.signed_peer_post_request_with_idempotency_key(
+            self,
+            path,
+            &canonical,
+            self.service_id(),
+            None,
+        )?;
+        Ok(reqwest::RequestBuilder::from_parts(self.http(), request))
+    }
+
+    pub(crate) fn identity_history(
+        &self,
+        did: &str,
+        receipt_head: Option<&str>,
+    ) -> Result<reqwest::RequestBuilder> {
+        let path = if receipt_head.is_some() {
+            "/_arkret/root/identity/receipts"
+        } else {
+            "/_arkret/root/identity/logs"
+        };
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.append_pair("did", did);
+        if let Some(head) = receipt_head {
+            query.append_pair("head", head);
+        }
+        let target = format!("{path}?{}", query.finish());
+        let request = self.signed_peer_get_request(self, &target, self.service_id())?;
+        Ok(reqwest::RequestBuilder::from_parts(self.http(), request))
+    }
+
     pub fn signed_peer_get_request(
         &self,
         source: &ArkretServer,

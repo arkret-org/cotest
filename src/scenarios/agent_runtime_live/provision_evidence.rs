@@ -356,15 +356,12 @@ impl ProvisionEvidence {
         let resolved: arkret_models_identity::identity::IdentityResolveResponseBody =
             serde_json::from_value(
                 expect_json(
-                    server
-                        .http()
-                        .post(server.url("/_arkret/root/identity/resolve"))
-                        .json(
-                            &arkret_models_identity::identity::IdentityResolveRequestBody {
-                                did: did.clone(),
-                                requested_evidence_kinds: Default::default(),
-                            },
-                        ),
+                    server.resolve_identity(
+                        &arkret_models_identity::identity::IdentityResolveRequestBody {
+                            did: did.clone(),
+                            requested_evidence_kinds: Default::default(),
+                        },
+                    )?,
                     StatusCode::OK,
                 )
                 .await?,
