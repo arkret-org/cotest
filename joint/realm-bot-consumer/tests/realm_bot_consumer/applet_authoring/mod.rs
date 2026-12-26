@@ -139,6 +139,7 @@ impl Fixture {
             audience_id: state.service_core_id(),
             scopes: vec![
                 arkret_wire::ServiceOperationId::SELF_APPLET_INSTALL_READ_PREVIEW_V1,
+                arkret_wire::ServiceOperationId::SELF_AUTHZ_EFFECTIVE_GRANT_READ_RESOLVE_V1,
                 arkret_wire::ServiceOperationId::SELF_APPLET_COMMAND_INSTALL_V1,
                 arkret_wire::ServiceOperationId::SELF_APPLET_REVOKE_READ_PREVIEW_V1,
                 arkret_wire::ServiceOperationId::SELF_APPLET_COMMAND_REVOKE_V1,
@@ -4507,7 +4508,11 @@ let entries={
             .insert(id.to_string(), native.package.clone());
         let install = boxed_step(|| factory.prepare_install(&id, "bridge-native-runtime")).await;
         let content_scope = install.effective_scope.clone();
-        install.commit(&PgAppletStore { pool }).await.unwrap();
+        let accepted = install.commit(&PgAppletStore { pool }).await.unwrap();
+        let installation: AppletInstallResponseBody =
+            serde_json::from_value(accepted.response_body).unwrap();
+        let coland_storage::AppletAdmissionRequest::Install(request) = &install.input.request;
+        installation.validate_for_request(request).unwrap();
         let package = &native.package;
         let did = applet_service_did(package);
         let config: arkret_bridge_runtime::Config = serde_json::from_value(json!({
@@ -4580,6 +4585,11 @@ let entries={
         };
         let make_edge = || make_edge_with_port(None);
         let edge = make_edge();
+        let installer = ManagedDeviceRuntime::new(edge.clone()).unwrap();
+        boxed_step(|| installer.remember_installation_outcome(&content_scope, &installation))
+            .await
+            .unwrap();
+        drop(installer);
         let author = ManagedActorAuthoringService::new(edge.clone()).unwrap();
         let external = arkret_models_applet::applet::GhostExternalTuple {
             protocol: "fixture".into(),

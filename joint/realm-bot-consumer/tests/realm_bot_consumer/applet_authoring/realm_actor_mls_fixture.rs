@@ -202,12 +202,20 @@ async fn business_authority(
     eprintln!("native MLS: Service business parent");
     let service_actor = ActorId::service(package.service_id.clone());
     let scope = scope.clone();
-    let (status, grants) =
-        boxed_step(|| read_service_grants(fixture, package, &service_actor, None)).await;
+    // The Service is the selected subject. Only the Realm owner's
+    // holder-bound session can query this other actor's effective grants.
+    let (status, grants) = fixture
+        .admin_post(
+            "/_arkret/self/authz/effective-grants/resolve",
+            ServiceOperationId::SELF_AUTHZ_EFFECTIVE_GRANT_READ_RESOLVE_V1,
+            &serde_json::json!({"realm_id":fixture.realm,"subject_actor_id":service_actor}),
+            None,
+        )
+        .await;
     assert_eq!(
         status,
         StatusCode::OK,
-        "actual Service effective grant read: {grants}"
+        "Realm owner reading Service grants: {grants}"
     );
     let grants: arkret_models_kernel::governance::authorization::EffectiveGrantSnapshot =
         serde_json::from_value(grants).unwrap();
@@ -242,19 +250,20 @@ async fn business_authority(
         issuer_authority_refs: parent.issuer_authority_refs,
         issued_at: parent.issued_at,
     };
-    let (status, _) = boxed_step(|| read_service_grants(fixture, package, actor, None)).await;
-    assert_ne!(
-        status,
-        StatusCode::OK,
-        "Service must not read another subject's grants"
-    );
-    let (status, _) =
-        boxed_step(|| read_service_grants(fixture, package, &service_actor, Some(actor))).await;
-    assert_ne!(
-        status,
-        StatusCode::OK,
-        "query substitution must fail the real HTTP signature"
-    );
+    for (selected, substituted) in [
+        (&service_actor, None),
+        (actor, None),
+        (&service_actor, Some(actor)),
+    ] {
+        let (status, rejection) =
+            boxed_step(|| read_service_grants(fixture, package, selected, substituted)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{rejection}");
+        assert_eq!(
+            rejection["type"],
+            "https://arkret.org/problems/unauthenticated"
+        );
+        assert!(rejection.get("grants").is_none());
+    }
     if parent_only {
         return parent_id;
     }

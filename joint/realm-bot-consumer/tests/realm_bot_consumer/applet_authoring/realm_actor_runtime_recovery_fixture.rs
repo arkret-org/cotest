@@ -207,7 +207,12 @@ async fn run_native_runtime_recovery<F>(
         .unwrap();
     let request_bytes = arkret_canonical::canonical_json_bytes(&request).unwrap();
     assert_eq!(request.actor_id, *actor);
-    assert_eq!(request.device_id.as_ref(), Some(&device.device_id));
+    assert_eq!(
+        request.endpoint,
+        arkret_wire::EndpointId::Device {
+            device_id: device.device_id.clone(),
+        }
+    );
     assert_eq!(request.keypackages.len(), 2);
     assert!(
         runtime

@@ -135,11 +135,23 @@ impl ArkretServer {
         self.start_external_process().await
     }
 
-    /// Apply the normal deployment administrator allowlist to this owned process.
+    /// Configure explicit service managers and their discovery endpoints.
+    /// The registry still verifies current DID state and trust domains.
     pub(crate) async fn restart_with_registry_administrators(
         &mut self,
-        principals: &[DidCoreId],
+        services: &[&ArkretServer],
     ) -> Result<()> {
+        let peers = services
+            .iter()
+            .map(|service| {
+                format!(
+                    "{}|{}|{}",
+                    service.base_url(),
+                    service.service_id(),
+                    service.trust_domain()
+                )
+            })
+            .collect::<Vec<_>>();
         let config = self
             .external_restart
             .as_mut()
@@ -149,13 +161,13 @@ impl ArkretServer {
             .retain(|(key, _)| key != "COLAND_ADMIN_PRINCIPAL_IDS");
         config.extra_env.push((
             "COLAND_ADMIN_PRINCIPAL_IDS".to_owned(),
-            principals
+            services
                 .iter()
-                .map(DidCoreId::as_str)
+                .map(|service| service.service_id().as_str())
                 .collect::<Vec<_>>()
                 .join(","),
         ));
-        self.restart_external_process().await
+        self.restart_with_federation_peers(&peers).await
     }
 
     /// Attach a timing observer to this local conformance process's history handoff.
