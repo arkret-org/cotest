@@ -348,18 +348,25 @@ async fn scenario() -> Result<Value> {
         after_revoke_preview == installed_rows,
         "revoke preview wrote business authority"
     );
-    let revoke_event = member
-        .client
-        .author_event(
-            realm.as_str(),
-            EventKind::CapabilityRevoke.as_str(),
-            serde_json::to_value(CapabilityRevokePayload {
-                grant_id: intent.grant_id.clone(),
-                expected_commit_id: intent.expected_commit_id.clone(),
-                reason: Some(intent.reason_code.as_str().to_owned()),
-            })?,
-        )
-        .await?;
+    // The installation issuer signs directly. Applet revoke submissions
+    // allow only Grant IDs in authorization_ref, never the genesis Event ID
+    // stamped by the generic author. Admission checks current authority.
+    ensure!(
+        member.client.controls_realm_authority_root(realm.as_str()),
+        "expected a direct installation by the Realm controller"
+    );
+    let revoke_event = crate::harness::event_envelope_for_device(
+        &member.client.actor,
+        &member.client.device_id,
+        deployment.station.service_id(),
+        realm.as_str(),
+        EventKind::CapabilityRevoke.as_str(),
+        serde_json::to_value(CapabilityRevokePayload {
+            grant_id: intent.grant_id.clone(),
+            expected_commit_id: intent.expected_commit_id.clone(),
+            reason: Some(intent.reason_code.as_str().to_owned()),
+        })?,
+    );
     let revoke_request = AppletRevokeRequestBody {
         revoke_plan_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(
             &preview.revoke_plan,
@@ -371,6 +378,7 @@ async fn scenario() -> Result<Value> {
         capability_revoke_events: vec![EventAdmissionSubmission::new(revoke_event.clone())],
         membership_state_events: Vec::new(),
     };
+    revoke_request.validate_shape()?;
     let revoke_key = arkret_identifiers::new_prefixed_uuid7("ak:request:");
     let send_revoke = || {
         member
@@ -442,15 +450,31 @@ async fn scenario() -> Result<Value> {
     let mut changed = revoke_request.clone();
     changed.revoke_plan_digest =
         arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&"different plan")?)?;
-    let conflict = expect_json(
-        member
-            .client
-            .post(&revoke_path)
-            .header("idempotency-key", &revoke_key)
-            .json(&changed),
-        reqwest::StatusCode::CONFLICT,
-    )
-    .await?;
+    // Rejected exchanges are outside the successful operation ledger.
+    let changed_request = member
+        .client
+        .post(&revoke_path)
+        .header("idempotency-key", &revoke_key)
+        .json(&changed);
+    let sent = cotest_test_support::operation_observation::freeze_request(&changed_request)?
+        .context("missing changed revoke request")?;
+    let body = sent
+        .body()
+        .and_then(reqwest::Body::as_bytes)
+        .context("missing changed revoke bytes")?;
+    let received =
+        crate::harness::expect_response(changed_request, reqwest::StatusCode::CONFLICT).await?;
+    let conflict = received.json()?;
+    let revoke_conflict = json!({
+        "method": sent.method().as_str(),
+        "url": sent.url().as_str(),
+        "explicit_request_headers": {"idempotency-key": sent.headers()["idempotency-key"].to_str()?},
+        "request_body": serde_json::from_slice::<Value>(body)?,
+        "request_json_base64url": arkret_canonical::base64url_encode(body),
+        "response_status": received.status.as_u16(),
+        "response_body": conflict,
+        "decoded_response_bytes_base64url": arkret_canonical::base64url_encode(&received.body)
+    });
     ensure!(
         conflict["type"] == "https://arkret.org/problems/duplicate_conflict",
         "changed Applet revoke plan must fail against the original key before reevaluation"
@@ -481,7 +505,7 @@ async fn scenario() -> Result<Value> {
         "install_request":install_request,"install_key":install_key,"installed":installed,"install_replay":install_replay,
         "registration":registration,"grant":grant,"material_request":material_request,"active":active,"invalid_material_signature":{"status":bad_status.as_u16(),"problem":bad_problem},"inactive":inactive,"still_inactive":still_inactive,
         "revoke_preview_request":revoke_preview_request,"revoke_preview":preview,"revoke_request":revoke_request,"revoke_key":revoke_key,
-        "revoke":revoke,"revoked":revoked,"revoke_replay":revoke_replay,"old_install_replay":old_install_replay,
+        "revoke_conflict":revoke_conflict,"revoke":revoke,"revoked":revoked,"revoke_replay":revoke_replay,"old_install_replay":old_install_replay,
         "snapshots":{"before":before,"after_preview":after_preview,"installed":installed_rows,"install_replay":install_replay_rows,
             "revoke_preview":after_revoke_preview,"revoked":revoked_rows,"after_replays":after_replays},
         "processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}),

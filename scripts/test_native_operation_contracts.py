@@ -820,7 +820,10 @@ class AppletInstallationProofGates(unittest.TestCase):
                 h.update({"source-service-id":"component-service","destination-service-id":"component-station",
                           "signature-input":'sig1=();keyid="component-service#key"',"signature":"component-only-not-crypto-proof",
                           "content-digest":"sha-256=:"+base64.b64encode(hashlib.sha256(raw).digest()).decode()+":"})
-            exchanges.append({"operation_id":operation,"request_body":body,"response_body":response,"response_status":status,
+            response_bytes = json.dumps(response).encode()
+            exchanges.append({"method":"POST","url":"https://station.test/" + operation,
+                              "decoded_response_bytes_base64url":base64.urlsafe_b64encode(response_bytes).decode().rstrip("="),
+                              "operation_id":operation,"request_body":body,"response_body":response,"response_status":status,
                               "explicit_request_headers":h,"request_json_base64url":base64.urlsafe_b64encode(raw).decode().rstrip("=")})
         intent = {k:copy.deepcopy(v) for k,v in basis.items() if k not in {"registration_event","capability_grant_events"}}
         exchange("ak.self.applet.install.read.preview.v1",{"install_intent":intent,"applet_package":copy.deepcopy(package)},{"plan":install_plan})
@@ -830,6 +833,7 @@ class AppletInstallationProofGates(unittest.TestCase):
         for _ in range(2):exchange("ak.self.applet.command.revoke.v1",revoke_request,outcome,headers={"idempotency-key":"component-revoke-key"})
         exchange("ak.self.applet.command.revoke.v1", dict(revoke_request, revoke_plan_digest="sha256:" + gate.canonical_digest("different plan")),
                  {"type":"https://arkret.org/problems/duplicate_conflict"}, 409, {"idempotency-key":"component-revoke-key"})
+        evidence["revoke_conflict"] = exchanges.pop()
         evidence["observations"]={"exchanges":exchanges}
         # Keep each snapshot/response independent so a single mutation cannot
         # accidentally repair the linked value it is meant to falsify.
@@ -844,6 +848,25 @@ class AppletInstallationProofGates(unittest.TestCase):
             changed=copy.deepcopy(evidence)
             changed["observations"]["exchanges"]=[x for x in changed["observations"]["exchanges"] if x["operation_id"]!=operation]
             with self.subTest(operation=operation),self.assertRaises(ValueError):gate.applet_installations(changed)
+
+    def test_applet_revoke_conflict_requires_separate_matching_originals(self):
+        evidence = self.component()
+        for mutate in (
+            lambda x: x.pop("revoke_conflict"),
+            lambda x: x["observations"]["exchanges"].append(x["revoke_conflict"]),
+            lambda x: x["revoke_conflict"].update(response_status=200),
+            lambda x: x["revoke_conflict"].update(method="GET"),
+            lambda x: x["revoke_conflict"].update(url="https://other.test/revoke"),
+            lambda x: x["revoke_conflict"]["explicit_request_headers"].update({"idempotency-key":"other"}),
+            lambda x: x["revoke_conflict"]["request_body"].update(revoke_plan_digest="other"),
+            lambda x: x["revoke_conflict"].update(request_json_base64url="e30"),
+            lambda x: x["revoke_conflict"].update(decoded_response_bytes_base64url="e30"),
+            lambda x: x["revoke_conflict"]["response_body"].update(type="other"),
+        ):
+            changed = copy.deepcopy(evidence)
+            mutate(changed)
+            with self.subTest(line=mutate.__code__.co_firstlineno), self.assertRaises(ValueError):
+                gate.applet_installations(changed)
 
     def test_applet_source_instance_original_current_and_replay_mutations_refuse(self):
         evidence=self.component()

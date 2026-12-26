@@ -2405,11 +2405,15 @@ def applet_installations(evidence):
     require(len(revoke_previews) == 1 and revoke_previews[0]["request_body"] == evidence["revoke_preview_request"] and
             revoke_previews[0]["response_body"] == evidence["revoke_preview"], "Applet revoke preview is not an actual response")
     revokes = actual("ak.self.applet.command.revoke.v1")
-    require(len(revokes) == 3 and all(x["response_status"] == 200 and x["request_body"] == revoke_request and x["response_body"] == outcome and
-            x["explicit_request_headers"]["idempotency-key"] == evidence["revoke_key"] for x in revokes[:2]),
+    require(len(revokes) == 2 and all(x["response_status"] == 200 and x["request_body"] == revoke_request and x["response_body"] == outcome and
+            x["explicit_request_headers"]["idempotency-key"] == evidence["revoke_key"] for x in revokes),
             "Applet revoke exact replay changed its actual body, identity or outcome")
-    conflict = revokes[2]
-    require(conflict["response_status"] == 409 and
+    conflict = evidence.get("revoke_conflict")
+    require(isinstance(conflict, dict) and conflict["response_status"] == 409 and
+            conflict["method"] == revokes[0]["method"] == revokes[1]["method"] == "POST" and
+            conflict["url"] == revokes[0]["url"] == revokes[1]["url"] and
+            decoded_json(conflict["request_json_base64url"]) == conflict["request_body"] and
+            decoded_json(conflict["decoded_response_bytes_base64url"]) == conflict["response_body"] and
             conflict["explicit_request_headers"]["idempotency-key"] == evidence["revoke_key"] and
             conflict["request_body"] == dict(revoke_request, revoke_plan_digest="sha256:" + canonical_digest("different plan")) and
             conflict["response_body"]["type"] == "https://arkret.org/problems/duplicate_conflict",
