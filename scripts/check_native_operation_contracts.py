@@ -1477,6 +1477,44 @@ def mimi_notify(evidence, message, binding, observations=None):
             "MIMI notification substituted the signed request, actual source or accepted response")
 
 
+def holder_erasure_pages(exchanges, application):
+    pages = [row for row in exchanges if row["operation_id"] == "ak.gate.account.erasure_request.resource.get.v1"]
+    require(pages, "missing holder erasure page")
+    peers, receipts, seen = [], [], set()
+    previous, header = None, None
+    for index, row in enumerate(pages):
+        url = urlsplit(row["url"])
+        require(unquote(url.path).endswith("/" + application["request_id"]) and
+                parse_qsl(url.query, keep_blank_values=True) == ([] if index == 0 else [("cursor", previous)]),
+                "erasure cursor chain skipped or repeated a page")
+        body = row["response_body"]
+        cut = {k: body[k] for k in ("application", "erasure_state", "affected_peer_manifest", "total_receipt_count", "receipts_digest")}
+        require(body["application"] == application and (header is None or header == cut),
+                "erasure holder read mixed two evidence cuts")
+        header = cut
+        more = index + 1 < len(pages)
+        require(body["has_more"] is more and ("next_cursor" in body) == more and
+                (len(pages) == 1 or body["peers"] or body["receipts"]) and not (receipts and body["peers"]) and
+                len(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()) <= 8388608,
+                "invalid erasure continuation, order or page size")
+        previous = body.get("next_cursor")
+        if more:
+            require(isinstance(previous, str) and re.fullmatch(r"ak:cursor:[A-Za-z0-9_-]+",previous)
+                    and previous not in seen, "invalid or repeated erasure cursor")
+            seen.add(previous)
+        peers.extend(body["peers"])
+        receipts.extend(body["receipts"])
+    manifest = header["affected_peer_manifest"]
+    ids = [p["service_id"] for p in peers]
+    keys = [(r["issuer_id"], r.get("scope", {}).get("storage_boundary", "")) for r in receipts]
+    require(manifest["account_id"] == application["account_id"] and ids == sorted(set(ids)) and
+            len(peers) == manifest["total_peer_count"] and manifest["peers_digest"] == "sha256:" + canonical_digest(peers) and
+            keys == sorted(set(keys)) and len(receipts) == header["total_receipt_count"] and
+            header["receipts_digest"] == "sha256:" + canonical_digest(receipts),
+            "erasure holder did not receive the complete frozen evidence set")
+    return pages[0], {"manifest": manifest, "peers": peers}
+
+
 def account_erasure_status(evidence):
     bindings = evidence["issuer_bindings"]
     participants = {evidence["receipt_evidence"]["source_id"], evidence["receipt_evidence"]["receiver_id"]}
@@ -1500,7 +1538,10 @@ def account_erasure_status(evidence):
         require(len(rows) == 1, "missing or repeated erasure operation")
         return rows[0]
     recovery = erasure_exchange("command.recover")
-    status = erasure_exchange("resource.get")
+    status, seal = holder_erasure_pages(exchanges, accepted)
+    require(seal == evidence["originals"]["home_seal"] == evidence["receipt_evidence"]["completion"]["after"]["home_seal"] and
+            evidence["receipt_evidence"]["receiver_id"] in {peer["service_id"] for peer in seal["peers"]},
+            "holder pages do not match both durable seals or omitted the actual receiver")
     create = erasure_exchange("command.create")
     require(recovery["request_body"]["request_id"] == accepted["request_id"] and
             recovery["request_body"]["account_id"] == accepted["account_id"] and
@@ -1546,7 +1587,7 @@ def account_erasure_status(evidence):
                     "historical publication retry was not fenced")
         else:
             require(publication["accepted"]==publication["replay"] and
-                    publication["accepted"]["status"] in {"accepted","duplicate"} and publication["accepted"]["receipt"]==replica["receipt"],
+                    publication["accepted"]["status"] in {"accepted","duplicate"} and publication["accepted"]["receipt"]==evidence["receipt_evidence"]["receiver_trigger"]["receipt"],
                     "current publication lacks the original receiver receipt or safe replay")
         require(any(job["payload"]["body"]==publication["body"] and job["payload"]["idempotency_key"]==publication["key"] and
                     job["payload"]["body_digest"]=="sha256:"+canonical_digest(publication["body"]) for job in jobs),

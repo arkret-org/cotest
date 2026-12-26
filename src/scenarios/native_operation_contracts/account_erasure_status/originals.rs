@@ -24,8 +24,12 @@ pub(super) async fn issuer(
         let authentications=tx.query("SELECT to_jsonb(a) FROM user_session_authentications a JOIN user_sessions s ON s.id=a.user_session_id WHERE s.user_id::text=$1 ORDER BY a.created_at,a.id",&[&user])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         let intents=tx.query("SELECT to_jsonb(r)-'canonical_outcome' FROM user_erasure_requests r WHERE user_id::text=$1 ORDER BY recorded_at,request_id",&[&user])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         let binding=tx.query("SELECT to_jsonb(b) FROM principal_did_bindings b WHERE user_id::text=$1 AND account_id=$2 ORDER BY binding_revision",&[&user,&account])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
+        let seal=tx.query_opt("SELECT d.affected_peer_snapshot FROM account_status_delivery_receipts d
+            JOIN user_erasure_requests r ON d.record_id=r.account_status_record_id
+            WHERE r.request_id=$1 AND d.destination_id=$2 AND d.affected_peer_snapshot IS NOT NULL",
+            &[&request,&application.account_id.station_id.as_str()])?.map(|row|row.get::<_,Value>(0));
         tx.commit()?;
-        Ok(json!({"issuer_id":serde_json::from_slice::<Value>(&stored)?["issuer_id"],"intent":original.get::<_,Value>(0),"canonical_outcome_base64":base64::engine::general_purpose::STANDARD.encode(&bytes),
+        Ok(json!({"home_seal":seal,"issuer_id":serde_json::from_slice::<Value>(&stored)?["issuer_id"],"intent":original.get::<_,Value>(0),"canonical_outcome_base64":base64::engine::general_purpose::STANDARD.encode(&bytes),
             "canonical_outcome":serde_json::from_slice::<Value>(&bytes)?,"records":records,"jobs":jobs,"authentications":authentications,"intents":intents,"bindings":binding}))
     }).await?
 }
@@ -65,6 +69,10 @@ pub(super) async fn station(source: &Deployment) -> Result<Value> {
         let commits:Vec<Value>=tx.query("SELECT to_jsonb(c) FROM stream_commits c WHERE realm_id=$1 ORDER BY stream_position,commit_id",&[&pcr])?.into_iter().map(|row|row.get(0)).collect();
         result.insert("canonical_pcr".into(),json!({"events":events,"commits":commits}));
         result.insert("completions".into(),json!(tx.query("SELECT response_body FROM idempotency_keys WHERE response_body->'account_id'=$1 AND response_body->>'state'='completed' ORDER BY idempotency_key",&[&account])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>()));
+        let seal = tx.query_opt("SELECT home_seal FROM erasure_home_seals
+            WHERE principal_id=($1::jsonb->>'principal_id') AND station_id=($1::jsonb->>'station_id')",
+            &[&account])?.map(|row|row.get::<_,Value>(0));
+        result.insert("home_seal".into(),json!(seal));
         result.insert("replica".into(),json!(tx.query("SELECT record,receipt FROM account_status_replica_records WHERE account_id=$1 ORDER BY status_sequence",&[&account])?.into_iter().map(|row|json!({"record":row.get::<_,Value>(0),"receipt":row.get::<_,Value>(1)})).collect::<Vec<_>>()));
         tx.commit()?;
         Ok(Value::Object(result))

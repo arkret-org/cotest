@@ -326,23 +326,6 @@ async fn exercise() -> Result<Value> {
     );
     let status_url = format!("{path}/{}", request.request_id);
     let token = &recovered.read_grant.erasure_status_token;
-    let proof = arkret_signatures::dpop::build_dpop_proof(
-        &arkret_signatures::dpop::DpopProofRequest::new("GET", &status_url).access_token(token),
-        signing_key,
-    )?;
-    let status = send_json_exchange(
-        arkret_wire::ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_RESOURCE_GET_V1,
-        source
-            .http
-            .get(&status_url)
-            .header("Authorization", format!("DPoP {token}"))
-            .header("DPoP", proof.proof_jwt),
-    )
-    .await?;
-    ensure!(
-        status["application"] == accepted["application"],
-        "holder read another erasure request"
-    );
     let after_refusal = originals::issuer(&source, &request).await?;
     for field in [
         "intent",
@@ -383,7 +366,93 @@ async fn exercise() -> Result<Value> {
         "physical erasure changed canonical PCR originals"
     );
     let originals = originals::issuer(&source, &request).await?;
+    let terminal_record: arkret_models_kernel::account_status::AccountStatusRecord =
+        serde_json::from_value(
+            originals["records"]
+                .as_array()
+                .and_then(|rows| rows.last())
+                .context("missing terminal record")?["record"]
+                .clone(),
+        )?;
+    let receiver_trigger =
+        receipts::verified_receiver_trigger(&target, &terminal_record, &target_resolution).await?;
+    // Read only through the original holder capability. Each continuation
+    // gets its own DPoP proof, even though it belongs to the same cut.
+    use arkret_models_kernel::governance::erasure::{
+        AccountErasureEvidenceAssembler, AccountErasureStatusResponseBody, ErasureReceiptPackage,
+    };
+    let mut assembler = AccountErasureEvidenceAssembler::default();
+    let mut cursor: Option<arkret_wire::Cursor> = None;
+    loop {
+        let mut url = reqwest::Url::parse(&status_url)?;
+        if let Some(previous) = cursor.take() {
+            url.query_pairs_mut()
+                .append_pair("cursor", previous.as_str());
+        }
+        let proof = arkret_signatures::dpop::build_dpop_proof(
+            &arkret_signatures::dpop::DpopProofRequest::new("GET", &status_url).access_token(token),
+            signing_key,
+        )?;
+        let value = send_json_exchange(
+            arkret_wire::ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_RESOURCE_GET_V1,
+            source
+                .http
+                .get(url)
+                .header("Authorization", format!("DPoP {token}"))
+                .header("DPoP", proof.proof_jwt),
+        )
+        .await?;
+        let page: AccountErasureStatusResponseBody = serde_json::from_value(value)?;
+        ensure!(
+            page.application == accepted_typed.application,
+            "holder read another erasure request"
+        );
+        cursor = page.next_cursor.clone();
+        assembler.push(page)?;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let evidence = assembler.finish()?;
+    evidence.validate_coverage(&terminal_record.account_authority_id)?;
+    let manifest = evidence
+        .affected_peer_manifest
+        .as_ref()
+        .context("terminal fanout before home seal")?;
+    ensure!(
+        evidence
+            .peers
+            .iter()
+            .any(|p| &p.service_id == target.station.service_id()),
+        "missing actual receiver"
+    );
+    let frozen = json!({"manifest":manifest,"peers":evidence.peers});
+    ensure!(
+        completion["home_seal"] == frozen && originals["home_seal"] == frozen,
+        "holder pages differ from independently retained Station or Account Authority seal"
+    );
+    transport::verify_object_signature(
+        &source_resolution,
+        &manifest.proof.verification_method,
+        manifest.issued_at,
+        &manifest.canonical_proof_input()?,
+        &manifest.proof.signature,
+    )?;
+    for receipt in &evidence.receipts {
+        let resolution = if receipt.issuer_id == source_resolution.service_id {
+            &source_resolution
+        } else {
+            &target_resolution
+        };
+        transport::verify_package(
+            &ErasureReceiptPackage {
+                receipt: receipt.clone(),
+            },
+            resolution,
+        )?;
+    }
     let mut publications = Vec::new();
+
     for row in originals["records"]
         .as_array()
         .context("actual issuer records")?
@@ -442,19 +511,22 @@ async fn exercise() -> Result<Value> {
             &receipt.proof.verification_method,
         )?;
         arkret_signatures::account_status::verify_account_status_receipt(&receipt, &receipt_key)?;
+        if record == terminal_record {
+            manifest.validate_for_record(&record, receipt.accepted_at)?;
+        }
         // A historical record retains its original receipt but can no longer
         // be republished once the receiver has advanced its status head.
         if originals["records"].as_array().and_then(|rows| rows.last()) != Some(row) {
-            let request = source
+            let request = target
                 .station
                 .signed_peer_post_request_with_idempotency_key(
                     &source.station,
                     "/_arkret/peer/account-status",
                     &arkret_canonical::canonical_json_bytes(&body)?,
-                    source.station.service_id(),
+                    target.station.service_id(),
                     Some(key),
                 )?;
-            let (status, bytes) = transport::send(&source.station, request).await?;
+            let (status, bytes) = transport::send(&target.station, request).await?;
             let problem: Value = serde_json::from_slice(&bytes)?;
             ensure!(
                 status == 409
@@ -467,7 +539,7 @@ async fn exercise() -> Result<Value> {
             continue;
         }
         let (bytes, published) = transport::post(
-            &source.station,
+            &target.station,
             &source.station,
             "/_arkret/peer/account-status",
             &body,
@@ -475,7 +547,7 @@ async fn exercise() -> Result<Value> {
         )
         .await?;
         let (replayed, replay) = transport::post(
-            &source.station,
+            &target.station,
             &source.station,
             "/_arkret/peer/account-status",
             &body,
@@ -487,7 +559,7 @@ async fn exercise() -> Result<Value> {
             "publication replay changed its frozen receiver original"
         );
         ensure!(
-            published["receipt"] == actual["receipt"],
+            published["receipt"] == receiver_trigger["receipt"],
             "HTTP publication substituted the original durable receiver receipt"
         );
         publications.push(json!({"body":body,"key":key,"accepted":published,"replay":replay}));
@@ -499,17 +571,24 @@ async fn exercise() -> Result<Value> {
             from_status_sequence: 1,
             limit: 128,
         };
-    let (_, resolved) = transport::post(
-        &source.station,
-        &source.station,
-        "/_arkret/peer/account-status/resolve",
-        &resolve_request,
-        &arkret_identifiers::new_prefixed_uuid7("ak:request:"),
-    )
-    .await?;
+    let resolve_http = source
+        .station
+        .signed_peer_post_request_with_idempotency_key(
+            &target.station,
+            "/_arkret/peer/account-status/resolve",
+            &arkret_canonical::canonical_json_bytes(&resolve_request)?,
+            source.station.service_id(),
+            None,
+        )?;
+    let (resolve_status, resolved_body) = transport::send(&source.station, resolve_http).await?;
+    ensure!(
+        resolve_status == 200,
+        "sealed receiver cannot resolve its status gap"
+    );
+    let resolved: Value = serde_json::from_slice(&resolved_body)?;
     let resolved_typed: arkret_models_kernel::account_lifecycle::AccountStatusResolveResponseBody =
         serde_json::from_value(resolved.clone())?;
-    resolved_typed.validate_for_request(&resolve_request)?;
+    resolved_typed.validate_for_erasure(&resolve_request, &terminal_record)?;
     ensure!(
         !resolved_typed.has_more
             && resolved_typed.records.len() == originals["records"].as_array().unwrap().len(),
@@ -519,8 +598,10 @@ async fn exercise() -> Result<Value> {
         .records
         .last()
         .context("missing signed terminal record")?;
-    let receiver_trigger =
-        receipts::verified_receiver_trigger(&target, terminal, &target_resolution).await?;
+    ensure!(
+        terminal == &terminal_record,
+        "source and remote terminal records differ"
+    );
     let mut receipt_evidence = receipts::exercise(
         &mut source,
         &mut target,

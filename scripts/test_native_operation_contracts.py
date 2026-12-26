@@ -295,6 +295,39 @@ class NativeOperationContractGates(unittest.TestCase):
             with self.subTest(count=len(enrollments)), self.assertRaisesRegex(ValueError, "unique enrollment"):
                 gate.native_issuer_pin(changed)
 
+    def test_holder_erasure_chain_rejects_mixed_cuts_skips_and_digest_substitution(self):
+        import copy
+        application = {"request_id": "example", "account_id": {"principal_id": "p", "station_id": "h"}}
+        peers = [{"service_id": "r", "mandatory_storage_boundaries": []}]
+        receipts = [{"issuer_id": "r", "outcome": "no_applicable_boundaries"}]
+        header = {"application": application, "erasure_state": "erasure_pending",
+                  "affected_peer_manifest": {"account_id": application["account_id"], "total_peer_count": 1,
+                                             "peers_digest": "sha256:" + gate.canonical_digest(peers)},
+                  "total_receipt_count": 1, "receipts_digest": "sha256:" + gate.canonical_digest(receipts)}
+        get = "ak.gate.account.erasure_request.resource.get.v1"
+        root = "https://home.example/_arkret/gate/account/erasure-requests/example"
+        pages = [{"operation_id": get, "url": root, "response_body": dict(header, peers=peers, receipts=[],
+                    has_more=True, next_cursor="ak:cursor:YWJj")},
+                 {"operation_id": get, "url": root + "?cursor=ak%3Acursor%3AYWJj",
+                  "response_body": dict(header, peers=[], receipts=receipts, has_more=False)}]
+        self.assertEqual(gate.holder_erasure_pages(pages, application)[1]["peers"], peers)
+        for case in ("skipped", "duplicate", "cut", "substitute", "cursor", "empty"):
+            broken = copy.deepcopy(pages)
+            if case == "skipped":
+                broken.pop()
+            elif case == "duplicate":
+                broken.append(broken[1])
+            elif case == "cut":
+                broken[1]["response_body"]["erasure_state"] = "completed"
+            elif case == "substitute":
+                broken[1]["response_body"]["receipts"][0]["issuer_id"] = "other"
+            elif case == "cursor":
+                broken[1]["url"] += "&cursor=ak:cursor:YWJj"
+            else:
+                broken[0]["response_body"]["peers"] = []
+            with self.assertRaises(ValueError, msg=case):
+                gate.holder_erasure_pages(broken, application)
+
     def test_original_erasure_run_without_issuer_pin_cannot_be_reused(self):
         # An old successful acknowledgement cannot satisfy new original-pin gates.
         with self.assertRaises(KeyError):
