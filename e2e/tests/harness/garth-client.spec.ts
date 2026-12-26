@@ -194,7 +194,10 @@ test("accepted registration survives whole-process loss before host persistence 
     const diskBefore = await bridge.registrationCustody(handoff.handoffId);
     expect(diskBefore).toEqual(before);
     const recovered = await bridge.recoverPrincipal(handoff.handoffId);
-    expect(recovered.principal_id).toBe(accepted.outcome.principal_id);
+    expect(accepted.outcome).not.toHaveProperty("principal_id");
+    const receipt = accepted.outcome.binding_receipt as Record<string, unknown>;
+    expect(receipt.principal_id).toMatch(/^ak:did_core:/);
+    expect(recovered.principal_id).toBe(receipt.principal_id);
     expect(isDeepStrictEqual(recovered.binding_receipt, accepted.outcome.binding_receipt),
       "recovery retains the complete original binding receipt").toBe(true);
     expect(isDeepStrictEqual(recovered.pcr_genesis_commits, accepted.outcome.pcr_genesis_commits),

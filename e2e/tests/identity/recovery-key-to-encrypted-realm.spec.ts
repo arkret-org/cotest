@@ -168,7 +168,9 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
             hit.status === 200,
         )!;
         expect(upload.requestBody?.actor_id).toEqual({ kind: "account", account_id: identity.accountId });
-        expect(upload.requestBody?.device_id).toBe(identity.deviceId);
+        expect(upload.requestBody?.endpoint).toEqual({ kind: "device", device_id: identity.deviceId });
+        expect(upload.requestBody).not.toHaveProperty("device_id");
+        expect(upload.requestBody).not.toHaveProperty("agent_key_authorize_event_id");
         expect(upload.requestBody).not.toHaveProperty("principal_id");
         expect(upload.requestBody).not.toHaveProperty("endpoint_signature");
         const entries = upload.requestBody?.keypackages;
@@ -176,8 +178,13 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         for (const entry of entries as Array<Record<string, unknown>>) {
           expect(entry).not.toHaveProperty("endpoint_signature");
         }
-        expect(upload.responseBody?.accepted_count).toBeGreaterThan(0);
-        expect(upload.responseBody?.rejections ?? []).toEqual([]);
+        expect(upload.responseBody?.accepted_count).toBe(8);
+        expect(upload.responseBody).not.toHaveProperty("rejections");
+        if (upload.responseBody?.keypackage_refs !== undefined) {
+          expect(upload.responseBody.keypackage_refs).toEqual(
+            (entries as Array<Record<string, unknown>>).map(entry => entry.keypackage_ref),
+          );
+        }
         expect(upload.responseBody).not.toHaveProperty("available_count");
       });
 
@@ -486,9 +493,9 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         isExpectedSnapshotCutPending(hit, journeyRealms));
       if (pendingSnapshots.length > 0) {
         await expect.poll(() => protocolHits.filter(hit => isExpectedSnapshotCutPending(hit, journeyRealms)).every(pending => protocolHits.some(hit =>
-          hit.path === pending.path && hit.method === "GET" && hit.status === 200 &&
+          hit.path === pending.path && hit.method === pending.method && hit.status === 200 &&
           hit.observedAt > pending.observedAt && hit.requestRealmId === pending.requestRealmId &&
-          hit.responseBody?.realm_id === pending.requestRealmId && Boolean(hit.responseBody?.signature))),
+          isSignedSnapshotFor(hit, pending.requestRealmId))),
           { timeout: 120_000, message: "each unavailable exact Realm cut must resolve to a later signed snapshot" },
         ).toBe(true);
       }
@@ -496,7 +503,6 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         protocolHits.filter(
           (hit) =>
             hit.status >= 500 &&
-            !isExpectedRecoveryPolicyPending(hit) &&
             !isExpectedSnapshotCutPending(hit, journeyRealms) &&
             !keyPackageUploadRecovered(hit, protocolHits),
         ).map(({ method, path, status, errorCode }) => ({ method, path, status, errorCode })),
@@ -612,32 +618,15 @@ function safeRecord(raw: string): Record<string, unknown> | undefined {
 function errorCode(
   body: Record<string, unknown> | undefined,
 ): string | undefined {
-  const nested = body?.error;
-  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
-    const code = (nested as Record<string, unknown>).code;
-    if (typeof code === "string") return code;
-  }
-  if (typeof body?.code === "string") return body.code;
-  // RFC 9457 problem responses carry the Arkret wire code in the canonical
-  // problem type even when they omit the optional compatibility `code` field.
-  if (typeof body?.type === "string") {
-    const match = body.type.match(/\/problems\/([^/?#]+)$/);
-    if (match) return match[1];
-  }
-  return undefined;
+  if (typeof body?.type !== "string") return undefined;
+  const base = body.type.match(/^https:\/\/arkret\.org\/problems\/([a-z_]+)$/)?.[1];
+  if (!base) return undefined;
+  return typeof body.reason_code === "string" ? body.reason_code : base;
 }
 
-// The recovery policy branch of `ak.self.events.command.submit.v1` answers the retry-safe
-// `revision_unavailable` until its Principal Control Realm Commit materializes;
-// Inkson retries the same Event, so that 503 is not a service failure.
-function isExpectedRecoveryPolicyPending(hit: ProtocolHit): boolean {
-  const event = hit.requestBody?.event as { payload?: { value?: { schema?: string } } } | undefined;
-  return (
-    hit.errorCode === "revision_unavailable" &&
-    hit.method === "POST" &&
-    hit.path === "/_arkret/self/events" &&
-    event?.payload?.value?.schema === "ak.schema.recovery_policy.v1"
-  );
+function isSignedSnapshotFor(hit: ProtocolHit, realmId?: string): boolean {
+  const manifest = hit.responseBody?.manifest as { realm_id?: string; signature?: { signature?: string } } | undefined;
+  return !!realmId && manifest?.realm_id === realmId && !!manifest.signature?.signature;
 }
 
 function keyPackageUploadRecovered(pending: ProtocolHit, hits: ProtocolHit[]): boolean {
@@ -645,17 +634,15 @@ function keyPackageUploadRecovered(pending: ProtocolHit, hits: ProtocolHit[]): b
   if (pending.method !== "POST" || pending.path !== "/_arkret/self/keys/keypackages/upload"
     || pending.status !== 503 || pending.errorCode !== "temporarily_unavailable"
     || pending.responseBody?.detail !== "KeyPackage operation refused by its current authority"
-    || !request?.device_id || !request.actor_id
+    || (request?.endpoint as { kind?: string } | undefined)?.kind !== "device" || !request?.actor_id
     || !Array.isArray(request.keypackages) || request.keypackages.length !== 8) return false;
   // The PCR can be locked during registration. Require a later, complete
   // publication by the same endpoint before counting that refusal as recovered.
   return hits.some(hit => hit.observedAt > pending.observedAt && hit.path === pending.path
     && hit.method === pending.method && hit.status === 200
     && hit.requestBody !== undefined
-    && hit.requestBody.device_id === request.device_id
-    && isDeepStrictEqual(hit.requestBody.actor_id, request.actor_id)
-    && Array.isArray(hit.requestBody.keypackages) && hit.requestBody.keypackages.length === 8
-    && hit.responseBody?.accepted_count === 8 && isDeepStrictEqual(hit.responseBody.rejections ?? [], []));
+    && isDeepStrictEqual(hit.requestBody, request)
+    && hit.responseBody?.accepted_count === 8 && !Object.hasOwn(hit.responseBody, "rejections"));
 }
 
 // A mixed durable cut cannot be signed as a valid snapshot. This registered

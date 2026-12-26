@@ -195,7 +195,7 @@ async fn scenario() -> Result<Value> {
             .header("idempotency-key", &install_key)
             .json(&install_request)
     };
-    let installed = expect_json(send_install(), reqwest::StatusCode::CREATED).await?;
+    let installed = expect_json(send_install(), reqwest::StatusCode::OK).await?;
     let install: AppletInstallResponseBody = serde_json::from_value(installed.clone())?;
     install.validate()?;
     let registration = accepted_full_view(&member.client, &registration_event.event_id).await?;

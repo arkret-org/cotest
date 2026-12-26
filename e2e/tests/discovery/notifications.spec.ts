@@ -2,6 +2,7 @@
 // Contract: e2e/scenarios/discovery/notifications.md
 // Spec: discovery/push-notifications.md §2-§4, discovery/client-preferences.md
 
+import { enrollBackedPreferences } from "../../helpers/backed-account-data";
 import { expect, test } from "../../helpers/arkret-test";
 import { stepShot } from "../../helpers/screenshots";
 import {
@@ -100,6 +101,7 @@ test.describe("notifications", () => {
         strandId,
         bob.id,
         "all",
+        { expectedCommitId: null }, // Bob has never written this watch row.
       );
 
       const msg = `S23 note ${stamp}`;
@@ -427,20 +429,15 @@ test.describe("notifications", () => {
 
   test(// @user-promise: e2e/scenarios/discovery/notifications.md
   "E2EE Realm with evaluation_locus=client: server sends blind wake; client decrypts and evaluates 'contains_keyword' rule locally", async ({
-    request,
+    browser, request,
   }) => {
+    test.setTimeout(240_000);
     // spec: push-notifications.md §4.5
     const stamp = Date.now();
     const alice = uniqueUser("s23-e2ee-alice");
-    const bob = uniqueUser("s23-e2ee-bob");
-    await Promise.all([
-      ensureRegistered(request, alice),
-      ensureRegistered(request, bob),
-    ]);
-    const [aliceToken, bobToken] = await Promise.all([
-      issueUserSession(request, alice),
-      issueUserSession(request, bob),
-    ]);
+    const { user: bob, token: bobToken, seal } = await enrollBackedPreferences(browser, request, "s23-e2ee-bob");
+    await ensureRegistered(request, alice);
+    const aliceToken = await issueUserSession(request, alice);
     const realmId = await createRealmApi(request, aliceToken, {
       title: `S23 E2EE Blind Wake ${stamp}`,
       discoverability: "listed",
@@ -476,17 +473,17 @@ test.describe("notifications", () => {
       {
         rules: [
           {
-            rule_key: "keyword.local",
+            rule_key: "keyword.local", kind: "content", enabled: true,
             evaluation_locus: "client",
             conditions: [
-              { kind: "contains_keyword", pattern: "sealed-keyword" },
+              { kind: "contains_keyword", keywords: ["sealed-keyword"] },
             ],
             actions: ["notify"],
           },
         ],
       },
       0,
-      { context: "set ak.push_rules" },
+      { context: "set ak.push_rules", seal },
     );
 
     const plaintext = `sealed-keyword plaintext must stay client-side ${stamp}`;
@@ -673,9 +670,11 @@ test.describe("notifications", () => {
           updated_at: event.created_at,
         },
       });
-      expect(accepted.marker.device_id).toMatch(/^ak:device:/);
-      expect(accepted.marker.device_id).not.toBe(bob.deviceId);
-      expect(event.producer_proof.verification_method).toBe(`${bob.did}#${accepted.marker.device_id}`);
+      expect(accepted.marker.endpoint).toEqual({
+        kind: "device", device_id: expect.stringMatching(/^ak:device:/),
+      });
+      expect(accepted.marker.endpoint.device_id).not.toBe(bob.deviceId);
+      expect(event.producer_proof.verification_method).toBe(`${bob.did}#${accepted.marker.endpoint.device_id}`);
       expect(accepted.marker.winner_sequence).toMatch(/^[1-9][0-9]*$/);
       await expect(device2Row).toHaveCount(0, { timeout: 30_000 });
       await expect(bobDevice2Page.page.locator(".notice-activity-toggle")).toHaveCount(0);

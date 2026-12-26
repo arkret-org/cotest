@@ -9,7 +9,7 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use super::_helpers::native_account::NativeAccountProvisioner;
-use super::human_device_producer_live::original_human_signer_fact;
+use super::human_device_producer_live::original_human_signer_source;
 use super::invite_service_fanout_live::prepare_explicit_invite;
 use crate::harness::deployment::actual_agent_deployment;
 use crate::harness::{ArkretServer, CanonicalJsonBody, TestActorClient, expect_json};
@@ -71,7 +71,7 @@ async fn exercise(
     let event = accepted.event.clone();
     let commit = accepted.commit.clone();
     let realm = event.require_realm_id()?.to_string();
-    let fact = original_human_signer_fact(alice, &event, &commit).await?;
+    let (fact, bundle) = original_human_signer_source(alice, &event, &commit).await?;
     let body = InviteDeliveryRequestBody::new(
         event.clone(),
         commit.clone(),
@@ -84,6 +84,7 @@ async fn exercise(
         }],
         request.invite_address.clone(),
         request.introduction_evidence.delivery_evidence()?,
+        vec![bundle],
     )?;
     untouched(holder).await?;
     let (status, outcome) = peer(receiver, source, &body).await?;
@@ -107,6 +108,36 @@ async fn exercise(
             response.status() == StatusCode::NOT_FOUND,
             "first contact disclosed foreign Realm history"
         );
+        for schema_mutation in 0..2 {
+            let mut wire = serde_json::to_value(&body)?;
+            if schema_mutation == 0 {
+                wire.as_object_mut()
+                    .context("delivery object")?
+                    .remove("endpoint_auth_bundles");
+            } else {
+                let single = wire["endpoint_auth_bundles"][0].clone();
+                wire["endpoint_auth_bundles"] = json!([single.clone(), single]);
+            }
+            let (status, bytes) = receiver
+                .signed_peer_post_with_idempotency_key(
+                    source,
+                    "/_arkret/peer/invites",
+                    &arkret_canonical::canonical_json_bytes(&wire)?,
+                    receiver.service_id(),
+                    Some(&format!(
+                        "{}-bundle-schema-{schema_mutation}",
+                        body.invite_event.event_id
+                    )),
+                )
+                .await?;
+            let problem: arkret_wire::Problem = serde_json::from_slice(&bytes)?;
+            ensure!(
+                status == StatusCode::UNPROCESSABLE_ENTITY && problem.code() == "schema_violation",
+                "malformed invite endpoint_auth_bundles {schema_mutation}: expected schema_violation, got {status} {}",
+                problem.code()
+            );
+            untouched(holder).await?;
+        }
         for mutation in 0..3 {
             let invalid = body.clone();
             let invalid_key = format!("{}-invalid-{mutation}", body.invite_event.event_id);

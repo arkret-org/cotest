@@ -98,7 +98,7 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
         const url = request.url();
         if (
           url.includes("/_arkret/gate/account/register") ||
-          url.includes("submit-did-operation")
+          url.includes("/_arkret/root/identity/did-operations")
         ) {
           identityCreationRequests.push(url);
         }
@@ -135,7 +135,9 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
           .getByLabel("Re-enter the 24 words", { exact: true })
           .fill(recoveryKey);
 
-        let interruptedRecoveryPolicyPublish = false;
+        const firstBackupRoute = "**/_arkret/self/keys/backups/*";
+        const backupAttempts: Array<{ url: string; body: Buffer; key: string }> = [];
+        let interruptUpload = true;
         const registrationAttempts: Array<{ body: Buffer; at: number; holder: string; jti: string }> = [];
         // Above the SDK's first 1s + 0–20% jitter, so a local-only delay cannot pass.
         const registrationRetryAfterMs = 2_000;
@@ -169,7 +171,8 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
                 title: "Rate limited",
                 status: 429,
                 detail: "identity registration is rate limited",
-                instance: "urn:uuid:01904100-0000-7000-8000-000000000001",
+                instance: "ak:request:01904100-0000-7000-8000-000000000001",
+                recovery_class: "retry_exact_backoff",
                 retry_after_ms: registrationRetryAfterMs,
               },
             });
@@ -177,26 +180,35 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
           }
           await route.continue();
         });
-        // The recovery policy Event on `ak.self.events.command.submit.v1` is the first
-        // recovery-material write after the Account Authority accepts the
-        // identity; failing it once must leave a resumable onboarding state.
-        const interruptFirstRecoveryPolicyPublish = async (
+        // The initial recovery policy is already in the closed PCR genesis.
+        // The initial pointer and the first backup share one atomic PUT.
+        // Block delivery until the user reloads, then require exact replay.
+        const interruptFirstActiveSeriesPublish = async (
           route: import("@playwright/test").Route,
         ) => {
           if (
-            !interruptedRecoveryPolicyPublish &&
-            route.request().method() === "POST" &&
-            route.request().postDataJSON()?.event?.payload?.value?.schema === "ak.schema.recovery_policy.v1"
+            route.request().method() === "PUT" &&
+            route.request().postDataJSON()?.initial_active_series_event?.kind === "ak.key_backup.active_series"
           ) {
-            interruptedRecoveryPolicyPublish = true;
-            await route.abort("connectionfailed");
-            return;
+            const acceptedDraft = JSON.parse(registrationAttempts.at(-1)!.body.toString("utf8"));
+            expect(acceptedDraft.identity_creation?.pcr_genesis_unit?.events?.map(
+              (event: { kind: string }) => event.kind,
+            )).toEqual(["ak.realm.create", "ak.device.authorize", "ak.policy.set"]);
+            const upload = route.request();
+            const key = upload.headers()["idempotency-key"];
+            const body = upload.postDataBuffer();
+            if (!key || !body?.length) throw new Error("first backup omitted its idempotency key or body");
+            backupAttempts.push({ url: upload.url(), body, key });
+            if (interruptUpload) {
+              await route.abort("connectionfailed");
+              return;
+            }
           }
           await route.continue();
         };
         await page.route(
-          "**/_arkret/self/events",
-          interruptFirstRecoveryPolicyPublish,
+          firstBackupRoute,
+          interruptFirstActiveSeriesPublish,
         );
         await page.locator("button.onboarding-bind-identity").click();
 
@@ -215,9 +227,9 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
         ).toBeVisible({ timeout: 240_000 });
         await expect(page.locator("button.retry-onboarding-resume")).toBeVisible();
         expect(
-          interruptedRecoveryPolicyPublish,
+          backupAttempts.length,
           "the test must interrupt the recovery-material gate after account acceptance",
-        ).toBe(true);
+        ).toBeGreaterThan(0);
         if (injectRegistrationRateLimit) {
           expect(registrationAttempts.length).toBeGreaterThanOrEqual(2);
         } else {
@@ -237,10 +249,8 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
         const creationRequestCountAtInterruption =
           identityCreationRequests.length;
 
-        await page.unroute(
-          "**/_arkret/self/events",
-          interruptFirstRecoveryPolicyPublish,
-        );
+        const interruptedCount = backupAttempts.length;
+        interruptUpload = false;
         await page.reload({ waitUntil: "domcontentloaded" });
         await expect(
           page.locator(".onboarding-recovery-key-display .rk-word"),
@@ -260,6 +270,13 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
           has: page.getByRole("heading", { name: /^(Identity ready|You're all set)$/ }),
         });
         await expect(completion).toBeVisible({ timeout: 240_000 });
+        await page.unroute(firstBackupRoute, interruptFirstActiveSeriesPublish);
+        expect(backupAttempts.length).toBeGreaterThan(interruptedCount);
+        const initial = backupAttempts[0]!;
+        expect(backupAttempts.every((attempt) =>
+          attempt.url === initial.url && attempt.key === initial.key && attempt.body.equals(initial.body)),
+          "first backup replay must keep the same path, idempotency key and signed body",
+        ).toBe(true);
         expect(
           onboardingResponses.length,
           "the UI must reconcile onboarding through the Account Authority",
@@ -450,14 +467,24 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
       await page.route(
         "**/_arkret/gate/account/session-grants",
         async (route) => {
+          if (route.request().method() !== "POST") {
+            await route.continue();
+            return;
+          }
           forgedResponses += 1;
           // Exact RFC 9457 Problem Details shape per api-conventions.md §5.
           await route.fulfill({
             status: 404,
             contentType: "application/problem+json",
+            headers: {
+              "access-control-allow-origin": new URL(page.url()).origin,
+              "access-control-allow-credentials": "true",
+            },
             body: JSON.stringify({
-              type: "https://arkret.org/problems/principal_unknown",
-              title: "Principal unknown",
+              type: "https://arkret.org/problems/not_found",
+              reason_code: "principal_unknown",
+              recovery_class: "fail_terminal_no_retry",
+              title: "Not found",
               status: 404,
               detail: "principal_unknown",
               instance: "ak:request:01964137-0000-7000-8000-000000000000",
@@ -470,7 +497,7 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
         const url = interceptedRequest.url();
         if (
           url.includes("/_arkret/gate/account/register") ||
-          url.includes("submit-did-operation")
+          url.includes("/_arkret/root/identity/did-operations")
         ) {
           identityCreationCalls.push(url);
         }

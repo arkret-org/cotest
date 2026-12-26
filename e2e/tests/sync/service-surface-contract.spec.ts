@@ -120,7 +120,9 @@ async function expectCanonicalColandErrorEnvelope(request: APIRequestContext) {
   );
   const unknownBody = (await unknown.json()) as ProblemDetails;
   expect(unknownBody).toMatchObject({
-    type: "https://arkret.org/problems/unrecognized_endpoint",
+    type: "https://arkret.org/problems/not_found",
+    reason_code: "unrecognized_endpoint",
+    recovery_class: "fail_terminal_no_retry",
     status: 404,
   });
   expect(unknownBody.detail, "unknown path error message").toBeTruthy();
@@ -134,7 +136,9 @@ async function expectCanonicalColandErrorEnvelope(request: APIRequestContext) {
   expect(wrongMethod.headers()["allow"] ?? "", "wrong method Allow header").toContain("GET");
   const wrongMethodBody = (await wrongMethod.json()) as ProblemDetails;
   expect(wrongMethodBody).toMatchObject({
-    type: "https://arkret.org/problems/method_not_allowed",
+    type: "https://arkret.org/problems/invalid_request",
+    reason_code: "method_not_allowed",
+    recovery_class: "fail_terminal_no_retry",
     status: 405,
   });
   expect(wrongMethodBody.detail, "wrong method error message").toBeTruthy();
@@ -191,10 +195,12 @@ async function startSharedDescribeBinding(
   const server = createServer((req, res) => {
     const requestUrl = new URL(req.url ?? "/", "http://127.0.0.1");
     if (req.method !== "GET" || requestUrl.pathname !== "/_arkret/describe") {
-      res.writeHead(404, { "content-type": "application/json" });
+      res.writeHead(404, { "content-type": "application/problem+json" });
       res.end(
         JSON.stringify({
-          type: "https://arkret.org/problems/unrecognized_endpoint",
+          type: "https://arkret.org/problems/not_found",
+          reason_code: "unrecognized_endpoint",
+          recovery_class: "fail_terminal_no_retry",
           title: "Unrecognized endpoint",
           status: 404,
           detail: "only the shared describe binding is exposed by this fixture",
@@ -206,10 +212,12 @@ async function startSharedDescribeBinding(
 
     const serviceKind = requestUrl.searchParams.get("service_kind");
     if (serviceKind === null) {
-      res.writeHead(400, { "content-type": "application/json" });
+      res.writeHead(400, { "content-type": "application/problem+json" });
       res.end(
         JSON.stringify({
-          type: "https://arkret.org/problems/param_missing",
+          type: "https://arkret.org/problems/invalid_request",
+          reason_code: "param_missing",
+          recovery_class: "fail_terminal_no_retry",
           title: "Param missing",
           status: 400,
           detail: "service_kind is required when multiple roles share this binding",
@@ -222,10 +230,12 @@ async function startSharedDescribeBinding(
       ? descriptions[serviceKind]
       : undefined;
     if (!description) {
-      res.writeHead(400, { "content-type": "application/json" });
+      res.writeHead(400, { "content-type": "application/problem+json" });
       res.end(
         JSON.stringify({
-          type: "https://arkret.org/problems/param_invalid",
+          type: "https://arkret.org/problems/invalid_request",
+          reason_code: "param_invalid",
+          recovery_class: "fail_terminal_no_retry",
           title: "Param invalid",
           status: 400,
           detail: `service_kind ${JSON.stringify(serviceKind)} is not available on this binding`,
@@ -318,7 +328,7 @@ test.describe("describes coland surface @fully-implemented", () => {
   }) => {
     const missing = await request.get(`${colandBaseUrl()}/_arkret/describe`);
     expect(missing.status()).toBe(400);
-    expect(wireErrCode(await missing.json())).toBe("param_missing");
+    expect(await missing.json()).toMatchObject({ type: "https://arkret.org/problems/invalid_request", status: 400, reason_code: "param_missing", recovery_class: "fail_terminal_no_retry" });
 
     const selected = await request.get(
       `${colandBaseUrl()}/_arkret/describe?service_kind=station`,
@@ -330,7 +340,7 @@ test.describe("describes coland surface @fully-implemented", () => {
       `${colandBaseUrl()}/_arkret/describe?service_kind=private_auth_process`,
     );
     expect(rejected.status()).toBe(400);
-    expect(wireErrCode(await rejected.json())).toBe("param_invalid");
+    expect(await rejected.json()).toMatchObject({ type: "https://arkret.org/problems/invalid_request", status: 400, reason_code: "param_invalid", recovery_class: "fail_terminal_no_retry" });
   });
 });
 
@@ -359,14 +369,14 @@ test.describe("shared public describe binding @fully-implemented", () => {
     try {
       const missing = await request.get(`${shared.baseUrl}/_arkret/describe`);
       expect(missing.status()).toBe(400);
-      expect(wireErrCode(await missing.json())).toBe("param_missing");
+      expect(await missing.json()).toMatchObject({ type: "https://arkret.org/problems/invalid_request", status: 400, reason_code: "param_missing", recovery_class: "fail_terminal_no_retry" });
 
       for (const kind of ["", "directory_service", "constructor"]) {
         const invalid = await request.get(
           `${shared.baseUrl}/_arkret/describe?service_kind=${kind}`,
         );
         expect(invalid.status()).toBe(400);
-        expect(wireErrCode(await invalid.json())).toBe("param_invalid");
+        expect(await invalid.json()).toMatchObject({ type: "https://arkret.org/problems/invalid_request", status: 400, reason_code: "param_invalid", recovery_class: "fail_terminal_no_retry" });
       }
 
       const selectedStation = await request.get(

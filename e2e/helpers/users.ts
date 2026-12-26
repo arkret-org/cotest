@@ -419,7 +419,11 @@ export class JointUserPage {
   async refreshNotifications() {
     for (const group of await this.page.locator(".notice-activity").all()) {
       if (!await group.locator(".notice-activity-items").isVisible()) {
-        await group.locator(".notice-activity-toggle").click();
+        // A passive recovery prompt can arrive with the first sync frame
+        // and make otherwise visible workspace controls inert.
+        const toggle = group.locator(".notice-activity-toggle");
+        await this.clickWithPassivePromptRetry(toggle);
+        await expect(group.locator(".notice-activity-items")).toBeVisible();
       }
     }
   }
@@ -879,11 +883,9 @@ export class JointUserPage {
   async unlockMlsAccountSecret(recoveryKey: string): Promise<void> {
     // Recovery is an interaction on this device's foreground page.
     await this.page.bringToFront();
-    const unlockPrompt = this.page
-      .locator(
-        '[role="dialog"][aria-label="Restore encryption keys"]',
-      )
-      .last();
+    const unlockPrompt = this.page.getByRole("dialog", {
+      name: "Restore encryption keys", exact: true,
+    }).last();
     await expect(unlockPrompt).toBeVisible({ timeout: 90_000 });
 
     const showRecoveryKey = unlockPrompt.getByRole("button", { name: "Use recovery key instead", exact: true });
@@ -952,14 +954,11 @@ export class JointUserPage {
   }
 
   async completeMlsAccountRecoveryIfPrompted(recoveryKey: string): Promise<boolean> {
-    const prompt = this.page.locator(
-      '[role="dialog"][aria-label="Restore encryption keys"], [role="dialog"][aria-label="Back up encrypted history"]',
-    ).last();
+    const unlock = this.page.getByRole("dialog", { name: "Restore encryption keys", exact: true });
+    const backup = this.page.getByRole("dialog", { name: "Back up encrypted history", exact: true });
+    const prompt = unlock.or(backup).last();
     if (!(await prompt.waitFor({ state: "visible", timeout: 15_000 })
       .then(() => true).catch(() => false))) return false;
-    const unlock = this.page.locator(
-      '[role="dialog"][aria-label="Restore encryption keys"]',
-    ).last();
     if (await unlock.isVisible()) {
       await this.unlockMlsAccountSecret(recoveryKey);
       return true;
@@ -1817,8 +1816,11 @@ export async function createDpopUserSessionForAccount(
     events?: Array<Record<string, unknown>>;
   };
   if (
-    !Array.isArray(pcrGenesisUnit.events) ||
-    pcrGenesisUnit.events.length !== 2
+    !Array.isArray(pcrGenesisUnit?.events) ||
+    pcrGenesisUnit.events.length !== 3 ||
+    pcrGenesisUnit.events[0]?.kind !== "ak.realm.create" ||
+    pcrGenesisUnit.events[1]?.kind !== "ak.device.authorize" ||
+    pcrGenesisUnit.events[2]?.kind !== "ak.policy.set"
   ) {
     throw new Error(
       "principal registration checkpoint omitted its closed PCR genesis unit",
@@ -1845,7 +1847,7 @@ export async function createDpopUserSessionForAccount(
   session.principalControlRealmId = principalControlRealmId;
   registerPrincipalControlRealm(user.id, principalControlRealmId);
   registerPrincipalControlEvents(user.id, session.principalControlEvents);
-  // Registration already committed the closed PCR genesis unit as two
+  // Registration already committed the closed PCR genesis unit as three
   // consecutive Principal Control Realm Commits. Carry their exact committed
   // coordinates as the recovery-material evidence; there is no separate
   // bootstrap write after acceptance.
@@ -1855,9 +1857,16 @@ export async function createDpopUserSessionForAccount(
     stream_ref: commit.stream_ref,
     stream_position: commit.stream_position,
   }));
-  if (pcrGenesisCommits.length !== 2) {
+  if (
+    pcrGenesisCommits.length !== 3 ||
+    pcrGenesisCommits.some((commit, index) =>
+      commit.event_id !== session.principalControlEvents[index]?.event_id ||
+      commit.stream_position !== index ||
+      canonicalJson(commit.stream_ref) !== canonicalJson({ kind: "realm", realm_id: principalControlRealmId })
+    )
+  ) {
     throw new Error(
-      "principal registration outcome omitted its two PCR genesis Commits",
+      "principal registration outcome does not match the three ordered PCR genesis Events",
     );
   }
   session.recoveryMaterialEvidence = {
@@ -1977,10 +1986,14 @@ export async function openRegisteredUserPage(
     const accepted = await registration;
     expect(accepted.status(), "browser-owned identity registration is accepted").toBe(200);
     const outcome = await accepted.json();
-    expect(outcome.principal_id).toMatch(/^ak:did_core:/);
+    expect(outcome).not.toHaveProperty("principal_id");
+    const principalId = outcome.binding_receipt?.principal_id;
+    expect(principalId).toMatch(/^ak:did_core:/);
+    expect(outcome.issued_session?.account_id?.principal_id).toBe(principalId);
+    expect(outcome.pcr_genesis_commits).toHaveLength(3);
     expect(outcome.issued_session?.device_id).toMatch(/^ak:device:/);
     expect(outcome.issued_session?.account_id?.station_id, "registration stays bound to the selected Station").toBe(colandServiceId(opts.server));
-    user.id = outcome.principal_id;
+    user.id = principalId;
     user.deviceId = outcome.issued_session.device_id;
     const resolutionUrl = new URL(`${colandBaseUrl(opts.server)}/_arkret/open/principals/${encodeURIComponent(user.id)}/resolution`);
     resolutionUrl.searchParams.set("station_id", colandServiceId(opts.server));

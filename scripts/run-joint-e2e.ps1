@@ -6150,7 +6150,7 @@ if (Test-Path $junitPath) {
                     $systemOutNode = $case.SelectSingleNode("system-out")
                     $finalFailures.Add([pscustomobject]@{
                         scenario = $scenarioKey
-                        name     = $normalizedCaseName
+                        name     = $caseName
                         message  = $detailNode.GetAttribute("message")
                         detail   = $detailNode.InnerText
                         system_out = if ($null -ne $systemOutNode) { $systemOutNode.InnerText } else { "" }

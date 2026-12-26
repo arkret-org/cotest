@@ -21,7 +21,8 @@
 //!   original outcome bytes; Alice and an unknown claim id both get `keypackage_unknown`.
 //! * After the durable group state and the ACK, Bob consumes the claim against the Welcome binding
 //!   the Station recorded when it queued the Welcome: a receipt naming another `welcome_digest` or
-//!   `mls_epoch` is `conflict`, the exact receipt consumes and replays byte-identically.
+//!   `mls_epoch` yields `keypackage_welcome_binding_mismatch` before consumption and
+//!   `keypackage_already_consumed` afterwards. Exact retries replay the original bytes.
 //! * After a Station restart the claim ledger replays byte-identically and the ACKed Welcome is not
 //!   delivered again.
 //!
@@ -835,7 +836,8 @@ async fn run_lifecycle(
         )
         .await?;
         ensure!(
-            status == StatusCode::NOT_FOUND && problem_type(&refused)? == "keypackage_unknown",
+            status == StatusCode::NOT_FOUND
+                && claim_problem(status, &refused)? == arkret_wire::ReasonCode::KEYPACKAGE_UNKNOWN,
             "a claim read outside the claimed endpoint was not keypackage_unknown: {status}"
         );
     }
@@ -858,7 +860,8 @@ async fn run_lifecycle(
     sign_device_claim(&alice, &mut fresh)?;
     let (status, fresh_bytes) = post_claim(&alice.client, &fresh).await?;
     ensure!(
-        status.is_client_error() && problem_type(&fresh_bytes)? == "claim_failed",
+        status == StatusCode::BAD_REQUEST
+            && claim_problem(status, &fresh_bytes)? == arkret_wire::ReasonCode::CLAIM_FAILED,
         "another claim for the occupied first-leaf slot returned {status} {}",
         String::from_utf8_lossy(&fresh_bytes)
     );
@@ -970,8 +973,7 @@ async fn run_lifecycle(
 
     // Consume after the durable group state and the ACK (the
     // Station compares the receipt with the claim's Welcome binding, never
-    // the queue row). Another digest or epoch is `conflict`; the exact
-    // receipt consumes and replays byte-identically.
+    // the queue row). A binding mismatch must never consume the claim.
     let bob_signer = bob.mls_identity().await?;
     let consume = |welcome_digest: arkret_wire::Hash, mls_epoch: u64| -> Result<_> {
         let receipt = arkret_models_crypto::RecipientMlsDurableReceipt {
@@ -1026,14 +1028,18 @@ async fn run_lifecycle(
             &tampered,
         )
         .await?;
+        let problem: arkret_wire::Problem = serde_json::from_value(refusal)?;
         ensure!(
             status == StatusCode::CONFLICT
-                && refusal["type"]
-                    .as_str()
-                    .is_some_and(|value| value.ends_with("/conflict")),
-            "a consume with a tampered {name} was not conflict: {status} {refusal}"
+                && problem.status == 409
+                && problem.code() == "failed_precondition"
+                && problem.diagnostic_code()
+                    == arkret_wire::ReasonCode::KEYPACKAGE_WELCOME_BINDING_MISMATCH,
+            "tampered {name} did not produce the registered Welcome mismatch: {status} {}",
+            problem.diagnostic_code()
         );
     }
+    let changed = consume(digest.clone(), 2)?;
     let exact = consume(digest, 1)?;
     let (status, consumed) = post_bytes_at(
         &bob.client,
@@ -1055,6 +1061,20 @@ async fn run_lifecycle(
     ensure!(
         receipt.recipient_durable_receipt.claim_id.as_str() == claim.claim_id,
         "the consume receipt names another claim"
+    );
+    let (status, refusal) = post_bytes_at(
+        &bob.client,
+        "/_arkret/self/keys/keypackages/consume",
+        &changed,
+    )
+    .await?;
+    let problem: arkret_wire::Problem = serde_json::from_slice(&refusal)?;
+    ensure!(
+        status == StatusCode::CONFLICT
+            && problem.status == 409
+            && problem.code() == "duplicate_conflict"
+            && problem.diagnostic_code() == arkret_wire::ReasonCode::KEYPACKAGE_ALREADY_CONSUMED,
+        "changed receipt after consume did not preserve the original winner"
     );
     let (status, replayed) = post_bytes_at(
         &bob.client,
@@ -1731,7 +1751,7 @@ async fn expired_claim_recovery_matrix(
             let before = upload_durable_cut(database_url).await?;
             let (status, bytes) = post_claim(&requester.client, &request).await?;
             ensure!(
-                !status.is_success() && problem_type(&bytes)? == expected_problem,
+                !status.is_success() && claim_problem(status, &bytes)? == expected_problem,
                 "{label} cold={cold}: {status} {}",
                 String::from_utf8_lossy(&bytes)
             );
@@ -2194,6 +2214,15 @@ pub async fn post_json_at(
         serde_json::from_slice(&bytes)
             .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned())),
     ))
+}
+
+pub fn claim_problem(status: StatusCode, bytes: &[u8]) -> Result<String> {
+    let problem: arkret_wire::Problem = serde_json::from_slice(bytes)?;
+    ensure!(
+        problem.status == status.as_u16(),
+        "claim Problem and HTTP status disagree"
+    );
+    Ok(problem.diagnostic_code().to_owned())
 }
 
 pub fn problem_type(bytes: &[u8]) -> Result<String> {

@@ -72,7 +72,7 @@ test.describe("applet bridge", () => {
         installOriginalBytes = route.request().postData();
         installKey = route.request().headers()["idempotency-key"];
         const accepted = await route.fetch();
-        expect(accepted.status(), await accepted.text()).toBe(201);
+        expect(accepted.status(), await accepted.text()).toBe(200);
         acceptedInstallOriginal = await accepted.json();
         await route.abort("connectionfailed");
         installReceiptLost = true;
@@ -273,7 +273,7 @@ test.describe("applet bridge", () => {
     const installed = await rawInstallApplet(request, token, signed, realmId, `ghost-install-${stamp}`, undefined, {
       ghostAuthority: { namespace: ghostExternalNamespace, adminGrantId: adminGrant.grantId },
     });
-    expect(installed.response.status(), await installed.response.text()).toBe(201);
+    expect(installed.response.status(), await installed.response.text()).toBe(200);
     const registration = await installed.response.json();
     const ghostGrants = (registration.capability_grant_ids as string[])
       .filter(ref => installed.grantActionsById.get(ref)?.includes("ak.realm.ghost.create"));
@@ -411,7 +411,7 @@ test.describe("applet bridge", () => {
         },
       });
       const installed = await rawInstallApplet(request, token, signed, realmId, `configuration-${stamp}`, undefined, { exerciseAuthoringKats: false });
-      expect(installed.response.status(), await installed.response.text()).toBe(201);
+      expect(installed.response.status(), await installed.response.text()).toBe(200);
       await client.gotoTimelineRealm(realmId);
       await client.gotoAppPanel("/applets", ".applets-panel");
       const row = client.page.locator(".applet-row");
@@ -470,7 +470,7 @@ test.describe("applet bridge", () => {
     const realmId = await createAppletInstallRealm(request,token,{title:`multiple Bots ${stamp}`, discoverability:"listed",history_access:"since_join"});
     const signed = await signPackage(request,requireMockAppletRegistry(),{package_handle:`package:multiple-bots:${stamp}`,namespace:`multiple.bots.${stamp}`,capabilities:["ak.applet.bot.provision"]});
     const installed = await rawInstallApplet(request,token,signed,realmId,`service-only-${stamp}`,undefined,{exerciseAuthoringKats:false});
-    expect(installed.response.status(),await installed.response.text()).toBe(201);
+    expect(installed.response.status(),await installed.response.text()).toBe(200);
     const installation = await installed.response.json();
     for (const field of ["bot_actor_id","managed_actor_provision_ref","principal_control_realm_id","profile_event_ref","accountability_grant_ref"]) expect(installation).not.toHaveProperty(field);
     const beforeBots = await queryRealmEventsApi(request,token,realmId);
@@ -677,8 +677,9 @@ test.describe("applet bridge", () => {
       );
       const directAfterRevokeText = await directAfterRevoke.text();
       expect(directAfterRevoke.status(), directAfterRevokeText).toBe(403);
-      expect(wireErrCode(JSON.parse(directAfterRevokeText)), directAfterRevokeText)
-        .toBe("applet_revoked");
+      expect(JSON.parse(directAfterRevokeText)).toMatchObject({
+        type: "https://arkret.org/problems/capability_denied", reason_code: "applet_revoked",
+      });
       expect(JSON.stringify(await queryRealmEventsApi(request, aliceToken, realmId)))
         .not.toContain(directText);
     } finally {
@@ -727,7 +728,9 @@ test.describe("applet bridge", () => {
       `conflict-second-${stamp}`,
     );
     expect(denied.status()).toBe(409);
-    expect(wireErrCode(await denied.json())).toBe("applet_namespace_conflict");
+    expect(await denied.json()).toMatchObject({
+      type: "https://arkret.org/problems/failed_precondition", reason_code: "applet_namespace_conflict",
+    });
   });
 
   test("E4.2 capability revoke preserves Bot creation history and removes the legacy private write route", async ({
@@ -814,9 +817,11 @@ test.describe("applet bridge", () => {
       signed,
       realmId,
       `idem-${stamp}`,
+      undefined,
+      { checkPlanMismatch: true },
     );
     const firstResponse = firstResult.response;
-    expect(firstResponse.status()).toBe(201);
+    expect(firstResponse.status()).toBe(200);
     const first = await firstResponse.json();
     expect(first).not.toHaveProperty("bot_actor_id");
 
@@ -845,7 +850,19 @@ test.describe("applet bridge", () => {
     // A fresh key requires a fresh plan. The original preview asserted an
     // absent registration, which no longer holds after the first commit.
     expect(conflict.status()).toBe(409);
-    expect(wireErrCode(await conflict.json())).toBe("applet_install_plan_mismatch");
+    const stale = await conflict.json();
+    expect(stale).toMatchObject({
+      type: "https://arkret.org/problems/failed_precondition", status: 409,
+    });
+    expect(stale).not.toHaveProperty("current");
+    expect(stale).not.toHaveProperty("current_state");
+    // An old registration CAS fails before plan recomputation. The original
+    // key and receipt must survive this refusal without any replacement.
+    const replay = await rawInstallApplet(
+      request, aliceToken, signed, realmId, `idem-${stamp}`, firstResult.prepared,
+    );
+    expect(replay.response.status()).toBe(200);
+    expect(await replay.response.json()).toEqual(first);
 
     // In contrast, the original key is bound to the exact canonical body.
     const altered = structuredClone(firstResult.prepared!);
@@ -1196,7 +1213,7 @@ test.describe("applet bridge", () => {
       undefined,
       { exerciseAuthoringKats: false },
     );
-    expect([200, 201]).toContain(first.response.status());
+    expect(first.response.status()).toBe(200);
     const firstOutcome = await first.response.json();
     if (!first.prepared) {
       throw new Error(
@@ -1284,8 +1301,9 @@ test.describe("applet inbound transaction push — per-delivery source signature
   // RFC 9457 Problem `type` is the sole machine discriminator.  The operation
   // registry deliberately forbids a second generic `reason`/`reason_code`
   // discriminator for these signature failures.
-  function signatureReason(body: unknown): string | undefined {
-    return wireErrCode(body);
+  function signatureReason(body: { reason_code?: string }, problem: string): string | undefined {
+    expect(wireErrCode(body)).toBe(problem);
+    return body.reason_code;
   }
 
   async function setupBearer(request: APIRequestContext): Promise<string> {
@@ -1309,7 +1327,7 @@ test.describe("applet inbound transaction push — per-delivery source signature
     await addRealmMlsMemberApi(request, realm, { id: bob.id, deviceId: bob.deviceId, token: bobToken }, { membershipCommitId });
     const signed = await signPackage(request, requireMockAppletRegistry(), { package_handle: `package:ac-signal:${stamp}`, namespace: `ac.signal.${stamp}`, capabilities: ["ak.applet.bridge_error"] });
     const installed = await rawInstallApplet(request, token, signed, realm, `ac-signal-install-${stamp}`, undefined, { exerciseAuthoringKats: false });
-    expect(installed.response.status(), await installed.response.text()).toBe(201);
+    expect(installed.response.status(), await installed.response.text()).toBe(200);
     const { buildSignalEnvelope, prepareSignalEnvelope, captureSignalEnvelopes } = await import("../../helpers/webrtc");
     const strand = await resolveDefaultStrandId(request, token, realm);
     const envelope = buildSignalEnvelope({ actorId: alice.id, deviceId: alice.deviceId, realmId: realm, plaintext: { kind: "ak.typing", target_ref: { kind: "strand", strand_id: strand }, typing: true, payload_sequence: Date.now().toString(), ttl_ms: 15_000 } });
@@ -1343,7 +1361,9 @@ test.describe("applet inbound transaction push — per-delivery source signature
     await revokeAppletRuntime(request, token, alice.id, body.applet_id, body.source_id, realm, `ac-signal-revoke-${stamp}`);
     const fenced = await delivery(body, `ac-signal-fenced-${stamp}`);
     expect(fenced.ok(), await fenced.text()).toBe(false);
-    expect(wireErrCode(await fenced.json())).toBe("applet_revoked");
+    expect(await fenced.json()).toMatchObject({
+      type: "https://arkret.org/problems/capability_denied", reason_code: "applet_revoked",
+    });
     await testInfo.attach("signal-only-live-observation", { body: JSON.stringify({ applet_id: body.applet_id, service_id: body.source_id, realm_id: realm, receiver_actor: accountActorId(bob.id), received_envelopes: captured.envelopes.length, replay_received_envelopes: replay.envelopes.length, accepted: await captured.result.json(), forged: await denied.json(), revoked: await fenced.json() }, null, 2), contentType: "application/json" });
   });
 
@@ -1600,7 +1620,9 @@ test.describe("applet inbound transaction push — per-delivery source signature
       // A delivery rejected after the fence reports the revoked exact install.
       if (raceResponse.status() !== 200) {
         expect(raceResponse.status(), raceText).toBe(403);
-        expect(wireErrCode(raceOutcome), raceText).toBe("applet_revoked");
+        expect(raceOutcome).toMatchObject({
+          type: "https://arkret.org/problems/capability_denied", reason_code: "applet_revoked",
+        });
       }
       expect(racedEvent).toBeUndefined();
     }
@@ -1625,9 +1647,9 @@ test.describe("applet inbound transaction push — per-delivery source signature
     const afterRevoke = await test.step("inbound preparation: afterRevoke", () => deliver({ ...body, events: [fenced] }, `inbound-after-revoke-${stamp}`), { box: true });
     const afterRevokeText = await test.step("inbound preparation: afterRevokeText", () => afterRevoke.text(), { box: true });
     expect(afterRevoke.status(), afterRevokeText).toBe(403);
-    expect(wireErrCode(JSON.parse(afterRevokeText)), afterRevokeText).toBe(
-      "applet_revoked",
-    );
+    expect(JSON.parse(afterRevokeText)).toMatchObject({
+      type: "https://arkret.org/problems/capability_denied", reason_code: "applet_revoked",
+    });
     const fencedServiceDraft = { ...serviceDraft, created_at: canonicalEventTimestamp() };
     const fencedServiceUnsigned = { ...fencedServiceDraft, event_id: sdkEventDerivedIds(fencedServiceDraft).event_id };
     const fencedService = {
@@ -1637,7 +1659,9 @@ test.describe("applet inbound transaction push — per-delivery source signature
     const serviceAfterRevoke = await test.step("inbound preparation: serviceAfterRevoke", () => deliver({ ...body, events: [fencedService] }, `inbound-service-after-revoke-${stamp}`), { box: true });
     const serviceAfterRevokeText = await test.step("inbound preparation: serviceAfterRevokeText", () => serviceAfterRevoke.text(), { box: true });
     expect(serviceAfterRevoke.status(), serviceAfterRevokeText).toBe(403);
-    expect(wireErrCode(JSON.parse(serviceAfterRevokeText)), serviceAfterRevokeText).toBe("applet_revoked");
+    expect(JSON.parse(serviceAfterRevokeText)).toMatchObject({
+      type: "https://arkret.org/problems/capability_denied", reason_code: "applet_revoked",
+    });
     const historical = await test.step("inbound preparation: historical", () => queryRealmEventsApi(request, token, realmId), { box: true });
     const historicalEvents = historical.events as Array<Record<string, unknown>>;
     expect(historicalEvents.find((event) => event.event_id === previousUnsigned.event_id)?.producer_proof).toEqual(originalProducer);
@@ -1645,14 +1669,12 @@ test.describe("applet inbound transaction push — per-delivery source signature
     expect(historicalEvents.some((event) => event.event_id === fencedService.event_id)).toBe(false);
   });
 
-  test("missing Signature (bearer-only) inbound transaction push → 401 http_signature_required", async ({
+  test("missing Signature on service-only inbound transaction push → 401 http_signature_required", async ({
     request,
   }) => {
-    const token = await setupBearer(request);
     const stamp = Date.now();
     // Keep the otherwise complete delivery headers, but omit both RFC 9421
-    // signature headers. Session authorization alone MUST NOT authenticate the
-    // source service. §7.3.1: reject.
+    // signature headers. Mixing session and service selectors would fail earlier.
     const transactionUrl = `${colandBaseUrl()}${TRANSACTIONS_PATH}`;
     const body = transactionPushBody({ stamp });
     const unsignedDeliveryHeaders = signedAppletTransactionHeaders({
@@ -1665,16 +1687,20 @@ test.describe("applet inbound transaction push — per-delivery source signature
     });
     delete unsignedDeliveryHeaders.signature;
     delete unsignedDeliveryHeaders["signature-input"];
+    const token = await setupBearer(request);
+    const mixed = await request.post(transactionUrl, {
+      headers: { ...authHeaders(token, "POST", transactionUrl), ...unsignedDeliveryHeaders },
+      data: canonicalJson(body),
+    });
+    expect(mixed.status()).toBe(401);
+    expect(wireErrCode(await mixed.json())).toBe("unauthenticated");
     const resp = await request.post(transactionUrl, {
-      headers: {
-        ...authHeaders(token, "POST", transactionUrl),
-        ...unsignedDeliveryHeaders,
-      },
+      headers: unsignedDeliveryHeaders,
       data: canonicalJson(body),
     });
     const responseText = await resp.text();
     expect(resp.status(), responseText).toBe(401);
-    expect(signatureReason(JSON.parse(responseText))).toBe(
+    expect(signatureReason(JSON.parse(responseText), "unauthenticated")).toBe(
       "http_signature_required",
     );
   });
@@ -1743,19 +1769,17 @@ test.describe("applet inbound transaction push — per-delivery source signature
       "sig1=:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==:";
     const resp = await request.post(transactionUrl, {
       headers: {
-        ...authHeaders(token, "POST", transactionUrl),
         ...forgedHeaders,
       },
       data: canonicalJson(body),
     });
     expect(resp.status()).toBe(401);
-    expect(signatureReason(await resp.json())).toBe("http_signature_invalid");
+    expect(signatureReason(await resp.json(), "signature_invalid")).toBe("http_signature_invalid");
   });
 
   test("expired signature window inbound transaction push → 401 signature_window_invalid", async ({
     request,
   }) => {
-    const token = await setupBearer(request);
     const stamp = Date.now();
     const sourceServiceId = colandServiceId();
     const idempotencyKey = `inbound-expired-${stamp}`;
@@ -1767,7 +1791,6 @@ test.describe("applet inbound transaction push — per-delivery source signature
     // created/expires check alone.
     const expired = await request.post(targetUri, {
       headers: {
-        ...authHeaders(token, "POST", targetUri),
         ...signedAppletTransactionHeaders({
           body,
           targetUri,
@@ -1782,7 +1805,7 @@ test.describe("applet inbound transaction push — per-delivery source signature
       data: canonicalJson(body),
     });
     expect(expired.status()).toBe(401);
-    expect(signatureReason(await expired.json())).toBe(
+    expect(signatureReason(await expired.json(), "auth_expired")).toBe(
       "signature_window_invalid",
     );
   });

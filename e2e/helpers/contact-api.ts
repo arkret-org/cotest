@@ -13,7 +13,7 @@ import {
   canonicalJson,
   canonicalTimestamp,
   currentActorIdApi,
-  originalHumanSignerFactApi,
+  originalHumanSignerSourceApi,
   dispatchSelfInviteApi,
   selfInviteDispatchBody,
   expectJsonOk,
@@ -520,6 +520,13 @@ async function deliverInvite(
     };
   }
 
+  const signerSource = await originalHumanSignerSourceApi(
+    request,
+    args.inviterToken,
+    event as InviteDeliveryRequestBody["invite_event"],
+    inviteCommit,
+    { server: args.originServer },
+  );
   const body: InviteDeliveryRequestBody = {
     schema: "ak.schema.invite_delivery_request.v1",
     // `signedEventEnvelope` still returns an untyped record — wiring the Event
@@ -529,11 +536,7 @@ async function deliverInvite(
     // itself, so the covering StreamCommit and the locator hints that reach the
     // inviter's Station travel with the request.
     invite_commit: inviteCommit,
-    ...await originalHumanSignerFactApi(
-      request, args.inviterToken,
-      event as InviteDeliveryRequestBody["invite_event"], inviteCommit,
-      { server: args.originServer },
-    ),
+    producer_signer_fact: signerSource.producer_signer_fact,
     authority_locator_hints: [
       {
         service_kind: "station",
@@ -543,6 +546,7 @@ async function deliverInvite(
     ],
     invite_address: inviteAddress,
     introduction_evidence: args.evidence,
+    endpoint_auth_bundles: signerSource.endpoint_auth_bundles,
   };
   return {
     outcome: await submitPeerInviteDeliveryApi(request, body, {

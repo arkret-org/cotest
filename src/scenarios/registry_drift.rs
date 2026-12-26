@@ -263,13 +263,16 @@ pub async fn registry_drift_with_client(client: &TestActorClient) -> Result<()> 
     );
     let mut surfaces = vec![
         ("server.describe", describe),
+        (
+            "directory.describe",
+            serde_json::to_value(client.sdk().directory_describe().await?)?,
+        ),
         ("events.submit.receipt", receipt),
         ("events.reject.problem", problem),
         ("streams.scan", serde_json::to_value(before)?),
     ];
     for (name, path) in [
         ("account.data.list", "/_arkret/self/account-data"),
-        ("directory.describe", "/_arkret/find/directory/describe"),
         ("account.viewer", "/_arkret/self/account/viewer"),
     ] {
         surfaces.push((name, expect_json(client.get(path), StatusCode::OK).await?));

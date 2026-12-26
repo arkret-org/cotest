@@ -208,9 +208,11 @@ pub fn run_read_receipt_policy_fixture_suite() -> Result<()> {
             .ok_or_else(|| anyhow!("missing writes"))?
         {
             let mut input = cases[0]["input"].clone();
+            input["scope_ref"] = case["scope_ref"].clone();
             input["viewer"] = case["viewer"].clone();
             input["target_author"] = case["target_author"].clone();
-            input["policies"][0]["value"] = policy.clone();
+            // Replace the entire receipt policy, preserving the enclosing Realm settings.
+            input["policies"][0]["value"]["read_receipt_policy"] = policy.clone();
             if case["fresh_receipt_each_step"].as_bool() == Some(true) {
                 seen = true;
             }

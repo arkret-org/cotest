@@ -46,7 +46,7 @@ pub struct ProtocolVersionExecution {
 enum Carrier {
     ServiceDescribe,
     AppletPing,
-    IdentityServiceDescribe,
+    DirectoryServiceDescribe,
 }
 
 impl Carrier {
@@ -54,7 +54,7 @@ impl Carrier {
         match value {
             "service_describe" => Ok(Self::ServiceDescribe),
             "applet_ping" => Ok(Self::AppletPing),
-            "identity_service_describe" => Ok(Self::IdentityServiceDescribe),
+            "directory_service_describe" => Ok(Self::DirectoryServiceDescribe),
             other => anyhow::bail!("unknown protocol-version fixture carrier {other}"),
         }
     }
@@ -108,9 +108,9 @@ fn carrier_value(carrier: Carrier) -> Result<Value> {
             ServiceKind::Station,
             "did:webvh:z6mkfixture:service.example",
         ),
-        Carrier::IdentityServiceDescribe => service_describe_value(
-            ServiceKind::Station,
-            "did:webvh:z6mkfixture:identity.example",
+        Carrier::DirectoryServiceDescribe => service_describe_value(
+            ServiceKind::DirectoryService,
+            "did:webvh:z6mkfixture:directory.example",
         ),
         Carrier::AppletPing => Ok(json!({
             "applet_id": "ak:applet:01904100-0000-7000-8000-aaaaaaaaaaaa",
@@ -152,7 +152,7 @@ fn decode_and_consume(
     state: &mut ConsumerState,
 ) -> Result<&'static str> {
     match carrier {
-        Carrier::ServiceDescribe | Carrier::IdentityServiceDescribe => {
+        Carrier::ServiceDescribe | Carrier::DirectoryServiceDescribe => {
             match serde_json::from_value::<ServiceDescribe>(value) {
                 Ok(describe) => {
                     state

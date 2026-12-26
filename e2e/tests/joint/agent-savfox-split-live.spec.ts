@@ -40,6 +40,7 @@ import {
   grantInviteConsentArkret,
 } from "../../helpers/contact-api";
 import {
+  directFoundingKinds,
   decodeIngressEvents,
   requireEventRealmId,
   type IngressEvent,
@@ -1125,12 +1126,12 @@ privatePairingTest("fresh Agent pairing gates the first send until binding and a
     const foundingOutcome = await foundingResponse!.json() as { unit_kind: string; status: string; commits: Array<Record<string, unknown>> };
     expect(foundingOutcome.unit_kind).toBe("direct_conversation_founding");
     expect(foundingOutcome.status).toBe("committed");
-    expect(founding).toHaveLength(4);
-    expect(foundingOutcome.commits).toHaveLength(4);
-    for (let i = 0; i < 4; i += 1) {
+    expect(founding).toHaveLength(directFoundingKinds.length);
+    expect(foundingOutcome.commits).toHaveLength(directFoundingKinds.length);
+    for (let i = 0; i < directFoundingKinds.length; i += 1) {
       expect(foundingOutcome.commits[i].event_id).toBe(founding[i].event_id);
       expect(foundingOutcome.commits[i].stream_position).toBe(i);
-      expect(foundingOutcome.commits[i].previous_commit_id ?? null).toBe(i ? foundingOutcome.commits[i - 1].commit_id : null);
+      expect(foundingOutcome.commits[i].previous_commit_id).toBe(i ? foundingOutcome.commits[i - 1].commit_id : null);
     }
     await expect.poll(() => heldResolves).toBeGreaterThan(0);
     await expect(inkson.locator(".chat-panel")).toBeVisible();

@@ -215,13 +215,13 @@ test.describe("account recovery", () => {
     );
   });
 
-  test("alice (device-1) generates a 24-word Recovery Key; account-secret envelope (Argon2id KDF + XChaCha20-Poly1305, key_commitment) uploads automatically", async ({
+  test("alice (device-1) confirms a 24-word Recovery Key and backs up the MLS account secret for the recovery public key", async ({
     browser,
     request,
   }) => {
     // spec: key-management.md §3.3 / §7.1-§7.2 / §7.10
-    // The full UI flow (settings/recovery generate → recovery_public_key
-    // account-secret envelope auto-upload) requires a real coauth DPoP
+    // Registration and first encrypted use with a recovery_public_key
+    // account-secret envelope require a real coauth DPoP
     // session-grant device. When coauth is up we assert the recovery-material
     // gate (active policy) and the separate encrypted account backup.
     test.setTimeout(240_000);
@@ -248,17 +248,19 @@ test.describe("account recovery", () => {
     const { session, page } = device;
 
     try {
-      // The DPoP bootstrap helper completes the first-device recovery prompt,
-      // which generates the 24-word Recovery Key and uploads the
-      // recovery_public_key envelope before it returns. Verify the durable
-      // result rather than waiting for an already-completed browser request.
+      // The registration already installed a policy. First encrypted use
+      // triggers backup of this browser's durably enrolled MLS secret.
+      if (!session.recoveryKey) throw new Error("Missing registered recovery material");
+      await page.createRealm({
+        title: `Recovery enrollment ${Date.now()}`, joinRule: "invite",
+        discoverability: "listed", historyAccess: "since_join", mlsActivated: true,
+      });
+      await page.completeMlsAccountBackupIfPrompted(session.recoveryKey);
       await page.gotoAppPanel("/settings/recovery", ".recovery-panel");
       await expect(page.page.locator(".recovery-key-section")).toBeVisible({
         timeout: 120_000,
       });
-      expect(
-        session.recoveryKey?.trim().split(/\s+/).filter(Boolean),
-      ).toHaveLength(24);
+      expect(session.recoveryKey.trim().split(/\s+/).length).toBe(24);
       await expect(page.page.locator(".recovery-key-current")).toBeVisible();
       // §7.7: the recovery UI MUST NOT request a separate vault passphrase.
       await expect(
@@ -298,11 +300,12 @@ test.describe("account recovery", () => {
               return -1;
             }
             const body = await resp.json();
-            const backups = body.backups ?? body.results ?? body;
+            const backups = body.backups;
             return Array.isArray(backups)
               ? backups.filter(
                   (backup: any) =>
                     backup?.backup_kind === "secret_storage" &&
+                    backup.contents?.some((entry: { item_kind: string }) => entry.item_kind === "mls_account_secret") &&
                     backup?.encryption?.recipient_kind ===
                       "recovery_public_key",
                 ).length

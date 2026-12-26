@@ -85,8 +85,7 @@ fn derive_fixture_push_target(derivation: &Value) -> Result<String> {
     anyhow::ensure!(secret.len() == 32, "test secret must have 32 octets");
     let canonical = arkret_canonical::canonical_json_bytes(&derivation["context"])?;
     anyhow::ensure!(
-        derivation["expected_canonical_input"].as_str()
-            == Some(std::str::from_utf8(&canonical)?),
+        derivation["expected_canonical_input"].as_str() == Some(std::str::from_utf8(&canonical)?),
         "canonical HMAC input mismatch"
     );
     let mut mac = Hmac::<Sha256>::new_from_slice(&secret)?;

@@ -33,10 +33,9 @@ pub(crate) async fn await_source_claim(
         }
         let problem = response.json()?;
         ensure!(
-            response.status == reqwest::StatusCode::CONFLICT
-                && problem["reason_detail"] == "dependency_unavailable"
-                && problem["detail"]
-                    == "remote KeyPackage claim has been durably accepted for relay",
+            response.status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+                && (problem["error"] == "temporarily_unavailable"
+                    || problem["type"] == "https://arkret.org/problems/temporarily_unavailable"),
             "native source claim failed outside its durable relay boundary: {}",
             response.context()
         );

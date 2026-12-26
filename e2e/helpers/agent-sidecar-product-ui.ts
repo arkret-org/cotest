@@ -146,7 +146,19 @@ export async function provisionAgent(
   const response = await commitResponsePromise;
   expect(response.status()).toBe(200);
   const body = await response.json();
-  expect(body.status).toBe("complete");
+  // HTTP 200 confirms both PCR writes. The receipt binds both signed originals.
+  const submission = response.request().postDataJSON();
+  const genesis = submission.genesis_event.event;
+  expect(body).toEqual({
+    agent_id: genesis.actor_id.account_id.principal_id,
+    initial_resolution: genesis.payload.object.initial_resolution,
+    principal_control_realm_id: retypeEventDerivedId(genesis.event_id, "realm"),
+    agent_account_id: genesis.actor_id.account_id,
+    controller_account_id: submission.provision_event.event.actor_id.account_id,
+    station_base_url: expect.stringMatching(/^https:\/\/[^?#]+$/),
+    account_authority_base_url: expect.stringMatching(/^https:\/\/[^?#]+$/),
+  });
+  expect(body.initial_resolution.did).toBe(submission.did);
   const provisionDeadline = Date.now() + 180_000;
   const remainingProvisionBudget = () => Math.max(1, provisionDeadline - Date.now());
   await expect(

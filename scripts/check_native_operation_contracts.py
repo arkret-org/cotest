@@ -2311,7 +2311,7 @@ def applet_installations(evidence):
             "sha256:" + canonical_digest(previews[0]["response_body"]["plan"]) == request["plan_digest"],
             "Applet install is not bound to its actual preview")
     installs = actual("ak.self.applet.command.install.v1")
-    require(len(installs) == 3 and [x["response_status"] for x in installs] == [201,200,200] and
+    require(len(installs) == 3 and [x["response_status"] for x in installs] == [200,200,200] and
             all(x["request_body"] == request and x["response_body"] == install and
                 x["explicit_request_headers"]["idempotency-key"] == evidence["install_key"] for x in installs),
             "Applet install exact replay changed its actual body, identity or response")

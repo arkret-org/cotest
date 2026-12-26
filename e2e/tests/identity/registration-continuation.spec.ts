@@ -4,7 +4,6 @@ import { registrationEmailCode } from "../../helpers/coauth-register";
 import { submitCoauthPasswordCredentials } from "../../helpers/real-oidc-login";
 import { enterSecretText } from "../../helpers/secret-input";
 import { openUserPage, uniqueUser } from "../../helpers/users";
-import { assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -155,41 +154,46 @@ for (const scenario of ["fresh browser", "handoff response loss", "stale busy ch
         await expect(words).toHaveCount(24);
         const recoveryKey = (await words.allTextContents()).map((word) => word.trim()).join(" ");
         await enterSecretText(page, page.getByLabel("Re-enter the 24 words", { exact: true }), recoveryKey);
-        let pointerEventId: string | undefined;
-        let originalPointer: Record<string, unknown> | undefined;
+        const backupPath = /\/_arkret\/self\/keys\/backups\/[^/?]+$/;
         let originalOutcome: Record<string, unknown> | undefined;
         let pointerResponseLost = false;
         const pointerRequests: string[] = [];
         const foundingUnits: unknown[] = [];
         const observeSubmissions = (target: Page) => target.on("request", (request) => {
-          if (request.method() !== "POST" || !request.postData()) return;
-          let body: Record<string, unknown>;
-          try { body = request.postDataJSON(); } catch { return; }
-          const creation = body.identity_creation as Record<string, unknown> | undefined;
-          if (creation?.pcr_genesis_unit) foundingUnits.push(creation.pcr_genesis_unit);
-          if (!new URL(request.url()).pathname.endsWith("/_arkret/self/events")) return;
-          const event = body.event as Record<string, unknown> | undefined;
-          if (event?.kind === "ak.key_backup.active_series") pointerRequests.push(request.postData()!);
+          if (!request.postData()) return;
+          const path = new URL(request.url()).pathname;
+          if (request.method() === "POST" && path === "/_arkret/gate/account/register") {
+            const creation = request.postDataJSON().identity_creation;
+            if (creation?.pcr_genesis_unit) foundingUnits.push(creation.pcr_genesis_unit);
+          }
+          if (request.method() !== "PUT" || !backupPath.test(path)) return;
+          if (request.postDataJSON()?.initial_active_series_event?.kind === "ak.key_backup.active_series") {
+            const key = request.headers()["idempotency-key"];
+            if (!key) throw new Error("first backup omitted its idempotency key");
+            pointerRequests.push(JSON.stringify([path, key, request.postData()]));
+          }
         });
         observeSubmissions(page);
         if (losePointerResponse) {
-          await page.route(/\/_arkret\/self\/events(?:\?.*)?$/, async (route) => {
-            const event = route.request().postDataJSON()?.event;
-            if (event?.kind !== "ak.key_backup.active_series") { await route.continue(); return; }
+          await page.route(backupPath, async (route) => {
+            const request = route.request();
+            if (request.method() !== "PUT" ||
+                request.postDataJSON()?.initial_active_series_event?.kind !== "ak.key_backup.active_series") {
+              await route.continue();
+              return;
+            }
             if (!pointerResponseLost) {
               const accepted = await route.fetch();
-              expect(accepted.ok(), "active-series must be committed before losing its response").toBe(true);
+              expect(accepted.status(), "first backup must be committed before losing its response").toBe(200);
               originalOutcome = await accepted.json();
-              assertAuthoritySubmitOutcome(originalOutcome!, event, "original PCR successor");
-              originalPointer = event;
-              pointerEventId = event.event_id;
+              expect(originalOutcome?.status).toBe("accepted");
               pointerResponseLost = true;
             }
             await route.abort("connectionfailed");
           });
           await page.locator(".onboarding-bind-identity").click();
           await expect.poll(() => pointerResponseLost, { timeout: 90_000 }).toBe(true);
-          expect(originalPointer).toBeDefined();
+          expect(originalOutcome).toBeDefined();
           await expect(page.locator(".onboarding-continue")).toHaveCount(0);
           await jointPage.close();
           jointPage = await openUserPage(browser, user, {
@@ -201,20 +205,20 @@ for (const scenario of ["fresh browser", "handoff response loss", "stale busy ch
           page = jointPage.page;
           observeSubmissions(page);
         }
+        // The first backup PUT commits the PCR pointer atomically. Its receipt
+        // identifies the backup. The authenticated list supplies the committed pointer.
+        let seriesId: string | undefined;
         const pointerAcceptance = page.waitForResponse((response) => {
-          if (!new URL(response.url()).pathname.endsWith("/_arkret/self/events")) return false;
-          const event = response.request().postDataJSON()?.event;
-          if (event?.kind !== "ak.key_backup.active_series") return false;
-          pointerEventId = event.event_id;
+          if (response.request().method() !== "PUT" || !backupPath.test(new URL(response.url()).pathname)) return false;
+          const body = response.request().postDataJSON();
+          if (body?.initial_active_series_event?.kind !== "ak.key_backup.active_series") return false;
+          seriesId = body.series_id;
           return true;
         }, { timeout: 90_000 });
-        const historicalLookup = page.waitForRequest((request) => {
-          if (!new URL(request.url()).pathname.endsWith("/_arkret/self/signer-keys/resolve")) return false;
-          return request.postDataJSON()?.queries?.some((selector: Record<string, unknown>) =>
-            selector.verification_mode === "historical_event" && selector.sender_kind === "account_device"
-            && pointerEventId !== undefined
-            && (selector.committed_event_ref as { event_id?: string } | undefined)?.event_id === pointerEventId,
-          ) === true;
+        const confirmedPointer = page.waitForResponse(async (response) => {
+          if (!seriesId || response.status() !== 200 || response.request().method() !== "GET" ||
+              new URL(response.url()).pathname !== "/_arkret/self/keys/backups") return false;
+          return (await response.json()).active_series?.secret_storage?.active_series_id === seriesId;
         }, { timeout: 90_000 });
         const connectCompletedIdentity = async () => {
           const continueSetup = page.locator(".onboarding-continue")
@@ -238,45 +242,49 @@ for (const scenario of ["fresh browser", "handoff response loss", "stale busy ch
           await continueSetup.click({ timeout: 90_000 });
           await expect(page.locator(".shell.app")).toBeVisible();
         };
-        const [accepted, lookupRequest] = await Promise.all([
-          pointerAcceptance, historicalLookup, connectCompletedIdentity(),
+        const [accepted, confirmed] = await Promise.all([
+          pointerAcceptance, confirmedPointer, connectCompletedIdentity(),
         ]);
-        expect(accepted.ok()).toBe(true);
-        const event = accepted.request().postDataJSON().event;
+        expect(accepted.status()).toBe(200);
+        const upload = accepted.request().postDataJSON();
+        const event = upload.initial_active_series_event;
+        expect(upload).not.toHaveProperty("backup_id");
+        expect(upload.series_sequence).toBe(0);
+        expect(event.actor_id).toEqual(upload.actor_id);
+        expect(event.payload).toMatchObject({
+          actor_id: upload.actor_id, active_series_id: upload.series_id, series_pointer_revision: "1",
+          source_commit_ref: upload.source_commit_ref,
+        });
         const outcome = await accepted.json();
+        expect(outcome).toEqual({
+          status: "accepted",
+          backup_id: decodeURIComponent(new URL(accepted.url()).pathname.split("/").at(-1)!),
+          ciphertext_digest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+        });
         if (losePointerResponse) {
-          expect(outcome.status).toBe("duplicate");
-          expect(event).toEqual(originalPointer);
-          expect(outcome.commit).toEqual(originalOutcome!.commit);
+          expect(outcome).toEqual(originalOutcome);
           expect(pointerRequests.length, "restart must replay the frozen original submission").toBeGreaterThan(1);
           expect(new Set(pointerRequests).size, "no new active-series Event or signature on resume").toBe(1);
           expect(foundingUnits.length, "the real register must carry the original PCR founding unit").toBeGreaterThan(0);
           expect(new Set(foundingUnits.map(unit => JSON.stringify(unit))).size,
             "resume must not create a second PCR founding unit").toBe(1);
         }
-        expect(outcome.commit.event_id).toBe(event.event_id);
-        expect(outcome.commit).not.toHaveProperty("producer_signer_fact_digest");
-        const lookup = lookupRequest.postDataJSON();
-        expect(lookup).not.toHaveProperty("recipient_account_id");
-        expect(lookup.stream_ref).toEqual(outcome.commit.stream_ref);
-        expect((await lookupRequest.headerValue("authorization"))?.startsWith("DPoP ")).toBe(true);
-        expect(lookup.queries).toContainEqual({
-          verification_mode: "historical_event", sender_kind: "account_device",
-          actor: event.actor_id, device_id: firstDevice,
-          verification_method: event.producer_proof.verification_method,
-          committed_event_ref: {
-            event_id: event.event_id, commit_id: outcome.commit.commit_id,
-            stream_position: outcome.commit.stream_position,
-          },
+        expect((await confirmed.request().headerValue("authorization"))?.startsWith("DPoP ")).toBe(true);
+        const state = (await confirmed.json()).active_series;
+        expect(state.account_id).toEqual(upload.actor_id.account_id);
+        expect(event.scope_ref).toEqual({ kind: "realm", realm_id: state.control_realm_id });
+        expect(state.secret_storage).toMatchObject({
+          state: "active", active_series_id: upload.series_id, series_pointer_revision: "1",
+          current_commit_id: expect.stringMatching(/^ak:stream_commit:[A-Za-z0-9_-]{44}$/),
         });
         if (losePointerResponse) {
           const active = await page.evaluate(() => {
             const account = JSON.parse(localStorage.getItem("inkson.config.v1") ?? "{}").active_account;
             return { authority: account?.authority, device: account?.device_id, pcr: account?.principal_control_realm_id };
           });
-          expect(active.authority).toEqual((originalPointer!.actor_id as { account_id: unknown }).account_id);
+          expect(active.authority).toEqual((event.actor_id as { account_id: unknown }).account_id);
           expect(active.device).toBe(firstDevice);
-          expect(originalPointer!.scope_ref).toEqual({ kind: "realm", realm_id: active.pcr });
+          expect(event.scope_ref).toEqual({ kind: "realm", realm_id: active.pcr });
         }
         await page.reload();
         await expect(page.locator(".shell.app")).toBeVisible();

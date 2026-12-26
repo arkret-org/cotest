@@ -1,3 +1,4 @@
+import { enrollBackedPreferences } from "../../helpers/backed-account-data";
 import { expect, test } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
 import { addBoardList, boardSwitcher, filterCardAssignee, openNewBoard, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
@@ -6,7 +7,6 @@ import {
   authHeaders,
   canonicalJson,
   discoverRealmAuthorityRootRef,
-  encryptedAccountDataValue,
   grantCapabilityEventApi,
   rawSubmitSignedEventApi,
   readCommitStreamHeadApi,
@@ -16,7 +16,6 @@ import {
   submitSignedEventApi,
 } from "../../helpers/coland-api";
 import {
-  createDpopUserSession,
   issueUserSession,
   openDpopUserPage,
   pairSiblingDeviceSession,
@@ -138,11 +137,9 @@ test("Realm board remains shared after an authorized move and a read-only member
   }
 });
 
-test("paired devices share encrypted notification inbox state", async ({ request }) => {
+test("paired devices share encrypted notification inbox state", async ({ browser, request }) => {
   test.setTimeout(240_000);
-  const alice = await createDpopUserSession(request, "inbox-owner");
-  if (!alice) throw new Error("real Station and Account Authority required");
-  const aliceToken = await issueUserSession(request, alice.user);
+  const { session: alice, token: aliceToken, seal } = await enrollBackedPreferences(browser, request, "inbox-owner");
   const actor = accountActorId(alice.user.id);
   // Registered positive key from notification-inbox-account-data-fixture.json.
   const notificationId = "ak:notification_projection:ARb9hm0FB-v02RhQsGoivvsiaqDpxXbN1LK_Z7FZ1Kya";
@@ -159,7 +156,7 @@ test("paired devices share encrypted notification inbox state", async ({ request
   });
   const sibling = await pairSiblingDeviceSession(request, alice);
   const siblingToken = await issueUserSession(request, sibling.user, { deviceId: sibling.user.deviceId });
-  const cipher = encryptedAccountDataValue(actor, inboxKey, plaintext);
+  const cipher = seal(inboxKey, plaintext);
   const stored = await request.post(privateSubmit, {
     headers: { ...authHeaders(aliceToken, "POST", privateSubmit), "content-type": "application/json" },
     data: canonicalJson(setValue(0, cipher)),

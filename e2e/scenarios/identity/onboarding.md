@@ -2,7 +2,7 @@
 
 ## 目标
 
-验证一次账户登录与一次 Recovery Key 确认即可完成唯一创建链：客户端在任何网络副作用前持久化 root、设备签名、设备 HPKE、DPoP 与完整 PCR genesis draft；Coauth 发布 DID 后透明转发客户端签名的两条 Event；Coland 原子接受 PCR genesis；Coauth 收到可验证 receipt 后直接签发 Standard SessionGrant。
+验证一次账户登录与一次 Recovery Key 确认即可完成唯一创建链：客户端在任何网络副作用前持久化 root、设备签名、设备 HPKE、DPoP 与完整 PCR genesis draft；Coauth 发布 DID 后透明转发客户端签名的三条 Event；Coland 原子接受 PCR genesis；Coauth 收到可验证 receipt 后直接签发 Standard SessionGrant。
 
 ## 顺序
 
@@ -10,10 +10,10 @@
 2. 客户端生成并持久化 24 词、identity root、首设备签名/HPKE key、DPoP key 与 initial-session request。
 3. 客户端构造 `ak.device.authorize` payload，设备私钥签 possession proof。
 4. root 在 `ak.realm.create.founding_device_descriptor` 中承诺该 payload digest，再签 create Event。
-5. 客户端把 authorize 的 `prev_refs` 固定为 create Event ID，并用设备 key 签 Event proof。
+5. 客户端把 authorize 的 `prev_refs` 固定为 create Event ID，并用设备 key 签 Event proof。第三条 `ak.policy.set` 写入初始恢复策略。
 6. root 签 `identity_creation_control_proof`，覆盖 DID operation、lease fence、PCR payload digests、ordered unit 和 initial-session digest。
 7. 一次 `account_register` 提交完整 draft。Coauth 不生成、不修改、不签 PCR Event。
-8. Coland 只在两条 Event、root commitment、设备 PoP、lease 与 DID entry 0 全部匹配时原子接受，并返回 `pcr_genesis_unit` receipt。
+8. Coland 只在三条 Event、root commitment、设备 PoP、lease 与 DID entry 0 全部匹配时原子接受，并返回逐条绑定原事件的三笔 `pcr_genesis_commits`。
 9. Coauth 验 receipt 后绑定账号并直接返回 durable Standard SessionGrant；不存在临时 grant 或 promotion。
 10. 客户端完成首个 Seal 与 genesis recovery policy 后进入 Ready；encrypted account/history backup 是独立的持续备份流程。
 
