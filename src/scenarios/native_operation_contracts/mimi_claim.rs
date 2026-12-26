@@ -106,9 +106,9 @@ pub(super) async fn exercise(
     };
     ensure!(
         claim.keypackage_ref == material.keypackage_ref.as_str()
-            && claim.device_id.as_ref() == Some(&bob.device)
+            && claim.endpoint.device_id() == Some(&bob.device)
             && claim.actor_id == bob.actor
-            && claim.device_authorize_event_id.as_ref() == Some(&bob.authorize_event_id),
+            && claim.authorization_event_id == bob.authorize_event_id,
         "MIMI changed actual package or endpoint binding"
     );
     let database = station

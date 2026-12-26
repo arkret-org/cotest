@@ -119,7 +119,7 @@ async fn admission_add_boundary_recipient(
     assert_eq!(claim.claims.len(), 1);
     assert_eq!(claim.claims[0].actor_id, recipient.actor_id);
     assert_eq!(
-        claim.claims[0].device_id.as_ref(),
+        claim.claims[0].endpoint.device_id(),
         Some(&recipient.device_id)
     );
     let current = coland_storage_postgres::PgMlsGroupCurrentStore {
@@ -251,14 +251,7 @@ async fn admission_prepared_queue_boundaries(
     child: &GrantId,
     group: &mut arkret_mls::ArkretMlsGroup,
 ) {
-    let authority = boxed_step(|| {
-        admission_authorize_recipient(
-            fixture,
-            candidate,
-            94,
-        )
-    })
-    .await;
+    let authority = boxed_step(|| admission_authorize_recipient(fixture, candidate, 94)).await;
     let (_identity, welcome, _original, claim) = boxed_step(|| {
         admission_add_boundary_recipient(
             fixture,

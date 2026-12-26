@@ -237,7 +237,7 @@ pub(super) async fn send_controller_add(
         .map_err(|error| anyhow::anyhow!("Direct claim entropy: {error}"))?;
     let mut request: KeyPackagesClaimRequestBody = serde_json::from_value(json!({
         "claim_request_token":URL_SAFE_NO_PAD.encode(claim_entropy),
-        "target_agent_id":recipient.account.principal_id,
+        "target_agent_account_id":recipient.account,
         "target_agent_verification_method":recipient.method,
         "target_agent_key_authorize_event_id":recipient.authorization,
         "intended_scope":scope,"mls_group_id":scope.canonical_mls_group_id()?,
@@ -546,11 +546,11 @@ pub(super) async fn join(
             claim_request_token: request.claim_request_token.clone(),
             keypackage_ref: NonEmptyString::new(claim.keypackage_ref.clone())
                 .map_err(anyhow::Error::msg)?,
-            recipient: arkret_models_crypto::RecipientMlsDurableSigner::Agent {
-                recipient_agent_id: agent_session.agent_account.principal_id.clone(),
-                recipient_agent_verification_method: agent_session.verification_method.clone(),
-                agent_key_authorize_event_id: agent_session.key_authorization.clone(),
+            recipient_actor_id: arkret_wire::ActorId::account(agent_session.agent_account.clone()),
+            recipient_endpoint: arkret_wire::EndpointId::AgentRuntime {
+                verification_method: agent_session.verification_method.clone().clone(),
             },
+            authorization_event_id: agent_session.key_authorization.clone(),
             recipient_id: station.service_id().clone(),
             effective_scope: arkret_wire::ScopeRef::realm(realm.clone()),
             mls_epoch: 1,

@@ -788,9 +788,9 @@ async fn run_lifecycle(
     let claim = claimed.claims[0].clone();
     ensure!(
         claim.actor_id == bob.actor
-            && claim.device_id.as_ref() == Some(&bob.device)
-            && claim.device_authorize_event_id.as_ref() == Some(&bob.authorize_event_id)
-            && claim.agent_key_authorize_event_id.is_none(),
+            && claim.endpoint.device_id() == Some(&bob.device)
+            && claim.authorization_event_id == bob.authorize_event_id
+            && claim.endpoint.agent_verification_method().is_none(),
         "the claim record does not carry the exact device-branch owner: {claim:?}"
     );
 
@@ -984,11 +984,11 @@ async fn run_lifecycle(
             claim_request_token: first_request.claim_request_token.clone(),
             keypackage_ref: arkret_wire::NonEmptyString::new(claim.keypackage_ref.clone())
                 .map_err(anyhow::Error::msg)?,
-            recipient: arkret_models_crypto::RecipientMlsDurableSigner::Device {
-                recipient_account_id: bob.account.clone(),
-                recipient_device_id: bob.device.clone(),
-                device_verification_method: bob.method.clone(),
+            recipient_actor_id: arkret_wire::ActorId::account(bob.account.clone()),
+            recipient_endpoint: arkret_wire::EndpointId::Device {
+                device_id: bob.device.clone(),
             },
+            authorization_event_id: claim.authorization_event_id.clone(),
             recipient_id: station.service_id().clone(),
             effective_scope: arkret_wire::ScopeRef::realm(realm_id.clone()),
             mls_epoch,
@@ -1230,6 +1230,7 @@ pub(crate) async fn assert_closed_upload_boundary(
     let before = upload_durable_cut(database_url).await?;
     let mut negatives = Vec::new();
     for field in [
+        "endpoint",
         "device_id",
         "agent_verification_method",
         "agent_key_authorize_event_id",
@@ -1249,13 +1250,7 @@ pub(crate) async fn assert_closed_upload_boundary(
         json!("ak:event:ARELvWOpF6BRrks3DlbQy-9XIE6aAQQumDQp7fA4ApeM");
     negatives.push(("mixed_authority".to_owned(), mixed));
     let mut no_endpoint = original.clone();
-    for field in [
-        "device_id",
-        "agent_verification_method",
-        "agent_key_authorize_event_id",
-    ] {
-        no_endpoint.as_object_mut().unwrap().remove(field);
-    }
+    no_endpoint.as_object_mut().unwrap().remove("endpoint");
     negatives.push(("missing_endpoint".to_owned(), no_endpoint));
     for algorithm in [Value::Null, json!("EdDSA")] {
         let mut candidate = original.clone();
@@ -1396,7 +1391,10 @@ async fn expired_claim_recovery_matrix(
     let revoked: KeyPackagesClaimResponseBody = serde_json::from_slice(&revoked_bytes)?;
     let unsigned = arkret_models_crypto::KeyPackagesRevokeRequestBody {
         keypackage_refs: vec![revoked.claims[0].keypackage_ref.clone()],
-        device_id: revoked_member.device.clone(),
+        endpoint: arkret_wire::EndpointId::Device {
+            device_id: revoked_member.device.clone(),
+        },
+        agent_key_authorize_event_id: None,
         reason: None,
     };
     let (status, bytes) = post_bytes_at(
@@ -1405,13 +1403,11 @@ async fn expired_claim_recovery_matrix(
         &unsigned,
     )
     .await?;
-    let revoked_result: arkret_models_crypto::KeyPackagesRevokeResponseBody =
-        serde_json::from_slice(&bytes)?;
     ensure!(
-        status == StatusCode::OK
-            && revoked_result.revoked_keypackage_digests == unsigned_refs(&revoked)
-            && revoked_result.failures.is_empty(),
-        "real target revoke failed: {status} {}",
+        status == StatusCode::CONFLICT
+            && serde_json::from_slice::<Value>(&bytes)?["type"]
+                == "https://arkret.org/problems/failed_precondition",
+        "publisher cannot revoke an outstanding single-use claim: {status} {}",
         String::from_utf8_lossy(&bytes)
     );
 
@@ -1455,8 +1451,7 @@ async fn expired_claim_recovery_matrix(
     )?;
     last_resort_request.target_account_id = None;
     last_resort_request.target_device_ids.clear();
-    last_resort_request.target_agent_id =
-        Some(last_resort_agent.agent_account.principal_id.clone());
+    last_resort_request.target_agent_account_id = Some(last_resort_agent.agent_account.clone());
     last_resort_request.target_agent_verification_method =
         Some(last_resort_agent.verification_method.clone());
     last_resort_request.target_agent_key_authorize_event_id =
@@ -1477,9 +1472,120 @@ async fn expired_claim_recovery_matrix(
         "last-resort claim selected ordinary inventory"
     );
 
+    let unused = identity.key_package_record()?;
+    let upload_single = identity.signed_key_packages_upload_request(
+        std::slice::from_ref(&unused),
+        last_resort_agent.verification_method.as_str(),
+    )?;
+    let (status, bytes) = post_bytes_at(
+        &last_resort_agent.runtime,
+        "/_arkret/self/keys/keypackages/upload",
+        &upload_single,
+    )
+    .await?;
+    ensure!(
+        status == StatusCode::OK,
+        "Agent single-use upload failed: {status} {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let single_receipt: KeyPackagesUploadResponseBody = serde_json::from_slice(&bytes)?;
+    single_receipt
+        .validate_for_request(&upload_single)
+        .map_err(anyhow::Error::msg)?;
+
+    let path = "/_arkret/self/keys/keypackages/revoke";
+    let single = arkret_models_crypto::KeyPackagesRevokeRequestBody {
+        keypackage_refs: vec![unused.keypackage_ref.to_string()],
+        endpoint: upload.endpoint.clone(),
+        agent_key_authorize_event_id: upload.agent_key_authorize_event_id.clone(),
+        reason: None,
+    };
+    let mut stale = single.clone();
+    stale.agent_key_authorize_event_id = Some(last_resort_agent.delegation.clone());
+    let mut mixed = single.clone();
+    mixed.keypackage_refs.extend(unsigned_refs(&revoked));
+    let mut wrong_method = single.clone();
+    wrong_method.endpoint = arkret_wire::EndpointId::AgentRuntime {
+        verification_method: arkret_wire::DidUrl::new(format!(
+            "{}#another-runtime",
+            last_resort_agent.agent_did
+        ))
+        .map_err(anyhow::Error::msg)?,
+    };
+    let before = upload_durable_cut(database_url).await?;
+    for rejected in [&stale, &wrong_method, &mixed] {
+        let (status, bytes) = post_bytes_at(&last_resort_agent.runtime, path, rejected).await?;
+        ensure!(
+            status == StatusCode::FORBIDDEN
+                && serde_json::from_slice::<Value>(&bytes)?["type"]
+                    == "https://arkret.org/problems/capability_denied",
+            "Agent revoke did not reject a mismatched authority or mixed batch: {status} {}",
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+    let after = upload_durable_cut(database_url).await?;
+    for key in ["mls_key_packages", "mls_keypackage_revocations"] {
+        ensure!(before[key] == after[key], "refused revoke mutated {key}");
+    }
+
+    let reusable = arkret_models_crypto::KeyPackagesRevokeRequestBody {
+        keypackage_refs: unsigned_refs(&last_resort),
+        ..single.clone()
+    };
+    for revoke in [&single, &reusable] {
+        let before = upload_durable_cut(database_url).await?;
+        let receipts = before["mls_keypackage_revocations"]
+            .as_array()
+            .context("revoke receipts")?
+            .len();
+        let mut original = None;
+        for _ in 0..2 {
+            let (status, bytes) = post_bytes_at(&last_resort_agent.runtime, path, revoke).await?;
+            ensure!(
+                status == StatusCode::OK,
+                "Agent revoke failed: {status} {}",
+                String::from_utf8_lossy(&bytes)
+            );
+            let receipt: arkret_models_crypto::KeyPackagesRevokeResponseBody =
+                serde_json::from_slice(&bytes)?;
+            ensure!(
+                receipt.revoked_keypackage_digests == revoke.keypackage_refs
+                    && receipt.failures.is_empty(),
+                "Agent revoke receipt does not cover the original package"
+            );
+            if let Some(previous) = original.replace(bytes.clone()) {
+                ensure!(
+                    previous == bytes,
+                    "Agent revoke replay differs from the original response"
+                );
+            }
+            let after = upload_durable_cut(database_url).await?;
+            ensure!(
+                after["mls_keypackage_revocations"]
+                    .as_array()
+                    .context("revoke receipts")?
+                    .len()
+                    == receipts + 1,
+                "Agent revoke did not persist exactly one receipt"
+            );
+            ensure!(
+                after["mls_key_packages"]
+                    .as_array()
+                    .context("KeyPackage inventory")?
+                    .iter()
+                    .any(|row| row["keypackage_ref"] == revoke.keypackage_refs[0]
+                        && row["claimed_by_mls_group_id"] == "revoked"),
+                "Agent revoke did not close publication to new claims"
+            );
+        }
+    }
+
     // Wait for real signed deadlines; no mutation of signed bytes, ledger TTL,
     // database clocks or authorization expiry is used to simulate recovery.
-    let deadline = consumed_request.expires_at.max(revoked_request.expires_at)
+    let deadline = consumed_request
+        .expires_at
+        .max(revoked_request.expires_at)
+        .max(last_resort_request.expires_at)
         + jiff::SignedDuration::from_millis(100);
     eprintln!("[keypackage-recovery] phase=await_original_expiry deadline={deadline}");
     while arkret_canonical::Timestamp::now() < deadline {
@@ -1500,8 +1606,8 @@ async fn expired_claim_recovery_matrix(
             expired_bytes.as_slice(),
         ),
         (
-            "explicitly_revoked",
-            "revoked",
+            "publisher_revoke_refused",
+            "claimed",
             &revoked_request,
             revoked_bytes.as_slice(),
         ),
@@ -1725,7 +1831,7 @@ pub(crate) async fn upload_durable_cut(database_url: &str) -> Result<Value> {
     let database_url = database_url.to_owned();
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut database = postgres::Client::connect(&database_url, postgres::NoTls)?;
-        Ok(database.query_one("SELECT jsonb_build_object('mls_key_packages', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM mls_key_packages t), 'peer_keypackage_claims', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM peer_keypackage_claims t), 'keypackage_claim_welcome_bindings', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM keypackage_claim_welcome_bindings t), 'mls_welcome_deliveries', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM mls_welcome_deliveries t), 'device_messages', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM device_messages t), 'device_message_ack_tokens', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM device_message_ack_tokens t))", &[])?.get(0))
+        Ok(database.query_one("SELECT jsonb_build_object('mls_keypackage_revocations', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM mls_keypackage_revocations t), 'mls_key_packages', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM mls_key_packages t), 'peer_keypackage_claims', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM peer_keypackage_claims t), 'keypackage_claim_welcome_bindings', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM keypackage_claim_welcome_bindings t), 'mls_welcome_deliveries', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM mls_welcome_deliveries t), 'device_messages', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM device_messages t), 'device_message_ack_tokens', (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]'::jsonb) FROM device_message_ack_tokens t))", &[])?.get(0))
     }).await?
 }
 

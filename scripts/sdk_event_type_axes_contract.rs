@@ -269,7 +269,7 @@ async fn verified_security_create(
     let _ = client.create_security_transaction(request).await;
 }
 
-fn assert_deferred_batch() {
+fn assert_submission_roundtrip() {
     let event = plaintext_event();
     let event_bytes = canonical::canonical_json_bytes(&event).unwrap();
     let method = DidUrl::new("did:web:sdk.arkret.org#approval").unwrap();
@@ -318,24 +318,18 @@ fn assert_deferred_batch() {
         canonical::canonical_json_bytes(&verified).unwrap(),
         original
     );
-    let unit = PreparedEventUnit::new(DigestSuite::Sha256, slot).unwrap();
-    unit.validate().unwrap();
+    let digest = canonical::canonical_sha256(&verified).unwrap();
+    let mut recovered: EventAdmissionSubmission = serde_json::from_slice(&original).unwrap();
+    let rebound = verified.rebind(recovered.clone()).unwrap();
+    assert_eq!(canonical::canonical_json_bytes(&rebound).unwrap(), original);
     assert_eq!(
-        canonical::canonical_json_bytes(&unit.request).unwrap(),
-        original
-    );
-    assert_eq!(
-        canonical::canonical_json_bytes(&unit.request.event).unwrap(),
+        canonical::canonical_json_bytes(&rebound.wire().event).unwrap(),
         event_bytes
     );
-    let encoded = canonical::canonical_json_bytes(&unit).unwrap();
-    let mut recovered: PreparedEventUnit = serde_json::from_slice(&encoded).unwrap();
-    recovered.validate().unwrap();
-    assert_eq!(
-        canonical::canonical_json_bytes(&recovered).unwrap(),
-        encoded
-    );
-    recovered.request.approval_signatures = None;
-    assert!(recovered.validate().is_err());
-    println!("{}", canonical::canonical_sha256(&unit).unwrap());
+    assert_eq!(canonical::canonical_sha256(&rebound).unwrap(), digest);
+    recovered.approval_signatures = None;
+    assert_ne!(canonical::canonical_sha256(&recovered).unwrap(), digest);
+    recovered.event = encrypted_event();
+    assert!(verified.rebind(recovered).is_err());
+    println!("{digest}");
 }

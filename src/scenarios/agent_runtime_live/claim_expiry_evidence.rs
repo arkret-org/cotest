@@ -115,7 +115,8 @@ pub(super) async fn replacement_material_with_scope(
     if let Some(scope) = scope {
         authorization.agent_key_scope = scope;
     }
-    authorization.key_id = NonEmptyString::new(
+    authorization.runtime_installation_id = None;
+    authorization.key_id = arkret_wire::AgentKeyId::new(
         method
             .as_str()
             .split_once('#')

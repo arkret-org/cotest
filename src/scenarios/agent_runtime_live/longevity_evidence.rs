@@ -339,10 +339,8 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     )
     .await?;
     let mut changed_key = next.clone();
-    changed_key.key_id = "unpaired-replacement-key"
-        .to_owned()
-        .try_into()
-        .map_err(anyhow::Error::msg)?;
+    changed_key.key_id =
+        arkret_wire::AgentKeyId::new("unpaired-replacement-key").map_err(anyhow::Error::msg)?;
     refuse_without_effects(
         &controller,
         renewal(&controller, &agent, &changed_key)?,

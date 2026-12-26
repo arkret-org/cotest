@@ -77,7 +77,7 @@ export function buildSignalEnvelope(args: {
   const envelope: Record<string, unknown> = {
     scope_ref: args.scopeRef ?? { kind: "realm", realm_id: args.realmId },
     sender_actor_id: accountActorId(args.actorId),
-    sender_device_id: args.deviceId,
+    sender_endpoint: { kind: "device", device_id: args.deviceId },
     authority_commit_id:
       "ak:stream_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS",
     signal_class: signalClass,
@@ -128,13 +128,15 @@ export function finalizeSignalEnvelopeProof(envelope: Record<string, unknown>): 
     context: "ak.signal_proof.v1",
     envelope_digest: envelopeDigest,
     sender_actor_id: envelope.sender_actor_id,
-    sender_device_id: envelope.sender_device_id,
+    sender_endpoint: envelope.sender_endpoint,
     verification_method: proof.verification_method,
     created_at: envelope.sent_at,
+    ...(proof.domain !== undefined ? { domain: proof.domain } : {}),
+    ...(proof.audience !== undefined ? { audience: proof.audience } : {}),
   };
-  const signingInput = canonicalJson(bindingObject);
+  const signingInput = bindingObject.context + "\n" + canonicalJson(bindingObject);
   const actorId = eventPrincipalId({ actor_id: envelope.sender_actor_id });
-  const deviceId = String(envelope.sender_device_id);
+  const deviceId = String((envelope.sender_endpoint as { device_id: string }).device_id);
   const signature = signWithRegisteredEventSigner(
     actorId,
     String(proof.verification_method),
@@ -173,7 +175,7 @@ export async function prepareSignalEnvelope(
   const realmId = signalRealm(envelope);
   if (!realmId) throw new Error("Signal requires a Realm or Realm-backed Call");
   const actorId = eventPrincipalId({ actor_id: envelope.sender_actor_id });
-  const deviceId = String(envelope.sender_device_id);
+  const deviceId = String((envelope.sender_endpoint as { device_id: string }).device_id);
   requiredEventVerificationMethod(actorId, deviceId);
   const scopeRef = envelope.scope_ref as Record<string, unknown>;
   // Installing a Welcome can ACK accepted material. Complete that work before

@@ -28,7 +28,10 @@ fn admission_revoke(
 ) -> KeyPackagesRevokeRequestBody {
     KeyPackagesRevokeRequestBody {
         keypackage_refs: refs,
-        device_id: authority.device_id.clone(),
+        endpoint: arkret_wire::EndpointId::Device {
+            device_id: authority.device_id.clone(),
+        },
+        agent_key_authorize_event_id: None,
         reason: None,
     }
 }
@@ -140,7 +143,9 @@ pub(super) async fn keypackage_admission(
     )
     .unwrap();
     let mut wrong_device = admission_upload(&identity, &recipient, &seed, false);
-    wrong_device.device_id = Some(authority.device_id.clone());
+    wrong_device.endpoint = arkret_wire::EndpointId::Device {
+        device_id: authority.device_id.clone(),
+    };
     let before = boxed_step(|| obligation_mls_footprint(fixture)).await;
     let (status, problem) = boxed_step(|| {
         obligation_recipient_post(
@@ -252,10 +257,14 @@ pub(super) async fn keypackage_admission(
         vec![first_ref.clone(), second_ref.clone()],
     );
     let mut wrong = revoke.clone();
-    wrong.device_id = authority.device_id.clone();
+    wrong.endpoint = arkret_wire::EndpointId::Device {
+        device_id: authority.device_id.clone(),
+    };
     let mut other_device = revoke.clone();
-    other_device.device_id =
-        arkret_wire::DeviceId::new(format!("ak:device:{}", uuid::Uuid::now_v7())).unwrap();
+    other_device.endpoint = arkret_wire::EndpointId::Device {
+        device_id: arkret_wire::DeviceId::new(format!("ak:device:{}", uuid::Uuid::now_v7()))
+            .unwrap(),
+    };
     let missing = format!("sha256:{}", "00".repeat(32));
     let unknown = admission_revoke(&recipient, &seed, vec![missing.clone()]);
     let mixed = admission_revoke(&recipient, &seed, vec![first_ref.clone(), missing]);
@@ -474,7 +483,7 @@ fn admission_signed_claim(
         // negotiated last-resort claim selects this Device's available pool.
         target_keypackage_ref: (!last_resort)
             .then(|| arkret_wire::KeyPackageRef::new(reference).unwrap()),
-        target_agent_id: None,
+        target_agent_account_id: None,
         target_agent_verification_method: None,
         target_agent_key_authorize_event_id: None,
         timeout_ms: None,
@@ -625,7 +634,7 @@ async fn admission_native_last_resort(
     assert_eq!(claim.claims[0].last_resort, Some(true));
     assert_eq!(claim.claims[0].actor_id, recipient.actor_id);
     assert_eq!(
-        claim.claims[0].device_id.as_ref(),
+        claim.claims[0].endpoint.device_id(),
         Some(&recipient.device_id)
     );
     let current = coland_storage_postgres::PgMlsGroupCurrentStore {
@@ -788,11 +797,11 @@ async fn admission_native_last_resort(
         .unwrap(),
         claim_request_token: claim.claim_receipt.claim_request_token.clone(),
         keypackage_ref: arkret_wire::NonEmptyString::new(reference.clone()).unwrap(),
-        recipient: RecipientMlsDurableSigner::RealmDevice {
-            recipient_actor_id: recipient.actor_id.clone(),
-            recipient_device_id: recipient.device_id.clone(),
-            device_verification_method: recipient_method.clone(),
+        recipient_actor_id: recipient.actor_id.clone(),
+        recipient_endpoint: arkret_wire::EndpointId::Device {
+            device_id: recipient.device_id.clone(),
         },
+        authorization_event_id: claim.claims[0].authorization_event_id.clone(),
         recipient_id: fixture.state.service_core_id(),
         effective_scope: arkret_wire::ScopeRef::Realm {
             realm_id: fixture.realm.clone(),
@@ -1418,7 +1427,7 @@ async fn admission_claimed_target_fence(
     assert_eq!(claim.claims[0].actor_id, target.actor_id);
     assert_eq!(claim.claims[0].keypackage_ref, reference);
     assert_eq!(
-        claim.claims[0].device_id.as_ref(),
+        claim.claims[0].endpoint.device_id(),
         Some(&recipient.device_id)
     );
     let current = coland_storage_postgres::PgMlsGroupCurrentStore {

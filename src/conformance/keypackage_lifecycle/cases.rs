@@ -1286,15 +1286,19 @@ fn welcome_consume_ordering_case(case: &Value, tally: &mut Tally) -> Result<()> 
                     .to_owned(),
             )
             .map_err(|error| anyhow!(error))?,
-            recipient: arkret_models_crypto::RecipientMlsDurableSigner::Device {
-                recipient_account_id: recipient
+            recipient_actor_id: arkret_wire::ActorId::account(
+                recipient
                     .actor
                     .as_account_id()
                     .context("the recipient is an Account")?
                     .clone(),
-                recipient_device_id: recipient.device.clone(),
-                device_verification_method: recipient.method()?,
+            ),
+            recipient_endpoint: arkret_wire::EndpointId::Device {
+                device_id: recipient.device.clone(),
             },
+            authorization_event_id: "ak:event:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ape"
+                .parse()
+                .unwrap(),
             recipient_id: arkret_wire::DidCoreId::new(STATION.to_owned())?,
             effective_scope: arkret_wire::ScopeRef::realm(arkret_wire::RealmId::new(
                 FIXTURE_REALM.to_owned(),

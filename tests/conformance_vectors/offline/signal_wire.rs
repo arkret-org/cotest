@@ -66,8 +66,9 @@ impl Fixture {
         let alice = ArkretMlsIdentity::new_human_device(
             template.sender_actor_id.clone(),
             template
-                .sender_device_id
-                .clone()
+                .sender_endpoint
+                .device_id()
+                .cloned()
                 .context("fixture sender device")?,
             ArkretMlsSigner::from_ed25519_signing_key(SigningKey::from_bytes(&ALICE_SEED)),
         )?
@@ -78,8 +79,9 @@ impl Fixture {
                 .context("fixture sender account")?
                 .clone(),
             template
-                .sender_device_id
-                .clone()
+                .sender_endpoint
+                .device_id()
+                .cloned()
                 .context("fixture sender device")?,
             ALICE_SEED,
         )?)?;
@@ -148,7 +150,9 @@ fn template() -> Result<SignalEnvelope> {
             DidCoreId::new("ak:did_core:web:alice.example".to_owned())?,
             DidCoreId::new("ak:did_core:web:station-a.example".to_owned())?,
         )),
-        sender_device_id: Some(device.clone()),
+        sender_endpoint: arkret_wire::EndpointId::Device {
+            device_id: device.clone(),
+        },
         authority_commit_id: StreamCommitId::new(
             "ak:stream_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS".to_owned(),
         )?,
@@ -226,7 +230,7 @@ fn assert_aad_field_binding(signal: &SignalEnvelope) -> Result<usize> {
             serde_json::json!("ak:did_core:web:station-b.example"),
         ),
         (
-            "/sender_device_id",
+            "/sender_endpoint/device_id",
             serde_json::json!("ak:device:01904100-0000-7000-8000-cccccccccccc"),
         ),
         (

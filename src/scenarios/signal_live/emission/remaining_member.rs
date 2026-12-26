@@ -240,7 +240,7 @@ pub(crate) async fn exercise(
     };
     let (claim, ..) = claim_for(alice, x, y, &carol, &scope, 0x82).await?;
     ensure!(claim.claims.len() == 1 && claim.claims[0].actor_id == carol.actor);
-    ensure!(claim.claims[0].device_authorize_event_id.as_ref() == Some(&carol.authorize_event_id));
+    ensure!(claim.claims[0].authorization_event_id == carol.authorize_event_id);
     let dirty = current(urls[0], realm).await?;
     ensure!(
         dirty.epoch == 1

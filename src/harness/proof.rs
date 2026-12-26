@@ -185,7 +185,7 @@ mod tests {
                     "station_id": "ak:did_core:web:station-a.example"
                 }
             },
-            "sender_device_id": "ak:device:019f3b1c-76c8-7000-8000-000000000001",
+            "sender_endpoint": {"kind":"device","device_id":"ak:device:019f3b1c-76c8-7000-8000-000000000001"},
             "authority_commit_id": "ak:stream_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS",
             "signal_class": "session",
             "sent_at": "2026-07-07T00:00:00.000Z",
@@ -209,7 +209,7 @@ mod tests {
         let mut typed = arkret_wire::SignalEnvelope {
             scope_ref: serde_json::from_value(envelope["scope_ref"].take()).unwrap(),
             sender_actor_id: serde_json::from_value(envelope["sender_actor_id"].take()).unwrap(),
-            sender_device_id: serde_json::from_value(envelope["sender_device_id"].take()).unwrap(),
+            sender_endpoint: serde_json::from_value(envelope["sender_endpoint"].take()).unwrap(),
             authority_commit_id: serde_json::from_value(envelope["authority_commit_id"].take())
                 .unwrap(),
             signal_class: serde_json::from_value(envelope["signal_class"].take()).unwrap(),

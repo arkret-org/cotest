@@ -68,6 +68,25 @@ class CaptureSdkArtifactTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "same-build serde"):
             self.run_capture()
 
+    def test_seals_runtime_externs_via_their_sdk_crates(self):
+        deps = self.nodes[0]["deps"]
+        for name, via in (("jiff", "arkret_canonical"), ("ed25519_dalek", "arkret_crypto")):
+            edge = next(item for item in deps if item["name"] == name)
+            deps.remove(edge)
+            owner = via + "@3.0.0"
+            deps.append({"name": via, "pkg": owner})
+            self.nodes.append({"id": owner, "deps": [edge]})
+            path = self.library / f"lib{via}-current.rlib"
+            path.write_bytes(via.encode())
+            manifest = str(self.root / via / "Cargo.toml")
+            self.packages.append({"id": owner, "name": via, "manifest_path": manifest})
+            self.messages.insert(-1, dict(self.messages[1], package_id=owner, manifest_path=manifest,
+                                          target={"kind": ["lib"], "name": via}, filenames=[str(path)]))
+        sealed = json.loads(self.run_capture().read_text())
+        self.assertEqual(len(sealed["dependencies"]), 6)
+        for name in ("jiff", "ed25519_dalek"):
+            self.assertEqual(Path(sealed["externs"][name]).read_bytes(), name.encode())
+
     def test_rejects_a_missing_same_build_jiff(self):
         self.messages = [item for item in self.messages if item.get("package_id") != "jiff@3.0.0"]
         with self.assertRaisesRegex(ValueError, "same-build jiff"):

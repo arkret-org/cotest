@@ -631,12 +631,14 @@ async fn domain_case() -> Result<()> {
                 wrong_key,
                 reqwest::StatusCode::UNPROCESSABLE_ENTITY,
                 arkret_wire::ErrorCode::SchemaViolation,
+                None,
             ),
             (
                 "fresh same-scope Message target differs from inner Event target",
                 wrong_target,
                 reqwest::StatusCode::UNPROCESSABLE_ENTITY,
                 arkret_wire::ErrorCode::SchemaViolation,
+                None,
             ),
             // This whole original is unchanged since Q0 was current. The
             // fresh HTTP proof authenticates this attempt, not a new inner
@@ -645,7 +647,8 @@ async fn domain_case() -> Result<()> {
                 "unaccepted self-consistent old epoch/root/Q0 source",
                 old_pending,
                 reqwest::StatusCode::CONFLICT,
-                arkret_wire::ErrorCode::CasConflict,
+                arkret_wire::ErrorCode::FailedPrecondition,
+                Some(arkret_wire::ReasonCode::EPOCH_MISMATCH),
             ),
         ],
     )

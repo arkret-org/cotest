@@ -88,7 +88,8 @@ pub fn run_read_receipt_round_trip_vector() -> Result<()> {
     let body: Value = serde_json::from_slice(&bytes)?;
     for forbidden in [
         "realm_id",
-        "sender_device_id",
+        "sender_endpoint",
+        "device_id",
         "sent_at",
         "created_at",
         "receipt_kind",

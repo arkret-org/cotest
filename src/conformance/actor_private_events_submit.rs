@@ -803,7 +803,9 @@ impl Station {
                 let mut candidate = ReadCursorMarker {
                     winner_sequence: 1,
                     realm_id: realm_id.clone(),
-                    device_id: device.device_id,
+                    endpoint: arkret_wire::EndpointId::Device {
+                        device_id: device.device_id,
+                    },
                     read_scope: cursor.read_scope.clone(),
                     position: cursor.position.clone(),
                     updated_at: event.created_at,
@@ -813,12 +815,14 @@ impl Station {
                         if (
                             *old_rank,
                             current.position.hlc.as_str(),
-                            current.device_id.as_str(),
+                            arkret_canonical::canonical_json_bytes(&current.endpoint)
+                                .map_err(|_| ErrorCode::InternalError)?,
                             old_id.as_str(),
                         ) >= (
                             rank,
                             candidate.position.hlc.as_str(),
-                            candidate.device_id.as_str(),
+                            arkret_canonical::canonical_json_bytes(&candidate.endpoint)
+                                .map_err(|_| ErrorCode::InternalError)?,
                             event.event_id.as_str(),
                         ) =>
                     {

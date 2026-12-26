@@ -201,7 +201,7 @@ def run(args):
     supplements.append(compile_run("raw_security_create", """async fn invalid(client: &Client, request: &SecurityTransactionCreateRequestBody) {
         let _ = client.create_security_transaction(request).await;
     }\nfn main() {}""", False))
-    controls = [compile_run("prepared_batch_canonical_preserves_approval", "fn main() { assert_deferred_batch(); }", True)]
+    controls = [compile_run("verified_submission_preserves_approval", "fn main() { assert_submission_roundtrip(); }", True)]
     result["consumer_controls"] = controls
     result["bypass_supplements"] = supplements
     result["complete"] = all(item["passed"] for item in [inventory, *cases, *supplements, *controls])

@@ -760,12 +760,11 @@ async fn boundary_claim_native_recipient(
     assert_eq!(outcome.claims.len(), 1);
     assert_eq!(outcome.claims[0].actor_id, authority.actor_id);
     assert_eq!(
-        outcome.claims[0].device_id.as_ref(),
+        outcome.claims[0].endpoint.device_id(),
         Some(&authority.device_id)
     );
     assert_eq!(
-        outcome.claims[0].device_authorize_event_id.as_ref(),
-        Some(&authority.authorization_ref.event_id)
+        outcome.claims[0].authorization_event_id, authority.authorization_ref.event_id
     );
     (command, outcome)
 }
@@ -1614,7 +1613,7 @@ async fn boundary_human_pcr_handoff(
         received.claims[0].actor_id,
         ActorId::account(human.pcr.history.account.clone())
     );
-    assert_eq!(received.claims[0].device_id.as_ref(), Some(&target_id));
+    assert_eq!(received.claims[0].endpoint.device_id(), Some(&target_id));
     let before = boxed_step(|| obligation_mls_footprint(fixture)).await;
     let mut refused = boxed_step(|| {
         boundary_native_response(

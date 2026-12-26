@@ -181,7 +181,7 @@ enum Reader {
         device_id: DeviceId,
     },
     Agent {
-        agent_id: DidCoreId,
+        actor: ActorId,
         verification_method: DidUrl,
         authorize_event_id: EventId,
     },
@@ -268,7 +268,7 @@ impl World {
             readers.insert(
                 name.to_owned(),
                 Reader::Agent {
-                    agent_id: agent.principal_id.clone(),
+                    actor: ActorId::account(agent.clone()),
                     verification_method: agent_method.clone(),
                     authorize_event_id: event_id(seed),
                 },
@@ -349,10 +349,7 @@ impl World {
         request: &KeyPackagesClaimRequestBody,
     ) -> Result<KeyPackageClaimRecord> {
         let bytes = arkret_canonical::base64url_decode(&keypackage.keypackage)?;
-        let (device, agent) = match endpoint {
-            ClaimedEndpoint::BobDevice => (Some(self.bob_device.clone()), None),
-            ClaimedEndpoint::Agent => (None, Some(self.agent.principal_id.clone())),
-        };
+
         let (recipient, authorization_event_ref) = match endpoint {
             ClaimedEndpoint::BobDevice => (
                 EndpointId::Device {
@@ -404,20 +401,21 @@ impl World {
         proof.signature.signature =
             Base64UrlString::new(arkret_canonical::base64url_encode(signature.to_bytes()))
                 .map_err(anyhow::Error::msg)?;
-        Ok(KeyPackageClaimRecord {
-            claim_attestation: proof,
-            claim_id: claim_id.to_owned(),
-            keypackage_ref: arkret_canonical::sha256_digest(&bytes),
-            actor_id: keypackage.actor_id.clone(),
-            device_id: device.clone(),
-            agent_verification_method: agent.as_ref().map(|_| self.agent_method.clone()),
-            keypackage: keypackage.keypackage.clone(),
-            capabilities: keypackage.capabilities.clone(),
-            device_authorize_event_id: device.map(|_| event_id(BOB_AUTHORIZE)),
-            agent_key_authorize_event_id: agent.map(|_| event_id(AGENT_AUTHORIZE)),
-            expires_at: self.claim_expires_at,
-            revocation_status: None,
-            last_resort: None,
+        Ok({
+            let claim_attestation = proof;
+            KeyPackageClaimRecord {
+                endpoint: claim_attestation.endpoint.clone(),
+                authorization_event_id: claim_attestation.authorization_event_ref.clone(),
+                claim_attestation,
+                claim_id: claim_id.to_owned(),
+                keypackage_ref: arkret_canonical::sha256_digest(&bytes),
+                actor_id: keypackage.actor_id.clone(),
+                keypackage: keypackage.keypackage.clone(),
+                capabilities: keypackage.capabilities.clone(),
+                expires_at: self.claim_expires_at,
+                revocation_status: None,
+                last_resort: None,
+            }
         })
     }
 
@@ -487,7 +485,7 @@ impl World {
             expires_at: self.claim_expires_at,
             target_device_ids,
             target_keypackage_ref: None,
-            target_agent_id: agent.map(|()| self.agent.principal_id.clone()),
+            target_agent_account_id: agent.map(|()| self.agent.clone()),
             target_agent_verification_method: agent.map(|()| self.agent_method.clone()),
             target_agent_key_authorize_event_id: agent.map(|()| event_id(AGENT_AUTHORIZE)),
             timeout_ms: None,
@@ -731,19 +729,16 @@ impl Station {
 fn names_reader(record: &KeyPackageClaimRecord, reader: &Reader) -> bool {
     match reader {
         Reader::Device { actor, device_id } => {
-            &record.actor_id == actor
-                && record.device_id.as_ref() == Some(device_id)
-                && record.agent_verification_method.is_none()
+            &record.actor_id == actor && record.endpoint.device_id() == Some(device_id)
         }
         Reader::Agent {
-            agent_id,
+            actor,
             verification_method,
             authorize_event_id,
         } => {
-            record.actor_id.signing_principal_id() == Some(agent_id)
-                && record.agent_verification_method.as_ref() == Some(verification_method)
-                && record.agent_key_authorize_event_id.as_ref() == Some(authorize_event_id)
-                && record.device_id.is_none()
+            &record.actor_id == actor
+                && record.endpoint.agent_verification_method() == Some(verification_method)
+                && &record.authorization_event_id == authorize_event_id
         }
     }
 }
@@ -932,11 +927,13 @@ impl Recipient {
             let consume = garth::mls::signed_welcome_consume(
                 &add.welcome,
                 &outcome,
-                arkret_models_crypto::RecipientMlsDurableSigner::Device {
-                    recipient_account_id: world.bob.clone(),
-                    recipient_device_id: world.bob_device.clone(),
-                    device_verification_method: method,
-                },
+                (
+                    arkret_wire::ActorId::account(world.bob.clone()),
+                    arkret_wire::EndpointId::Device {
+                        device_id: world.bob_device.clone(),
+                    },
+                    method,
+                ),
                 &world.station_id,
                 restored.epoch(),
                 now,

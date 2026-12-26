@@ -5595,7 +5595,7 @@ export type ContactRequestResponseBody = {
   "acceptance_receipt_digest": string;
 } | {
   "status": "failed";
-  "reason_code": "contact_idempotency_conflict" | "contact_round_conflict" | "contact_lineage_conflict" | "contact_terminal" | "contact_scope_stale";
+  "reason_code": "contact_round_conflict" | "contact_terminal";
 };
 
 /** `contact-operations.schema.json#/$defs/contact_respond_response_body` — closed object schema. */
@@ -5606,7 +5606,7 @@ export type ContactRespondResponseBody = {
   "revision": number;
 } | {
   "status": "failed";
-  "reason_code": "contact_idempotency_conflict" | "contact_round_conflict" | "contact_lineage_conflict" | "contact_terminal" | "contact_scope_stale";
+  "reason_code": "contact_round_conflict" | "contact_terminal";
 };
 
 /** `contact-operations.schema.json#/$defs/contact_reject_response_body` — closed object schema. */
@@ -5615,7 +5615,7 @@ export type ContactRejectResponseBody = {
   "acceptance_receipt_digest": string;
 } | {
   "status": "failed";
-  "reason_code": "contact_idempotency_conflict" | "contact_round_conflict" | "contact_lineage_conflict" | "contact_terminal" | "contact_scope_stale";
+  "reason_code": "contact_round_conflict" | "contact_terminal";
 };
 
 /** `contact-operations.schema.json#/$defs/contact_scope_update_response_body` — closed object schema. */
@@ -5625,7 +5625,7 @@ export type ContactScopeUpdateResponseBody = {
   "revision": number;
 } | {
   "status": "failed";
-  "reason_code": "contact_idempotency_conflict" | "contact_round_conflict" | "contact_lineage_conflict" | "contact_terminal" | "contact_scope_stale";
+  "reason_code": "contact_round_conflict" | "contact_terminal";
 };
 
 /** `contact-operations.schema.json#/$defs/contact_tombstone_response_body` — closed object schema. */
@@ -5635,7 +5635,7 @@ export type ContactTombstoneResponseBody = {
   "revision": number;
 } | {
   "status": "failed";
-  "reason_code": "contact_idempotency_conflict" | "contact_round_conflict" | "contact_lineage_conflict" | "contact_terminal" | "contact_scope_stale";
+  "reason_code": "contact_round_conflict" | "contact_terminal";
 };
 
 /** `common-ids.schema.json#/$defs/actor_id` — closed object schema. */
@@ -5749,20 +5749,96 @@ export type SidecarEnsureResponseBody = {
   };
   "claimed_agent_keypackages": Array<{
     "claims": Array<{
-      "actor_id"?: {
+      "claim_id": string;
+      "keypackage_ref": string;
+      "actor_id": {
         "kind": "account";
         [key: string]: unknown;
       } | {
         "kind": "realm";
         [key: string]: unknown;
       };
-      [key: string]: unknown;
-    } | {
-      "actor_id"?: {
-        "kind": "account";
-        [key: string]: unknown;
+      "endpoint": {
+        "kind": "device";
+        "device_id": string;
+      } | {
+        "kind": "agent_runtime";
+        "verification_method": string;
       };
-      [key: string]: unknown;
+      "authorization_event_id": string;
+      "keypackage": string;
+      "capabilities": string[];
+      "expires_at": string;
+      "revocation_status"?: "active" | "expired" | "revoked" | "principal_deactivated" | "device_revoked";
+      "last_resort_only"?: boolean;
+      "claim_attestation": {
+        "issuer_station_id": string;
+        "source_station_id": string;
+        "claim_request_token": string;
+        "request_digest": string;
+        "claim_id": string;
+        "intended_scope": {
+          "kind": "realm";
+          "realm_id": string;
+        } | {
+          "kind": "call";
+          "parent_scope": {
+            "kind": "realm";
+            "realm_id": string;
+          };
+          "call_id": string;
+        };
+        "mls_group_id": string;
+        "target_membership_commit_id"?: string;
+        "requester_actor_id": {
+          "kind": "account";
+          "account_id": {
+            "principal_id": string;
+            "station_id": string;
+          };
+        } | {
+          "kind": "service";
+          "service_id": string;
+        } | {
+          "kind": "realm";
+          "realm_actor_id": {
+            "realm_id": string;
+            "bot_id": string;
+          };
+        } | {
+          "kind": "ghost";
+          "realm_ghost_id": {
+            "realm_id": string;
+            "ghost_id": string;
+          };
+        };
+        "actor_id": {
+          "kind": "account";
+          [key: string]: unknown;
+        } | {
+          "kind": "realm";
+          [key: string]: unknown;
+        };
+        "endpoint": {
+          "kind": "device";
+          "device_id": string;
+        } | {
+          "kind": "agent_runtime";
+          "verification_method": string;
+        };
+        "authorization_event_id": string;
+        "keypackage_ref": string;
+        "leaf_signature_key_base64url": string;
+        "claim_authority_ref"?: string;
+        "claimed_at": string;
+        "expires_at": string;
+        "leaf_allocation_digest"?: string;
+        "endpoint_bundle_ref"?: string;
+        "signature": {
+          "verification_method": string;
+          "signature": string;
+        };
+      };
     }>;
     "claim_receipt": {
       "claim_request_token": string;
@@ -5887,7 +5963,7 @@ export type SidecarEnsureResponseBody = {
                 } | {
                   "kind": "owned_agent_runtime";
                   "agent_id": string;
-                  "key_id": string | unknown;
+                  "key_id": string;
                   "verification_method": string;
                   "signing_key": string;
                   "agent_key_scope_digest": string;
@@ -5976,7 +6052,7 @@ export type SidecarEnsureResponseBody = {
                 } | {
                   "kind": "owned_agent_runtime";
                   "agent_id": string;
-                  "key_id": string | unknown;
+                  "key_id": string;
                   "verification_method": string;
                   "signing_key": string;
                   "agent_key_scope_digest": string;
@@ -6014,7 +6090,7 @@ export type SidecarEnsureResponseBody = {
                 } | {
                   "kind": "owned_agent_runtime";
                   "agent_id": string;
-                  "key_id": string | unknown;
+                  "key_id": string;
                   "verification_method": string;
                   "signing_key": string;
                   "agent_key_scope_digest": string;
@@ -6051,7 +6127,7 @@ export type SidecarEnsureResponseBody = {
           } | {
             "kind": "owned_agent_runtime";
             "agent_id": string;
-            "key_id": string | unknown;
+            "key_id": string;
             "verification_method": string;
             "signing_key": string;
             "agent_key_scope_digest": string;
@@ -6252,20 +6328,96 @@ export type SidecarEnsureResponseBody = {
   };
   "claimed_agent_keypackages": Array<{
     "claims": Array<{
-      "actor_id"?: {
+      "claim_id": string;
+      "keypackage_ref": string;
+      "actor_id": {
         "kind": "account";
         [key: string]: unknown;
       } | {
         "kind": "realm";
         [key: string]: unknown;
       };
-      [key: string]: unknown;
-    } | {
-      "actor_id"?: {
-        "kind": "account";
-        [key: string]: unknown;
+      "endpoint": {
+        "kind": "device";
+        "device_id": string;
+      } | {
+        "kind": "agent_runtime";
+        "verification_method": string;
       };
-      [key: string]: unknown;
+      "authorization_event_id": string;
+      "keypackage": string;
+      "capabilities": string[];
+      "expires_at": string;
+      "revocation_status"?: "active" | "expired" | "revoked" | "principal_deactivated" | "device_revoked";
+      "last_resort_only"?: boolean;
+      "claim_attestation": {
+        "issuer_station_id": string;
+        "source_station_id": string;
+        "claim_request_token": string;
+        "request_digest": string;
+        "claim_id": string;
+        "intended_scope": {
+          "kind": "realm";
+          "realm_id": string;
+        } | {
+          "kind": "call";
+          "parent_scope": {
+            "kind": "realm";
+            "realm_id": string;
+          };
+          "call_id": string;
+        };
+        "mls_group_id": string;
+        "target_membership_commit_id"?: string;
+        "requester_actor_id": {
+          "kind": "account";
+          "account_id": {
+            "principal_id": string;
+            "station_id": string;
+          };
+        } | {
+          "kind": "service";
+          "service_id": string;
+        } | {
+          "kind": "realm";
+          "realm_actor_id": {
+            "realm_id": string;
+            "bot_id": string;
+          };
+        } | {
+          "kind": "ghost";
+          "realm_ghost_id": {
+            "realm_id": string;
+            "ghost_id": string;
+          };
+        };
+        "actor_id": {
+          "kind": "account";
+          [key: string]: unknown;
+        } | {
+          "kind": "realm";
+          [key: string]: unknown;
+        };
+        "endpoint": {
+          "kind": "device";
+          "device_id": string;
+        } | {
+          "kind": "agent_runtime";
+          "verification_method": string;
+        };
+        "authorization_event_id": string;
+        "keypackage_ref": string;
+        "leaf_signature_key_base64url": string;
+        "claim_authority_ref"?: string;
+        "claimed_at": string;
+        "expires_at": string;
+        "leaf_allocation_digest"?: string;
+        "endpoint_bundle_ref"?: string;
+        "signature": {
+          "verification_method": string;
+          "signature": string;
+        };
+      };
     }>;
     "claim_receipt": {
       "claim_request_token": string;
@@ -6390,7 +6542,7 @@ export type SidecarEnsureResponseBody = {
                 } | {
                   "kind": "owned_agent_runtime";
                   "agent_id": string;
-                  "key_id": string | unknown;
+                  "key_id": string;
                   "verification_method": string;
                   "signing_key": string;
                   "agent_key_scope_digest": string;
@@ -6479,7 +6631,7 @@ export type SidecarEnsureResponseBody = {
                 } | {
                   "kind": "owned_agent_runtime";
                   "agent_id": string;
-                  "key_id": string | unknown;
+                  "key_id": string;
                   "verification_method": string;
                   "signing_key": string;
                   "agent_key_scope_digest": string;
@@ -6517,7 +6669,7 @@ export type SidecarEnsureResponseBody = {
                 } | {
                   "kind": "owned_agent_runtime";
                   "agent_id": string;
-                  "key_id": string | unknown;
+                  "key_id": string;
                   "verification_method": string;
                   "signing_key": string;
                   "agent_key_scope_digest": string;
@@ -6554,7 +6706,7 @@ export type SidecarEnsureResponseBody = {
           } | {
             "kind": "owned_agent_runtime";
             "agent_id": string;
-            "key_id": string | unknown;
+            "key_id": string;
             "verification_method": string;
             "signing_key": string;
             "agent_key_scope_digest": string;
@@ -6762,7 +6914,13 @@ export type ActorPrivateEventSubmitResponseBody = {
   "accepted_event_id": string;
   "marker": {
     "realm_id": string;
-    "device_id": string;
+    "endpoint": {
+      "kind": "device";
+      "device_id": string;
+    } | {
+      "kind": "agent_runtime";
+      "verification_method": string;
+    };
     "read_scope": {
       "kind": "realm" | "space" | "strand" | "thread";
       "container_ref"?: string;
@@ -9306,6 +9464,7 @@ export type EventAdmissionSubmission = {
       "station_id": string;
     };
     "principal_control_realm_id": string;
+    "runtime_installation_id"?: string;
     "public_key": {
       "kty": "OKP";
       "algorithm": "Ed25519";

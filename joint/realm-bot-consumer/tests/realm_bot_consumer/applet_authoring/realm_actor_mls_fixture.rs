@@ -626,7 +626,7 @@ fn claim_request_with_lifetime(
         expires_at: at + lifetime,
         target_device_ids: vec![target.pcr.history.founding_device_id.clone()],
         target_keypackage_ref: Some(arkret_wire::KeyPackageRef::new(keypackage).unwrap()),
-        target_agent_id: None,
+        target_agent_account_id: None,
         target_agent_verification_method: None,
         target_agent_key_authorize_event_id: None,
         timeout_ms: None,
@@ -1940,11 +1940,11 @@ async fn receive_and_consume(
         claim_request_token: claim.claim_receipt.claim_request_token.clone(),
         keypackage_ref: arkret_wire::NonEmptyString::new(claim.claims[0].keypackage_ref.clone())
             .unwrap(),
-        recipient: RecipientMlsDurableSigner::Device {
-            recipient_account_id: recipient.pcr.history.account.clone(),
-            recipient_device_id: recipient.pcr.history.founding_device_id.clone(),
-            device_verification_method: recipient.pcr.history.device_verification_method.clone(),
+        recipient_actor_id: arkret_wire::ActorId::account(recipient.pcr.history.account.clone()),
+        recipient_endpoint: arkret_wire::EndpointId::Device {
+            device_id: recipient.pcr.history.founding_device_id.clone(),
         },
+        authorization_event_id: claim.claims[0].authorization_event_id.clone(),
         recipient_id: recipient.state.service_core_id(),
         effective_scope: queued.effective_scope.clone(),
         mls_epoch: restored.epoch(),
@@ -2249,7 +2249,7 @@ async fn human_adds_runtime_to_group_in_authority(
         expires_at: at + jiff::SignedDuration::from_mins(4),
         target_device_ids: vec![device.device_id.clone()],
         target_keypackage_ref: None,
-        target_agent_id: None,
+        target_agent_account_id: None,
         target_agent_verification_method: None,
         target_agent_key_authorize_event_id: None,
         timeout_ms: None,

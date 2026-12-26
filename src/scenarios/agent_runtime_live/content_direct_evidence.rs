@@ -222,6 +222,7 @@ pub async fn run_agent_content_direct_production()
     let controller = &deployment.controller;
     let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope([
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_REVOKE_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_READ_SCAN_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
         ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,

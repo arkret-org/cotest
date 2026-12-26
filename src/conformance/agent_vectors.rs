@@ -367,6 +367,7 @@ pub fn run_agent_runtime_key_authorization_vector() -> Result<()> {
         &claim.agent_account_id,
         &claim.controller_account_id,
         &claim.principal_control_realm_id,
+        claim.runtime_installation_id.as_ref(),
         &key,
         claim.proof_of_possession.created_at,
         claim.proof_of_possession.expires_at,
@@ -942,6 +943,7 @@ pub fn validate_agent_human_approval_http_response(status: u16, body: &Value) ->
         "title",
         "status",
         "detail",
+        "recovery_class",
         "reason_code",
         "approval_request_handle",
     ] {
@@ -957,12 +959,15 @@ pub fn validate_agent_human_approval_http_response(status: u16, body: &Value) ->
                 | "status"
                 | "detail"
                 | "instance"
+                | "recovery_class"
                 | "reason_code"
                 | "approval_request_handle"
         )
     }) {
         bail!("human-approval problem contains an unknown extension");
     }
+    serde_json::from_value::<Problem>(body.clone())
+        .context("validate human-approval problem and registered recovery class")?;
     if body.get("type").and_then(Value::as_str)
         != Some("https://arkret.org/problems/claim_required")
     {
@@ -1065,6 +1070,17 @@ pub fn run_agent_human_approval_required_vector() -> Result<()> {
     if validate_agent_human_approval_http_response(403, &response)? != approval_request_handle {
         bail!("human-approval response changed the opaque correlation handle");
     }
+    for (key, expected) in details
+        .as_object()
+        .ok_or_else(|| anyhow!("human-approval expected error must be an object"))?
+    {
+        if response.get(key) != Some(expected) {
+            bail!("human-approval response differs from fixture at {key}");
+        }
+    }
+    if response["recovery_class"] != "await_external_gate" {
+        bail!("human approval must wait for an external gate");
+    }
 
     let forbidden = case
         .get("forbidden_runtime_challenges")
@@ -1079,6 +1095,19 @@ pub fn run_agent_human_approval_required_vector() -> Result<()> {
         }
     }
 
+    let mut missing_class = response.clone();
+    missing_class
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("human-approval response must be an object"))?
+        .remove("recovery_class");
+    if validate_agent_human_approval_http_response(403, &missing_class).is_ok() {
+        bail!("human approval without a recovery class was accepted");
+    }
+    let mut wrong_class = response.clone();
+    wrong_class["recovery_class"] = Value::String("fail_terminal_no_retry".to_owned());
+    if validate_agent_human_approval_http_response(403, &wrong_class).is_ok() {
+        bail!("human approval with a different recovery class was accepted");
+    }
     let mut flat = response.clone();
     flat["unexpected_extension"] = Value::String("human_approval_required".to_owned());
     if validate_agent_human_approval_http_response(403, &flat).is_ok() {

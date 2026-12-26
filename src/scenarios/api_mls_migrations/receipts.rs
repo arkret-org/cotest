@@ -392,7 +392,9 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         5,
     )?;
     unjoined.sender_actor_id = outsider.actor.clone();
-    unjoined.sender_device_id = Some(outsider.device.clone());
+    unjoined.sender_endpoint = arkret_wire::EndpointId::Device {
+        device_id: outsider.device.clone(),
+    };
     unjoined.proof.verification_method = outsider.method.clone();
     crate::harness::attach_signal_proof(&mut unjoined, &outsider.key);
     refused(&outsider.client, &unjoined, "signal_class_denied").await?;

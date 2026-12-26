@@ -193,7 +193,8 @@ async fn refused(
         status,
         code,
     )
-    .await?;
+    .await?
+    .validate()?;
     ensure_never_committed(
         client,
         &event.event_id,
@@ -244,7 +245,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         &alice,
         &event(&alice, &realm, &premature_revision).await?,
         StatusCode::CONFLICT,
-        "cas_conflict",
+        "commit_revision_mismatch",
     )
     .await?;
     ensure!(
@@ -361,7 +362,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
             &alice,
             &event(&alice, &realm, &payload).await?,
             StatusCode::CONFLICT,
-            "cas_conflict",
+            "commit_revision_mismatch",
         )
         .await?;
         current(read(&alice, &request, 0).await?, &first, first_value)?;
@@ -396,7 +397,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         &alice,
         &event(&alice, &realm, &initial).await?,
         StatusCode::CONFLICT,
-        "cas_conflict",
+        "commit_revision_mismatch",
     )
     .await?;
     let restored_payload =
@@ -615,7 +616,10 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
             StatusCode::CONFLICT => {
                 let problem: serde_json::Value = reply.json().await?;
                 ensure!(
-                    problem["type"] == "https://arkret.org/problems/cas_conflict",
+                    problem["type"] == "https://arkret.org/problems/failed_precondition"
+                        && problem["status"] == 409
+                        && problem["reason_code"] == "commit_revision_mismatch"
+                        && problem["recovery_class"] == "resync_state_and_rebase",
                     "unexpected CAS race conflict: {problem}"
                 );
                 loser = Some(index);
@@ -641,7 +645,10 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
                 );
                 let problem: serde_json::Value = retry.json().await?;
                 ensure!(
-                    problem["type"] == "https://arkret.org/problems/cas_conflict",
+                    problem["type"] == "https://arkret.org/problems/failed_precondition"
+                        && problem["status"] == 409
+                        && problem["reason_code"] == "commit_revision_mismatch"
+                        && problem["recovery_class"] == "resync_state_and_rebase",
                     "exact CAS loser retry did not re-evaluate the current value: {problem}"
                 );
                 loser = Some(index);

@@ -145,7 +145,8 @@ impl GrantContinuity {
         let problem: arkret_wire::Problem = response.json().await?;
         ensure!(
             status == reqwest::StatusCode::CONFLICT
-                && problem.error_code() == Some(ErrorCode::CasConflict),
+                && problem.error_code() == Some(ErrorCode::FailedPrecondition)
+                && problem.diagnostic_code() == arkret_wire::ReasonCode::COMMIT_REVISION_MISMATCH,
             "old signed write was not refused by actual CAS after row advance: {status} {problem:?}"
         );
         ensure!(

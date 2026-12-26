@@ -1059,11 +1059,11 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         claim_request_token: carol_claim.claim_receipt.claim_request_token.clone(),
         keypackage_ref: arkret_wire::NonEmptyString::new(claim.keypackage_ref.clone())
             .map_err(anyhow::Error::msg)?,
-        recipient: arkret_models_crypto::RecipientMlsDurableSigner::Device {
-            recipient_account_id: carol.account.clone(),
-            recipient_device_id: carol.device.clone(),
-            device_verification_method: carol.method.clone(),
+        recipient_actor_id: arkret_wire::ActorId::account(carol.account.clone()),
+        recipient_endpoint: arkret_wire::EndpointId::Device {
+            device_id: carol.device.clone(),
         },
+        authorization_event_id: claim.authorization_event_id.clone(),
         recipient_id: y.service_id().clone(),
         effective_scope: arkret_wire::ScopeRef::realm(realm_id.clone()),
         mls_epoch: 1,
@@ -1691,7 +1691,7 @@ async fn peer_claim_at_destination(
     agent_selector.target_membership_commit_id = None;
     agent_selector.target_account_id = None;
     agent_selector.target_device_ids.clear();
-    agent_selector.target_agent_id = Some(target.account.principal_id.clone());
+    agent_selector.target_agent_account_id = Some(target.account.clone());
     agent_selector.target_agent_verification_method = Some(target.method.clone());
     agent_selector.target_agent_key_authorize_event_id = Some(target.authorize_event_id.clone());
     super::mls_lifecycle_live::sign_device_claim(requester, &mut agent_selector)?;

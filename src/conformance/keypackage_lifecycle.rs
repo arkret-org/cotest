@@ -106,8 +106,43 @@ struct KeypackageLifecycleFixture {
     security_evidence: Vec<super::SecurityEvidenceRow>,
     unsigned_selector_transcripts: Vec<Value>,
     upload_replay_cases: Vec<UploadReplayCase>,
+    runtime_revocation: RuntimeRevocation,
     cases: Vec<Value>,
     expiry_security_case: ExpirySecurityCase,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuntimeRevocation {
+    authenticated_actor: arkret_wire::ActorId,
+    request: arkret_models_crypto::KeyPackagesRevokeRequestBody,
+    inventory: Vec<String>,
+    expected: Value,
+}
+
+impl RuntimeRevocation {
+    fn validate(&self) -> Result<()> {
+        let method = self
+            .request
+            .endpoint
+            .agent_verification_method()
+            .context("missing Agent runtime endpoint")?;
+        let (did, _) = method
+            .as_str()
+            .split_once('#')
+            .context("missing runtime fragment")?;
+        let principal =
+            arkret_wire::project_did_to_core_id(&arkret_wire::Did::new(did.to_owned())?)?;
+        if self.authenticated_actor.require_signing_principal_id()? != &principal
+            || self.request.agent_key_authorize_event_id.is_none()
+            || self.request.keypackage_refs.len() != 1
+            || self.inventory != ["published", "last_resort_only"]
+            || self.expected != json!({"state":"revoked","writes":1,"replays":1})
+        {
+            bail!("runtime KeyPackage revocation authority or replay contract changed");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -234,6 +269,7 @@ fn validate_keypackage_lifecycle_fixture_metadata(
     }
 
     validate_upload_replay(&fixture.upload_replay_cases)?;
+    fixture.runtime_revocation.validate()?;
     let covers = &fixture.covers_vectors;
     let cases = &fixture.cases;
 
@@ -349,10 +385,10 @@ fn claim_record_value(input: ClaimRecordInput<'_>) -> Value {
                 "station_id": "ak:did_core:webvh:z6mkfixtureservice"
             }
         },
-        "device_id": device_id.as_str(),
+        "endpoint":{"kind":"device","device_id":device_id.as_str()},
         "keypackage": "AQID",
         "capabilities": ["ak.content.v1"],
-        "device_authorize_event_id": device_authorize_event_id,
+        "authorization_event_id":device_authorize_event_id,
         "expires_at": arkret_canonical::format_timestamp_canonical(expires_at),
         "revocation_status": "active"
     });
@@ -369,7 +405,7 @@ fn claim_outcome_value(record: Value, realm: &RealmId, allow_last_resort: bool) 
     let mut request = json!({
         "claim_request_token": "AAAAAAAAAAAAAAAAAAAAAA",
         "target_account_id": record["actor_id"]["account_id"],
-        "target_device_ids": [record["device_id"]],
+        "target_device_ids": [record["endpoint"]["device_id"]],
         "intended_scope": scope,
         "requester_account_id": {
             "principal_id": "ak:did_core:webvh:z6mkfixture",
@@ -394,7 +430,7 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
     let leaf = SigningKey::from_bytes(&[44; 32]).verifying_key();
     let bundle = arkret_crypto::test_support::codec_only_anchor(
         serde_json::from_value(record["actor_id"]["account_id"].clone())?,
-        serde_json::from_value(record["device_id"].clone())?,
+        serde_json::from_value(record["endpoint"]["device_id"].clone())?,
         [44; 32],
     )?;
     let method = format!(
@@ -419,8 +455,8 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
         "mls_group_id": request["mls_group_id"],
         "requester_actor_id": { "kind": "account", "account_id": request["requester_account_id"] },
         "actor_id": record["actor_id"],
-        "endpoint": { "kind": "device", "device_id": record["device_id"] },
-        "authorization_event_id": record["device_authorize_event_id"],
+        "endpoint": { "kind": "device", "device_id": record["endpoint"]["device_id"] },
+        "authorization_event_id": record["authorization_event_id"],
         "keypackage_ref": record["keypackage_ref"],
         "leaf_signature_key_base64url": arkret_canonical::base64url_encode(leaf.to_bytes()),
         "claimed_at": arkret_canonical::format_timestamp_canonical(claimed_at),
@@ -1617,13 +1653,13 @@ fn validate_unsigned_selector_transcripts(
         let exact_branch = match branch {
             "device" => {
                 !request.target_device_ids.is_empty()
-                    && request.target_agent_id.is_none()
+                    && request.target_agent_account_id.is_none()
                     && request.target_agent_verification_method.is_none()
                     && request.target_agent_key_authorize_event_id.is_none()
             }
             "agent" => {
                 request.target_device_ids.is_empty()
-                    && request.target_agent_id.is_some()
+                    && request.target_agent_account_id.is_some()
                     && request.target_agent_verification_method.is_some()
                     && request.target_agent_key_authorize_event_id.is_some()
             }

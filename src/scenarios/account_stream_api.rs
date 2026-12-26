@@ -290,10 +290,12 @@ pub async fn canonical_account_stream_api_migration() -> Result<()> {
         if let Some(streams) = bucket["streams"].as_array() {
             for stream in streams.iter().filter(|s| s["limited"] == true) {
                 declared_limited = true;
-                ensure!(
-                    stream["head_commit_ref"].is_string(),
-                    "truncated stream omitted its target head"
-                );
+                serde_json::from_value::<arkret_wire::StreamCommitId>(
+                    stream["head_commit_id"].clone(),
+                )
+                .context(
+                    "truncated stream omitted its target head or returned an invalid Commit ID",
+                )?;
             }
         }
     }

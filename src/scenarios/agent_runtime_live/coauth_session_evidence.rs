@@ -177,7 +177,7 @@ pub(super) fn build_runtime_session_request(
     let issued_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let unsigned = AgentSessionGrantSigningInput::new(
-        agent.clone(),
+        arkret_wire::AccountId::new(agent.clone(), station.service_id().clone()),
         operations
             .iter()
             .map(|operation| (*operation).to_owned())
@@ -937,7 +937,7 @@ pub(super) async fn expect_unavailable_content_issue(
     let identity =
         arkret_canonical::sha256_digest(arkret_canonical::canonical_json_bytes(&json!({
             "proof_kind": "agent_key_proof",
-            "principal_id": body.principal_id,
+            "agent_account_id": body.agent_account_id,
             "authorization_ref": body.agent_key_authorization_ref,
             "verification_method": body.proof.verification_method,
             "challenge": body.proof.challenge,

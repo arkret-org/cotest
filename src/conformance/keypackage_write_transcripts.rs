@@ -67,7 +67,7 @@ pub fn run_keypackage_write_transcripts_suite() -> Result<SuiteExecutionResult> 
                 )
             } else {
                 use arkret_models_crypto::KeyPackagesUploadRequestBody as Body;
-                let role = if request.get("agent_verification_method").is_some() {
+                let role = if request["endpoint"]["kind"] == "agent_runtime" {
                     "agent_runtime"
                 } else {
                     "human_device"
@@ -131,19 +131,8 @@ pub fn run_keypackage_write_transcripts_suite() -> Result<SuiteExecutionResult> 
         // Ruling 1430: strictly select the single verifying key declared by
         // `signer_role`; never fall back to loop-trying keys.
         let role = match domain.trim_end() {
-            "ak.self.keys.keypackages.command.upload.v1"
-                if transcript.get("device_id").is_some() =>
-            {
-                "human_device"
-            }
-            "ak.self.keys.keypackages.command.upload.v1"
-                if transcript.get("agent_verification_method").is_some() =>
-            {
-                "agent_runtime"
-            }
             "ak.keypackage.consume_receipt.v1" => "station",
-            "ak.mls.recipient_durable_receipt.v1"
-            | "ak.self.keys.keypackages.command.revoke.v1" => "endpoint",
+            "ak.mls.recipient_durable_receipt.v1" => "endpoint",
             _ => anyhow::bail!("{name}: unsupported signature domain or selector"),
         };
         ensure!(
@@ -151,8 +140,7 @@ pub fn run_keypackage_write_transcripts_suite() -> Result<SuiteExecutionResult> 
             "{name}: role differs from operation"
         );
         let verifying_key = match role {
-            "human_device" | "endpoint" => &human_key,
-            "agent_runtime" => &agent_key,
+            "endpoint" => &human_key,
             "station" => &station_key,
             other => anyhow::bail!("{name}: unknown signer_role `{other}`"),
         };

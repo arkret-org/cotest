@@ -168,7 +168,8 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
     let mut authorization = AgentKeyAuthorizePayload {
         endpoint_capability_certificate: None,
         agent_id: bound.agent_account.principal_id.clone(),
-        key_id: NonEmptyString::new(RUNTIME_FRAGMENT).map_err(anyhow::Error::msg)?,
+        runtime_installation_id: claim.runtime_installation_id.clone(),
+        key_id: arkret_wire::AgentKeyId::new(RUNTIME_FRAGMENT).map_err(anyhow::Error::msg)?,
         public_key: arkret_models_collaboration::agent_scope::AgentRuntimePublicKey {
             kty: NonEmptyString::new(claim.public_key.kty.as_str()).map_err(anyhow::Error::msg)?,
             verification_method: verification_method.clone(),

@@ -83,6 +83,7 @@ pub(super) async fn run_native() -> Result<()> {
     let controller = &deployment.controller;
     let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope([
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_REVOKE_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_READ_SCAN_V1,
         ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
         ServiceOperationId::SELF_MLS_ROSTER_AUTHORITY_READ_RESOLVE_V1,
@@ -448,10 +449,13 @@ fn envelope(
     let sent_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let expires_at = sent_at + jiff::SignedDuration::from_secs(30);
+    let sender_endpoint = arkret_wire::EndpointId::AgentRuntime {
+        verification_method: agent.verification_method.clone(),
+    };
     let binding = SignalAeadBinding {
         scope_ref: &scope,
         sender_actor_id: &actor,
-        sender_device_id: None,
+        sender_endpoint: &sender_endpoint,
         authority_commit_id: head,
 
         signal_class: SignalClass::Session,
@@ -481,7 +485,7 @@ fn envelope(
     let mut signal = SignalEnvelope {
         scope_ref: scope,
         sender_actor_id: actor,
-        sender_device_id: None,
+        sender_endpoint,
         authority_commit_id: head.clone(),
 
         signal_class: SignalClass::Session,

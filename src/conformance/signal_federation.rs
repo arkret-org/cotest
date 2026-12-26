@@ -28,9 +28,9 @@ pub(super) fn envelope() -> Result<SignalEnvelope> {
             DidCoreId::new("ak:did_core:web:alice.example")?,
             DidCoreId::new("ak:did_core:web:station-a.example")?,
         )),
-        sender_device_id: Some(DeviceId::new(
-            "ak:device:01904100-0000-7000-8000-bbbbbbbbbbbb",
-        )?),
+        sender_endpoint: arkret_wire::EndpointId::Device {
+            device_id: DeviceId::new("ak:device:01904100-0000-7000-8000-bbbbbbbbbbbb")?,
+        },
         authority_commit_id: StreamCommitId::new(
             "ak:stream_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS",
         )?,
@@ -94,8 +94,8 @@ fn device_authorization_gate(
     controller_matches
         && &signal.sender_actor_id == accepted_actor
         && signal
-            .sender_device_id
-            .as_ref()
+            .sender_endpoint
+            .device_id()
             .is_some_and(|device_id| fragment == device_id.as_str())
         && current_active
         && directory_key_present
@@ -433,15 +433,17 @@ pub fn run_signal_federation_fixture_suite() -> Result<()> {
             }
             "signal_agent_sender_admission" => {
                 let mut agent = signal.clone();
-                agent.sender_device_id = None;
                 agent.proof.verification_method =
                     crate::fixture_did_url("did:web:alice.example#agent-runtime");
+                agent.sender_endpoint = arkret_wire::EndpointId::AgentRuntime {
+                    verification_method: agent.proof.verification_method.clone(),
+                };
                 crate::harness::attach_signal_proof(
                     &mut agent,
                     &SigningKey::from_bytes(&SIGNING_SEED),
                 );
                 agent.validate_structural()?;
-                if agent.sender_device_id.is_some()
+                if agent.sender_endpoint.device_id().is_some()
                     || verify_ed25519_signal_proof(&agent, &signing_public_key()).is_err()
                     || case["expected"]["source_decision"] != "accept"
                 {
@@ -462,8 +464,8 @@ fn validate_agent_mutation_contract(case: &Value) -> Result<()> {
         .and_then(Value::as_array)
         .ok_or_else(|| anyhow!("Agent Signal mutation fixture is missing mutations"))?;
     for required in [
-        "ordinary_account_without_sender_device_id",
-        "agent_with_sender_device_id",
+        "ordinary_account_without_endpoint",
+        "agent_with_device_endpoint",
         "agent_with_controller_device_id",
         "agent_key_revoked_or_superseded",
         "agent_lifecycle_paused_or_deactivated",
@@ -471,7 +473,7 @@ fn validate_agent_mutation_contract(case: &Value) -> Result<()> {
         "same_principal_other_station",
         "stale_agent_leaf",
         "concurrent_different_agent_keys",
-        "pairwise_actor_without_sender_device_id",
+        "realm_actor_without_endpoint",
     ] {
         if !mutations
             .iter()

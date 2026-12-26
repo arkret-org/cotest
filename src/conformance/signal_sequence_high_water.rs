@@ -39,7 +39,11 @@ pub fn run_signal_sequence_high_water_suite() -> Result<()> {
 
 fn validate_allocator_cases(allocator: &Value) -> Result<()> {
     if allocator["ordinary_domain"]
-        != serde_json::json!(["sender_actor_id", "sender_device_id", "canonical_scope_ref"])
+        != serde_json::json!([
+            "sender_actor_id",
+            "sender_endpoint.device_id",
+            "canonical_scope_ref"
+        ])
     {
         bail!("Signal allocator must bind the complete actor, device, and scope");
     }
@@ -164,7 +168,8 @@ mod tests {
         let fixture = load_fixture_value(FIXTURE).unwrap();
         validate_allocator_cases(&fixture["allocator"]).unwrap();
         let mut old = fixture["allocator"].clone();
-        old["ordinary_domain"] = serde_json::json!(["sender_device_id", "canonical_scope_ref"]);
+        old["ordinary_domain"] =
+            serde_json::json!(["sender_endpoint.device_id", "canonical_scope_ref"]);
         assert!(validate_allocator_cases(&old).is_err());
     }
 }

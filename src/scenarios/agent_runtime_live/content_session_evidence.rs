@@ -47,7 +47,7 @@ pub(super) fn content_refresh_request(
         request_canonical_digest:
             arkret_models_kernel::session_grant_bodies::agent_session_refresh_request_digest(
                 &session_grant,
-                &agent.agent_account.principal_id,
+                &agent.agent_account,
                 &agent.key_authorization,
                 station.service_id(),
                 &agent.verification_method,
@@ -61,7 +61,7 @@ pub(super) fn content_refresh_request(
     Ok(
         arkret_models_kernel::session_grants::SessionGrantRefreshRequestBody::Agent(
             AgentSessionGrantRefreshRequestBody {
-                principal_id: agent.agent_account.principal_id.clone(),
+                agent_account_id: agent.agent_account.clone(),
                 agent_key_authorization_ref: agent.key_authorization.clone(),
                 agent_session_refresh_proof: unsigned.attach_signature(
                     arkret_wire::Base64UrlString::new(URL_SAFE_NO_PAD.encode(signature.to_bytes()))

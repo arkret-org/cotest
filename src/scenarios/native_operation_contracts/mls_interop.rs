@@ -185,7 +185,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         claimed.validate_shape().map_err(anyhow::Error::msg)?;
         ensure!(claimed.claims.len()==1,"native claim omitted the actual recipient package");
         let claim=&claimed.claims[0];
-        ensure!(claim.actor_id==bob.actor && claim.device_id.as_ref()==Some(&bob.device) && claim.device_authorize_event_id.as_ref()==Some(&bob.authorize_event_id),"claim changed its accepted Device");
+        ensure!(claim.actor_id==bob.actor && claim.endpoint.device_id()==Some(&bob.device) && claim.authorization_event_id == bob.authorize_event_id,"claim changed its accepted Device");
         let query=KeyPackagesClaimQueryRequestBody { claim_id:claim.claim_id.clone().parse()? };
         let queried=expect_json(bob.client.post("/_arkret/self/keys/keypackage-claims/resolve").json(&query),reqwest::StatusCode::OK).await?;
         ensure!(queried==original,"recipient claim lookup changed the original outcome");
@@ -225,14 +225,16 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         phase.mark("keypackage_consume", line!());
         let receipt=RecipientMlsDurableReceipt {
             claim_id: claim.claim_id.clone().parse()?,
- domain:NonEmptyString::new(arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1).map_err(anyhow::Error::msg)?,claim_request_token:claim_request.claim_request_token.clone(),keypackage_ref:NonEmptyString::new(claim.keypackage_ref.clone()).map_err(anyhow::Error::msg)?,recipient:RecipientMlsDurableSigner::Device { recipient_account_id:bob.account.clone(),recipient_device_id:bob.device.clone(),device_verification_method:bob.method.clone() },recipient_id:deployment.station.service_id().clone(),effective_scope:arkret_wire::ScopeRef::realm(realm.clone()),mls_epoch:restored.epoch(),welcome_ref:welcome.welcome_id.clone(),welcome_digest:welcome.durable_receipt_digest()?,durable_at:arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),signature:KeyOperationSignature { kid:NonEmptyString::new(bob.method.to_string()).map_err(anyhow::Error::msg)?,signature_algorithm:None,signature:Base64UrlString::new("AA").map_err(anyhow::Error::msg)? } };
+ domain:NonEmptyString::new(arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1).map_err(anyhow::Error::msg)?,claim_request_token:claim_request.claim_request_token.clone(),keypackage_ref:NonEmptyString::new(claim.keypackage_ref.clone()).map_err(anyhow::Error::msg)?,recipient_actor_id:arkret_wire::ActorId::account(bob.account.clone()),
+recipient_endpoint:arkret_wire::EndpointId::Device {device_id:bob.device.clone()},
+authorization_event_id:claim.authorization_event_id.clone(),recipient_id:deployment.station.service_id().clone(),effective_scope:arkret_wire::ScopeRef::realm(realm.clone()),mls_epoch:restored.epoch(),welcome_ref:welcome.welcome_id.clone(),welcome_digest:welcome.durable_receipt_digest()?,durable_at:arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),signature:KeyOperationSignature { kid:NonEmptyString::new(bob.method.to_string()).map_err(anyhow::Error::msg)?,signature_algorithm:None,signature:Base64UrlString::new("AA").map_err(anyhow::Error::msg)? } };
         let signer=bob.mls_identity().await?;
         let consume=signer.signed_key_packages_consume_request(claim.claim_id.clone().parse()?,signer.sign_recipient_mls_durable_receipt(receipt)?)?;
         let consumed=expect_json(bob.client.post("/_arkret/self/keys/keypackages/consume").json(&consume),reqwest::StatusCode::OK).await?;
         ensure!(expect_json(bob.client.post("/_arkret/self/keys/keypackages/consume").json(&consume),reqwest::StatusCode::OK).await?==consumed,"consume retry changed the accepted durable receipt");
         phase.mark("keypackage_revoke", line!());
         let unused=if claim.keypackage_ref==first.keypackage_ref.to_string() {spare.keypackage_ref.to_string()} else {first.keypackage_ref.to_string()};
-        let revoke=KeyPackagesRevokeRequestBody {keypackage_refs:vec![unused.clone()],device_id:bob.device.clone(),reason:None};
+        let revoke=KeyPackagesRevokeRequestBody {keypackage_refs:vec![unused.clone()],endpoint:arkret_wire::EndpointId::Device {device_id:bob.device.clone()},agent_key_authorize_event_id:None,reason:None};
         let revoked=expect_json(bob.client.post("/_arkret/self/keys/keypackages/revoke").json(&revoke),reqwest::StatusCode::OK).await?;
         ensure!(revoked["revoked_keypackage_digests"]==json!([unused]),"native revoke did not remove the unused accepted package");
         let membership=mls::accepted_full_view(&bob.client,&join.event_id).await?;

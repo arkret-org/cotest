@@ -165,7 +165,7 @@ impl FuzzSignalInput {
         json!({
             "scope_ref": scope_ref,
             "sender_actor_id": self.sender_actor_id,
-            "sender_device_id": self.sender_device_id,
+            "sender_endpoint": {"kind":"device","device_id":self.sender_device_id},
             "signal_class": self.signal_class.as_str(),
             "sent_at": self.sent_at,
             "expires_at": self.expires_at,

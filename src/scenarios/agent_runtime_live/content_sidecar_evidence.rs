@@ -1006,16 +1006,17 @@ impl JoinObserver for PendingPayload<'_> {
                 serde_json::from_slice(&std::fs::read(durable_state_path)?)?;
             *agent_group = arkret::ArkretMlsGroup::restore_from_state_record(&durable)?;
             ensure!(arkret_wire::ErrorCode::FailedPrecondition.http_status() == 409);
-            crate::harness::expect_api_error(
+            let refusal = crate::harness::expect_api_error(
                 write_with_read
                     .post("/_arkret/self/events")
                     .canonical_json(&arkret_wire::EventAdmissionSubmission::new(
                         pending_write.clone(),
                     ))?,
                 StatusCode::CONFLICT,
-                arkret_wire::ReasonCode::CONFLICT,
+                arkret_wire::ErrorCode::FAILED_PRECONDITION,
             )
             .await?;
+            refusal.validate()?;
             crate::harness::expect_api_error(
                 controller.client.get(&format!(
                     "/_arkret/self/committed-events/{}",
@@ -2034,6 +2035,7 @@ async fn exercise_sidecar(
     }
     let mut requested = vec![
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_REVOKE_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_READ_SCAN_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
         ServiceOperationId::SELF_REALM_STREAM_READ_LIST_V1,

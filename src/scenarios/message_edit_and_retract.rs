@@ -186,8 +186,11 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
         .await?;
     let (stale_status, stale_refused) = submit(&author, stale_revise).await?;
     ensure!(
-        stale_status == StatusCode::CONFLICT && problem_code(&stale_refused) == "cas_conflict",
-        "a stale expected_commit_id revise must be cas_conflict: {stale_status} {stale_refused}"
+        stale_status == StatusCode::CONFLICT
+            && problem_code(&stale_refused) == "failed_precondition"
+            && stale_refused["reason_code"] == "commit_revision_mismatch"
+            && stale_refused["recovery_class"] == "resync_state_and_rebase",
+        "stale expected_commit_id revision mismatch: {stale_status} {stale_refused}"
     );
 
     // (3) neither a member without an edit action nor an outsider may edit it.

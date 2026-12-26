@@ -261,6 +261,9 @@ export async function authorizeSavfoxRuntime(
   // A replacement must use a fresh runtime key even when both gateways
   // share an OS account. A new method fragment alone cannot rotate it.
   if (previous) expect(claim.public_key.key).not.toBe(previous.signing_key);
+  if ("runtime_installation_id" in claim) {
+    expect(claim.runtime_installation_id).toMatch(/^ak:runtime_installation:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  }
   expect(claim.agent_account_id).toEqual(config.agent_account_id);
   expect(claim.controller_account_id).toEqual(config.controller_account_id);
   expect(claim.principal_control_realm_id).toBe(config.principal_control_realm_id);
@@ -334,6 +337,9 @@ export async function authorizeSavfoxRuntime(
   expect(outcome.commit.commit_id).toMatch(/^ak:stream_commit:/);
   await expect(approved).toContainText(submission.event.event_id, { timeout: 120_000 });
   expect(payload.key_id).toBe(key_id);
+  expect("runtime_installation_id" in payload).toBe("runtime_installation_id" in claim);
+  expect(payload.runtime_installation_id).toBe(claim.runtime_installation_id);
+  expect(payload.verification_method.split("#").slice(1)).toEqual([key_id]);
   const connection = JSON.parse(await approved.innerText());
   expect(connection).toEqual({ ...connectionTarget, authorized_event_id: submission.event.event_id,
     authority_commit_id: outcome.commit.commit_id, verification_method: payload.verification_method });

@@ -112,6 +112,7 @@ async fn refuse(
         code,
     )
     .await?;
+    problem.validate()?;
     if let Some(reason) = reason {
         ensure!(
             problem
@@ -220,8 +221,8 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
         &alice,
         &stale_patch,
         StatusCode::CONFLICT,
-        "cas_conflict",
-        None,
+        "failed_precondition",
+        Some("commit_revision_mismatch"),
     )
     .await?;
     ensure!(
@@ -301,8 +302,8 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
             &alice,
             &bad,
             StatusCode::CONFLICT,
-            "cas_conflict",
-            None,
+            "failed_precondition",
+            Some("commit_revision_mismatch"),
         )
         .await?;
         ensure!(
@@ -365,8 +366,8 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
         &alice,
         &stale_archive,
         StatusCode::CONFLICT,
-        "cas_conflict",
-        None,
+        "failed_precondition",
+        Some("commit_revision_mismatch"),
     )
     .await?;
     ensure!(
@@ -460,8 +461,8 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
         &alice,
         &stale_restore,
         StatusCode::CONFLICT,
-        "cas_conflict",
-        None,
+        "failed_precondition",
+        Some("commit_revision_mismatch"),
     )
     .await?;
     ensure!(

@@ -11,8 +11,9 @@ const INTERACTIVE: &[&str] = &[
 const KEYPACKAGE_UPLOAD: &str = "ak.self.keys.keypackages.command.upload.v1";
 const KEYPACKAGE_CONSUME: &str = "ak.self.keys.keypackages.command.consume.v1";
 
-const E2EE: [&str; 4] = [
+const E2EE: [&str; 5] = [
     KEYPACKAGE_UPLOAD,
+    "ak.self.keys.keypackages.command.revoke.v1",
     KEYPACKAGE_CONSUME,
     "ak.self.keys.keypackage_claim.read.resolve.v1",
     "ak.self.keys.keypackage_disposal.read.resolve.v1",

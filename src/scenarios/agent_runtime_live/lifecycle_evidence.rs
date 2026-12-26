@@ -335,7 +335,8 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
         );
         let problem: arkret_wire::Problem = response.json().await?;
         ensure!(
-            problem.code() == arkret_wire::ErrorCode::CAS_CONFLICT,
+            problem.code() == arkret_wire::ErrorCode::FAILED_PRECONDITION
+                && problem.diagnostic_code() == arkret_wire::ReasonCode::COMMIT_REVISION_MISMATCH,
             "ABA stale expected_commit_id on {stale_action} returned unexpected problem: {problem:?}"
         );
         ensure!(

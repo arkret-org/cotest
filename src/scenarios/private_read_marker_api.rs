@@ -181,7 +181,7 @@ pub async fn canonical_private_read_marker_api_migration() -> Result<()> {
     advance(lower, &realm, &scope, &tie).await?;
     let higher_outcome = advance(higher, &realm, &scope, &tie).await?;
     ensure!(
-        higher_outcome.device_id.as_str() == higher.device_id,
+        matches!(&higher_outcome.endpoint, arkret_wire::EndpointId::Device {device_id} if device_id.as_str() == higher.device_id),
         "equal-HLC marker did not choose the lexicographically higher accepted Device"
     );
     observe(lower, &realm, &tie).await?;

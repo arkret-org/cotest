@@ -38,9 +38,15 @@ pub(super) async fn reject_domain_mutations(
     station: &ArkretServer,
     member: &Member,
     realm: &RealmId,
-    candidates: &[(&str, Event, reqwest::StatusCode, arkret_wire::ErrorCode)],
+    candidates: &[(
+        &str,
+        Event,
+        reqwest::StatusCode,
+        arkret_wire::ErrorCode,
+        Option<&str>,
+    )],
 ) -> Result<()> {
-    for (label, candidate, expected_status, expected_code) in candidates {
+    for (label, candidate, expected_status, expected_code, reason) in candidates {
         let before = footprint(station, realm).await?;
         let submission = crate::publication::initial_submission(candidate.clone(), "")?;
         let response = member
@@ -53,7 +59,9 @@ pub(super) async fn reject_domain_mutations(
         let status = response.status();
         let problem: arkret_wire::Problem = response.json().await?;
         ensure!(
-            status == *expected_status && problem.error_code() == Some(*expected_code),
+            status == *expected_status
+                && problem.error_code() == Some(*expected_code)
+                && reason.is_none_or(|expected| problem.diagnostic_code() == expected),
             "{label} did not return its exact registered refusal: {status} {problem:?}"
         );
         ensure!(

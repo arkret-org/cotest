@@ -100,11 +100,20 @@ def capture(messages_path, metadata_path, sdk_manifest, output):
     externs = {"arkret": sdk_path}
     unit_selection = {}
     for name in EXTERNS:
-        dependency = single([item["pkg"] for item in nodes[package["id"]]["deps"] if item["name"] == name], f"SDK {name} dependency")
+        owner = package["id"]
+        owner_path, owner_artifact = sdk_path, sdk
+        # The facade uses these only in tests. Follow its production dependency
+        # to the crate that actually compiles against the required extern.
+        via = {"jiff": "arkret_canonical", "ed25519_dalek": "arkret_crypto"}.get(name)
+        if via and not any(edge["name"] == name for edge in nodes[owner]["deps"]):
+            owner = single([edge["pkg"] for edge in nodes[owner]["deps"] if edge["name"] == via],
+                           f"SDK {via} dependency")
+            owner_path, owner_artifact = single(libraries(owner, via), f"same-build {via} library")
+        dependency = single([item["pkg"] for item in nodes[owner]["deps"] if item["name"] == name], f"SDK {name} dependency")
         choices = libraries(dependency, name)
         if len(choices) > 1:
             try:
-                sdk_unit = cargo_unit(sdk_path, sdk, package["name"])
+                sdk_unit = cargo_unit(owner_path, owner_artifact, package_names[owner])
                 edges = [item for item in sdk_unit["dependencies"] if len(item) == 4 and item[1] == name]
                 expected = single(edges, f"SDK Cargo unit {name} edge")[3]
                 if type(expected) is not int:

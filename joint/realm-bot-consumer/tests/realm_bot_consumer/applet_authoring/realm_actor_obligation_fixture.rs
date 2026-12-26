@@ -1216,7 +1216,7 @@ async fn realm_device_owned_query_prepared_guard_crosses_deadline(
         target_keypackage_ref: Some(
             arkret_wire::KeyPackageRef::new(upload.keypackages[0].keypackage_ref.as_str()).unwrap(),
         ),
-        target_agent_id: None,
+        target_agent_account_id: None,
         target_agent_verification_method: None,
         target_agent_key_authorize_event_id: None,
         timeout_ms: None,
@@ -1282,12 +1282,11 @@ async fn realm_device_owned_query_prepared_guard_crosses_deadline(
     assert_eq!(outcome.claims.len(), 1);
     assert_eq!(outcome.claims[0].actor_id, authority.actor_id);
     assert_eq!(
-        outcome.claims[0].device_id.as_ref(),
+        outcome.claims[0].endpoint.device_id(),
         Some(&authority.device_id)
     );
     assert_eq!(
-        outcome.claims[0].device_authorize_event_id.as_ref(),
-        Some(&authority.authorization_ref.event_id)
+        outcome.claims[0].authorization_event_id, authority.authorization_ref.event_id
     );
     let query = KeyPackagesClaimQueryRequestBody {
         claim_id: arkret_wire::KeypackageClaimId::new(outcome.claims[0].claim_id.as_str()).unwrap(),

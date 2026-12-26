@@ -482,8 +482,9 @@ pub(super) async fn run(
     let status = response.status();
     let problem: arkret_wire::Problem = response.json().await?;
     ensure!(
-        status.as_u16() == arkret_wire::ErrorCode::CasConflict.http_status()
-            && problem.error_code() == Some(arkret_wire::ErrorCode::CasConflict),
+        status.as_u16() == arkret_wire::ErrorCode::FailedPrecondition.http_status()
+            && problem.error_code() == Some(arkret_wire::ErrorCode::FailedPrecondition)
+            && problem.diagnostic_code() == arkret_wire::ReasonCode::COMMIT_REVISION_MISMATCH,
         "wrong root did not reach the registered Gov precondition: {status} {problem:?}"
     );
     ensure!(

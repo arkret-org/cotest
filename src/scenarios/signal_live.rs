@@ -142,7 +142,9 @@ pub fn scoped_envelope_with_payload(
     let binding = SignalAeadBinding {
         scope_ref: &scope,
         sender_actor_id: &sender.actor,
-        sender_device_id: Some(&sender.device),
+        sender_endpoint: &arkret_wire::EndpointId::Device {
+            device_id: sender.device.clone(),
+        },
         authority_commit_id: head,
 
         signal_class: class,
@@ -194,7 +196,9 @@ pub fn scoped_envelope_with_payload(
     let mut envelope = SignalEnvelope {
         scope_ref: scope,
         sender_actor_id: sender.actor.clone(),
-        sender_device_id: Some(sender.device.clone()),
+        sender_endpoint: arkret_wire::EndpointId::Device {
+            device_id: sender.device.clone(),
+        },
         authority_commit_id: head.clone(),
 
         signal_class: class,

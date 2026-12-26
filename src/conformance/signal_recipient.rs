@@ -188,8 +188,10 @@ async fn signal_recipient_requires_exact_delivery_authority_and_profile_binding(
 #[tokio::test]
 async fn signal_recipient_accepts_agent_without_synthetic_device() {
     let mut signal = envelope().unwrap();
-    signal.sender_device_id = None;
     signal.proof.verification_method = DidUrl::new("did:web:alice.example#agent-runtime").unwrap();
+    signal.sender_endpoint = arkret_wire::EndpointId::AgentRuntime {
+        verification_method: signal.proof.verification_method.clone(),
+    };
     crate::harness::attach_signal_proof(&mut signal, &SigningKey::from_bytes(&ALICE_SEED));
     let authority = delivery_authority(
         &signal,

@@ -247,7 +247,7 @@ async fn admit_and_consume(
     let mut claim: arkret_models_crypto::KeyPackagesClaimRequestBody = serde_json::from_value(
         json!({
             "claim_request_token":base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(nonce),
-            "target_agent_id":agent.agent_account.principal_id,
+            "target_agent_account_id":agent.agent_account,
             "target_agent_verification_method":agent.verification_method,
             "target_agent_key_authorize_event_id":agent.key_authorization,
             "target_keypackage_ref":package.keypackage_ref,
@@ -290,7 +290,7 @@ async fn admit_and_consume(
         .await?;
     arkret::verify_keypackage_claim_outcome(&claimed, &resolution)?;
     let selected = &claimed.claims[0];
-    ensure!(selected.agent_key_authorize_event_id.as_ref() == Some(&agent.key_authorization));
+    ensure!(selected.authorization_event_id == agent.key_authorization);
     let base = if let Some(resolved) = current {
         ensure!(
             resolved.current_mls_commit_event_ref == predecessor.event_id
@@ -539,11 +539,11 @@ async fn admit_and_consume(
         claim_request_token: claim.claim_request_token,
         keypackage_ref: arkret_wire::NonEmptyString::new(selected.keypackage_ref.clone())
             .map_err(anyhow::Error::msg)?,
-        recipient: arkret_models_crypto::RecipientMlsDurableSigner::Agent {
-            recipient_agent_id: agent.agent_account.principal_id.clone(),
-            recipient_agent_verification_method: agent.verification_method.clone(),
-            agent_key_authorize_event_id: agent.key_authorization.clone(),
+        recipient_actor_id: arkret_wire::ActorId::account(agent.agent_account.clone()),
+        recipient_endpoint: arkret_wire::EndpointId::AgentRuntime {
+            verification_method: agent.verification_method.clone().clone(),
         },
+        authorization_event_id: agent.key_authorization.clone(),
         recipient_id: agent.agent_account.station_id.clone(),
         effective_scope: scope.clone(),
         mls_epoch: target_epoch,

@@ -209,7 +209,8 @@ async fn build_claim_submission(
     let mut payload = AgentKeyAuthorizePayload::try_from(
         accepted.reducer_input().context("original accepted key")?,
     )?;
-    payload.key_id = NonEmptyString::new(
+    payload.runtime_installation_id = claim.runtime_installation_id.clone();
+    payload.key_id = arkret_wire::AgentKeyId::new(
         verification_method
             .as_str()
             .split_once('#')

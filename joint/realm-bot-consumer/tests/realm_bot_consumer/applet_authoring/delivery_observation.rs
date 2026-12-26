@@ -68,7 +68,7 @@ pub(super) async fn send_human_signal(
     let mut envelope = arkret_wire::SignalEnvelope {
         scope_ref: scope.clone(),
         sender_actor_id: actor.clone(),
-        sender_device_id: Some(history.founding_device_id.clone()),
+        sender_endpoint: arkret_wire::EndpointId::Device { device_id: history.founding_device_id.clone() },
         authority_commit_id: before.commit_id.clone(),
         signal_class: arkret_wire::SignalClass::Session,
         sent_at: sent,
@@ -149,6 +149,6 @@ pub(super) async fn send_human_signal(
         "Signal cannot advance the durable stream"
     );
     json!({"operation":"ak.self.signal.command.send.v1", "sender_actor_id":actor,
-        "sender_device_id":history.founding_device_id, "envelope_digest":digest,
+        "sender_endpoint":envelope.sender_endpoint, "envelope_digest":digest,
         "accepted":accepted, "durable_head":before})
 }

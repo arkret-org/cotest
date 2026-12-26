@@ -23,6 +23,17 @@ fn profile_claims<'a>(value: &'a Value, path: &mut Vec<String>, claims: &mut Vec
     match value {
         Value::Object(object) => {
             for (key, child) in object {
+                // Operator limitations do not assert support or verification.
+                // Still inspect every other field and all affirmative claims.
+                if key == "profile"
+                    && path.as_slice() == ["x_coland", "profile_status", "unsupported_profiles"]
+                    && object.get("status").and_then(Value::as_str) == Some("unsupported")
+                    && child
+                        .as_str()
+                        .is_some_and(|id| id.starts_with("org.arkret.coland."))
+                {
+                    continue;
+                }
                 path.push(key.clone());
                 if (key == "profile"
                     || key == "id"
@@ -44,6 +55,23 @@ fn profile_claims<'a>(value: &'a Value, path: &mut Vec<String>, claims: &mut Vec
         }
         _ => {}
     }
+}
+
+#[test]
+fn unsupported_vendor_descriptors_do_not_mask_profile_claims() {
+    let vendor = "org.arkret.coland.profile.example.v1";
+    let describe = json!({
+        "x_coland": {"profile_status": {"unsupported_profiles": [
+            {"profile": vendor, "status": "unsupported"},
+            {"profile": "ak.profile.unknown.v1", "status": "unsupported"},
+            {"profile": vendor, "status": "supported"}
+        ]}},
+        "verified_profiles": [{"profile": vendor, "status": "unsupported"}]
+    });
+    let mut claims = Vec::new();
+    profile_claims(&describe, &mut Vec::new(), &mut claims);
+    claims.sort_unstable();
+    assert_eq!(claims, ["ak.profile.unknown.v1", vendor, vendor]);
 }
 
 async fn scan(

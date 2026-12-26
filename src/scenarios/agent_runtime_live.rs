@@ -599,7 +599,8 @@ impl AgentRuntimeSession {
         let mut authorization = AgentKeyAuthorizePayload {
             endpoint_capability_certificate: None,
             agent_id: agent_id.clone(),
-            key_id: NonEmptyString::new(RUNTIME_FRAGMENT).map_err(anyhow::Error::msg)?,
+            runtime_installation_id: None,
+            key_id: arkret_wire::AgentKeyId::new(RUNTIME_FRAGMENT).map_err(anyhow::Error::msg)?,
             public_key,
             accountable_principal_id: controller_account.principal_id.clone(),
             agent_key_scope: key_scope,
@@ -1405,7 +1406,7 @@ async fn revoke_runtime_key(
         arkret_event_draft::build_agent_key_revoke_intent(
             &arkret_models_collaboration::events_payloads::agent::AgentKeyRevokePayload {
                 agent_id: agent.agent_account.principal_id.clone(),
-                key_id: NonEmptyString::new(
+                key_id: arkret_wire::AgentKeyId::new(
                     agent
                         .verification_method
                         .as_str()
@@ -1494,6 +1495,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         standard_client(station, &coauth, "mls-agent-controller", CONTROLLER_DEVICE).await?;
     let operations = [
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_REVOKE_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_READ_SCAN_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
         ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
@@ -1642,7 +1644,8 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     };
     let mut claim: KeyPackagesClaimRequestBody = serde_json::from_value(json!({
         "claim_request_token": fresh_claim_id()?,
-        "target_agent_id": agent.agent_account.principal_id,
+        "requester_account_id": agent.agent_account,
+        "target_agent_account_id": agent.agent_account,
         "target_agent_verification_method": agent.verification_method,
         "target_agent_key_authorize_event_id": agent.key_authorization,
         "intended_scope": ScopeRef::Realm { realm_id: realm_id.clone() },
@@ -1658,7 +1661,6 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "requester_authorization": {
             "kind": "agent",
             "verification_method": agent.verification_method,
-            "requester_agent_id": agent.agent_account.principal_id,
             "agent_key_authorize_event_id": agent.key_authorization,
             "signed_at": arkret_canonical::format_timestamp_canonical(signed_at),
             "signature": {
@@ -1974,9 +1976,9 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     arkret::verify_keypackage_claim_outcome(&outcome, &station_resolution)?;
     let add_claim = outcome.claims[0].clone();
     ensure!(
-        add_claim.actor_id.signing_principal_id() == Some(&agent.agent_account.principal_id)
-            && add_claim.agent_verification_method.as_ref() == Some(&agent.verification_method)
-            && add_claim.agent_key_authorize_event_id.as_ref() == Some(&agent.key_authorization)
+        add_claim.actor_id.as_account_id() == Some(&agent.agent_account)
+            && add_claim.endpoint.agent_verification_method() == Some(&agent.verification_method)
+            && add_claim.authorization_event_id == agent.key_authorization
             && add_claim.keypackage_ref == add_keypackage.keypackage_ref.to_string(),
         "controller claim did not select the Agent's exact accepted key binding: {add_claim:?}"
     );
@@ -2212,7 +2214,9 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             "actor" => {
                 let record = &mut changed.claims[0];
                 record.actor_id = ActorId::account(controller_account.clone());
-                record.agent_verification_method = Some(controller_method.clone());
+                record.endpoint = arkret_wire::EndpointId::AgentRuntime {
+                    verification_method: controller_method.clone(),
+                };
             }
             "station" => {
                 changed.claims[0].actor_id = ActorId::account(AccountId::new(
@@ -2221,11 +2225,11 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
                 ))
             }
             "runtime_method" => {
-                changed.claims[0].agent_verification_method = Some(controller_method.clone())
+                changed.claims[0].endpoint = arkret_wire::EndpointId::AgentRuntime {
+                    verification_method: controller_method.clone(),
+                }
             }
-            "authorization" => {
-                changed.claims[0].agent_key_authorize_event_id = Some(genesis.event_id.clone())
-            }
+            "authorization" => changed.claims[0].authorization_event_id = genesis.event_id.clone(),
             "leaf_key" => {
                 // Substitute a genuine package with a different authorized leaf key.
                 let other = foreign_package.clone();
@@ -2240,16 +2244,8 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             let record = &mut changed.claims[0];
             let proof = &mut record.claim_attestation;
             proof.actor_id = record.actor_id.clone();
-            proof.endpoint = arkret_wire::EndpointId::AgentRuntime {
-                verification_method: record
-                    .agent_verification_method
-                    .clone()
-                    .context("agent method")?,
-            };
-            proof.authorization_event_ref = record
-                .agent_key_authorize_event_id
-                .clone()
-                .context("agent authorization")?;
+            proof.endpoint = record.endpoint.clone();
+            proof.authorization_event_ref = record.authorization_event_id.clone();
             proof.keypackage_ref = arkret_wire::NonEmptyString::new(record.keypackage_ref.clone())
                 .map_err(anyhow::Error::msg)?;
             if name == "leaf_key" {
@@ -2431,11 +2427,11 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         claim_request_token: controller_claim.claim_request_token.clone(),
         keypackage_ref: arkret_wire::NonEmptyString::new(add_claim.keypackage_ref.clone())
             .map_err(anyhow::Error::msg)?,
-        recipient: arkret_models_crypto::RecipientMlsDurableSigner::Agent {
-            recipient_agent_id: agent.agent_account.principal_id.clone(),
-            recipient_agent_verification_method: agent.verification_method.clone(),
-            agent_key_authorize_event_id: agent.key_authorization.clone(),
+        recipient_actor_id: arkret_wire::ActorId::account(agent.agent_account.clone()),
+        recipient_endpoint: arkret_wire::EndpointId::AgentRuntime {
+            verification_method: agent.verification_method.clone().clone(),
         },
+        authorization_event_id: agent.key_authorization.clone(),
         recipient_id: station.service_id().clone(),
         effective_scope: arkret_wire::ScopeRef::realm(joined_realm.clone()),
         mls_epoch: 1,

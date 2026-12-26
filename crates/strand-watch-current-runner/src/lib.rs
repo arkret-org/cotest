@@ -308,10 +308,19 @@ fn run_case(
                     serde_json::from_value(at(case, "/attempt_expected_commit_id")?.clone())?;
                 ensure!(current != attempted);
                 ensure!(current.as_str() == COMMIT);
-                ensure!(str_at(case, "/expected/decision")? == "cas_conflict");
+                ensure!(str_at(case, "/expected/decision")? == "revision_mismatch");
+                ensure!(
+                    at(case, "/expected/problem")?
+                        == &json!({
+                            "http_status": 409,
+                            "error_code": "failed_precondition",
+                            "reason_code": "commit_revision_mismatch",
+                            "recovery_class": "resync_state_and_rebase"
+                        })
+                );
                 ensure!(u64_at(case, "/expected/effect_count")? == 0);
                 ensure!(bool_at(case, "/current_value/level_public")?);
-                (5, 0, 0, 1)
+                (6, 0, 0, 1)
             }
             "reverse_arrival_and_missing_tail_do_not_change_current" => {
                 ensure!(
@@ -378,7 +387,7 @@ fn run_case(
                 ensure!(!bool_at(case, "/expected/watch_value_disclosed")?);
                 (5, 0, 1, 0)
             }
-            "handoff_and_cas_conflict_require_re_read" => {
+            "handoff_and_revision_mismatch_require_re_read" => {
                 ensure!(bool_at(case, "/old_governance_generation")?);
                 ensure!(bool_at(case, "/concurrent_watch_write")?);
                 let old = ClientConfirmation {

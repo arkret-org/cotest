@@ -434,7 +434,17 @@ export async function addRealmMlsMemberApi(
   const claims = claimed.claims ?? [];
   expect(claims, `claim of ${member.id} selects exactly one KeyPackage`).toHaveLength(1);
   const claim = claims[0]!;
-  const memberAuthorizeEventId = claim.device_authorize_event_id;
+  expect(claim.actor_id).toEqual(accountActorId(member.id, member.server));
+  expect(claim.endpoint).toEqual({ kind: "device", device_id: member.deviceId });
+  const memberAuthorizeEventId = claim.authorization_event_id;
+  expect(claim.claim_attestation).toMatchObject({
+    actor_id: claim.actor_id,
+    endpoint: claim.endpoint,
+    authorization_event_id: memberAuthorizeEventId,
+  });
+  for (const field of ["device_id", "agent_verification_method", "device_authorize_event_id", "agent_key_authorize_event_id"]) {
+    expect(claim).not.toHaveProperty(field);
+  }
   if (typeof memberAuthorizeEventId !== "string") {
     throw new Error(`claim of ${member.id} does not name its device authorization`);
   }

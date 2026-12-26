@@ -648,8 +648,13 @@ async fn run_at_two_stations_inner(
     .await?;
     ensure!(claim.claims.len() == 1);
     ensure!(claim.claims[0].actor_id == bob.actor);
-    ensure!(claim.claims[0].device_authorize_event_id.as_ref() == Some(&bob.authorize_event_id));
-    ensure!(claim.claims[0].agent_key_authorize_event_id.is_none());
+    ensure!(claim.claims[0].authorization_event_id == bob.authorize_event_id);
+    ensure!(
+        claim.claims[0]
+            .endpoint
+            .agent_verification_method()
+            .is_none()
+    );
 
     install_bindings(&mut alice_group, &[&alice]).await?;
     let stale_event = alice

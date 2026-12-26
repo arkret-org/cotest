@@ -352,8 +352,9 @@ pub fn mls_add_member(input: Value) -> Result<Value> {
     let mut group = decode_group(&input.group_state)?;
     let device_id = input
         .claim
-        .device_id
-        .clone()
+        .endpoint
+        .device_id()
+        .cloned()
         .context("the claimed KeyPackage belongs to a human device")?;
     let record = MlsKeyPackageRecord {
         keypackage_id: format!("ak:mls:kp:{}", fresh_uuid_v7()),
@@ -648,7 +649,7 @@ pub fn mls_open_signals(input: Value) -> Result<Value> {
         );
         let domain = arkret_canonical::canonical_json_bytes(&json!({
             "actor": envelope.sender_actor_id,
-            "device": envelope.sender_device_id,
+            "device": envelope.sender_endpoint.device_id(),
             "scope": envelope.scope_ref,
         }))?;
         let sequence = plaintext.payload_sequence();
@@ -912,7 +913,7 @@ mod scope_tests {
         let scope_cut = arkret_wire::StreamCommitId::from_digest([5; 32]);
         let mut envelope: arkret_wire::SignalEnvelope = serde_json::from_value(json!({
             "scope_ref": scope(),
-            "sender_actor_id": endpoint["actor_id"], "sender_device_id": endpoint["device_id"],
+            "sender_actor_id": endpoint["actor_id"], "sender_endpoint": {"kind":"device","device_id":endpoint["device_id"]},
             "authority_commit_id": scope_cut,
             "signal_class": "session", "sent_at": "2026-10-05T00:00:00.000Z",
             "expires_at": "2026-10-05T00:00:25.000Z",

@@ -1057,11 +1057,11 @@ pub(crate) fn signed_member_consume(
             claim_request_token: request_id.clone(),
             keypackage_ref: arkret_wire::NonEmptyString::new(claim.keypackage_ref.clone())
                 .map_err(anyhow::Error::msg)?,
-            recipient: arkret_models_crypto::RecipientMlsDurableSigner::Device {
-                recipient_account_id: bob.account.clone(),
-                recipient_device_id: bob.device.clone(),
-                device_verification_method: bob.method.clone(),
+            recipient_actor_id: arkret_wire::ActorId::account(bob.account.clone()),
+            recipient_endpoint: arkret_wire::EndpointId::Device {
+                device_id: bob.device.clone(),
             },
+            authorization_event_id: claim.authorization_event_id.clone(),
             recipient_id: bob.account.station_id.clone(),
             effective_scope: scope.clone(),
             mls_epoch: epoch,

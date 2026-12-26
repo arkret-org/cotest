@@ -236,7 +236,7 @@ pub fn run_proof_ed25519_vector() -> Result<()> {
             json!("ak:did_core:web:station-b.example.com"),
         ),
         (
-            "/sender_device_id",
+            "/sender_endpoint/device_id",
             json!("ak:device:01964137-0000-7000-8000-000000000001"),
         ),
         (
@@ -479,7 +479,9 @@ fn signed_call_signal_envelope(
     let mut envelope = SignalEnvelope {
         scope_ref: ScopeRef::Realm { realm_id },
         sender_actor_id: actor_id.clone(),
-        sender_device_id: Some(device_id.clone()),
+        sender_endpoint: arkret_wire::EndpointId::Device {
+            device_id: device_id.clone(),
+        },
         authority_commit_id: StreamCommitId::new(
             "ak:stream_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS",
         )?,

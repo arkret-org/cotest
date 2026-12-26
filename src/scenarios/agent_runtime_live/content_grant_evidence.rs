@@ -81,6 +81,7 @@ impl GrantFixture {
         if mls {
             draft.extend([
                 ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
+                ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_REVOKE_V1,
                 ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CLAIM_V1,
                 ServiceOperationId::SELF_KEYS_KEYPACKAGE_CLAIM_READ_RESOLVE_V1,
                 ServiceOperationId::SELF_KEYS_KEYPACKAGE_DISPOSAL_READ_RESOLVE_V1,

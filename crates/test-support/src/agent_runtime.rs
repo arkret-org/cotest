@@ -318,7 +318,8 @@ impl AgentRuntimeHandle {
         let authorization_payload = AgentKeyAuthorizePayload {
             endpoint_capability_certificate: Some(cert),
             agent_id: agent_id.clone(),
-            key_id: NonEmptyString::new("runtime-key").map_err(anyhow::Error::msg)?,
+            runtime_installation_id: None,
+            key_id: arkret_wire::AgentKeyId::new("runtime-key").map_err(anyhow::Error::msg)?,
             public_key: expected_public_key,
             accountable_principal_id: controller_account.principal_id.clone(),
             agent_key_scope: state.requested_scope.clone(),
@@ -481,7 +482,7 @@ impl AgentRuntimeHandle {
         let now =
             arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let request = AgentSessionGrantSigningInput::new(
-            agent_id,
+            arkret_wire::AccountId::new(agent_id, controller_account.station_id.clone()),
             scopes.clone(),
             authorization.clone(),
             RequestedAgentSessionGrantScope {

@@ -133,10 +133,12 @@ pub(super) fn reject_changed_admission_requests<'a>(
                     )
                     .map_err(anyhow::Error::msg)?;
                     ensure!(
-                        delivery.envelope.sender_device_id.as_ref() != Some(&other_device),
+                        delivery.envelope.sender_endpoint.device_id() != Some(&other_device),
                         "ringing mutation requires distinct registered Devices"
                     );
-                    delivery.envelope.sender_device_id = Some(other_device);
+                    delivery.envelope.sender_endpoint = arkret_wire::EndpointId::Device {
+                        device_id: other_device,
+                    };
                 }
                 _ => unreachable!(),
             }

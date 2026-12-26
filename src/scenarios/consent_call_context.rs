@@ -397,8 +397,7 @@ impl ConsentCallContext {
             ensure!(
                 claim.claims.len() == 1
                     && claim.claims[0].actor_id == member.actor
-                    && claim.claims[0].device_authorize_event_id.as_ref()
-                        == Some(&member.authorize_event_id),
+                    && claim.claims[0].authorization_event_id == member.authorize_event_id,
                 "first-leaf claim selected a different device"
             );
             let binding = MlsGovernanceBindingPayload::new(
