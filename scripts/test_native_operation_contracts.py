@@ -15,6 +15,29 @@ import check_native_operation_contracts as gate
 import audit_native_operation_schemas as schema_audit
 
 
+class ErasureLoginBindings(unittest.TestCase):
+    def test_only_fresh_authentication_for_the_presented_grant_counts(self):
+        accepted = {"account_id": "account", "recorded_at": "2026-12-26T01:00:00Z"}
+        grant = {"session_grant_id": "grant", "session_grant": "credential", "account_id": "account"}
+        exchanges = [{"operation_id": "ak.gate.account.session_grant.command.issue.v1",
+                      "response_body": grant}]
+        create = {"explicit_request_headers": {"authorization": "DPoP credential"}}
+        originals = {"intent": {"user_id": "user"},
+                     "authentication_source": {"user_id": "user", "session_grant_id": "grant",
+                                               "user_session_id": "bound"},
+                     "authentications": [{"user_session_id": "other", "created_at": "2026-12-26T01:00:00Z"},
+                                         {"user_session_id": "bound", "created_at": "2026-12-26T00:59:00Z"}]}
+        gate.verify_erasure_login(originals, exchanges, create, accepted)
+        for instant in ("2026-12-26T00:58:59Z", "2026-12-26T01:00:01Z"):
+            invalid = copy.deepcopy(originals)
+            invalid["authentications"][1]["created_at"] = instant
+            with self.assertRaises(ValueError):
+                gate.verify_erasure_login(invalid, exchanges, create, accepted)
+        create["explicit_request_headers"]["authorization"] = "DPoP another"
+        with self.assertRaises(ValueError):
+            gate.verify_erasure_login(originals, exchanges, create, accepted)
+
+
 class NativeContactAndWatchBindings(unittest.TestCase):
     def test_signed_contact_replay_uses_the_station_and_header_key(self):
         source = {"kind": "account", "account_id": {"principal_id": "alice", "station_id": "a"}}
@@ -375,6 +398,16 @@ class NativeOperationContractGates(unittest.TestCase):
                             sources[relative] = "component-only"
                         self.assertTrue(any("must not load" in error for error in source_errors(root, sources)))
 
+    def test_erasure_receiver_membership_binds_the_wire_commit_event_id(self):
+        account = {"principal_id": "alice", "station_id": "source"}
+        event = {"event_id": "join", "scope_ref": {"realm_id": "realm"},
+                 "payload": {"membership": "join", "member_actor_id": {"kind": "account", "account_id": account}}}
+        relationship = {"realm_id": "realm", "membership": {"event": event, "commit": {"event_id": "join"}}}
+        gate.erasure_receiver_membership(relationship, account)
+        for commit in ({"event_ref": "join"}, {"event_id": "other"}, {"event_id": "join", "event_ref": "join"}):
+            with self.subTest(commit=commit), self.assertRaises(ValueError):
+                gate.erasure_receiver_membership({**relationship, "membership": {"event": event, "commit": commit}}, account)
+
     def test_receipt_without_real_preexisting_private_state_is_not_native_coverage(self):
         # Structural negative only: these unsigned markers are not an accepted
         # record, package, service, or native fixture and earn no coverage.
@@ -630,7 +663,8 @@ class NativeOperationContractGates(unittest.TestCase):
 
     def test_private_push_route_revocation_advances_the_same_registered_route_once(self):
         route = {"device_id": "device", "account_id": "account", "push_route": "route"}
-        active = {"event_id": "first", "kind": "ak.device.push_route", "actor_id": "owner",
+        owner = {"kind": "account", "account_id": route["account_id"]}
+        active = {"event_id": "first", "kind": "ak.device.push_route", "actor_id": owner,
                   "payload": {**route, "expected_server_revision": "0"}}
         revoked = {**active, "event_id": "second", "payload": {**route, "revoked": True,
                                                               "expected_server_revision": "1"}}
@@ -639,14 +673,16 @@ class NativeOperationContractGates(unittest.TestCase):
                                "accepted_event_id": "second", "revision": 2},
                     "event_original": {"outcome": response, "envelope": revoked},
                     "shared_events": 0, "stream_commits": 0}
-        evidence = {"request": revoked, "registration": {"device_id": "device", "event": active},
-                    "registered": {"push_registration_handle": "registration"},
+        evidence = {"request": revoked, "registration": {"event": active},
+                    "registered": {"push_registration_handle": "registration", "accepted_event_id": "first", "revision": "1"},
                     "unregistration": {"push_registration_handle": "registration", "event": revoked},
                     "response": response, "replay": response, "original": original, "after": original,
-                    "device_authorization": {"event": {"actor_id": "owner"}}}
+                    "device_authorization": {"event": {"actor_id": owner, "payload": {"device_id": "device"}}}}
         gate.actor_private(evidence)
         for mutate in (lambda row: row["response"].update(revision="1"),
                        lambda row: row["unregistration"].update(push_registration_handle="other"),
+                       lambda row: row["device_authorization"]["event"]["payload"].update(device_id="other"),
+                       lambda row: row["registration"].update(device_id="device"),
                        lambda row: row["registration"]["event"]["payload"].update(push_route="other")):
             changed = copy.deepcopy(evidence)
             mutate(changed)
@@ -881,10 +917,16 @@ def push_gateway_component_fixture():
     problem = {"type":"https://arkret.org/problems/duplicate_conflict","status":409}
     denied = {"type":"https://arkret.org/problems/unauthenticated","status":401}
     rejected = {"push_target_id":request["push_target_id"],"outcomes":[{"push_registration_handle":request["push_registration_handle"],"gateway_status":"rejected","reason_code":"push_target_unknown"}]}
+    account = {"principal_id": "component-owner", "station_id": source}
+    event = {"kind": "ak.device.push_route", "event_id": "component-event",
+             "actor_id": {"kind": "account", "account_id": account},
+             "payload": {"account_id": account, "device_id": device, "push_gateway_id": destination,
+                         "expected_server_revision": "0"}}
     value = {"source_station":source,"other_station":other,"device":device,"gateway":gateway,
-             "accepted_request":request,"accepted":accepted,"registered":{key:request[key] for key in ("push_registration_handle","push_target_id")},
+             "accepted_request":request,"accepted":accepted,"registered":{key:request[key] for key in ("push_registration_handle","push_target_id")} |
+                 {"accepted_event_id": event["event_id"], "revision": "1"},
              "historical_receipt":copy.deepcopy(accepted),
-             "registration":{key:request[key] for key in ("push_key","app_id")}|{"device_id":device,"request_id":"ak:request:01964137-0000-7000-8000-000000000001"},"initial":initial,"installed":installed,
+             "registration":{key:request[key] for key in ("push_key","app_id")}|{"event":event,"request_id":"ak:request:01964137-0000-7000-8000-000000000001"},"initial":initial,"installed":installed,
              "after_replay":copy.deepcopy(installed),"after_changed":copy.deepcopy(installed),"after_notify":copy.deepcopy(installed),
              "replay":copy.deepcopy(accepted),"notify":notify,"notified":notified,"duplicate":copy.deepcopy(notified),"notify_key":"component-notify-key",
              "provider_after_notify":copy.deepcopy(provider),"provider_after_duplicate":copy.deepcopy(provider),
@@ -923,6 +965,18 @@ def push_gateway_component_fixture():
 class NativePushGatewayProofGates(unittest.TestCase):
     def test_component_shape_is_accepted_without_any_native_execution_credit(self):
         gate.push_gateway(push_gateway_component_fixture())
+
+    def test_registration_device_and_gateway_come_from_the_accepted_event(self):
+        for mutate in (
+                lambda value: value["registration"].update(device_id=value["device"]),
+                lambda value: value["registration"]["event"]["payload"].update(device_id="another"),
+                lambda value: value["registration"]["event"]["payload"].update(push_gateway_id="another"),
+                lambda value: value["registered"].update(accepted_event_id="another"),
+                lambda value: value["registered"].update(revision="2")):
+            value = push_gateway_component_fixture()
+            mutate(value)
+            with self.assertRaises(ValueError):
+                gate.push_gateway(value)
 
     def test_http2_authority_is_the_original_public_uri_without_a_synthetic_host_header(self):
         value = push_gateway_component_fixture()

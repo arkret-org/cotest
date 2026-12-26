@@ -7,10 +7,13 @@ use super::*;
 pub(super) async fn issuer(
     source: &Deployment,
     request: &arkret_models_identity::AccountRequestErasureRequestBody,
+    grant: &arkret_models_kernel::session_grants::SessionGrantResponseBody,
 ) -> Result<Value> {
     let url = source.coauth.pg.connect_url.clone();
     let account = json!(source.account);
     let request = request.request_id.to_string();
+    let grant_digest = arkret_canonical::sha256_bytes(grant.session_grant.as_str().as_bytes());
+    let grant_id = grant.session_grant_id.as_str().to_owned();
     tokio::task::spawn_blocking(move ||->Result<Value> {
         let mut db=postgres::Client::connect(&url,postgres::NoTls)?;
         let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::RepeatableRead).read_only(true).start()?;
@@ -22,7 +25,20 @@ pub(super) async fn issuer(
         let user:String=original.get(2);
         let records=tx.query("SELECT to_jsonb(r) FROM account_status_records r WHERE record->'account_id'=$1 ORDER BY status_sequence",&[&account])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         let jobs=tx.query("SELECT to_jsonb(j) FROM queue_jobs j WHERE payload->'body'->'record'->'account_id'=$1 ORDER BY created_at,id",&[&account])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
-        let authentications=tx.query("SELECT to_jsonb(a) FROM user_session_authentications a JOIN user_sessions s ON s.id=a.user_session_id WHERE s.user_id::text=$1 ORDER BY a.created_at,a.id",&[&user])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
+        // Prove freshness only for the grant used on the actual POST. Never
+        // disclose the credential, other logins or password record identifiers.
+        let authentication_source:Value=tx.query_one(
+            "SELECT jsonb_build_object('session_grant_id','ak:session_grant:'||g.grant_id::text,
+             'user_session_id',s.id,'user_id',s.user_id) FROM oauth_session_grants g
+             JOIN user_sessions s ON s.id=g.user_session_id
+             WHERE g.credential_digest=$1 AND 'ak:session_grant:'||g.grant_id::text=$2
+               AND s.user_id::text=$3",
+            &[&grant_digest.as_slice(),&grant_id,&user])?.get(0);
+        let authentications=tx.query(
+            "SELECT jsonb_build_object('user_session_id',a.user_session_id,'created_at',a.created_at)
+             FROM user_session_authentications a JOIN oauth_session_grants g ON g.user_session_id=a.user_session_id
+             WHERE g.credential_digest=$1 ORDER BY a.created_at,a.id",
+            &[&grant_digest.as_slice()])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         let intents=tx.query("SELECT to_jsonb(r)-'canonical_outcome' FROM user_erasure_requests r WHERE user_id::text=$1 ORDER BY recorded_at,request_id",&[&user])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         let binding=tx.query("SELECT to_jsonb(b) FROM principal_did_bindings b WHERE user_id::text=$1 AND account_id=$2 ORDER BY binding_revision",&[&user,&account])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         let seal=tx.query_opt("SELECT d.affected_peer_snapshot FROM account_status_delivery_receipts d
@@ -31,7 +47,7 @@ pub(super) async fn issuer(
             &[&request,&application.account_id.station_id.as_str()])?.map(|row|row.get::<_,Value>(0));
         tx.commit()?;
         Ok(json!({"page_handle_count":handle_count,"home_seal":seal,"issuer_id":serde_json::from_slice::<Value>(&stored)?["issuer_id"],"intent":original.get::<_,Value>(0),"canonical_outcome_base64":base64::engine::general_purpose::STANDARD.encode(&bytes),
-            "canonical_outcome":serde_json::from_slice::<Value>(&bytes)?,"records":records,"jobs":jobs,"authentications":authentications,"intents":intents,"bindings":binding}))
+            "canonical_outcome":serde_json::from_slice::<Value>(&bytes)?,"records":records,"jobs":jobs,"authentications":authentications,"authentication_source":authentication_source,"intents":intents,"bindings":binding}))
     }).await?
 }
 

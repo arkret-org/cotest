@@ -372,47 +372,151 @@ async fn ledger(deployment: &Deployment, issued: &str, refreshed: &str) -> Resul
     }).await?
 }
 
-pub(super) async fn run() -> Result<()> {
-    let (result, observations) = observe(async {
-        let deployment = crate::harness::deployment::actual_agent_deployment("native-human-session-grants").await?;
-        let principal = deployment.controller.principal.as_ref().context("founding Device custody absent")?;
-        let holder = FoundingDeviceKey::generate("native-human-session-holder")?;
-        let authorization = provisioning::authorize_with_current_account(&deployment.http, deployment.coauth.base_url(), &deployment.oidc_client_id).await?;
-        let handoff = provisioning::create_returning_account_handoff(&deployment.http, deployment.coauth.base_url(), deployment.station.service_id().as_str(),
-            &authorization, holder.clone(), &principal.core_id, &principal.did).await?;
-        let holder_key = holder.signing_key();
-        let jkt = arkret_canonical::base64url_encode(arkret_canonical::sha256_bytes(holder.canonical_public_jwk()?.as_bytes()));
-        let request: SessionGrantRequestBody = serde_json::from_value(cotest_test_support::wire::human_session_grant_request(json!({
+/// Issue a Device-bound grant for the browser login currently in the cookie jar.
+pub(super) async fn issue_for_current_login(
+    deployment: &Deployment,
+    verify_replay: bool,
+) -> Result<(SessionGrantResponseBody, SigningKey, Value)> {
+    let principal = deployment
+        .controller
+        .principal
+        .as_ref()
+        .context("founding Device custody absent")?;
+    let holder = FoundingDeviceKey::generate("native-human-session-holder")?;
+    let authorization = provisioning::authorize_with_current_account(
+        &deployment.http,
+        deployment.coauth.base_url(),
+        &deployment.oidc_client_id,
+    )
+    .await?;
+    let handoff = provisioning::create_returning_account_handoff(
+        &deployment.http,
+        deployment.coauth.base_url(),
+        deployment.station.service_id().as_str(),
+        &authorization,
+        holder.clone(),
+        &principal.core_id,
+        &principal.did,
+    )
+    .await?;
+    let holder_key = holder.signing_key();
+    let jkt = arkret_canonical::base64url_encode(arkret_canonical::sha256_bytes(
+        holder.canonical_public_jwk()?.as_bytes(),
+    ));
+    let request: SessionGrantRequestBody = serde_json::from_value(
+        cotest_test_support::wire::human_session_grant_request(json!({
             "principal_did":principal.did,"account_id":deployment.account,"device_id":principal.device_id,"holder_jkt":jkt,
             "account_subject":handoff.account_subject,"account_handoff_grant":handoff.account_handoff_grant,
             "handoff_expires_at":handoff.expires_at,"device_signing_seed_b64url":arkret_canonical::base64url_encode(principal.device_signing_key.to_bytes()),
-        }))?)?;
-        let issue_url = "/_arkret/gate/account/session-grants";
-        let issued = post(&deployment, issue_url, SCOPE[0], &handoff.account_handoff_grant, &holder_key, &request).await?;
-        let retry = post(&deployment, issue_url, SCOPE[0], &handoff.account_handoff_grant, &holder_key, &request).await?;
-        ensure!(issued == retry, "native issue retry changed its accepted original");
-        let issued: SessionGrantResponseBody = serde_json::from_value(issued)?;
-        ensure!(issued.previous_session_grant_id.is_none(), "fresh human issuance carried a predecessor");
-        ensure!(issued.granted_scope == arkret_models_identity::standard_initial_session_grant_scope(), "human issuance changed the registered standard scope");
-        let issued_proof = verify_issued(&deployment, &issued, &holder_key).await?;
-        let claims: SessionGrantMetadata = serde_json::from_value(issued_proof["metadata"].clone())?;
+        }))?,
+    )?;
+    let issue_url = "/_arkret/gate/account/session-grants";
+    let issued = post(
+        deployment,
+        issue_url,
+        SCOPE[0],
+        &handoff.account_handoff_grant,
+        &holder_key,
+        &request,
+    )
+    .await?;
+    if verify_replay {
+        let retry = post(
+            deployment,
+            issue_url,
+            SCOPE[0],
+            &handoff.account_handoff_grant,
+            &holder_key,
+            &request,
+        )
+        .await?;
+        ensure!(
+            issued == retry,
+            "native issue retry changed its accepted original"
+        );
+    }
+    let issued: SessionGrantResponseBody = serde_json::from_value(issued)?;
+    ensure!(
+        issued.previous_session_grant_id.is_none(),
+        "fresh human issuance carried a predecessor"
+    );
+    ensure!(
+        issued.granted_scope == arkret_models_identity::standard_initial_session_grant_scope(),
+        "human issuance changed the registered standard scope"
+    );
+    let issued_proof = verify_issued(deployment, &issued, &holder_key).await?;
+    Ok((issued, holder_key, issued_proof))
+}
+
+pub(super) async fn run() -> Result<()> {
+    let (result, observations) = observe(async {
+        let deployment =
+            crate::harness::deployment::actual_agent_deployment("native-human-session-grants")
+                .await?;
+        let (issued, holder_key, issued_proof) = issue_for_current_login(&deployment, true).await?;
+        let claims: SessionGrantMetadata =
+            serde_json::from_value(issued_proof["metadata"].clone())?;
         let (refreshed, refreshed_proof, refreshed_metadata, clock) =
             exercise_refresh(&deployment, &issued, &claims, &holder_key).await?;
-        ensure!(refreshed_metadata.session_chain_handle == claims.session_chain_handle
-            && refreshed_metadata.session_anchor_at == claims.session_anchor_at
-            && refreshed_metadata.scope_details == claims.scope_details
-            && refreshed_metadata.holder_binding == claims.holder_binding
-            && refreshed_metadata.device_binding == claims.device_binding,
-            "refresh changed the immutable session authority bindings");
-        let originals = ledger(&deployment, issued.session_grant.as_str(), refreshed.session_grant.as_str()).await?;
-        ensure!(originals["total_grants"] == 3 && originals["issued"]["grant"]["lifecycle_state"] == "superseded" &&
-            originals["refreshed"]["grant"]["lifecycle_state"] == "active", "native replay minted extra grants or failed to supersede its predecessor");
-        ensure!(originals["issued"]["outcome_digest"] == arkret_canonical::base64url_encode(&arkret_canonical::sha256_bytes(&arkret_canonical::canonical_json_bytes(&issued)?)) &&
-            originals["refreshed"]["outcome_digest"] == arkret_canonical::base64url_encode(&arkret_canonical::sha256_bytes(&arkret_canonical::canonical_json_bytes(&refreshed)?)), "native response differs from the issuer's immutable original");
-        let audit = deployment.controller.sdk().principal_resolution_audit(&arkret_models_identity::PrincipalResolutionAuditRequestBody::new(deployment.account.clone())).await?;
-        let logout=super::account_logout::exercise(&deployment,issued.session_grant.as_str(),refreshed.session_grant.as_str(),&holder_key,&audit).await?;
-        Ok::<_,anyhow::Error>((deployment, originals, issued_proof, refreshed_proof, audit, logout, clock))
-    }).await;
+        ensure!(
+            refreshed_metadata.session_chain_handle == claims.session_chain_handle
+                && refreshed_metadata.session_anchor_at == claims.session_anchor_at
+                && refreshed_metadata.scope_details == claims.scope_details
+                && refreshed_metadata.holder_binding == claims.holder_binding
+                && refreshed_metadata.device_binding == claims.device_binding,
+            "refresh changed the immutable session authority bindings"
+        );
+        let originals = ledger(
+            &deployment,
+            issued.session_grant.as_str(),
+            refreshed.session_grant.as_str(),
+        )
+        .await?;
+        ensure!(
+            originals["total_grants"] == 3
+                && originals["issued"]["grant"]["lifecycle_state"] == "superseded"
+                && originals["refreshed"]["grant"]["lifecycle_state"] == "active",
+            "native replay minted extra grants or failed to supersede its predecessor"
+        );
+        ensure!(
+            originals["issued"]["outcome_digest"]
+                == arkret_canonical::base64url_encode(&arkret_canonical::sha256_bytes(
+                    &arkret_canonical::canonical_json_bytes(&issued)?
+                ))
+                && originals["refreshed"]["outcome_digest"]
+                    == arkret_canonical::base64url_encode(&arkret_canonical::sha256_bytes(
+                        &arkret_canonical::canonical_json_bytes(&refreshed)?
+                    )),
+            "native response differs from the issuer's immutable original"
+        );
+        let audit = deployment
+            .controller
+            .sdk()
+            .principal_resolution_audit(
+                &arkret_models_identity::PrincipalResolutionAuditRequestBody::new(
+                    deployment.account.clone(),
+                ),
+            )
+            .await?;
+        let logout = super::account_logout::exercise(
+            &deployment,
+            issued.session_grant.as_str(),
+            refreshed.session_grant.as_str(),
+            &holder_key,
+            &audit,
+        )
+        .await?;
+        Ok::<_, anyhow::Error>((
+            deployment,
+            originals,
+            issued_proof,
+            refreshed_proof,
+            audit,
+            logout,
+            clock,
+        ))
+    })
+    .await;
     if let Some(directory) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {
         let directory = std::path::PathBuf::from(directory);
         std::fs::create_dir_all(&directory)?;

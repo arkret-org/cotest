@@ -212,21 +212,33 @@ async fn exercise() -> Result<Value> {
         "1amTester!",
     )
     .await?;
+    // The cookie identifies a new browser session. The onboarding grant still
+    // points at the original session, so it cannot prove this authentication.
+    let (grant, holder, _) = crate::harness::heap_future(|| {
+        super::session_grants::issue_for_current_login(&source, false)
+    })
+    .await?;
+    let signing_key = &holder;
     let request = arkret_models_identity::AccountRequestErasureRequestBody {
         request_id: arkret_identifiers::new_prefixed_uuid7("ak:request:").parse()?,
     };
+    let endpoint = "/_arkret/gate/account/erasure-requests";
     let path = format!(
-        "{}/_arkret/gate/account/erasure-requests",
+        "{}{endpoint}",
         source.coauth.base_url().trim_end_matches('/')
     );
+    let signed_request = || {
+        super::session_grants::signed_post(
+            &source,
+            endpoint,
+            grant.session_grant.as_str(),
+            signing_key,
+            &request,
+            arkret_canonical::Timestamp::now(),
+        )
+    };
     live_gateway.hold_revoke(&source).await?;
-    let first = expect_response(
-        source
-            .controller
-            .authorize(source.http.post(&path).json(&request)),
-        reqwest::StatusCode::ACCEPTED,
-    )
-    .await?;
+    let first = expect_response(signed_request()?, reqwest::StatusCode::ACCEPTED).await?;
     let accepted: Value = serde_json::from_slice(&first.body)?;
     let accepted_typed: arkret_models_identity::AccountRequestErasureResponseBody =
         serde_json::from_value(accepted.clone())?;
@@ -243,7 +255,7 @@ async fn exercise() -> Result<Value> {
                 .is_none(),
         "native acceptance changed the exact request/Account or invented a window"
     );
-    let original = originals::issuer(&source, &request).await?;
+    let original = originals::issuer(&source, &request, &grant).await?;
     ensure!(
         original["authentications"]
             .as_array()
@@ -274,13 +286,7 @@ async fn exercise() -> Result<Value> {
         )? == arkret_canonical::canonical_json_bytes(&accepted_typed.application)?,
         "first HTTP outcome changed actual durable bytes"
     );
-    let replay = expect_response(
-        source
-            .controller
-            .authorize(source.http.post(&path).json(&request)),
-        reqwest::StatusCode::UNAUTHORIZED,
-    )
-    .await?;
+    let replay = expect_response(signed_request()?, reqwest::StatusCode::UNAUTHORIZED).await?;
     let refusal: Value = serde_json::from_slice(&replay.body)?;
     ensure!(
         serde_json::from_value::<arkret_wire::Problem>(refusal.clone())?.diagnostic_code()
@@ -291,10 +297,6 @@ async fn exercise() -> Result<Value> {
     // limited read capability and prove that it names the same application.
     use cotest_test_support::operation_observation::send_json_exchange;
     use ed25519_dalek::Signer as _;
-    let crate::harness::ClientSession::Canonical { signing_key, .. } = source.controller.session()
-    else {
-        anyhow::bail!("erasure recovery requires the original canonical holder");
-    };
     let mut recovery = arkret_models_identity::AccountErasureRecoverRequestBody {
         purpose: arkret_models_identity::ErasureRecoveryPurpose::Recover,
         target_service_id: serde_json::from_value(original["issuer_id"].clone())?,
@@ -375,7 +377,7 @@ async fn exercise() -> Result<Value> {
         );
         rejections.push(json!(problem));
     }
-    let after_refusal = originals::issuer(&source, &request).await?;
+    let after_refusal = originals::issuer(&source, &request, &grant).await?;
     for field in [
         "intent",
         "canonical_outcome_base64",
@@ -415,7 +417,7 @@ async fn exercise() -> Result<Value> {
         completion["canonical_pcr"] == seed["before"]["canonical_pcr"],
         "physical erasure changed canonical PCR originals"
     );
-    let originals = originals::issuer(&source, &request).await?;
+    let originals = originals::issuer(&source, &request, &grant).await?;
     let terminal_record: arkret_models_kernel::account_status::AccountStatusRecord =
         serde_json::from_value(
             originals["records"]

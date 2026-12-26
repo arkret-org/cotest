@@ -1515,6 +1515,23 @@ def holder_erasure_pages(exchanges, application):
     return pages[0], {"manifest": manifest, "peers": peers}
 
 
+def verify_erasure_login(originals, exchanges, create, accepted):
+    """Check only the browser authentication bound to the actual erasure credential."""
+    binding = originals["authentication_source"]
+    grants = [row["response_body"] for row in exchanges
+              if row["operation_id"] == "ak.gate.account.session_grant.command.issue.v1"
+              and row["response_body"]["session_grant_id"] == binding["session_grant_id"]]
+    require(len(grants) == 1 and grants[0]["account_id"] == accepted["account_id"] and
+            create["explicit_request_headers"]["authorization"] == "DPoP " + grants[0]["session_grant"] and
+            binding["user_id"] == originals["intent"]["user_id"] and binding["user_session_id"],
+            "erasure credential does not match the authenticated issuer session")
+    recorded = datetime.fromisoformat(accepted["recorded_at"].replace("Z", "+00:00"))
+    require(any(row["user_session_id"] == binding["user_session_id"] and
+                0 <= (recorded - datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))).total_seconds() <= 60
+                for row in originals["authentications"]),
+            "erasure request lacks its actual newly authenticated issuer session")
+
+
 def account_erasure_status(evidence):
     bindings = evidence["issuer_bindings"]
     participants = {evidence["receipt_evidence"]["source_id"], evidence["receipt_evidence"]["receiver_id"]}
@@ -1570,10 +1587,7 @@ def account_erasure_status(evidence):
     require(evidence["deployment_policy"]["configured_erasure_request_max_auth_age"]==300 and
             evidence["deployment_policy"]["config_sha256"].startswith("sha256:"),
             "native erasure policy was not read from the actual deployment configuration")
-    instant=lambda value:datetime.fromisoformat(value.replace("Z","+00:00"))
-    recorded=instant(accepted["recorded_at"])
-    require(any(0 <= (recorded-instant(row["created_at"])).total_seconds() <= 60 for row in evidence["originals"]["authentications"]),
-            "erasure request lacks its actual newly authenticated issuer session")
+    verify_erasure_login(evidence["originals"], exchanges, create, accepted)
     records=[row["record"] for row in evidence["originals"]["records"]]
     require(bool(records) and records[-1]["status"]=="erasure_pending" and
             intent["account_status_record_id"]==records[-1]["account_status_record_id"],"erasure acceptance lacks its actual signed pending record")
@@ -1602,6 +1616,16 @@ def account_erasure_status(evidence):
     require(evidence["active_gateway"]["gateway"]["process"] in evidence["processes"], "actual Gateway process is absent from the frozen binary evidence")
     native_active_erasure_gateway(evidence["active_gateway"],evidence["observations"],evidence["receipt_evidence"]["package"],records[-1]["account_id"])
     native_active_erasure_gateway_mutations(evidence["active_gateway"],evidence["observations"],evidence["receipt_evidence"]["package"],records[-1]["account_id"])
+
+
+def erasure_receiver_membership(relationship, account):
+    membership = relationship["membership"]
+    event, commit = membership["event"], membership["commit"]
+    require("event_ref" not in commit and event["event_id"] == commit.get("event_id")
+            and event["payload"]["membership"] == "join"
+            and event["payload"]["member_actor_id"]["account_id"] == account
+            and event["scope_ref"]["realm_id"] == relationship["realm_id"],
+            "receipt recipient has no exact cross-Station membership")
 
 
 def native_erasure_receipts(evidence, terminal, observations):
@@ -1641,12 +1665,7 @@ def native_erasure_receipts(evidence, terminal, observations):
             and receiver["receipt"]["account_status_record_id"]==terminal["account_status_record_id"]
             and receiver["receipt"]["account_id"]==account,
             "receiver did not accept the exact authoritative terminal record before the receipt")
-    membership=evidence["relationship"]["membership"]
-    require(membership["event"]["event_id"]==membership["commit"]["event_ref"]
-            and membership["event"]["payload"]["membership"]=="join"
-            and membership["event"]["payload"]["member_actor_id"]["account_id"]==account
-            and membership["event"]["scope_ref"]["realm_id"]==evidence["relationship"]["realm_id"],
-            "receipt recipient has no exact cross-Station membership")
+    erasure_receiver_membership(evidence["relationship"], account)
     acknowledgement=evidence["accepted"]
     require(acknowledgement==evidence["replay"] and evidence["fetched"]==package and
             acknowledgement=={"status":"accepted","receipt_id":receipt["receipt_id"]},
@@ -1692,6 +1711,18 @@ def native_erasure_receipts(evidence, terminal, observations):
             row["explicit_request_headers"]["destination-service-id"]==evidence["receiver_id"] for row in exchanges),
             "receipt operations have no actual qualified cross-Station transports")
 
+def registered_push_route(registration, registered):
+    event = registration["event"]
+    payload = event["payload"]
+    require("device_id" not in registration and event["kind"] == "ak.device.push_route"
+            and registered["accepted_event_id"] == event["event_id"]
+            and registered["revision"] == "1" and payload["expected_server_revision"] == "0"
+            and "revoked" not in payload and payload.get("device_id")
+            and event["actor_id"] == {"kind": "account", "account_id": payload["account_id"]},
+            "registration does not match its accepted initial signed device route")
+    return payload
+
+
 def native_active_erasure_gateway(evidence, observations, package, account):
     required={"registered","registration_request","apply","active_acceptance","initial_notify","initial_notify_exchange",
               "provider_before","before","blocked_revoke","unavailable_revoke","revoke_exchanges","revoke_request",
@@ -1716,6 +1747,7 @@ def native_active_erasure_gateway(evidence, observations, package, account):
         return len(envelope) == 24 + len(canonical) + 16 and canonical not in envelope
 
     active = evidence["apply"][0]["request"]
+    route = registered_push_route(evidence["registration_request"], evidence["registered"])
     require(sealed_handoff(installed, active), "source active handoff envelope differs")
     fields=("push_registration_handle","push_target_id")
     require(active["state"]=="active" and installed["local_account_id"]==account and installed["source_station_id"]==source and
@@ -1723,7 +1755,8 @@ def native_active_erasure_gateway(evidence, observations, package, account):
             installed["request_digest"]=="sha256:"+canonical_digest(active) and
             installed["receipt"]==evidence["active_acceptance"]["receipt"] and
             all(evidence["registered"][field]==active[field] for field in ("push_registration_handle","push_target_id")) and
-            "device_id" not in active and before["push_devices"][0]["device_id"]==evidence["registration_request"]["device_id"] and
+            "device_id" not in active and before["push_devices"][0]["device_id"]==route["device_id"] and
+            route["account_id"]==account and route["push_gateway_id"]==gateway["service_id"] and
             active["push_key"]==evidence["registration_request"]["push_key"] and
             before["push_devices"][0]["public_handoff"] is True and before["push_devices"][0]["payload"]["account_id"]==account and
             before["gateway_registrations"][0]["state"]=="active" and before["gateway_registrations"][0]["has_route_ciphertext"] is True,
@@ -1869,13 +1902,12 @@ def actor_private(evidence):
     event = evidence["request"]
     original = evidence["original"]
     registration = evidence["registration"]
+    route = registered_push_route(registration, evidence["registered"])
     active = registration["event"]
-    require(active["kind"] == "ak.device.push_route" and active["actor_id"] == event["actor_id"] and
-            active["event_id"] != event["event_id"] and "revoked" not in active["payload"] and
-            active["payload"]["expected_server_revision"] == "0" and
+    require(active["actor_id"] == event["actor_id"] and active["event_id"] != event["event_id"] and
             event["payload"]["expected_server_revision"] == "1" and
-            registration["device_id"] == active["payload"]["device_id"] and
-            all(active["payload"][key] == event["payload"][key] for key in ("device_id", "account_id", "push_route")) and
+            evidence["device_authorization"]["event"]["payload"]["device_id"] == route["device_id"] and
+            all(route[key] == event["payload"][key] for key in ("device_id", "account_id", "push_route")) and
             evidence["unregistration"]["push_registration_handle"] == evidence["registered"]["push_registration_handle"] and
             evidence["unregistration"]["event"] == event,
             "private tombstone was not the next signed transition on the registered device route")
@@ -2581,9 +2613,11 @@ def push_gateway(evidence):
     apply_headers = push_gateway_actual(evidence, "apply", apply_operation, request, response)
     push_gateway_receipt(evidence, request, response)
     registered = evidence["registered"]
+    route = registered_push_route(evidence["registration"], registered)
     require("request_id" not in request and evidence["registration"]["request_id"].startswith("ak:request:") and
             request["state"] == "active" and all(registered[field] == request[field] for field in ("push_registration_handle", "push_target_id")) and
-            "device_id" not in request and evidence["registration"]["device_id"] == device and
+            "device_id" not in request and route["device_id"] == device and
+            route["account_id"]["station_id"] == source and route["push_gateway_id"] == resolution["service_id"] and
             request["push_key"] == evidence["registration"]["push_key"] and
             request["app_id"] == evidence["registration"]["app_id"] == "org.arkret.native-push",
             "Gateway registration was not derived by the actual authenticated Station")
