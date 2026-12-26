@@ -4,7 +4,6 @@ import { snapshotBody } from "./snapshot-url";
 import {
   createHash,
   createPrivateKey,
-  hkdfSync,
   randomBytes,
   sign,
 } from "node:crypto";
@@ -13,7 +12,6 @@ import {
   type APIRequestContext,
   type APIResponse,
 } from "@playwright/test";
-import { xchacha20poly1305 } from "@noble/ciphers/chacha";
 import { operationSelector } from "./arkret-test";
 import {
   type ColandKey,
@@ -1491,13 +1489,14 @@ export async function setStrandWatchLevelApi(
   strandId: string,
   watcherActorId: string,
   level: "mentions_only" | "participating" | "all" | "muted" | null,
-  opts: { server?: ColandKey; levelPublic?: boolean; context?: string } = {},
+  opts: { server?: ColandKey; levelPublic?: boolean; context?: string; expectedCommitId: string | null },
 ) {
   const actorId = await currentActorIdApi(request, token, opts);
   expect(accountActorId(actorId, opts.server)).toEqual(accountActorId(watcherActorId, opts.server));
   const payload: Record<string, unknown> = {
     strand_id: strandId,
     level,
+    expected_commit_id: opts.expectedCommitId,
   };
   if (level !== null) {
     payload.level_public = opts.levelPublic ?? false;
@@ -1646,11 +1645,13 @@ export async function replaceAccountDataApi(
   key: string,
   body: Record<string, unknown>,
   expectedRevision: number | string | bigint,
-  opts: { server?: ColandKey; context?: string } = {},
+  opts: {
+    server?: ColandKey;
+    context?: string;
+    seal: (key: string, plaintext: Record<string, unknown>) => Record<string, unknown>;
+  },
 ) {
-  const content = privateAccountDataKeys.has(key)
-    ? encryptedAccountDataValue(accountActorId(actorId, opts.server), key, body)
-    : body;
+  const content = privateAccountDataKeys.has(key) ? opts.seal(key, body) : body;
   const submission = accountDataSetSubmission({ actorId, key, expectedRevision, value: content });
   const url = `${colandBaseUrl(opts.server)}/_arkret/self/actor-private-events`;
   const response = await request.post(url, {
@@ -1671,51 +1672,6 @@ const privateAccountDataKeys = new Set([
   "ak.dnd_schedule",
   "ak.push_rules",
 ]);
-
-export function encryptedAccountDataValue(
-  actorId: ActorId,
-  dataType: string,
-  content: Record<string, unknown>,
-): Record<string, unknown> {
-  const schema = "ak.schema.account_data_encrypted_value.v1";
-  const version = "1.0";
-  const accountSecret = randomBytes(32);
-  const keyInfo = Buffer.from(
-    canonicalJson({ schema, actor_id: actorId, account_data_key: dataType }),
-    "utf8",
-  );
-  const key = Buffer.from(
-    hkdfSync(
-      "sha256",
-      accountSecret,
-      Buffer.from("arkret-account-data-value-hkdf-v1", "utf8"),
-      keyInfo,
-      32,
-    ),
-  );
-  const aad = {
-    schema,
-    version,
-    actor_id: actorId,
-    account_data_key: dataType,
-  };
-  const aadBytes = Buffer.from(canonicalJson(aad), "utf8");
-  const plaintext = Buffer.from(canonicalJson(content), "utf8");
-  const nonce = randomBytes(24);
-  const ciphertext = Buffer.from(
-    xchacha20poly1305(key, nonce, aadBytes).encrypt(plaintext),
-  );
-  const digest = (bytes: Uint8Array) =>
-    `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-  return {
-    schema,
-    version,
-    aead_profile: "ak.aead.xchacha20_poly1305.v1",
-    key_ref: digest(key),
-    nonce: base64url(nonce),
-    ciphertext: base64url(ciphertext),
-  };
-}
 
 export async function currentActorIdApi(
   request: APIRequestContext,
@@ -1738,13 +1694,16 @@ type AccountCoordinate = { principal_id: string; station_id: string };
 // Resolve the immutable Human signing fact for the exact accepted Event/Commit.
 // Both the historical selector and the fact's binding/signature checks belong
 // to the SDK bridge; current device keys cannot substitute for this evidence.
-export async function originalHumanSignerFactApi(
+export async function originalHumanSignerSourceApi(
   request: APIRequestContext,
   token: string,
   event: InviteDeliveryRequestBody["invite_event"],
   commit: InviteDeliveryRequestBody["invite_commit"],
   opts: { server?: ColandKey } = {},
-): Promise<NonNullable<InviteDeliveryRequestBody["producer_signer_fact"]>> {
+): Promise<{
+  producer_signer_fact: NonNullable<InviteDeliveryRequestBody["producer_signer_fact"]>;
+  endpoint_auth_bundles: InviteDeliveryRequestBody["endpoint_auth_bundles"];
+}> {
   const server = opts.server;
   const recipient_account_id = {
     principal_id: await currentActorIdApi(request, token, { server }),
@@ -1763,33 +1722,35 @@ export async function originalHumanSignerFactApi(
       recipient_account_id.station_id !== colandServiceId(server)) {
     throw new Error("Historical signer query session changed");
   }
-  return cotestWire<NonNullable<InviteDeliveryRequestBody["producer_signer_fact"]>>(
+  const producer_signer_fact = cotestWire<NonNullable<InviteDeliveryRequestBody["producer_signer_fact"]>>(
     "historical-human-signer-fact", { event, commit, recipient_account_id, query, outcome },
   );
+  const bundles = outcome.endpoint_auth_bundles;
+  if (!Array.isArray(bundles) || bundles.length !== 1) {
+    throw new Error("Historical signer query omitted its exact single EndpointAuthBundleEntry");
+  }
+  return {
+    producer_signer_fact,
+    endpoint_auth_bundles: bundles as InviteDeliveryRequestBody["endpoint_auth_bundles"],
+  };
 }
 
-function requireSignerEvidenceRef(value: unknown, context: string): string {
-  if (
-    typeof value !== "string" ||
-    !/^ak:signer_evidence:[A-Za-z0-9_-]{44}$/.test(value)
-  ) {
-    throw new Error(`${context} omitted a canonical signer evidence ref`);
-  }
-  return value;
+export async function originalHumanSignerFactApi(
+  request: APIRequestContext,
+  token: string,
+  event: InviteDeliveryRequestBody["invite_event"],
+  commit: InviteDeliveryRequestBody["invite_commit"],
+  opts: { server?: ColandKey } = {},
+): Promise<NonNullable<InviteDeliveryRequestBody["producer_signer_fact"]>> {
+  const source = await originalHumanSignerSourceApi(request, token, event, commit, opts);
+  return source.producer_signer_fact;
 }
 
 /**
- * Confirm that one exact human account-device signer is current before the
- * harness authors Events with it.
- *
- * device-lifecycle.md section 8.2.2 has a single producer rule for every Event
- * a human device signs, whatever its kind: the governance Station resolves the
- * signer from its own PCR (same Station) or from `authority_forward`
- * `producer_device_evidence` (cross Station). The producer proof carries no
- * evidence ref, so nothing is installed on the signer. This only checks that
- * the account viewer row is active and verified and that the keys/query row
- * projects the same authorization at the current generation with its complete
- * section 8.2 signer evidence ref.
+ * Cross-check the session's local, verified viewer row against the current
+ * directory authorization. Local rows must omit the remote signer evidence
+ * reference (device-key-directory.md §1). Garth verifies the bound user
+ * authorization, generation and time windows before returning the bundle.
  */
 export async function verifyRegisteredEventSignerDeviceApi(
   request: APIRequestContext,
@@ -1802,8 +1763,9 @@ export async function verifyRegisteredEventSignerDeviceApi(
     server?: ColandKey;
   },
 ): Promise<Record<string, unknown>> {
-  if (args.accountId.principal_id !== args.actorId) {
-    throw new Error("signer evidence account principal does not match actor");
+  if (args.accountId.principal_id !== args.actorId ||
+      args.accountId.station_id !== colandServiceId(args.server)) {
+    throw new Error("session device must belong to the exact local account");
   }
 
   const viewerUrl = `${colandBaseUrl(args.server)}/_arkret/self/account/viewer`;
@@ -1864,7 +1826,6 @@ export async function verifyRegisteredEventSignerDeviceApi(
           device_projection?: {
             device_authorize_event_id?: unknown;
             authorized_device_generation?: unknown;
-            device_status?: unknown;
           };
         }
       >;
@@ -1906,7 +1867,8 @@ export async function verifyRegisteredEventSignerDeviceApi(
   }
   const projection = dataRow.device_projection;
   if (
-    projection?.device_status !== "active" ||
+    !projection ||
+    Object.hasOwn(projection, "device_status") ||
     projection.device_authorize_event_id !== authorizedEventRef
   ) {
     throw new Error(
@@ -1933,10 +1895,9 @@ export async function verifyRegisteredEventSignerDeviceApi(
       `keys/query generation does not authorize session device ${args.deviceId}`,
     );
   }
-  requireSignerEvidenceRef(
-    dataRow.signer_evidence_ref,
-    `keys/query row for ${args.deviceId}`,
-  );
+  if (Object.hasOwn(dataRow, "signer_evidence_ref")) {
+    throw new Error("local keys/query row must omit remote signer evidence");
+  }
   return cotestWire<Record<string, unknown>>("verify-directory-device", {
     account_id: args.accountId, device_id: args.deviceId, directory: keys,
   });
@@ -2681,7 +2642,6 @@ export type CommittedEventReplicationOutcome =
 // `replications`, so a row is identified by its position alone. There is no
 // top-level `accepted[]` / `duplicate[]` (api-conventions.md, Event submit).
 export type PeerCommittedReplicationResponseBody = {
-  submission_kind: "committed_replication";
   replication_outcomes: CommittedEventReplicationOutcome[];
 };
 
@@ -2703,7 +2663,7 @@ export async function pushFederationEvents(
     response,
     "push federation events",
   );
-  expect(outcome.submission_kind).toBe("committed_replication");
+  expect(Object.keys(outcome)).toEqual(["replication_outcomes"]);
   expect(outcome.replication_outcomes).toHaveLength(events.length);
   return outcome;
 }
@@ -2769,7 +2729,7 @@ export async function pushCommittedRowsApi(
     response,
     "push committed rows",
   );
-  expect(outcome.submission_kind).toBe("committed_replication");
+  expect(Object.keys(outcome)).toEqual(["replication_outcomes"]);
   expect(outcome.replication_outcomes).toHaveLength(rows.length);
   return outcome;
 }
@@ -3248,7 +3208,7 @@ export function federationRouteHeaders(
   };
 }
 
-function signedFederationPushHeaders(
+export function signedFederationPushHeaders(
   sourceServiceId: string,
   destinationServiceId: string,
   targetUri: string,

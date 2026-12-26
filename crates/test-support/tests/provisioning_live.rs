@@ -20,6 +20,14 @@ use cotest_test_support::provisioning::{
 use cotest_test_support::session::ClientSession;
 use serde_json::Value;
 
+fn fresh_device_id() -> String {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock before epoch")
+        .as_millis();
+    arkret_wire::DeviceId::new_v7_at(millis.try_into().expect("platform timestamp")).to_string()
+}
+
 fn required_env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| {
         panic!(
@@ -273,14 +281,7 @@ async fn the_canonical_chain_founds_a_principal_end_to_end() {
     .await
     .expect("exchange the authorization for an account handoff");
 
-    let device_id = format!(
-        "ak:device:01904100-0000-7000-8000-{:012x}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock before epoch")
-            .as_nanos()
-            & 0xffff_ffff_ffff
-    );
+    let device_id = fresh_device_id();
     let principal = found_principal(
         &http,
         FoundPrincipalRequest {
@@ -455,14 +456,7 @@ async fn a_canonical_session_authorizes_a_caller_built_request() {
     )
     .await
     .expect("exchange the authorization for an account handoff");
-    let device_id = format!(
-        "ak:device:01904100-0000-7000-8000-{:012x}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock before epoch")
-            .as_nanos()
-            & 0xffff_ffff_ffff
-    );
+    let device_id = fresh_device_id();
     let principal = found_principal(
         &http,
         FoundPrincipalRequest {

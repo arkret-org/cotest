@@ -16,7 +16,7 @@ function check(ok: unknown, message: string): asserts ok {
 }
 
 function checkManifest(manifest: Json, realm: string) {
-  check(manifest?.realm_id === realm && manifest.snapshot_kind === "full_recovery", "unexpected Realm or purpose");
+  check(manifest?.realm_id === realm && !Object.hasOwn(manifest, "snapshot_kind"), "unexpected Realm or undeclared snapshot kind");
   check(typeof manifest.snapshot_id === "string" && /^ak:realm_snapshot:[A-Za-z0-9_-]{44}$/.test(manifest.snapshot_id), "invalid identity");
   check(Array.isArray(manifest.page_digests) && manifest.page_digests.length > 0
     && manifest.page_digests.length <= maxPages, "invalid page count");

@@ -14,6 +14,11 @@
 
 import type { EventAdmissionSubmission } from "./generated/spec-wire-objects";
 
+// contact-and-direct-conversation.md §5.5 signs these slots as one unit.
+export const directFoundingKinds = [
+  "ak.realm.create", "ak.member.state", "ak.member.state", "ak.strand.create", "ak.mls.genesis",
+] as const;
+
 export type IngressEvent = Record<string, unknown> & {
   event_id?: string;
   kind?: string;
@@ -77,12 +82,15 @@ export function decodeEventIngressBody(
       throw new Error(`${options.context ?? "Event ingress"} has no registered atomic unit_kind`);
     }
     if ("idempotency_key" in body) throw new Error("Event unit contains a transport-only idempotency key");
-    if (body.unit_kind === "direct_conversation_founding" && body.events.length !== 4) {
-      throw new Error("Direct founding requires four Events and a separate Idempotency-Key header");
-    }
-    return body.events.map((candidate, index) =>
+    const submissions = body.events.map((candidate, index) =>
       decodeSubmission(candidate, index, options),
     );
+    if (body.unit_kind === "direct_conversation_founding" &&
+        (submissions.length !== directFoundingKinds.length ||
+          directFoundingKinds.some((kind, index) => submissions[index]?.event.kind !== kind))) {
+      throw new Error("Direct founding requires the five ordered Events ending in MLS genesis");
+    }
+    return submissions;
   }
   if (isRecord(body.event)) {
     return [decodeSubmission(body, 0, options)];

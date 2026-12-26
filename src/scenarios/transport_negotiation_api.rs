@@ -121,9 +121,19 @@ pub async fn transport_negotiation_api_migration() -> Result<()> {
         "peer submit route did not reject unsigned input"
     );
     let mut errors = Vec::new();
-    for (expired, wrong_key, code) in [
-        (true, false, "signature_window_invalid"),
-        (false, true, "signature_invalid"),
+    for (expired, wrong_key, code, reason) in [
+        (
+            true,
+            false,
+            "auth_expired",
+            arkret_wire::ReasonCode::SIGNATURE_WINDOW_INVALID,
+        ),
+        (
+            false,
+            true,
+            "signature_invalid",
+            arkret_wire::ReasonCode::HTTP_SIGNATURE_INVALID,
+        ),
     ] {
         let mut request = recipient.signed_peer_post_request_with_idempotency_key(
             source,
@@ -141,8 +151,11 @@ pub async fn transport_negotiation_api_migration() -> Result<()> {
         let raw = response.text().await?;
         let problem: arkret_wire::Problem = serde_json::from_str(&raw)?;
         ensure!(
-            problem.code() == code,
-            "transport returned a different registered signature refusal"
+            problem.status == 401 && problem.code() == code && problem.diagnostic_code() == reason,
+            "expected 401 {code} + {reason}, got {} {} + {}",
+            problem.status,
+            problem.code(),
+            problem.diagnostic_code()
         );
         for hint in [
             "key_rotation_hint",

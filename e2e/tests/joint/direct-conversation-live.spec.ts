@@ -8,14 +8,14 @@ import { test, expect, type JointUsersFixture } from "../../helpers/joint-fixtur
 import type { APIRequestContext, Browser, Page, Response } from "@playwright/test";
 import { requestContactArkret, respondContactArkret, resolvePrincipalLocator, tombstoneContactArkret } from "../../helpers/contact-api";
 import { accountActorId, assertAuthoritySubmitOutcome, canonicalJson, createRealmApi, resolveDefaultStrandId, scanRealmStreamApi, sdkEventDerivedObjectId, signedEventEnvelope, submitSignedEventApi, wireErrCode } from "../../helpers/coland-api";
-import { eventIsInRealm, requireEventRealmId, decodeEventIngressBody, ingressEvents } from "../../helpers/event-ingress";
+import { directFoundingKinds, eventIsInRealm, requireEventRealmId, decodeEventIngressBody, ingressEvents } from "../../helpers/event-ingress";
 import { readScopeMlsGroupCurrentApi } from "../../helpers/coland-api/mls";
 
 import { approvePairingLinkOnAuthorizedDevice, createDpopUserSession, selfPathHeadersForDpopSession } from "../../helpers/users";
 import { serverLoginViaCoauth, submitCoauthPasswordCredentials } from "../../helpers/real-oidc-login";
 import { colandBaseUrl } from "../../helpers/env";
 
-import { captureDirectMainMessages, directStructureLifecycleGate, flatTopicChats } from "../../helpers/direct-structure";
+import { boundDirectComposer, captureDirectMainMessages, directStructureLifecycleGate, flatTopicChats } from "../../helpers/direct-structure";
 
 const crossStationDirectTimeout = 1_500_000;
 
@@ -144,7 +144,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         expect(route.request().postDataJSON()).not.toHaveProperty("idempotency_key");
         const events = ingressEvents(decodeEventIngressBody(route.request().postDataJSON()));
         if (originalUnit !== undefined) {
-          expect(raw === originalUnit, "lost acceptance must replay the exact signed four-Event unit").toBe(true);
+          expect(raw === originalUnit, "lost acceptance must replay the exact signed five-Event unit").toBe(true);
           expect(key).toBe(originalKey);
           const replay = await route.fetch();
           expect(replay.ok()).toBe(true);
@@ -157,18 +157,18 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         originalKey = key!;
         originalUnit = raw;
         founder = page;
-        expect(route.request().postDataJSON().events).toHaveLength(4);
+        expect(route.request().postDataJSON().events).toHaveLength(directFoundingKinds.length);
         const response = await route.fetch();
         expect(response.ok(), await response.text()).toBe(true);
         const outcome = await response.json() as { unit_kind: string; status: string; commits: Array<Record<string, unknown>> };
         expect(outcome.unit_kind).toBe("direct_conversation_founding");
         expect(outcome.status).toBe("committed");
-        expect(outcome.commits).toHaveLength(4);
+        expect(outcome.commits).toHaveLength(directFoundingKinds.length);
         originalChain = canonicalJson(outcome.commits);
-        for (let i = 0; i < 4; i += 1) {
+        for (let i = 0; i < directFoundingKinds.length; i += 1) {
           expect(outcome.commits[i].event_id).toBe(events[i].event_id);
           expect(outcome.commits[i].stream_position).toBe(i);
-          expect(outcome.commits[i].previous_commit_id ?? null).toBe(i ? outcome.commits[i - 1].commit_id : null);
+          expect(outcome.commits[i].previous_commit_id).toBe(i ? outcome.commits[i - 1].commit_id : null);
           originalCommits.push(outcome.commits[i].commit_id as string);
         }
         // The Station really commits; only the browser's receipt is lost.
@@ -196,7 +196,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         foundingResponseCount += 1;
         const outcome = await response.json().catch(() => null);
         const committed = response.ok() && outcome?.unit_kind === "direct_conversation_founding"
-          && outcome.status === "committed" && Array.isArray(outcome.commits) && outcome.commits.length === 4;
+          && outcome.status === "committed" && Array.isArray(outcome.commits) && outcome.commits.length === directFoundingKinds.length;
         console.info("Direct founding submit observation", JSON.stringify({
           side: page === alice ? "alice" : "bob", http_status: response.status(),
           committed, commit_count: Array.isArray(outcome?.commits) ? outcome.commits.length : 0,
@@ -339,12 +339,12 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     const acceptedBody = await acceptedResponse.json() as { unit_kind: string; status: string; commits: Array<Record<string, unknown>> };
     expect(acceptedBody.unit_kind).toBe("direct_conversation_founding");
     expect(acceptedBody.status).toBe("committed");
-    expect(unit).toHaveLength(4);
-    expect(acceptedBody.commits).toHaveLength(4);
-    for (let i = 0; i < 4; i += 1) {
+    expect(unit).toHaveLength(directFoundingKinds.length);
+    expect(acceptedBody.commits).toHaveLength(directFoundingKinds.length);
+    for (let i = 0; i < directFoundingKinds.length; i += 1) {
       expect(acceptedBody.commits[i].event_id).toBe(unit[i].event_id);
       expect(acceptedBody.commits[i].stream_position).toBe(i);
-      expect(acceptedBody.commits[i].previous_commit_id ?? null).toBe(i ? acceptedBody.commits[i - 1].commit_id : null);
+      expect(acceptedBody.commits[i].previous_commit_id).toBe(i ? acceptedBody.commits[i - 1].commit_id : null);
     }
     expect(foundingAcceptedAt).toBeDefined();
     const acceptedAt = foundingAcceptedAt!;
@@ -595,6 +595,15 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       throw error;
     });
     expect(new URL(page.url()).pathname).toBe(path);
+    // Clear the readiness probe before any incoming message can save it as
+    // this peer's draft. Wait for the application to consume the input event.
+    const preparedInput = boundDirectComposer(page, decodeURIComponent(path.split("/")[3]));
+    await expect(preparedInput).toHaveValue("preparation probe");
+    await expect(preparedInput).toHaveClass(/\bis-draft-saved\b/, { timeout: 90_000 });
+    await preparedInput.clear();
+    await expect(preparedInput).toHaveValue("");
+    await expect(page.locator(".send-chat-button")).toBeDisabled();
+    await expect(preparedInput).toHaveClass(/\bis-draft-saved\b/, { timeout: 90_000 });
   }
   if (mode === "offline") {
     // Verify the joined public state, then prove both local private snapshots
@@ -677,10 +686,35 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       expect(joinedCut, "the two Stations must expose the same covered MLS cut before exchanging messages").toBe(true);
     }).toPass({ timeout: 120_000 });
   }
+  // Direct can restore an earlier composer during navigation and account
+  // sync. Admit input only on this exact chat, then observe its saved draft.
+  const enterMessage = async (page: Page, message: string) => {
+    await page.bringToFront();
+    const input = boundDirectComposer(page, exchangeStrand);
+    await expect(input).toBeEnabled({ timeout: 90_000 });
+    await expect(input).toHaveValue("");
+    const user = page === alice ? alicePage : bobPage;
+    const session = page === alice ? aliceSession : bobSession;
+    const key = recoveryKeys.get(page) ?? session.recoveryKey;
+    if (key && await page.getByRole("dialog", { name: /^(Back up encrypted history|Restore encryption keys)$/ }).isVisible()) {
+      await user.completeMlsAccountRecoveryIfPrompted(key);
+    }
+    await user.clickWithPassivePromptRetry(input);
+    await expect(input).toBeFocused();
+    await page.keyboard.insertText(message);
+    await expect(input).toHaveValue(message);
+    await expect(input).toHaveClass(/\bis-draft-saved\b/, { timeout: 90_000 });
+  };
+  const sendMessage = (page: Page, message: string) => {
+    const user = page === alice ? alicePage : bobPage;
+    return submitOrdinaryComposerDraft(page, message, {
+      click: () => user.clickWithPassivePromptRetry(page.locator(".send-chat-button")),
+    });
+  };
   const exchange = [`direct-alice-${Date.now()}`, `direct-bob-${Date.now()}`];
   messages.push(...exchange);
   for (const [sender, recipient, message] of [[alice, bob, exchange[0]], [bob, alice, exchange[1]]] as const) {
-    await sender.locator(".chat-input").fill(message);
+    await enterMessage(sender, message);
     let accepted: { eventId: string; commitId: string; position: number } | undefined;
     if (remoteBob) {
       const selectedEvent = (response: Response) => {
@@ -704,7 +738,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
           }
           return true;
         }, { timeout: 90_000 }),
-        submitOrdinaryComposerDraft(sender, message),
+        sendMessage(sender, message),
       ]);
       const sentEvent = selectedEvent(response)!;
       expect(response.ok(), "the cross-Station sender must obtain an actual accepted response").toBe(true);
@@ -716,7 +750,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       expect(Number.isSafeInteger(commit.stream_position) && commit.stream_position > 0).toBe(true);
       accepted = { eventId: sentEvent.event_id!, commitId: commit.commit_id, position: commit.stream_position };
     } else {
-      await submitOrdinaryComposerDraft(sender, message);
+      await sendMessage(sender, message);
     }
     try {
       await expect(recipient.locator(".chat-message").filter({ hasText: message })).toBeVisible({ timeout: 90_000 });
@@ -746,8 +780,8 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     }
   }
   const afterReload = `direct-after-reload-${Date.now()}`;
-  await bob.locator(".chat-input").fill(afterReload);
-  await submitOrdinaryComposerDraft(bob, afterReload);
+  await enterMessage(bob, afterReload);
+  await sendMessage(bob, afterReload);
   await expect(alice.locator(".chat-message").filter({ hasText: afterReload })).toBeVisible({ timeout: 90_000 });
   if (mode === "withdrawal" || mode === "leave") {
     await directStructureLifecycleGate(alice, bob, { request, token: await currentAliceToken(),

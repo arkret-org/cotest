@@ -99,12 +99,13 @@ pub(super) async fn exercise(
     let genesis =
         mls::accepted_full_view(&alice.client, &source.event.require_realm_id()?.event_id())
             .await?;
-    let fact = crate::scenarios::human_device_producer_live::original_human_signer_fact(
-        &alice.client,
-        &source.event,
-        &source.commit,
-    )
-    .await?;
+    let (fact, bundle) =
+        crate::scenarios::human_device_producer_live::original_human_signer_source(
+            &alice.client,
+            &source.event,
+            &source.commit,
+        )
+        .await?;
     let request = InviteDeliveryRequestBody::new(
         source.event.clone(),
         source.commit.clone(),
@@ -117,6 +118,7 @@ pub(super) async fn exercise(
         }],
         prepared.request.invite_address,
         prepared.request.introduction_evidence.delivery_evidence()?,
+        vec![bundle],
     )?;
     let before_originals = holder_originals(station, bob).await?;
     let started =

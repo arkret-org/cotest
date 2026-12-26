@@ -852,13 +852,12 @@ test.describe("cross-server federation", () => {
       const first = await rawPushFederationEvents(request, [{ event_id: sent.event_id }], options);
       expect(first.status()).toBe(200);
       const firstOutcome = await first.json();
-      expect(firstOutcome.submission_kind).toBe("committed_replication");
+      expect(Object.keys(firstOutcome)).toEqual(["replication_outcomes"]);
       expect(firstOutcome.replication_outcomes).toHaveLength(1);
       const outcome = firstOutcome.replication_outcomes[0];
       if (outcome.status === "stored" || outcome.status === "duplicate") {
         durableOutcome = outcome.status;
         expect(firstOutcome).toEqual({
-          submission_kind: "committed_replication",
           replication_outcomes: [{ status: durableOutcome }],
         });
         break;
@@ -875,11 +874,12 @@ test.describe("cross-server federation", () => {
     expect(exactReplay).toBeTruthy();
     const replay = await exactReplay!();
     expect(replay.status()).toBe(401);
-    expect((await replay.json()).type).toMatch(/\/http_signature_invalid$/);
+    expect(await replay.json()).toMatchObject({
+      type: "https://arkret.org/problems/signature_invalid", reason_code: "http_signature_invalid",
+    });
     const retry = await freshDelivery!();
     expect(retry.status()).toBe(200);
     expect(await retry.json()).toEqual({
-      submission_kind: "committed_replication",
       replication_outcomes: [{ status: durableOutcome }],
     });
     const heldUrl = `${colandBaseUrl("server3")}/_arkret/self/committed-events/${sent.event_id}`;

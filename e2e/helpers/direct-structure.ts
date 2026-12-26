@@ -1035,7 +1035,7 @@ async function ownWatchTransitions(page: Page, otherPages: Page[], strandId: str
   return { event: last!, acceptedCut: acceptedCut! };
 }
 
-function boundDirectComposer(page: Page, strandId: string) {
+export function boundDirectComposer(page: Page, strandId: string) {
   const target = createHash("sha256").update(strandId).digest("hex");
   return page.locator(".chat-input.chat-target-" + target);
 }

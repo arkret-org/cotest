@@ -2,6 +2,7 @@
 // Contract: e2e/scenarios/governance/personal-blocklist.md
 // Spec: governance/content-moderation.md §4-§6, discovery/client-preferences.md §2
 
+import { enrollBackedPreferences } from "../../helpers/backed-account-data";
 import { generateKeyPairSync } from "node:crypto";
 import { expect, test, type APIRequestContext } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
@@ -13,6 +14,7 @@ import {
   accountSubscribeFramesApi,
   authHeaders,
   canonicalJson,
+  canonicalTimestamp,
   typedId,
   principalControlRealmForId,
   principalControlRootAuthorizationRefForId,
@@ -43,7 +45,7 @@ type BlocklistEntry = {
     kind: "actor";
     actor_id: ReturnType<typeof accountActorId>;
   };
-  mode: "block";
+  block_action_kind: "block";
   applies_to: ["messages", "notifications"];
   created_at: string;
 };
@@ -61,18 +63,20 @@ test.describe("personal blocklist", () => {
   });
 
   test("Complement account_data control: same account_data_key advances through CAS revisions and sync returns latest entry", async ({
-    request,
+    browser, request,
   }) => {
+    test.setTimeout(240_000);
     const stamp = Date.now();
-    const alice = uniqueUser("s31-accountdata");
-    await ensureRegistered(request, alice);
-    const token = await issueUserSession(request, alice);
-    // Account Data v1 is a closed registry, not an arbitrary client key/value
-    // bag. Use a registered encrypted private key while exercising the same
-    // CAS and sync semantics this complement test is meant to cover.
+    const { user: alice, token, seal } = await enrollBackedPreferences(browser, request, "s31-accountdata");
     const dataType = BLOCKLIST_DATA_TYPE;
-    const first = { version: 1, label: `first-${stamp}` };
-    const second = { version: 2, label: `second-${stamp}` };
+    const entry = (value: string) => ({
+      entries: [{
+        target: { kind: "keyword", value }, block_action_kind: "block",
+        applies_to: ["messages"], created_at: canonicalTimestamp(),
+      }],
+    });
+    const first = entry(`first-${stamp}`);
+    const second = entry(`second-${stamp}`);
 
     const firstEntry = await replaceAccountDataApi(
       request,
@@ -80,7 +84,7 @@ test.describe("personal blocklist", () => {
       alice.id,
       dataType,
       first,
-      0,
+      0, { seal },
     );
     expect(firstEntry.content).toBeTruthy();
     expect(firstEntry.revision).toBe("1");
@@ -91,9 +95,10 @@ test.describe("personal blocklist", () => {
       alice.id,
       dataType,
       second,
-      String(firstEntry.revision),
+      String(firstEntry.revision), { seal },
     );
-    expect(secondEntry.content).toBeTruthy();
+    expect(secondEntry.content.key_ref).toEqual(firstEntry.content.key_ref);
+    expect(secondEntry.content.nonce).not.toEqual(firstEntry.content.nonce);
     expect(secondEntry.content).not.toEqual(firstEntry.content);
     expect(secondEntry.revision).toBe("2");
 
@@ -140,8 +145,8 @@ test.describe("personal blocklist", () => {
     expect(syncPayload.encrypted_payload).toEqual(secondEntry.content);
     expect(syncPayload.body).toBeUndefined();
     expect(syncEntry!.producer_proof).toEqual(expect.any(Object));
-    expect(JSON.stringify(syncEntry)).not.toContain(first.label);
-    expect(JSON.stringify(syncEntry)).not.toContain(second.label);
+    expect(JSON.stringify(syncEntry)).not.toContain(first.entries[0]!.target.value);
+    expect(JSON.stringify(syncEntry)).not.toContain(second.entries[0]!.target.value);
   });
 
   test("alice blocks bob; bob's messages filtered from alice's timeline; unblock restores visibility; federation propagates block", async ({
@@ -293,19 +298,18 @@ test.describe("personal blocklist", () => {
   });
 
   test("E11.1 quarantine vs block: server-side moderation hides a message for everyone; personal block only hides for the blocker", async ({
-    request,
+    browser, request,
   }) => {
     const stamp = Date.now();
-    const alice = uniqueUser("s31e111-alice");
+    test.setTimeout(240_000);
+    const { user: alice, token: aliceToken, seal } = await enrollBackedPreferences(browser, request, "s31e111-alice");
     const bob = uniqueUser("s31e111-bob");
     const carol = uniqueUser("s31e111-carol");
     await Promise.all([
-      ensureRegistered(request, alice),
       ensureRegistered(request, bob),
       ensureRegistered(request, carol),
     ]);
-    const [aliceToken, bobToken, carolToken] = await Promise.all([
-      issueUserSession(request, alice),
+    const [bobToken, carolToken] = await Promise.all([
       issueUserSession(request, bob),
       issueUserSession(request, carol),
     ]);
@@ -329,7 +333,7 @@ test.describe("personal blocklist", () => {
       subjectId: bob.id,
       actions: ["ak.strand.create", "ak.message.create"],
     });
-    await putBlocklist(request, aliceToken, alice.id, [
+    await putBlocklist(request, aliceToken, alice.id, seal, [
       canonicalActorBlockEntry(bob.id),
     ]);
     expect(await blocklistStoredOpaque(request, aliceToken, bob.id)).toBe(
@@ -381,17 +385,16 @@ test.describe("personal blocklist", () => {
   });
 
   test("E11.2 mute vs private blocklist: ordinary server queries still render messages while private preferences stay opaque", async ({
-    request,
+    browser, request,
   }) => {
     const stamp = Date.now();
-    const alice = uniqueUser("s31e112-alice");
+    test.setTimeout(240_000);
+    const { user: alice, token: aliceToken, seal } = await enrollBackedPreferences(browser, request, "s31e112-alice");
     const bob = uniqueUser("s31e112-bob");
     await Promise.all([
-      ensureRegistered(request, alice),
       ensureRegistered(request, bob),
     ]);
-    const [aliceToken, bobToken] = await Promise.all([
-      issueUserSession(request, alice),
+    const [bobToken] = await Promise.all([
       issueUserSession(request, bob),
     ]);
     const realmId = await createRealmApi(request, aliceToken, {
@@ -472,13 +475,14 @@ test.describe("personal blocklist", () => {
             rule_key: `mute-${stamp}`,
             enabled: true,
             actions: ["dont_notify"],
-            conditions: { device_id: alice.deviceId, wakeup_kind: "message" },
+            kind: "override", evaluation_locus: "client",
+            conditions: [{ kind: "field_match", field: "kind", pattern: "ak.message.create" }],
           },
         ],
       },
       0,
       {
-        context: "set ak.push_rules push mute",
+        context: "set ak.push_rules push mute", seal,
       },
     );
     const notify = await request.post(
@@ -500,7 +504,7 @@ test.describe("personal blocklist", () => {
     const notifyBody = await notify.json();
     expect(JSON.stringify(notifyBody)).not.toContain(`mute-${stamp}`);
 
-    await putBlocklist(request, aliceToken, alice.id, [
+    await putBlocklist(request, aliceToken, alice.id, seal, [
       canonicalActorBlockEntry(bob.id),
     ]);
     const blockedHidden = `S31 E11.2 blocked-hidden ${stamp}`;
@@ -511,17 +515,16 @@ test.describe("personal blocklist", () => {
   });
 
   test("E11.3 blocked user's view: bob still sees his own messages and is never told he was blocked by alice", async ({
-    request,
+    browser, request,
   }) => {
     const stamp = Date.now();
-    const alice = uniqueUser("s31e113-alice");
+    test.setTimeout(240_000);
+    const { user: alice, token: aliceToken, seal } = await enrollBackedPreferences(browser, request, "s31e113-alice");
     const bob = uniqueUser("s31e113-bob");
     await Promise.all([
-      ensureRegistered(request, alice),
       ensureRegistered(request, bob),
     ]);
-    const [aliceToken, bobToken] = await Promise.all([
-      issueUserSession(request, alice),
+    const [bobToken] = await Promise.all([
       issueUserSession(request, bob),
     ]);
     const realmId = await createRealmApi(request, aliceToken, {
@@ -533,7 +536,7 @@ test.describe("personal blocklist", () => {
       id: bob.id,
       token: bobToken,
     });
-    await putBlocklist(request, aliceToken, alice.id, [
+    await putBlocklist(request, aliceToken, alice.id, seal, [
       canonicalActorBlockEntry(bob.id),
     ]);
 
@@ -567,9 +570,9 @@ test.describe("personal blocklist", () => {
 function canonicalActorBlockEntry(principalId: string): BlocklistEntry {
   return {
     target: { kind: "actor", actor_id: accountActorId(principalId) },
-    mode: "block",
+    block_action_kind: "block",
     applies_to: ["messages", "notifications"],
-    created_at: new Date().toISOString(),
+    created_at: canonicalTimestamp(),
   };
 }
 
@@ -577,6 +580,7 @@ async function putBlocklist(
   request: APIRequestContext,
   token: string,
   actorId: string,
+  seal: Awaited<ReturnType<typeof enrollBackedPreferences>>["seal"],
   entries: BlocklistEntry[],
 ) {
   await replaceAccountDataApi(
@@ -584,9 +588,9 @@ async function putBlocklist(
     token,
     actorId,
     BLOCKLIST_DATA_TYPE,
-    { version: 1, entries },
+    { entries },
     0,
-    { context: `set ${BLOCKLIST_DATA_TYPE}` },
+    { context: `set ${BLOCKLIST_DATA_TYPE}`, seal },
   );
 }
 

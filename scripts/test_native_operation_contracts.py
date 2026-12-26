@@ -827,7 +827,7 @@ class AppletInstallationProofGates(unittest.TestCase):
                               "explicit_request_headers":h,"request_json_base64url":base64.urlsafe_b64encode(raw).decode().rstrip("=")})
         intent = {k:copy.deepcopy(v) for k,v in basis.items() if k not in {"registration_event","capability_grant_events"}}
         exchange("ak.self.applet.install.read.preview.v1",{"install_intent":intent,"applet_package":copy.deepcopy(package)},{"plan":install_plan})
-        for status in [201,200,200]:exchange("ak.self.applet.command.install.v1",request,install,status,{"idempotency-key":"component-install-key"})
+        for status in [200,200,200]:exchange("ak.self.applet.command.install.v1",request,install,status,{"idempotency-key":"component-install-key"})
         for name in ["active","inactive","still_inactive"]:exchange("ak.edge.applet.authority_material.read.resolve.v1",evidence["material_request"],evidence[name])
         exchange("ak.self.applet.revoke.read.preview.v1",evidence["revoke_preview_request"],evidence["revoke_preview"])
         for _ in range(2):exchange("ak.self.applet.command.revoke.v1",revoke_request,outcome,headers={"idempotency-key":"component-revoke-key"})

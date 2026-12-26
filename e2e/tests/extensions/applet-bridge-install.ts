@@ -30,7 +30,7 @@ export async function installApplet(
   );
   const response = result.response;
   const responseText = await response.text();
-  expect(response.status(), responseText).toBe(201);
+  expect(response.status(), responseText).toBe(200);
   const installed = JSON.parse(responseText) as AppletInstallResponseBody;
   expect(installed).not.toHaveProperty("bot_actor_id");
   const bot = await provisionAppletBot(request,token,signed,realmId,idempotencyKey,options);
@@ -65,6 +65,7 @@ export async function rawInstallApplet(
   idempotencyKey: string,
   prepared?: PreparedAppletInstall,
   options: {
+    checkPlanMismatch?: boolean;
     commitDelayMs?: number;
     exerciseAuthoringKats?: boolean;
     ghostAuthority?: GhostInstallAuthority;
@@ -127,6 +128,26 @@ export async function rawInstallApplet(
     const rejected = await request.fetch(installUrl, { method: "POST", headers: {...authHeaders(token,"POST",installUrl),"content-type":"application/json","Idempotency-Key":`${idempotencyKey}-obsolete-bundle`},data:canonicalJson(obsolete)});
     expect(rejected.status()).toBe(422);
     expect(wireErrCode(await rejected.json())).toBe("schema_violation");
+  }
+  if (options.checkPlanMismatch) {
+    // Keep the registration CAS current so the Station can actually recompute
+    // the plan. This negative probe must leave the real install admissible.
+    const digest = String(resolved.commitBody.plan_digest);
+    const invalid = digest.slice(0, -1) + (digest.endsWith("0") ? "1" : "0");
+    const mismatch = await request.post(installUrl, {
+      headers: {
+        ...authHeaders(token, "POST", installUrl),
+        "content-type": "application/json",
+        "Idempotency-Key": `${idempotencyKey}-plan-mismatch`,
+      },
+      data: canonicalJson({ ...resolved.commitBody, plan_digest: invalid }),
+    });
+    expect(mismatch.status()).toBe(409);
+    expect(await mismatch.json()).toMatchObject({
+      type: "https://arkret.org/problems/failed_precondition",
+      reason_code: "applet_install_plan_mismatch",
+      recovery_class: "resync_state_and_rebase",
+    });
   }
   if (options.commitDelayMs) {
     await new Promise((resolve) => setTimeout(resolve, options.commitDelayMs));

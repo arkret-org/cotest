@@ -8095,6 +8095,417 @@ export type InviteDeliveryRequestBody = {
   } | {
     "kind": "explicit_address";
   };
+  "endpoint_auth_bundles": Array<{
+    "endpoint_bundle_ref": string;
+    "bundle": {
+      "account_id": {
+        "principal_id": string;
+        "station_id": string;
+      };
+      "did_webvh_control_proof": {
+        "evidence_kind": "webvh_log";
+        "boundary": {
+          "from_method_history_head": string;
+          "from_version_id": string;
+          "to_method_history_head": string;
+          "to_version_id": string;
+        };
+        "evidence": {
+          "kind": "ak.did.binding_evidence.v1";
+          "method": string;
+          "document_digest": string;
+          "method_proofs": Array<{
+            "kind": "webvh_log";
+            "history_head": string;
+            "witnesses": Array<{
+              "witness_did": string;
+              "controlling_organization_did": string;
+            }>;
+            "witness_proofs_digest": string;
+          }>;
+        };
+        "log_entries": Array<Record<string, unknown>>;
+        "witness_records": Array<Record<string, unknown>>;
+      };
+      "generation_entries": Array<{
+        "certificate": {
+          "account_id": {
+            "principal_id": string;
+            "station_id": string;
+          };
+          "device_generation": number;
+          "anchor_device_id": string;
+          "anchor_signing_key": string;
+          "anchor_hpke_key": string;
+          "anchor_algorithms": string[];
+          "initial_recovery_policy": {
+            "policy_revision": number;
+            "policy_digest": string;
+            "custody_mode": "self_custodial" | "enterprise_custodial";
+            "methods": Array<{
+              "kind": "did_root";
+            } | {
+              "kind": "recovery_unlock";
+              "keys": Array<{
+                "verification_method": string;
+                "public_key_multibase": string;
+                "signature_algorithm": "Ed25519";
+                "backup_hpke": {
+                  "key_agreement_ref": string;
+                  "key_agreement_algorithm": "X25519";
+                  "public_key_multibase": string;
+                  "hpke_suites": Array<"ak.hpke_x25519_aead_chacha20poly1305.v1" | "ak.hpke_x25519_aead_aes256gcm.v1">;
+                  "use": "backup_hpke";
+                  "not_before": string;
+                  "expires_at": string;
+                  "revoked_at"?: string;
+                };
+                "not_before": string;
+                "expires_at": string;
+                "revoked_at"?: string;
+              }>;
+            } | {
+              "kind": "device_quorum";
+              "min_device_count": number;
+              "member_ids": string[];
+            } | {
+              "kind": "trusted_recovery_service";
+              "services": Array<{
+                "service_id": string;
+                "audience": string;
+                "authorization_verification_method": string;
+              }>;
+            }>;
+            "cooldown_ms": number;
+            "not_before": string;
+            "expires_at": string | null;
+          };
+          "previous_generation_cert_digest": string | null;
+          "previous_policy_digest": string | null;
+          "issued_at": string;
+          "anchor_device_pop_signature": string;
+          "authority_proof": {
+            "method": "did_root" | "recovery_unlock" | "device_quorum" | "trusted_recovery_service";
+            "signer_kids": string[];
+            "device_witnesses": Array<Array<{
+              "account_id": {
+                "principal_id": string;
+                "station_id": string;
+              };
+              "device_generation": number;
+              "delegation_depth": 1 | 2;
+              "issuer_device_id": string;
+              "endpoint_subject": {
+                "kind": "human_device";
+                "device_id": string;
+                "signing_key": string;
+                "hpke_key": string;
+                "algorithms": string[];
+              } | {
+                "kind": "owned_agent_runtime";
+                "agent_id": string;
+                "key_id": string;
+                "verification_method": string;
+                "signing_key": string;
+                "agent_key_scope_digest": string;
+              } | {
+                "kind": "ephemeral_session";
+                "session_endpoint_digest": string;
+                "signing_key": string;
+                "allowed_scopes": string[];
+              };
+              "candidate_issued_at": string;
+              "not_before": string;
+              "expires_at": string;
+              "candidate_pop_signature": string;
+              "issuer_signature": string;
+            }>>;
+            "recovery_service_audience"?: string;
+            "signatures": string[];
+          };
+        };
+        "policy_updates": Array<{
+          "account_id": {
+            "principal_id": string;
+            "station_id": string;
+          };
+          "device_generation": number;
+          "previous_policy_digest": string;
+          "policy": {
+            "policy_revision": number;
+            "policy_digest": string;
+            "custody_mode": "self_custodial" | "enterprise_custodial";
+            "methods": Array<{
+              "kind": "did_root";
+            } | {
+              "kind": "recovery_unlock";
+              "keys": Array<{
+                "verification_method": string;
+                "public_key_multibase": string;
+                "signature_algorithm": "Ed25519";
+                "backup_hpke": {
+                  "key_agreement_ref": string;
+                  "key_agreement_algorithm": "X25519";
+                  "public_key_multibase": string;
+                  "hpke_suites": Array<"ak.hpke_x25519_aead_chacha20poly1305.v1" | "ak.hpke_x25519_aead_aes256gcm.v1">;
+                  "use": "backup_hpke";
+                  "not_before": string;
+                  "expires_at": string;
+                  "revoked_at"?: string;
+                };
+                "not_before": string;
+                "expires_at": string;
+                "revoked_at"?: string;
+              }>;
+            } | {
+              "kind": "device_quorum";
+              "min_device_count": number;
+              "member_ids": string[];
+            } | {
+              "kind": "trusted_recovery_service";
+              "services": Array<{
+                "service_id": string;
+                "audience": string;
+                "authorization_verification_method": string;
+              }>;
+            }>;
+            "cooldown_ms": number;
+            "not_before": string;
+            "expires_at": string | null;
+          };
+          "authority_proof": {
+            "method": "did_root" | "recovery_unlock" | "device_quorum" | "trusted_recovery_service";
+            "signer_kids": string[];
+            "device_witnesses": Array<Array<{
+              "account_id": {
+                "principal_id": string;
+                "station_id": string;
+              };
+              "device_generation": number;
+              "delegation_depth": 1 | 2;
+              "issuer_device_id": string;
+              "endpoint_subject": {
+                "kind": "human_device";
+                "device_id": string;
+                "signing_key": string;
+                "hpke_key": string;
+                "algorithms": string[];
+              } | {
+                "kind": "owned_agent_runtime";
+                "agent_id": string;
+                "key_id": string;
+                "verification_method": string;
+                "signing_key": string;
+                "agent_key_scope_digest": string;
+              } | {
+                "kind": "ephemeral_session";
+                "session_endpoint_digest": string;
+                "signing_key": string;
+                "allowed_scopes": string[];
+              };
+              "candidate_issued_at": string;
+              "not_before": string;
+              "expires_at": string;
+              "candidate_pop_signature": string;
+              "issuer_signature": string;
+            }>>;
+            "recovery_service_audience"?: string;
+            "signatures": string[];
+          };
+          "republication_device_approval"?: {
+            "approver_device_id": string;
+            "capability_path": Array<{
+              "account_id": {
+                "principal_id": string;
+                "station_id": string;
+              };
+              "device_generation": number;
+              "delegation_depth": 1 | 2;
+              "issuer_device_id": string;
+              "endpoint_subject": {
+                "kind": "human_device";
+                "device_id": string;
+                "signing_key": string;
+                "hpke_key": string;
+                "algorithms": string[];
+              } | {
+                "kind": "owned_agent_runtime";
+                "agent_id": string;
+                "key_id": string;
+                "verification_method": string;
+                "signing_key": string;
+                "agent_key_scope_digest": string;
+              } | {
+                "kind": "ephemeral_session";
+                "session_endpoint_digest": string;
+                "signing_key": string;
+                "allowed_scopes": string[];
+              };
+              "candidate_issued_at": string;
+              "not_before": string;
+              "expires_at": string;
+              "candidate_pop_signature": string;
+              "issuer_signature": string;
+            }>;
+            "signature": string;
+          };
+        }>;
+      }>;
+      "capability_certificates": Array<{
+        "account_id": {
+          "principal_id": string;
+          "station_id": string;
+        };
+        "device_generation": number;
+        "delegation_depth": 1 | 2;
+        "issuer_device_id": string;
+        "endpoint_subject": {
+          "kind": "human_device";
+          "device_id": string;
+          "signing_key": string;
+          "hpke_key": string;
+          "algorithms": string[];
+        } | {
+          "kind": "owned_agent_runtime";
+          "agent_id": string;
+          "key_id": string;
+          "verification_method": string;
+          "signing_key": string;
+          "agent_key_scope_digest": string;
+        } | {
+          "kind": "ephemeral_session";
+          "session_endpoint_digest": string;
+          "signing_key": string;
+          "allowed_scopes": string[];
+        };
+        "candidate_issued_at": string;
+        "not_before": string;
+        "expires_at": string;
+        "candidate_pop_signature": string;
+        "issuer_signature": string;
+      }>;
+      "service_resolutions"?: Array<{
+        "service_id": string;
+        "service_kind": string;
+        "method_history_evidence": {
+          "evidence_kind": "webvh_log";
+          "boundary": {
+            "from_method_history_head": string;
+            "from_version_id": string;
+            "to_method_history_head": string;
+            "to_version_id": string;
+          };
+          "evidence": {
+            "kind": "ak.did.binding_evidence.v1";
+            "method": string;
+            "document_digest": string;
+            "method_proofs": Array<{
+              "kind": "webvh_log";
+              "history_head": string;
+              "witnesses": Array<{
+                "witness_did": string;
+                "controlling_organization_did": string;
+              }>;
+              "witness_proofs_digest": string;
+            }>;
+          };
+          "log_entries": Array<Record<string, unknown>>;
+          "witness_records": Array<Record<string, unknown>>;
+        } | {
+          "evidence_kind": "did_web_document";
+          "boundary": {
+            "from_method_history_head": string;
+            "from_version_id": string;
+            "to_method_history_head": string;
+            "to_version_id": string;
+          };
+          "evidence": {
+            "kind": "ak.did.binding_evidence.v1";
+            "method": string;
+            "document_digest": string;
+            "method_proofs": Array<{
+              "kind": "webvh_log";
+              "history_head": string;
+              "witnesses": Array<{
+                "witness_did": string;
+                "controlling_organization_did": string;
+              }>;
+              "witness_proofs_digest": string;
+            }>;
+          };
+        } | {
+          "evidence_kind": "did_key_expansion";
+          "boundary": {
+            "from_method_history_head": string;
+            "from_version_id": string;
+            "to_method_history_head": string;
+            "to_version_id": string;
+          };
+          "evidence": {
+            "kind": "ak.did.binding_evidence.v1";
+            "method": string;
+            "document_digest": string;
+            "method_proofs": Array<{
+              "kind": "webvh_log";
+              "history_head": string;
+              "witnesses": Array<{
+                "witness_did": string;
+                "controlling_organization_did": string;
+              }>;
+              "witness_proofs_digest": string;
+            }>;
+          };
+        };
+        "normalized_did_document": {
+          "did": string;
+          "contexts": Array<string | Record<string, unknown>>;
+          "controller_dids": string[];
+          "also_known_as": string[];
+          "verification_methods": Array<{
+            "verification_method": string;
+            "controller_did": string;
+            "verification_method_suite": string;
+            "public_key_material": Record<string, unknown>;
+            "extensions": Array<{
+              "name": string;
+              "value": unknown;
+            }>;
+          }>;
+          "authentication": Array<{
+            "verification_method": string;
+          }>;
+          "assertion_methods": Array<{
+            "verification_method": string;
+          }>;
+          "key_agreements": Array<{
+            "verification_method": string;
+          }>;
+          "capability_invocations": Array<{
+            "verification_method": string;
+          }>;
+          "capability_delegations": Array<{
+            "verification_method": string;
+          }>;
+          "services": Array<{
+            "uri": string;
+            "protocol_names": string[];
+            "endpoint": unknown;
+            "extensions": Array<{
+              "name": string;
+              "value": unknown;
+            }>;
+          }>;
+          "metadata": {
+            "primary_handle"?: string;
+          };
+          "extensions": Array<{
+            "name": string;
+            "value": unknown;
+          }>;
+        };
+      }>;
+    };
+  }>;
 };
 
 /** `invite-delivery-request.schema.json#/$defs/invite_delivery_response_body` — closed object schema. */

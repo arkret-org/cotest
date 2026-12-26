@@ -1202,8 +1202,8 @@ async fn wait_for_direct_claim(
             break bytes;
         }
         ensure!(
-            status == StatusCode::CONFLICT
-                && problem_type(&bytes)? == "failed_precondition"
+            status == StatusCode::SERVICE_UNAVAILABLE
+                && problem_type(&bytes)? == "temporarily_unavailable"
                 && Instant::now() < claim_deadline,
             "Alice's claim of Bob's KeyPackage was not admitted: {status} {}",
             String::from_utf8_lossy(&bytes)
@@ -1431,7 +1431,7 @@ pub async fn cross_station_two_authorized_devices_race_founding() -> Result<()> 
     let (loser_status, loser_body) = loser;
     ensure!(
         loser_status == StatusCode::CONFLICT
-            && problem_type(&loser_body)? == "conflict"
+            && problem_type(&loser_body)? == "duplicate_conflict"
             && serde_json::from_slice::<Value>(&loser_body)?["reason_code"]
                 == "direct_conversation_slot_already_committed",
         "losing device returned {loser_status}: {}",

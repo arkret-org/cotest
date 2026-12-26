@@ -352,7 +352,7 @@ pub(super) async fn claim(
     KeyPackagesClaimRequestBody,
 )> {
     let r = &a.grant;
-    let mut request = signed_claim_request(
+    let request = signed_claim_request(
         owner,
         governor,
         target,
@@ -362,7 +362,6 @@ pub(super) async fn claim(
         SignedDuration::from_mins(5),
     )?;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(270);
-    let mut backoff = std::time::Duration::from_secs(61);
     if let Some(held) = &a.lag {
         let (..) = lifecycle::post_claim(&owner.client, &request).await?;
         let db = station.owned_database_url().context("H database")?;
@@ -452,20 +451,12 @@ pub(super) async fn claim(
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(1000)
             .max(1000);
-        match problem["type"].as_str().and_then(|t| t.rsplit('/').next()) {
-            Some("failed_precondition" | "temporarily_unavailable") => {
+        match (
+            status,
+            problem["type"].as_str().and_then(|t| t.rsplit('/').next()),
+        ) {
+            (reqwest::StatusCode::SERVICE_UNAVAILABLE, Some("temporarily_unavailable")) => {
                 tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await
-            }
-            Some("claim_failed") => {
-                tokio::time::sleep(backoff.max(std::time::Duration::from_millis(wait_ms))).await;
-                let mut next_id = [0u8; 16];
-                getrandom::fill(&mut next_id)?;
-                let next = Base64UrlString::new(arkret_canonical::base64url_encode(next_id))
-                    .map_err(anyhow::Error::msg)?;
-                request.claim_request_token = next;
-                lifecycle::sign_device_claim(owner, &mut request)?;
-                request.validate_shape()?;
-                backoff = backoff.saturating_mul(2);
             }
             _ => anyhow::bail!("post-join allocation: {status} {problem}"),
         }

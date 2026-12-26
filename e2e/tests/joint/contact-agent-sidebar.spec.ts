@@ -9,7 +9,7 @@ import {
 import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
 import { test as jointTest } from "../../helpers/joint-fixture";
 import { publicRequestFailure } from "../../helpers/secret-safe";
-import { accountActorId, canonicalJson, sha256CanonicalJson } from "../../helpers/coland-api";
+import { accountActorId, canonicalJson, projectDidToCoreId, retypeEventDerivedId, sha256CanonicalJson } from "../../helpers/coland-api";
 import {
   selfPathHeadersForDpopSession,
   type DpopUserSession,
@@ -245,24 +245,19 @@ async function provisionPendingAgent(
     const commit = await commitObserved;
     expect(idempotencyKey).not.toBe("");
     expect(Object.keys(commit).sort()).toEqual([
-      "agent_id", "did", "genesis_event", "principal_control_realm_id",
-      "provision_event", "requested_scope", "slug",
+      "did", "genesis_event", "provision_event", "requested_scope", "slug",
     ]);
-    const agentId = requiredString(commit, "agent_id", "Agent provision");
     const did = requiredString(commit, "did", "Agent provision");
     expect(did).toMatch(/^did:key:/);
+    const agentId = projectDidToCoreId(did);
     expect(agentId).toBe(did.replace(/^did:/, "ak:did_core:"));
     const controllerRealmId = controller.principalControlRealmId;
-    const principalControlRealmId = requiredString(
-      commit,
-      "principal_control_realm_id",
-      "Agent provision commit",
-    );
-    expect(principalControlRealmId).toMatch(/^ak:realm:/);
     const genesisSubmission = asJsonObject(commit.genesis_event, "genesis admission");
     const genesis = asJsonObject(genesisSubmission.event, "Agent genesis");
     expect(genesis.kind).toBe("ak.realm.create");
-    expect(genesis.event_id).toBe(principalControlRealmId.replace(/^ak:realm:/, "ak:event:"));
+    const principalControlRealmId = retypeEventDerivedId(
+      requiredString(genesis, "event_id", "Agent genesis"), "realm",
+    );
     expect(genesis.actor_id).toEqual(accountActorId(agentId));
     expect(genesis.executed_by).toEqual(accountActorId(controller.user.id));
     expect(genesis.authorization_ref).toBe("ak.authority.owned_agent_birth_anchor.v1");
@@ -342,7 +337,12 @@ async function provisionPendingAgent(
     const response = await terminal;
     expect(response.status()).toBe(200);
     const first = await response.json();
-    expect(first.status).toBe("complete");
+    expect(Object.keys(first).sort()).toEqual([
+      "account_authority_base_url", "agent_account_id", "agent_id", "controller_account_id",
+      "initial_resolution", "principal_control_realm_id", "station_base_url",
+    ]);
+    expect(first.agent_id).toBe(agentId);
+    expect(first.principal_control_realm_id).toBe(principalControlRealmId);
     expect(first.initial_resolution).toEqual(asJsonObject(birth.object, "genesis object").initial_resolution);
     await expect(page.locator(".agent-admin .write-status")).toContainText("Created", { timeout: 180_000 });
     expect(first.agent_account_id).toEqual(accountActorId(agentId).account_id);
@@ -361,7 +361,6 @@ async function provisionPendingAgent(
       JSON.parse(retryText),
       "Agent provision complete outcome",
     );
-    expect(completed.status).toBe("complete");
     expect(completed.agent_id).toBe(agentId);
     expect(completed.principal_control_realm_id).toBe(principalControlRealmId);
     expect(canonicalJson(completed) === canonicalJson(first), "identical terminal receipt").toBe(true);

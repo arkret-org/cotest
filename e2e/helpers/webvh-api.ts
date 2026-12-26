@@ -12,7 +12,8 @@
 
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
-import { canonicalJson, cotestWire, expectJsonOk } from "./coland-api";
+import { canonicalJson, cotestWire, expectJsonOk, signedFederationPushHeaders } from "./coland-api";
+import { colandBaseUrl, colandServiceId, configuredServerKeys } from "./env";
 import {
   ed25519PrivateKeySeedB64url,
   encodeEd25519PubkeyMultibase,
@@ -83,17 +84,17 @@ export async function submitPrincipalGenesisEntry(
   baseUrl: string,
   built: BuiltWebvhGenesis,
 ): Promise<void> {
-  const response = await request.post(
-    `${baseUrl.replace(/\/$/, "")}/_arkret/root/identity/did-operations`,
-    {
-      headers: { "content-type": "application/json" },
-      data: canonicalJson({
-        did: built.did,
-        did_method: "webvh",
-        sequence: 1,
-        operation: built.entry,
-      }),
-    },
-  );
+  // Method-native proof authenticates the entry. The registry additionally
+  // requires the submitting Station's HTTP signature over this exact body.
+  const base = baseUrl.replace(/\/$/, "");
+  const server = configuredServerKeys().find(key => colandBaseUrl(key).replace(/\/$/, "") === base);
+  if (!server) throw new Error("DID operation requires a configured registry origin");
+  const destination = colandServiceId(server);
+  const url = `${base}/_arkret/root/identity/did-operations`;
+  const body = { did: built.did, did_method: "webvh", sequence: 1, operation: built.entry };
+  const response = await request.post(url, {
+    headers: signedFederationPushHeaders(destination, destination, url, body),
+    data: canonicalJson(body),
+  });
   await expectJsonOk(response, `submit principal inception ${built.did}`);
 }

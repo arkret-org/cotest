@@ -360,9 +360,9 @@ test.describe("three-server federation P0 @three-server-p0", () => {
       return heads.every((head) => head !== undefined) &&
         new Set(heads.map((head) => JSON.stringify(head))).size === 1;
     }, { timeout: 60_000, intervals: [2_000, 5_000] }).toBeTruthy();
-    // Idempotent replay: server3 reads the Realm stream from its governance
-    // Station and every exact pair it holds (its own join onward) replays as
-    // `duplicate`, and an exact replay of the same body answers the same.
+    // federation.md §4: a retained item replays its first terminal result.
+    // A record originally stored by live fanout must stay stored on replay.
+    // A record already present through another path may start as duplicate.
     const rows = await scanPeerRealmStreamViewsApi(request, {
       server: "server1",
       sourceServiceId: colandServiceId("server3"),
@@ -373,6 +373,8 @@ test.describe("three-server federation P0 @three-server-p0", () => {
     const held = rows
       .filter((row) => Number(row.commit.stream_position) >= Number(carolJoin!.commit.stream_position))
       .slice(0, 100);
+    expect(held.length).toBeGreaterThan(0);
+    let firstOutcome: Awaited<ReturnType<typeof pushCommittedRowsApi>> | undefined;
     for (const attempt of ["first", "exact replay"]) {
       const replay = await pushCommittedRowsApi(request, held, {
         origin: colandServiceId("server1"),
@@ -381,9 +383,11 @@ test.describe("three-server federation P0 @three-server-p0", () => {
         realmId: realm.realmId,
       });
       expect(
-        replicationOutcomesOutside(held.map((row) => row.event), replay, ["duplicate"]),
+        replicationOutcomesOutside(held.map((row) => row.event), replay, ["stored", "duplicate"]),
         attempt,
       ).toEqual([]);
+      if (firstOutcome) expect(replay).toEqual(firstOutcome);
+      else firstOutcome = replay;
     }
   });
 

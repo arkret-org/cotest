@@ -47,12 +47,14 @@ test.describe("first registration PCR genesis @fully-implemented", () => {
     const unit = checkpoint.pcr_genesis_unit as Record<string, unknown>;
     expect(unit).toBeTruthy();
     const events = unit.events as Array<Record<string, unknown>>;
-    expect(events).toHaveLength(2);
+    expect(events).toHaveLength(3);
     expect(events.map((event) => event.kind)).toEqual([
       "ak.realm.create",
       "ak.device.authorize",
+      "ak.policy.set",
     ]);
-    expect(account.pcrGenesisCommits).toHaveLength(2);
+    expect(account.pcrGenesisCommits.map(commit => commit.event_id)).toEqual(events.map(event => event.event_id));
+    expect(account.pcrGenesisCommits.map(commit => commit.stream_position)).toEqual([0, 1, 2]);
     expect(account.initialGrant.eventSigningKey?.publicJwk.x).toBeTruthy();
   });
 

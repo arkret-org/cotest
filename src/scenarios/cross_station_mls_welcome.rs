@@ -259,8 +259,8 @@ pub(crate) async fn publish_package(
 
 /// Claim one of `target`'s KeyPackages for `requester` until its outcome is
 /// available on the requester's Station: a claim relayed to another Station
-/// answers `failed_precondition` until the relay has stored the outcome, and
-/// a claim the destination cannot serve yet is retried under a new id.
+/// answers HTTP 503 `temporarily_unavailable` until a terminal outcome is
+/// captured, and terminal `claim_failed` never triggers automatic token rotation.
 pub async fn claim_for(
     requester: &Member,
     source: &ArkretServer,
@@ -274,45 +274,37 @@ pub async fn claim_for(
     KeyPackagesClaimRequestBody,
 )> {
     let deadline = Instant::now() + Duration::from_secs(120);
-    let mut attempt = 0u8;
+    let request = claim_request_between_scoped(
+        requester,
+        source,
+        destination,
+        target,
+        scope,
+        [seed; 16],
+        ChronoDuration::from_mins(5),
+    )?;
     loop {
-        let request = claim_request_between_scoped(
-            requester,
-            source,
-            destination,
-            target,
-            scope,
-            [seed.wrapping_add(attempt); 16],
-            ChronoDuration::from_mins(5),
-        )?;
-        loop {
-            let (status, bytes) = post_claim(&requester.client, &request).await?;
-            if status == StatusCode::OK {
-                let outcome: KeyPackagesClaimResponseBody = serde_json::from_slice(&bytes)?;
-                outcome
-                    .validate_shape()
-                    .map_err(|error| anyhow::anyhow!("claim outcome shape: {error:?}"))?;
-                return Ok((outcome, bytes, request));
-            }
-            let kind = problem_type(&bytes)?;
-            if Instant::now() >= deadline {
-                bail!(
-                    "the claim never completed: {status} {}",
-                    String::from_utf8_lossy(&bytes)
-                );
-            }
-            if kind == "claim_failed" {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            ensure!(
-                kind == "failed_precondition",
-                "the claim was refused: {status} {}",
+        let (status, bytes) = post_claim(&requester.client, &request).await?;
+        if status == StatusCode::OK {
+            let outcome: KeyPackagesClaimResponseBody = serde_json::from_slice(&bytes)?;
+            outcome
+                .validate_shape()
+                .map_err(|error| anyhow::anyhow!("claim outcome shape: {error:?}"))?;
+            return Ok((outcome, bytes, request));
+        }
+        let kind = problem_type(&bytes)?;
+        if Instant::now() >= deadline {
+            bail!(
+                "the claim never completed: {status} {}",
                 String::from_utf8_lossy(&bytes)
             );
         }
-        attempt += 1;
+        ensure!(
+            status == StatusCode::SERVICE_UNAVAILABLE && kind == "temporarily_unavailable",
+            "the claim was refused: {status} {}",
+            String::from_utf8_lossy(&bytes)
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
 
@@ -346,7 +338,6 @@ async fn claim_allocated_leaf(
     Vec<u8>,
     KeyPackagesClaimRequestBody,
 )> {
-    use arkret_wire::Base64UrlString;
     let mut request_id = [0u8; 16];
     getrandom::fill(&mut request_id)?;
     let mut request = claim_request_between_scoped(
@@ -411,17 +402,9 @@ async fn claim_allocated_leaf(
             Instant::now() < deadline,
             "old-member claim: {status} {problem}"
         );
-        match problem_type(&bytes)?.as_str() {
-            "failed_precondition" => {}
-            "claim_failed" => {
-                // C fences a new participant-signed identity against its verified H receipt.
-                tokio::time::sleep(Duration::from_secs(60)).await;
-                getrandom::fill(&mut request_id)?;
-                request.claim_request_token =
-                    Base64UrlString::new(arkret_canonical::base64url_encode(request_id))
-                        .map_err(anyhow::Error::msg)?;
-                crate::scenarios::mls_lifecycle_live::sign_device_claim(requester, &mut request)?;
-            }
+        match (status, problem_type(&bytes)?.as_str()) {
+            (StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable") => {}
+            // A terminal claim_failed never authorizes automatic token replacement.
             _ => anyhow::bail!("old-member claim: {status} {problem}"),
         }
         let wait_ms = problem
@@ -680,7 +663,8 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
         }
         ensure!(
             arkret_canonical::Timestamp::now() < request.expires_at
-                && problem_type(&bytes)? == "failed_precondition",
+                && status == StatusCode::SERVICE_UNAVAILABLE
+                && problem_type(&bytes)? == "temporarily_unavailable",
             "same-identity remote command did not finish: {status} {}",
             String::from_utf8_lossy(&bytes)
         );
@@ -1882,12 +1866,14 @@ async fn peer_claim_at_destination(
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let (status, body) = post_claim(&requester.client, &relayed_failure).await?;
-        let kind = problem_type(&body)?;
+        let kind = super::mls_lifecycle_live::claim_problem(status, &body)?;
         if kind == "claim_failed" {
             break;
         }
         ensure!(
-            kind == "failed_precondition" && Instant::now() < deadline,
+            status == StatusCode::SERVICE_UNAVAILABLE
+                && kind == "temporarily_unavailable"
+                && Instant::now() < deadline,
             "X did not close the relayed failure as claim_failed: {status} {}",
             String::from_utf8_lossy(&body)
         );

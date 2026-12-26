@@ -79,8 +79,13 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       const body = req.postDataJSON();
       if (body.unit_kind !== "ordinary_realm_bootstrap") return route.continue();
       const events = body.events.map((slot: Record<string, any>) => slot.event);
-      expect(events.slice(-3).map((event: Record<string, any>) => event.kind))
-        .toEqual(["ak.strand.create", "ak.realm.settings.update", "ak.mls.genesis"]);
+      // ordinary_collaboration permits the alias only after the settings slot.
+      const kinds = events.map((event: Record<string, any>) => event.kind);
+      expect(kinds).toEqual([
+        "ak.realm.create", "ak.realm.profile", "ak.realm.settings.update",
+        ...(kinds.includes("ak.realm.alias") ? ["ak.realm.alias"] : []),
+        "ak.member.state", "ak.strand.create", "ak.mls.genesis",
+      ]);
       expect(body.events.at(-1).mls_group_state_material).toBeTruthy();
       const key = await req.headerValue("idempotency-key");
       expect(key).toBeTruthy();
@@ -96,10 +101,10 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       const result = await response.json();
       expect(result.commits).toHaveLength(events.length);
       for (const [index, commit] of result.commits.entries()) {
-        expect(commit.event_ref).toBe(events[index].event_id);
+        expect(commit.event_id).toBe(events[index].event_id);
         expect(Number(commit.stream_position)).toBe(index);
         expect(Number(commit.governance_generation)).toBe(0);
-        if (index) expect(commit.previous_commit_ref).toBe(result.commits[index - 1].commit_id);
+        expect(commit.previous_commit_id).toBe(index ? result.commits[index - 1].commit_id : null);
       }
       if (loseResponse && submissions.length === 1) return route.abort("failed");
       await route.fulfill({ response });
@@ -117,6 +122,8 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         mlsActivated: true,
       };
       const realmId = await creator.createRealm(createOptions);
+      if (!creatorSession.recoveryKey) throw new Error("Creator recovery key unavailable");
+      await creator.completeMlsAccountRecoveryIfPrompted(creatorSession.recoveryKey);
       const boardId = await buildEncryptedBoardListCard(
         creator.page,
         realmId,
