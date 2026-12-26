@@ -43,6 +43,40 @@ pub(super) async fn peer(
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+async fn reject_bootstrap_hints(
+    station: &ArkretServer,
+    request: &PeerRealmJoinBootstrapRequestBody,
+    case: &str,
+    hints: Value,
+) -> Result<()> {
+    // Sign the malformed selector itself. Mutating a signed request would
+    // exercise the HTTP digest gate instead of the bootstrap schema.
+    let mut body = serde_json::to_value(request)?;
+    body["known_endpoint_bundle_refs"] = hints;
+    let bytes = arkret_canonical::canonical_json_bytes(&body)?;
+    let signed = station.signed_peer_post_request_with_idempotency_key(
+        station,
+        "/_arkret/peer/realm-joins/bootstrap",
+        &bytes,
+        station.service_id(),
+        None,
+    )?;
+    let response = station.http().execute(signed).await?;
+    let status = response.status();
+    let bytes = response.bytes().await?;
+    ensure!(
+        status == reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+        "bootstrap {case} reached the wrong HTTP boundary ({status})"
+    );
+    let problem: arkret_wire::Problem = serde_json::from_slice(&bytes)?;
+    ensure!(
+        problem.status == 422
+            && problem.problem_type == arkret_wire::ErrorCode::SchemaViolation.type_uri(),
+        "bootstrap {case} returned a different rejection"
+    );
+    Ok(())
+}
+
 pub(super) async fn exercise(
     station: &ArkretServer,
     alice: &Member,
@@ -112,6 +146,20 @@ pub(super) async fn exercise(
         membership_commit_id: membership.commit.commit_id.clone(),
         content_intent: None,
     };
+    // Syntactically valid digest tokens for negative selectors only.
+    let mut refs: Vec<_> = (0..65)
+        .map(|n| arkret_wire::EndpointBundleRef::from_digest([n; 32]))
+        .collect();
+    refs.sort();
+    for (case, hints) in [
+        ("null cache", json!(null)),
+        ("empty cache", json!([])),
+        ("duplicate cache key", json!([refs[0], refs[0]])),
+        ("unordered cache", json!([refs[1], refs[0]])),
+        ("oversized cache", json!(refs)),
+    ] {
+        reject_bootstrap_hints(station, &bootstrap_request, case, hints).await?;
+    }
     let bootstrap = peer(
         station,
         "/_arkret/peer/realm-joins/bootstrap",
@@ -127,12 +175,19 @@ pub(super) async fn exercise(
     first.validate_genesis_endpoint_evidence(&bootstrap_request.known_endpoint_bundle_refs)?;
     let generation = first.snapshot.manifest.governance_generation;
     let mut assembly = first.snapshot.start()?;
+    let mut first_page = true;
     while let Some((id, token)) = assembly.continuation()? {
         let mut next = bootstrap_request.clone();
         next.snapshot_id = Some(id.clone());
         next.cursor = Some(token.to_owned());
         next.governance_generation = Some(generation);
         next.validate_selectors()?;
+        if first_page {
+            // The unmodified request below must still redeem this same cursor.
+            reject_bootstrap_hints(station, &next, "cache on continuation", json!([refs[0]]))
+                .await?;
+            first_page = false;
+        }
         let page: PeerBootstrapPage = serde_json::from_value(
             peer(station, "/_arkret/peer/realm-joins/bootstrap", &next).await?,
         )?;

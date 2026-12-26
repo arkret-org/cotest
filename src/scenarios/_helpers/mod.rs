@@ -20,4 +20,5 @@ pub(crate) mod native_issuer_binding;
 pub mod protocol_values;
 pub(crate) mod published_organization;
 pub(crate) mod recovery_scope;
+pub(crate) mod self_hosted_webvh;
 pub mod service_metrics;

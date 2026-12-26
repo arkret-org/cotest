@@ -2,7 +2,7 @@ import { expect, type APIRequestContext, type APIResponse } from "../../helpers/
 import { colandBaseUrl } from "../../helpers/env";
 import { sha256CanonicalJson, authHeaders, canonicalJson, wireErrCode } from "../../helpers/coland-api";
 import type { AppletInstallResponseBody } from "../../helpers/generated/spec-wire-objects";
-import { type SignedPackage, type AppletRegistration, botActorId, type GhostInstallAuthority, publishAppletServiceIdDocument, installRegistrationFromResponse } from "./applet-bridge-material";
+import { type SignedPackage, type AppletRegistration, botActorId, type GhostInstallAuthority, verifyHostedAppletIdentity, installRegistrationFromResponse } from "./applet-bridge-material";
 import { provisionAppletBot } from "./applet-bridge-provision";
 import { prepareAppletInstallAuthoringBasis } from "./applet-bridge-basis";
 
@@ -71,7 +71,7 @@ export async function rawInstallApplet(
     delegateBotMessages?: boolean;
   } = {},
 ): Promise<RawAppletInstallResult> {
-  await publishAppletServiceIdDocument(request, signed);
+  await verifyHostedAppletIdentity(request, signed);
   let resolved = prepared;
   if (!resolved) {
     const effectiveScope = { kind: "realm" as const, realm_id: realmId };

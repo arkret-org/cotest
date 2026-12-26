@@ -1,93 +1,31 @@
-use anyhow::Result;
-use reqwest::StatusCode;
+//! Exercise cold start and the method-native public hosting surface.
+use anyhow::{Result, ensure};
 
-use crate::harness::{ArkretServer, expect_api_error, expect_json};
-use crate::scenarios::identity_test_support::prepare_actor_inception_for_service_did;
+use crate::harness::ArkretServer;
 
-pub async fn identity_surface_and_receipts_work() -> Result<()> {
-    let server = ArkretServer::spawn("identity-surface").await?;
-
-    let describe = expect_json(
-        server
-            .http()
-            .get(server.url("/_arkret/root/identity/describe")),
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(describe["protocol_version"], "1.0");
-
-    // A did:web the Station cannot fetch is never answered from a guess: the
-    // resolve fails closed instead of inventing a document.
-    expect_api_error(
-        server.resolve_identity(
-            &arkret_models_identity::identity::IdentityResolveRequestBody {
-                did: arkret_wire::Did::new("did:web:alice.example")?,
-                requested_evidence_kinds: Default::default(),
-            },
-        )?,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "current_did_authority_unavailable",
-    )
-    .await?;
-
-    let prepared = prepare_actor_inception_for_service_did(server.service_did(), "identity-alice")?;
-    let actor_id = prepared.did.clone();
-    let submitted = expect_json(
-        server.submit_identity_operation(&prepared.submit_body)?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(submitted["status"], "accepted");
-    assert_eq!(submitted["did"], actor_id);
-    assert_eq!(submitted["sequence"], 1);
-
-    let resolved_after_submit = expect_json(
-        server.resolve_identity(
-            &arkret_models_identity::identity::IdentityResolveRequestBody {
-                did: arkret_wire::Did::new(actor_id.clone())?,
-                requested_evidence_kinds: Default::default(),
-            },
-        )?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(
-        resolved_after_submit["key_log_head"],
-        arkret_canonical::canonical_sha256(&prepared.log_entry)?
+pub async fn station_self_hosts_verified_method_history() -> Result<()> {
+    let station = ArkretServer::spawn("self-hosted-identity").await?;
+    let did = arkret_wire::Did::new(station.service_did().to_string())?;
+    let history = station.hosted_webvh_history(&did).await?;
+    ensure!(
+        history.len() == 1 && history[0]["state"]["id"] == did.as_str(),
+        "a new Station must host exactly its own inception"
     );
-    assert_eq!(resolved_after_submit["sequence"], 1);
-    assert_eq!(resolved_after_submit["did_document"]["id"], actor_id);
-
-    let log_after_submit =
-        expect_json(server.identity_history(&actor_id, None)?, StatusCode::OK).await?;
-    assert_eq!(log_after_submit["did"], actor_id);
-    assert_eq!(log_after_submit["method"], "did:webvh");
-    assert_eq!(log_after_submit["native_history_supported"], true);
-    assert_eq!(log_after_submit["entries"].as_array().unwrap().len(), 1);
-    assert_eq!(log_after_submit["entries"][0], prepared.log_entry);
-
-    assert_eq!(
-        submitted["operation_ref"],
-        format!(
-            "{}?versionId={}",
-            actor_id,
-            prepared.log_entry["versionId"].as_str().unwrap()
-        )
+    ensure!(
+        &arkret_wire::project_did_to_core_id(&did)? == station.service_id(),
+        "service description differs from the hosted identity"
     );
-    let submitted_head = arkret_canonical::canonical_sha256(&prepared.log_entry)?;
-    let receipts = expect_json(
-        server.identity_history(&actor_id, Some(&submitted_head))?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert!(
-        receipts.get("threshold_met").is_none(),
-        "registry that cannot evaluate witness policy must omit threshold_met: {receipts}"
+    let public = station
+        .http()
+        .get(station.url("/.well-known/did.jsonl"))
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    ensure!(
+        serde_json::from_str::<serde_json::Value>(&public)? == history[0],
+        "well-known discovery did not return the original service inception"
     );
-    assert!(
-        receipts["receipts"].as_array().is_some_and(Vec::is_empty),
-        "registry without a witness must return an empty receipt set: {receipts}"
-    );
-
     Ok(())
 }

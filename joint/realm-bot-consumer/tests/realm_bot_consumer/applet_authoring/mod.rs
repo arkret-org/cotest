@@ -220,7 +220,6 @@ impl Fixture {
                 true,
                 Default::default(),
             ),
-            embedded_webvh_registration_bearer: Some("applet-fixture-registration".to_owned()),
             session_grant_introspection_url: Some(format!(
                 "{origin}/_coauth/internal/session-grants/introspect"
             )),
@@ -237,7 +236,6 @@ impl Fixture {
         };
         if let Some(base) = public_base {
             config.public_base_url = base;
-            config.embedded_webvh_provider_enabled = true;
         }
         coland_test_support::introspection::pin_issuer(&mut config);
         config.register_test_internal_authority_channel("applet-http-standard-grant".to_owned());

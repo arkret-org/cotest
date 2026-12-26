@@ -109,7 +109,7 @@ fn carrier_value(carrier: Carrier) -> Result<Value> {
             "did:webvh:z6mkfixture:service.example",
         ),
         Carrier::IdentityServiceDescribe => service_describe_value(
-            ServiceKind::IdentityRegistry,
+            ServiceKind::Station,
             "did:webvh:z6mkfixture:identity.example",
         ),
         Carrier::AppletPing => Ok(json!({

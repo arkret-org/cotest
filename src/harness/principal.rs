@@ -45,5 +45,5 @@ pub struct ProvisionedTestPrincipal {
 pub struct NativeRootRotationCustody {
     pub recovery_words: zeroize::Zeroizing<String>,
     pub next_root_seed: zeroize::Zeroizing<[u8; 32]>,
-    pub registration: arkret_models_identity::identity::DidOperationSubmitRequestBody,
+    pub registration: arkret_models_identity::WebvhRegistrationOperation,
 }

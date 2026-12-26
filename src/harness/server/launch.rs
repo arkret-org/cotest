@@ -94,10 +94,6 @@ impl ArkretServer {
             .env("COLAND_SEED_DEMO_DATA", "true")
             .env("COLAND_TRUST_DOMAIN", test_trust_domain(name))
             .env(
-                "COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER",
-                EMBEDDED_WEBVH_REGISTRATION_BEARER,
-            )
-            .env(
                 "COLAND_RESUMABLE_UPLOAD_DIR",
                 blob_root.join("resumable-uploads"),
             )
@@ -112,12 +108,7 @@ impl ArkretServer {
         // `encrypted_file` backend, so injecting them under a caller-chosen
         // backend hands coland a contradictory keystore config that it rejects
         // at startup. A caller that names a backend owns the whole trio.
-        let durable_keystore_needed = extra_env.iter().any(|(key, _)| {
-            matches!(
-                *key,
-                "DATABASE_URL" | "COLAND_EXTERNAL_WEBVH_REGISTRATION_BEARER"
-            )
-        });
+        let durable_keystore_needed = extra_env.iter().any(|(key, _)| *key == "DATABASE_URL");
         let keystore_backend_chosen = extra_env
             .iter()
             .any(|(key, _)| *key == "COLAND_KEYSTORE_BACKEND");
@@ -274,10 +265,6 @@ impl ArkretServer {
             .arg("COLAND_SEED_DEMO_DATA=true")
             .arg("--env")
             .arg(format!("COLAND_TRUST_DOMAIN={}", test_trust_domain(name)))
-            .arg("--env")
-            .arg(format!(
-                "COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER={EMBEDDED_WEBVH_REGISTRATION_BEARER}"
-            ))
             .arg("--env")
             .arg("COLAND_OBJECT_STORAGE_LOCAL_ROOT=/tmp/coland-blobs");
         for (key, value) in

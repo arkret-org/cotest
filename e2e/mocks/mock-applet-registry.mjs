@@ -792,6 +792,7 @@ function prepareSignedPackage(body) {
     safe,
     serviceId,
     serviceDid,
+    serviceGenesis: body.service_genesis_entry,
     serviceResolution: body.service_genesis_entry
       ? runCotestWire("applet-service-resolution", {
           document: serviceIdDocument,
@@ -825,6 +826,25 @@ function prepareSignedPackage(body) {
 const server = createServer(isolateRequestFailure(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   res.setHeader("content-type", "application/json");
+
+  // Serve only the controller's original, persisted method files.
+  const methodFile = /^\/webvh\/(applet-[a-z0-9-]+)\/(did\.jsonl?)$/.exec(url.pathname);
+  if (req.method === "GET" && methodFile) {
+    const [, localId, file] = methodFile;
+    const info = [...packagesByApplet.values()].find(item =>
+      item.serviceGenesis && item.serviceDid.endsWith(":webvh:" + localId));
+    if (!info) {
+      res.writeHead(404).end();
+      return;
+    }
+    if (file === "did.jsonl") {
+      res.setHeader("content-type", "application/jsonl");
+      res.end(canonicalJson(info.serviceGenesis) + "\n");
+    } else {
+      res.end(canonicalJson(info.serviceGenesis.state));
+    }
+    return;
+  }
 
   if (req.method === "GET" && url.pathname.startsWith("/_arkret/open/services/")) {
     const info = [...packagesByApplet.values()].find((item) =>

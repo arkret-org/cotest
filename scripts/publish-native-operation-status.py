@@ -34,8 +34,6 @@ REQUIRED = (
     "mls_interop_retains_native_claims_mls_and_mimi_originals",
     "account_consent_retains_holder_current_and_admitted_quarantine",
     "identity_reservations_retain_fresh_authentication_and_published_originals",
-    "service_registrations_retain_actual_native_bootstrap_and_receipt",
-    "organization_registrations_retain_external_control_and_native_lifecycle",
     "blob_presign_retains_classified_native_object_and_live_policy",
     "capture_blob_retains_cadra_upload_and_unique_commit",
     "peer_keypackage_claims_retain_two_native_authorities_and_original_cas",
@@ -49,6 +47,7 @@ REQUIRED = (
 META = (
     "mls_interop_entry_future_keeps_large_child_state_on_the_heap",
     "all_native_operation_schema_references_resolve_once",
+    "applet_managed_service_verifies_installed_sources_and_signed_previews",
 )
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 OPERATION = re.compile(r"ak\.[a-z0-9_]+(?:\.[a-z0-9_]+)+\.v[0-9]+\Z")

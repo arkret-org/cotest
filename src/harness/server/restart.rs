@@ -54,10 +54,6 @@ impl ArkretServer {
             .env("COLAND_SEED_DEMO_DATA", "true")
             .env("COLAND_TRUST_DOMAIN", self.trust_domain.as_str())
             .env(
-                "COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER",
-                EMBEDDED_WEBVH_REGISTRATION_BEARER,
-            )
-            .env(
                 "COLAND_RESUMABLE_UPLOAD_DIR",
                 blob_root.join("resumable-uploads"),
             )
@@ -73,12 +69,10 @@ impl ArkretServer {
         // Same rule as the initial spawn: a caller-chosen backend owns the whole
         // keystore trio, so the `encrypted_file`-only path and master key are
         // never mixed into it.
-        let durable_keystore_needed = config.extra_env.iter().any(|(key, _)| {
-            matches!(
-                key.as_str(),
-                "DATABASE_URL" | "COLAND_EXTERNAL_WEBVH_REGISTRATION_BEARER"
-            )
-        });
+        let durable_keystore_needed = config
+            .extra_env
+            .iter()
+            .any(|(key, _)| key == "DATABASE_URL");
         let keystore_backend_chosen = config
             .extra_env
             .iter()

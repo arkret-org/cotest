@@ -30,7 +30,6 @@ use arkret_models_collaboration::authority_commit::{
     PeerAuthoritySubmitHttpBody, PeerAuthoritySubmitRequestBody,
 };
 use arkret_models_crypto::DeviceAuthorizationWindow;
-use arkret_models_identity::service_identity::{CanonicalServiceUrl, ServiceRegistrationKey};
 use arkret_models_identity::{
     AccountDeviceEventAuthorization, AuthenticatedServiceResolution,
     ForwardAccountDeviceSignerEvidence,
@@ -41,16 +40,14 @@ use arkret_models_kernel::authority_commit::{
 };
 use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_signatures::device_projection::sign_endpoint_liveness_attestation;
-use arkret_signatures::webvh::{
-    ServiceRegistrationInceptionInput, prepare_service_registration_inception,
-};
+use arkret_signatures::webvh::{ServiceInceptionInput, prepare_service_inception};
 use arkret_signatures::{
     Ed25519DetachedJwsSigner, EventProofBuilder, PublicKeyMaterial, SignEventOptions, sign_event,
 };
 use arkret_wire::{
     AccountDeviceProducer, AccountDeviceRevocationAdmissionDecision, AccountId, ActorId,
     AuthoredEvent, DeviceId, Did, DidCoreId, DidKey, DidUrl, ErrorCode, Event,
-    EventAdmissionSubmission, EventId, EventKind, NonEmptyString, RealmId, ScopeRef, ServiceKind,
+    EventAdmissionSubmission, EventId, EventKind, NonEmptyString, RealmId, ScopeRef,
     SignerEvidenceRef,
 };
 use ed25519_dalek::SigningKey;
@@ -415,15 +412,11 @@ struct StationKeys {
 impl StationKeys {
     fn register(seed: u8, host: &str, registered_at: Timestamp) -> Result<Self> {
         let mut rng = ChaCha20Rng::from_seed([seed; 32]);
-        let registration = ServiceRegistrationKey::new(
-            ServiceKind::Station,
-            CanonicalServiceUrl::new(format!("https://{host}/"))?,
-        )?;
-        let inception = prepare_service_registration_inception(
+        let inception = prepare_service_inception(
             &mut rng,
-            &ServiceRegistrationInceptionInput {
-                provider_endpoint: &"https://identity.example/".parse()?,
-                registration_key: &registration,
+            &ServiceInceptionInput {
+                principal_endpoint: &format!("https://{host}/").parse()?,
+                local_id: "service",
                 also_known_as: &[],
                 version_created_at: registered_at,
                 did_key_fragment: None,

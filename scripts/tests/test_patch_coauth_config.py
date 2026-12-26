@@ -46,7 +46,6 @@ class PatchCoauthConfigTests(unittest.TestCase):
                 "--keystore-master-key-file", str(master_key),
                 "--storage-root", str(storage_root),
                 "--inkson-base-url", "https://inkson.test", "--oauth-client-id", "test",
-                "--embedded-webvh-registration-bearer", "test-only",
             ]
             arguments = common_arguments + [
                 "--station", "server1", "https://station.test", "station-1-bearer",
@@ -74,10 +73,7 @@ class PatchCoauthConfigTests(unittest.TestCase):
                 self.assertNotIn(retired, arkret)
             self.assertIn('endpoint: "https://station.test/"', arkret)
             self.assertIn('internal_authority_shared_secret: "station-1-bearer"', arkret)
-            self.assertIn(
-                'resolver: "https://station.test/_arkret/root/identity/resolve"',
-                arkret,
-            )
+            self.assertNotIn("identity_registry:", arkret)
             self.assertEqual(
                 arkret.count("trust_domain: ak:trust_domain:local.host"), 2
             )
@@ -113,10 +109,7 @@ class PatchCoauthConfigTests(unittest.TestCase):
                     indexed.count(f'internal_authority_shared_secret: "{bearer}"'),
                     1,
                 )
-            self.assertIn(
-                'resolver: "https://station-server2.test/_arkret/root/identity/resolve"',
-                indexed,
-            )
+            self.assertNotIn("identity_registry:", indexed)
             indexed_arkret = indexed.split("arkret:\n", 1)[1]
             self.assertEqual(
                 indexed_arkret.count("trust_domain: ak:trust_domain:local.host"), 4

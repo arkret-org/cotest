@@ -77,7 +77,7 @@ def tracked_sources(root):
     sdk = root / "arkret-rust-sdk"
     rows = subprocess.check_output([
         "git", "-C", str(sdk), "ls-files", "-z", "--cached", "--others",
-        "--exclude-standard", "--", "crates/deployment-contracts",
+        "--exclude-standard", "--", "Cargo.toml", "crates/deployment-contracts",
     ]).decode("utf-8").split("\0")
     for name in rows:
         if name and (sdk / name).is_file():
@@ -147,9 +147,26 @@ def source_errors(root, sources):
         library = document.get("lib", {}).get("path", "src/lib.rs")
         if not (transport / library).resolve().is_relative_to(transport.resolve()):
             errors.append("shared transport library points outside its source ownership")
+        # Private HTTP payloads reuse the SDK's closed identity and Agent models.
+        # Pin their workspace sources so an alias cannot pull in a service.
+        carriers = {"arkret-models-identity": "crates/models-identity",
+                    "arkret-models-collaboration": "crates/models-collaboration",
+                    "serde_json": None}
+        sdk_manifest = root / "arkret-rust-sdk/Cargo.toml"
+        shared = {}
+        if "arkret-rust-sdk/Cargo.toml" in sources and sdk_manifest.is_file():
+            shared = tomllib.loads(sdk_manifest.read_text(encoding="utf-8")).get("workspace", {}).get("dependencies", {})
         for name, value in document.get("dependencies", {}).items():
             package = value.get("package", name) if isinstance(value, dict) else name
-            if package not in allowed:
+            if name in carriers:
+                dependency = shared.get(name)
+                expected = carriers[name]
+                if (value != {"workspace": True} or not isinstance(dependency, dict)
+                        or dependency.get("path") != expected or not dependency.get("version")
+                        or any(key in dependency for key in ("package", "git", "registry"))
+                        or (expected and (sdk_manifest.parent / expected).resolve() != sdk_manifest.parent / expected)):
+                    errors.append("shared transport has unverified carrier source: " + name)
+            elif package not in allowed:
                 errors.append("shared transport has non-carrier dependency: " + package)
         if (transport / "build.rs").exists() or document.get("build-dependencies") or document.get("package", {}).get("build") not in (None, False):
             errors.append("shared transport must not run build code")

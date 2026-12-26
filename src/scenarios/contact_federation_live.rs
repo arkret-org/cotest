@@ -259,13 +259,13 @@ async fn scope_update_contact(
     Ok(outcome)
 }
 
-struct NativeContactHistory(Vec<arkret_models_identity::IdentityLogListResponseBody>);
+struct NativeContactHistory(Vec<arkret_models_identity::WebvhHistory>);
 impl arkret_identity::AuthorityDidHistoryResolver for NativeContactHistory {
     fn resolve_complete_history(
         &self,
         did: &Did,
     ) -> std::result::Result<
-        arkret_models_identity::IdentityLogListResponseBody,
+        arkret_models_identity::WebvhHistory,
         arkret_identity::AuthorityHistoryUnavailable,
     > {
         self.0
@@ -281,13 +281,9 @@ async fn native_contact_history(group: &TestServerGroup) -> Result<NativeContact
     let mut histories = Vec::new();
     for index in [0, 1] {
         let server = group.server(index);
-        histories.push(arkret_models_identity::IdentityLogListResponseBody {
+        histories.push(arkret_models_identity::WebvhHistory {
             did: server.service_did().clone(),
-            method: arkret_models_identity::DidMethodUri::Webvh,
-            native_history: Some(true),
             entries: service_webvh_history(server).await?,
-            next_cursor: None,
-            has_more: false,
         });
     }
     Ok(NativeContactHistory(histories))

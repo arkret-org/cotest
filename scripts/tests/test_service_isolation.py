@@ -112,6 +112,25 @@ class IsolationTests(unittest.TestCase):
                 if "sqlx" in content:
                     self.assertTrue(any("non-carrier dependency" in error for error in errors))
 
+    def test_private_models_must_come_from_the_sdk_workspace(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sources = self.fixture(root)
+            sdk = root / "arkret-rust-sdk"
+            transport = sdk / "crates/deployment-contracts"
+            transport.mkdir(parents=True)
+            for path in (sdk, transport):
+                sources[(path / "Cargo.toml").relative_to(root).as_posix()] = None
+            (transport / "Cargo.toml").write_text(
+                "[dependencies]\narkret-models-identity.workspace=true\n", encoding="utf-8")
+            for path in ("crates/models-identity", "../coauth", "../coland"):
+                (sdk / "Cargo.toml").write_text(
+                    '[workspace.dependencies]\narkret-models-identity={version="0.3",path="' + path + '"}\n',
+                    encoding="utf-8")
+                errors = gate.source_errors(root, sources)
+                self.assertEqual(any("unverified carrier" in error for error in errors),
+                                 path != "crates/models-identity", errors)
+
     def test_shared_database_or_private_mount_is_rejected(self):
         document = {"services": {
             "coland": {"environment": {"COLAND_DATABASE_URL": "postgresql://one@pg:5432/shared"}},

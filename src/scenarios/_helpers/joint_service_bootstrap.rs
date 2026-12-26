@@ -43,9 +43,6 @@ pub struct JointServiceConfig {
     /// `session-grants/introspect` endpoint. Must match the value coauth's
     /// generated config patched in.
     pub internal_authority_shared_secret: String,
-    /// Bearer token coland presents when registering a did:webvh document
-    /// against the embedded provider. Mirrors run-joint-e2e.ps1.
-    pub embedded_webvh_registration_bearer: String,
     /// Optional durable Coland PostgreSQL store. Recovery restart tests set
     /// this so the coordinator process can be replaced without losing its
     /// transaction/session/receipt ledger.
@@ -57,7 +54,6 @@ impl JointServiceConfig {
         Self {
             name: name.into(),
             internal_authority_shared_secret: "cotest-session-grant-introspection".to_owned(),
-            embedded_webvh_registration_bearer: "cotest-webvh-registration".to_owned(),
             coland_database_url: std::env::var("COTEST_COLAND_DATABASE_URL").ok(),
         }
     }
@@ -189,10 +185,6 @@ pub async fn try_bootstrap(config: JointServiceConfig) -> Result<JointServiceSta
             "COLAND_ACCOUNT_AUTHORITY_TRUST_DOMAIN".to_owned(),
             crate::scenarios::_helpers::coauth_bootstrap::JOINT_TRUST_DOMAIN.to_owned(),
         ));
-        coland_env.push((
-            "COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER".to_owned(),
-            config.embedded_webvh_registration_bearer.clone(),
-        ));
         coland_env.push(("COLAND_ACCOUNT_AUTHORITY_URL".to_owned(), base.to_owned()));
     }
     // ArkretServer::spawn_with_env takes &[(&str, &str)] — borrow the owned
@@ -226,7 +218,6 @@ pub async fn try_bootstrap(config: JointServiceConfig) -> Result<JointServiceSta
                 .spawn_for_station(
                     coland.base_url().as_str(),
                     &config.internal_authority_shared_secret,
-                    &config.embedded_webvh_registration_bearer,
                     coland.tls_ca_path(),
                 )
                 .await

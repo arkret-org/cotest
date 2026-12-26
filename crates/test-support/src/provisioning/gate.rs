@@ -427,11 +427,7 @@ impl FoundedPrincipal {
                 && grant.expires_at > arkret_canonical::Timestamp::now(),
             "stored Account, Device, signer or session holder binding differs from accepted material"
         );
-        let registration = self
-            .accepted_request
-            .identity_creation
-            .as_ref()
-            .context("stored registration request absent")?;
+        let registration = &self.accepted_request.identity_creation;
         let device: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload =
             serde_json::from_value(serde_json::to_value(
                 &registration.pcr_genesis_unit.events[1].payload,
@@ -492,11 +488,7 @@ impl FoundedPrincipal {
     /// Restore only client-held HPKE custody bound to the accepted Device key.
     /// This private material is never included in the provisioning bridge DTO.
     pub fn device_hpke_private_key(&self) -> Result<Vec<u8>> {
-        let registration = self
-            .accepted_request
-            .identity_creation
-            .as_ref()
-            .context("stored registration request absent")?;
+        let registration = &self.accepted_request.identity_creation;
         let device: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload =
             serde_json::from_value(serde_json::to_value(
                 &registration.pcr_genesis_unit.events[1].payload,
@@ -735,8 +727,6 @@ pub async fn submit_prepared_principal_registration(
         prepared
             .register_body
             .identity_creation
-            .as_ref()
-            .context("frozen creation request absent")?
             .initial_session
             .session_public_key
             .as_str()
@@ -821,13 +811,13 @@ async fn verify_accepted_identity_material(
         }
         Ok(builder)
     }
-    struct CompleteHistory(arkret_models_identity::IdentityLogListResponseBody);
+    struct CompleteHistory(arkret_models_identity::WebvhHistory);
     impl arkret_identity::AuthorityDidHistoryResolver for CompleteHistory {
         fn resolve_complete_history(
             &self,
             did: &arkret_wire::Did,
         ) -> std::result::Result<
-            arkret_models_identity::IdentityLogListResponseBody,
+            arkret_models_identity::WebvhHistory,
             arkret_identity::AuthorityHistoryUnavailable,
         > {
             if did != &self.0.did {
@@ -840,10 +830,7 @@ async fn verify_accepted_identity_material(
     }
     let receipt = &outcome.binding_receipt;
     receipt.validate_shape()?;
-    let registration = request
-        .identity_creation
-        .as_ref()
-        .context("identity creation request absent")?;
+    let registration = &request.identity_creation;
     let grant = &outcome.issued_session;
     let commits = &outcome.pcr_genesis_commits;
     let founding_station_did = arkret_identity::verification_method_did(
@@ -959,13 +946,9 @@ async fn verify_accepted_identity_material(
         witnesses.as_deref(),
     )?;
     let log_entries = log.log.raw_entries;
-    let history = CompleteHistory(arkret_models_identity::IdentityLogListResponseBody {
+    let history = CompleteHistory(arkret_models_identity::WebvhHistory {
         did: authority_did.clone(),
-        method: arkret_models_identity::DidMethodUri::Webvh,
-        native_history: Some(true),
         entries: log_entries,
-        next_cursor: None,
-        has_more: false,
     });
     ensure!(
         receipt.account_subject == registration.control_proof.account_subject

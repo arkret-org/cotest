@@ -1744,7 +1744,7 @@ export async function originalHumanSignerFactApi(
   event: InviteDeliveryRequestBody["invite_event"],
   commit: InviteDeliveryRequestBody["invite_commit"],
   opts: { server?: ColandKey } = {},
-): Promise<NonNullable<InviteDeliveryRequestBody["producer_signer_fact"]>> {
+): Promise<Pick<InviteDeliveryRequestBody, "producer_signer_fact" | "endpoint_auth_bundles">> {
   const server = opts.server;
   const recipient_account_id = {
     principal_id: await currentActorIdApi(request, token, { server }),
@@ -1763,7 +1763,7 @@ export async function originalHumanSignerFactApi(
       recipient_account_id.station_id !== colandServiceId(server)) {
     throw new Error("Historical signer query session changed");
   }
-  return cotestWire<NonNullable<InviteDeliveryRequestBody["producer_signer_fact"]>>(
+  return cotestWire<Pick<InviteDeliveryRequestBody, "producer_signer_fact" | "endpoint_auth_bundles">>(
     "historical-human-signer-fact", { event, commit, recipient_account_id, query, outcome },
   );
 }

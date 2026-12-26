@@ -25,7 +25,8 @@ pub struct ActualAgentDeployment {
     pub(crate) controller_recovery_words: zeroize::Zeroizing<String>,
     pub account: arkret_wire::AccountId,
     pub(crate) endpoints: DeploymentEndpoints,
-    pub(crate) webvh_registration_bearer: String,
+    pub(crate) method_hosts:
+        std::sync::Mutex<Vec<crate::scenarios::_helpers::self_hosted_webvh::MethodHost>>,
     _email: SpawnedExternalProcess,
 }
 
@@ -86,9 +87,8 @@ pub(crate) async fn actual_agent_deployment_at(
     let pending_station = reserve_port()?;
     let pending_endpoint = format!("https://127.0.0.1:{}", pending_station.port());
     let secret = "cotest-real-agent-session";
-    let registration = "cotest-real-agent-webvh";
     let mut coauth = prepared
-        .spawn_for_station(&pending_endpoint, secret, registration, None)
+        .spawn_for_station(&pending_endpoint, secret, None)
         .await?;
     // Obtain the generated issuer's actual public key before founding a Station.
     // The temporary endpoint serves no business; all business remains gated on trust.
@@ -142,7 +142,6 @@ pub(crate) async fn actual_agent_deployment_at(
         ("COLAND_ACCOUNT_AUTHORITY_PUBLIC_KEY_MULTIBASE", &public_key),
         ("COLAND_INTERNAL_AUTHORITY_SHARED_SECRET", secret),
         ("COLAND_ACCOUNT_AUTHORITY_TRUST_DOMAIN", JOINT_TRUST_DOMAIN),
-        ("COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER", registration),
     ];
     environment.extend(
         extra_station_environment
@@ -150,7 +149,7 @@ pub(crate) async fn actual_agent_deployment_at(
             .map(|(key, value)| (key.as_str(), value.as_str())),
     );
     let station = ArkretServer::spawn_with_env(label, &environment).await?;
-    coauth.configure_station(&station, secret, registration)?;
+    coauth.configure_station(&station, secret)?;
     let client_id = "01GFWR28C4KNE04WG3HKXB7C9R";
     coauth.config.as_file_mut().seek(SeekFrom::Start(0))?;
     let mut config: serde_json::Value = serde_saphyr::from_reader(coauth.config.as_file_mut())?;
@@ -275,7 +274,7 @@ pub(crate) async fn actual_agent_deployment_at(
         controller_recovery_words,
         account,
         endpoints,
-        webvh_registration_bearer: registration.to_owned(),
+        method_hosts: Default::default(),
         _email,
     })
 }

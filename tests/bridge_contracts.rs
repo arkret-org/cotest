@@ -13,9 +13,3 @@ async fn session_grant_presentation_uses_configured_coauth_introspection() -> Re
     cotest::scenarios::bridge_contracts::session_grant_presentation_uses_configured_coauth_introspection()
         .await
 }
-
-#[tokio::test]
-#[serial]
-async fn external_webvh_provider_is_discoverable() -> Result<()> {
-    cotest::scenarios::bridge_contracts::external_webvh_provider_is_discoverable().await
-}

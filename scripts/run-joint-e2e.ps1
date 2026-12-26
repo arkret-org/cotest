@@ -119,11 +119,6 @@ param(
     # test credentials for every indexed Station; partial/shared assignments
     # are rejected rather than falling back to a global bearer.
     [string[]]$CoauthStationInternalAuthoritySharedSecrets = @(),
-    [string]$CoauthEmbeddedWebvhRegistrationBearer = "joint-e2e-webvh-registration",
-    # did:webvh degraded_no_witness window (identity-did.md §4.2.1). Compressed
-    # for resolver and harness witness-health checks; production clamps any
-    # value back to the protocol ceiling, so this can only tighten the window.
-    [int]$WebvhDegradedNoWitnessMaxSecs = 30,
     # OAuth `client_id` coland advertises in `/_arkret/describe.authentication_metadata.methods[].client_id`
     # (coland config `oidc_client_id`). MUST match a client registered at coauth; the joint
     # coauth config (coauth/config.dev.yaml) seeds the "Inkson Dev" client under this ULID.
@@ -4356,7 +4351,6 @@ try {
             -InksonBaseUrls $allInksonBaseUrls `
             -OAuthClientId $CoauthOAuthClientId `
             -StationChannelBindings $stationInternalChannelBindings `
-            -EmbeddedWebvhRegistrationBearer $CoauthEmbeddedWebvhRegistrationBearer `
             -MockEmailBaseUrl $mockEmailBaseUrl
         if ($multiServer) {
             # Each Station owns a separate Account Authority and durable account
@@ -4371,7 +4365,7 @@ try {
                 -InksonBaseUrls $allInksonBaseUrls `
                 -OAuthClientId $CoauthOAuthClientId -StationChannelBindings $stationInternalChannelBindings `
                 -OwningStation "server2" `
-                -EmbeddedWebvhRegistrationBearer $CoauthEmbeddedWebvhRegistrationBearer -MockEmailBaseUrl $mockEmailBaseUrl
+                -MockEmailBaseUrl $mockEmailBaseUrl
             Invoke-CoauthMigrations -CoauthBinary $coauthBinary -ConfigPath $coauthServer2ConfigPath -LogDirectory $coauthServer2Dir -TimeoutSeconds $StartupTimeoutSeconds
         }
         foreach ($server in $additionalServers) {
@@ -4385,7 +4379,6 @@ try {
                 -InksonBaseUrl $InksonBaseUrl -InksonBaseUrls $allInksonBaseUrls `
                 -OAuthClientId $CoauthOAuthClientId -StationChannelBindings $stationInternalChannelBindings `
                 -OwningStation $server.Name `
-                -EmbeddedWebvhRegistrationBearer $CoauthEmbeddedWebvhRegistrationBearer `
                 -MockEmailBaseUrl $mockEmailBaseUrl
             Invoke-CoauthMigrations -CoauthBinary $coauthBinary -ConfigPath $server.CoauthConfigPath -LogDirectory $coauthServerDir -TimeoutSeconds $StartupTimeoutSeconds
         }
@@ -4543,7 +4536,6 @@ try {
             COLAND_KEYSTORE_PATH = "/tmp/coland-state/keystore.v1"
             COLAND_KEYSTORE_MASTER_KEY = $KeyStoreMasterKey
             COLAND_SERVICE_IDENTITY_BUNDLE_DIR = "/tmp/coland-state/identity-bundle"
-            COLAND_EMBEDDED_WEBVH_PROVIDER_ENABLED = "true"
             COLAND_EGRESS_ALLOW_PRIVATE_NETWORKS = "true"
             COLAND_CORS_ALLOW_ORIGIN = $CorsAllowOrigin
             COLAND_METRICS_BIND = "0.0.0.0:$MetricsPort"
@@ -4553,8 +4545,6 @@ try {
             COLAND_LOG_FILE = "/cotest-logs/$LogFileName"
             COLAND_LIVEKIT_API_KEY = "did:web:media.example#media-token"
             COLAND_LIVEKIT_API_SECRET = "joint-e2e-livekit-secret"
-            COLAND_WEBVH_DEGRADED_NO_WITNESS_MAX_SECS = "$WebvhDegradedNoWitnessMaxSecs"
-            COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER = $CoauthEmbeddedWebvhRegistrationBearer
         }
         # No COLAND_ACCOUNT_AUTHORITY_PUBLIC_KEY_MULTIBASE pin: the managed
         # Account Authority mints its assertion key in its own KeyStore, so the
@@ -4616,7 +4606,6 @@ try {
             COLAND_KEYSTORE_PATH = (Join-Path $StateRoot "keystore.v1")
             COLAND_KEYSTORE_MASTER_KEY = $KeyStoreMasterKey
             COLAND_SERVICE_IDENTITY_BUNDLE_DIR = (Join-Path $StateRoot "identity-bundle")
-            COLAND_EMBEDDED_WEBVH_PROVIDER_ENABLED = "true"
             COLAND_EGRESS_ALLOW_PRIVATE_NETWORKS = "true"
             COLAND_CORS_ALLOW_ORIGIN = $CorsAllowOrigin
             COLAND_METRICS_BIND = "127.0.0.1:$MetricsPort"
@@ -4626,8 +4615,6 @@ try {
             COLAND_LOG_FILE = $LogFile
             COLAND_LIVEKIT_API_KEY = "did:web:media.example#media-token"
             COLAND_LIVEKIT_API_SECRET = "joint-e2e-livekit-secret"
-            COLAND_WEBVH_DEGRADED_NO_WITNESS_MAX_SECS = "$WebvhDegradedNoWitnessMaxSecs"
-            COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER = $CoauthEmbeddedWebvhRegistrationBearer
         }
         if ($jointTlsAssets) {
             # The hermetic Station reads trust roots from its explicit config.
@@ -5088,7 +5075,6 @@ try {
         Remove-Item Env:COTEST_COLAND_STORAGE -ErrorAction SilentlyContinue
         Remove-Item Env:COTEST_REQUIRE_DECISION_RACE -ErrorAction SilentlyContinue
     }
-    $env:COTEST_EMBEDDED_WEBVH_REGISTRATION_BEARER = $CoauthEmbeddedWebvhRegistrationBearer
     if ($ColandStationSigningKey) {
         # The peer-surface fixtures must sign as the configured service
         # identity. A deterministic development key is only correct when the
@@ -5390,7 +5376,6 @@ try {
     } else {
         Remove-Item Env:COTEST_MOCK_EMAIL_BASE_URL -ErrorAction SilentlyContinue
     }
-    $env:COTEST_WEBVH_DEGRADED_NO_WITNESS_MAX_SECS = "$WebvhDegradedNoWitnessMaxSecs"
     if ($mockWitnessBaseUrl) {
         $env:COTEST_MOCK_WITNESS_BASE_URL = $mockWitnessBaseUrl
         $env:COTEST_MOCK_WITNESS_DID = $MockWitnessDid

@@ -75,17 +75,6 @@ async fn identity_reservations_retain_fresh_authentication_and_published_origina
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn service_registrations_retain_actual_native_bootstrap_and_receipt() -> anyhow::Result<()> {
-    cotest::scenarios::native_operation_contracts::service_registrations().await
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn organization_registrations_retain_external_control_and_native_lifecycle()
--> anyhow::Result<()> {
-    cotest::scenarios::native_operation_contracts::organization_registrations().await
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn blob_presign_retains_classified_native_object_and_live_policy() -> anyhow::Result<()> {
     cotest::scenarios::native_operation_contracts::blob_presign().await
 }

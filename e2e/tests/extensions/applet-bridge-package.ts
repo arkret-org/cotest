@@ -20,7 +20,7 @@ export async function signPackage(
     x: serviceSigningKey.publicKey.toString("base64url"),
   };
   const built = buildWebvhGenesisEntry({
-    baseUrl: colandBaseUrl(),
+    baseUrl: registryBase,
     localId: `applet-${uuidV7()}`,
     rootKey: generateWebvhKey(),
     nextRootKey: generateWebvhKey(),

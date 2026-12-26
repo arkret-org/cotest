@@ -46,7 +46,6 @@ use crate::scenarios::identity_test_support::{
     harness_account_authority_public_key_multibase,
 };
 
-const EMBEDDED_WEBVH_REGISTRATION_BEARER: &str = "cotest-embedded-webvh-registration";
 const DURABLE_TEST_KEYSTORE_MASTER_KEY: &str = "d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3c=";
 const HARNESS_HTTP_TIMEOUT: Duration = Duration::from_secs(45);
 const HARNESS_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -535,8 +534,8 @@ impl ArkretServer {
     /// materializes its result through `/_coland`.
     pub fn account_registration_request(&self) -> reqwest::RequestBuilder {
         self.http()
-            .post(self.url("/_coland/self/account/register"))
-            .bearer_auth(EMBEDDED_WEBVH_REGISTRATION_BEARER)
+            .post(self.url(arkret_deployment_contracts::ACCOUNT_PROJECTION_PATH))
+            .bearer_auth(HARNESS_INTERNAL_AUTHORITY_SECRET)
     }
 
     pub(crate) fn sdk_builder_for(

@@ -909,7 +909,7 @@ def push_gateway_component_fixture():
     gateway_process = {"origin":"https://127.0.0.1:1234","component":"not-a-native-process"}
     gateway = {"gateway_resolution":{"service_id":destination,"service_kind":"push_gateway",
                "method_history_evidence":{"log_entries":[copy.deepcopy(original)]},"normalized_did_document":{"did":did}},
-               "gateway_history":{"did":did,"native_history_supported":True,"entries":[copy.deepcopy(original)]},
+               "gateway_history":{"did":did,"entries":[copy.deepcopy(original)]},
                "onboarded_station_resolution":{"service_id":source},"process":gateway_process}
     initial = {"gateway_registrations":[],"push_devices":[],"push_registration_handoff_intents":[],
                "canonical_events":[{"component":"event-original"}],"stream_commits":[{"component":"commit-original"}],
@@ -1042,13 +1042,15 @@ class NativePushGatewayProofGates(unittest.TestCase):
             value["notify_key"] = "another-key"
         def leak_private_body(value):
             value["provider_after_notify"]["provider_received"][0]["body"]["actor_id"] = "private-account"
+        def substitute_native_subject(value):
+            value["gateway"]["gateway_history"]["did"] = "did:webvh:zOther:other.example"
         def lose_native_gateway(value):
             value["gateway"]["gateway_history"]["entries"] = []
         def substitute_response_time(value):
             value["observations"]["exchanges"][0]["observed_at"] = value["apply"][0]["ingress"]["observed_at"]
         for mutate in (change_tenant, remove_provider, double_dispatch, plaintext_route, rewrite_receipt, change_canonical_request,
                        lose_source_identity, swap_private_target, mutate_actual_bytes, borrow_other_station, revive_terminal,
-                       substitute_cache_key, leak_private_body, lose_native_gateway, substitute_response_time):
+                       substitute_cache_key, leak_private_body, substitute_native_subject, lose_native_gateway, substitute_response_time):
             value = push_gateway_component_fixture()
             mutate(value)
             with self.subTest(mutation=mutate.__name__), self.assertRaises((ValueError, KeyError, IndexError, TypeError)):

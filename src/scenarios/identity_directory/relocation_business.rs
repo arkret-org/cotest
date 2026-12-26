@@ -1,7 +1,7 @@
 //! A fixed Account Station survives independent DID hosting relocation.
 use anyhow::{Context, Result, ensure};
 use arkret_models_identity::{
-    CurrentPrincipalResponseBody, DidOperationSubmitRequestBody, PrincipalResolutionAuditEvidence,
+    CurrentPrincipalResponseBody, PrincipalResolutionAuditEvidence,
     PrincipalResolutionAuditRequestBody, PrincipalResolutionUpdatePayload, ResolutionCommitment,
 };
 use arkret_signatures::webvh::{
@@ -17,7 +17,7 @@ use crate::harness::{
     expect_json, message_create_text_payload, refresh_typed_event_proof_with_signing_seed,
 };
 use crate::scenarios::identity_test_support::{
-    actor_did_for_service_did, prepared_test_principal_inception,
+    actor_did_for_service_did, test_principal_inception,
 };
 
 fn public(seed: &[u8; 32]) -> String {
@@ -26,15 +26,6 @@ fn public(seed: &[u8; 32]) -> String {
             .verifying_key()
             .as_bytes(),
     )
-}
-
-async fn publish(server: &ArkretServer, body: &DidOperationSubmitRequestBody) -> Result<()> {
-    let outcome = expect_json(server.submit_identity_operation(body)?, StatusCode::OK).await?;
-    ensure!(
-        matches!(outcome["status"].as_str(), Some("accepted" | "duplicate")),
-        "native publication: {outcome}"
-    );
-    Ok(())
 }
 
 async fn audit(
@@ -113,11 +104,10 @@ fn revision(commit: &arkret_wire::StreamCommit) -> CurrentRevision {
 
 pub async fn account_business_survives_did_host_outage_and_signed_resolution_updates() -> Result<()>
 {
-    let hosting = [("COLAND_EMBEDDED_WEBVH_PROVIDER_ENABLED", "true")];
-    let mut old = ArkretServer::spawn_with_env("resolution-business-old-host", &hosting).await?;
-    let mut station =
-        ArkretServer::spawn_with_env("resolution-business-account-station", &hosting).await?;
-    let new = ArkretServer::spawn_with_env("resolution-business-new-host", &hosting).await?;
+    use crate::scenarios::_helpers::self_hosted_webvh::MethodHost;
+    let mut station = ArkretServer::spawn("resolution-business-account-station").await?;
+    let mut old = MethodHost::start(&station).await?;
+    let new = MethodHost::start(&station).await?;
     let account_station = station.service_id().clone();
     let owner_did = actor_did_for_service_did(station.service_did(), "resolution-owner")?;
     let owner = station
@@ -127,7 +117,9 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
             "ak:device:01904100-0000-7000-8000-000000000161",
         )
         .await?;
-    let member_did = actor_did_for_service_did(old.service_did(), "resolution-member")?;
+    let inception = test_principal_inception(old.base.authority(), "resolution-member")?;
+    let member_did = inception.did.clone();
+    old.publish(std::slice::from_ref(&inception.log_entry))?;
     let member = station
         .standard_register_client(
             &member_did,
@@ -137,10 +129,6 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
         .await?;
     let principal = member.principal.as_ref().context("member PCR")?.clone();
     let account = AccountId::new(principal.core_id.clone(), account_station.clone());
-    let inception = prepared_test_principal_inception(&member_did)?;
-    for host in [&old, &new] {
-        publish(host, &inception.submit_body).await?;
-    }
     let initial = audit(&member, &account, 0, None).await?;
     ensure!(initial.current_resolution_event == initial.principal_genesis_event);
     let mut entries = vec![inception.log_entry.clone()];
@@ -160,10 +148,8 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
         },
         true,
     )?;
-    for host in [&old, &station, &new] {
-        publish(host, &enabled.submit_body).await?;
-    }
     entries.push(enabled.log_entry);
+    old.publish(&entries)?;
     let first = resolution_submission(
         &member,
         revision(&initial.accepted_commit),
@@ -187,11 +173,11 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
     member
         .send_message(&realm, &strand, "before hosting outage")
         .await?;
-    old.stop_external_process().await?;
+    old.stop().await;
     member
         .send_message(&realm, &strand, "independent DID host is offline")
         .await?;
-    let new_base = new.base_url();
+    let new_base = &new.base;
     let method_host = arkret_signatures::webvh::webvh_authority_pair(
         new_base.host_str().context("new host authority")?,
         new_base.port(),
@@ -223,10 +209,8 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
         next_update_public_key_multibase: &public(&[172; 32]),
         state: &state,
     })?;
-    for host in [&new, &station] {
-        publish(host, &moved.submit_body).await?;
-    }
     entries.push(moved.log_entry);
+    new.publish(&entries)?;
     let stale = resolution_submission(
         &member,
         revision(&initial.accepted_commit),
@@ -316,9 +300,11 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
             "same authority after Account Station restart",
         )
         .await?;
-    old.start_external_process().await?;
-    publish(&old, &moved.submit_body).await?;
-    let other_did = actor_did_for_service_did(new.service_did(), "resolution-new-core")?;
+    old.resume().await?;
+    old.publish(&entries)?;
+    let other_inception = test_principal_inception(new.base.authority(), "resolution-new-core")?;
+    new.publish(std::slice::from_ref(&other_inception.log_entry))?;
+    let other_did = other_inception.did;
     let other = station
         .standard_register_client(
             &other_did,

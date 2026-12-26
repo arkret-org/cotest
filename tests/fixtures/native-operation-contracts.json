@@ -45,16 +45,6 @@
       "test": "identity_reservations_retain_fresh_authentication_and_published_originals",
       "artifact": "identity-reservations.json"
     },
-    "service_registrations": {
-      "target": "native_operation_contracts",
-      "test": "service_registrations_retain_actual_native_bootstrap_and_receipt",
-      "artifact": "service-registrations.json"
-    },
-    "organization_registrations": {
-      "target": "native_operation_contracts",
-      "test": "organization_registrations_retain_external_control_and_native_lifecycle",
-      "artifact": "organization-registrations.json"
-    },
     "mls_interop": {
       "target": "native_operation_contracts",
       "test": "mls_interop_retains_native_claims_mls_and_mimi_originals",
@@ -187,32 +177,12 @@
       "native_case": "mls_interop"
     },
     {
-      "operation_id": "ak.root.identity.organization_registration.command.ensure.v1",
-      "native_case": "organization_registrations"
-    },
-    {
-      "operation_id": "ak.root.identity.organization_registration.command.prepare.v1",
-      "native_case": "organization_registrations"
-    },
-    {
-      "operation_id": "ak.root.identity.organization_registration.command.revoke.v1",
-      "native_case": "organization_registrations"
-    },
-    {
-      "operation_id": "ak.root.identity.organization_registration.resource.get.v1",
-      "native_case": "organization_registrations"
-    },
-    {
       "operation_id": "ak.self.recovery_session.command.create.v1",
       "native_case": "account_policy_recovery"
     },
     {
       "operation_id": "ak.self.recovery_session.resource.get.v1",
       "native_case": "account_policy_recovery"
-    },
-    {
-      "operation_id": "ak.root.identity.service_registration.command.ensure.v1",
-      "native_case": "service_registrations"
     },
     {
       "operation_id": "ak.self.actor_private_events.command.submit.v1",
@@ -417,14 +387,6 @@
     {
       "operation_id": "ak.peer.mls.recovery_scope.command.reconcile.v1",
       "native_case": "recovery_handoff"
-    },
-    {
-      "operation_id": "ak.root.identity.did_operation.command.submit.v1",
-      "native_case": "identity_reservations"
-    },
-    {
-      "operation_id": "ak.root.identity.service_registration.read.resolve.v1",
-      "native_case": "service_registrations"
     },
     {
       "operation_id": "ak.self.applet.install.read.preview.v1",

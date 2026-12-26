@@ -1117,7 +1117,7 @@ def identity_reservations(evidence):
     require(len(initial)==1 and initial[0]["request_digest"]=="sha256:"+canonical_digest(evidence["frozen_register"]) and
             frozen[0]["state"]=="reserved" and frozen[0]["pcr_dispatch_request_digest"] is None and
             evidence["interruption"]["type"]=="https://arkret.org/problems/temporarily_unavailable" and
-            evidence["interruption"]["reason_code"]=="service_unavailable","registration was not frozen before the registry interruption")
+            evidence["interruption"]["reason_code"]=="service_unavailable","registration was not frozen before the Station interruption")
     instant=lambda value:datetime.fromisoformat(value.replace("Z","+00:00"))
     first=min(instant(r["issued_at"]) for r in initial)
     owner=terminal[0]["local_account_id"]
@@ -1127,10 +1127,9 @@ def identity_reservations(evidence):
                 any(s["id"]==g["browser_session_id"] and s["user_id"]==owner for s in fresh["user_sessions"]) for g in grants),
             "abandonment used token renewal instead of actual fresh issuer authentication")
     native=evidence["native_request"]
-    require(evidence["history"]["did"]==native["did"] and evidence["history"]["entries"]==[native["operation"]] and
-            evidence["published"]["accepted_at"]==evidence["root_replay"]["accepted_at"] and
-            evidence["published"]["operation_ref"]==evidence["root_replay"]["operation_ref"],
-            "native method publication lacks its exact accepted history and retry")
+    require(evidence["hosted_history"] == evidence["replayed_history"] == [native["operation"]] and
+            evidence["binding_request"]["identity_creation"]["principal_registration_anchor"]["registration_did_operation"] == native,
+            "self-hosted registration changed the original method entry or replay")
     bind=evidence["binding_request"];challenge=evidence["binding"]
     # Registration is not counted twice. Still verify its owning issuer, the
     # two complete DPoP exchanges, and their exact published request and result.
@@ -1157,78 +1156,6 @@ def identity_reservations(evidence):
             anchor["control_key_digest"]==creation["control_proof"]["control_key_digest"] and
             records[0]["holder_jkt"]==creation["control_proof"]["dpop_jkt"],
             "published registration lacks the actual native method, replay or holder pins")
-
-
-def service_registrations(evidence):
-    original=evidence["before"]["registration"]["outcome"]
-    read_original={**original,"created":False}
-    require(read_original==evidence["get"]==evidence["ensured"]==evidence["replay"]==evidence["after_get"] and original==evidence["after"]["registration"]["outcome"],
-            "service registration did not replay the actual native bootstrap outcome")
-    request=evidence["ensure_request"]
-    require(request["inception_operation"]==evidence["before"]["inception_operation"]==evidence["after"]["inception_operation"] and
-            request["previous_receipt"]==original["registration_receipt"] and
-            request["did"]==original["did_document"]["id"] and
-            evidence["before"]["entry_count"]==evidence["after"]["entry_count"]>=1,
-            "service ensure lacks the original accepted inception or created another method entry")
-    receipt=original["registration_receipt"]
-    require(receipt["registration_key"]==evidence["key"] and
-            receipt["version_id"]==request["inception_operation"]["versionId"] and
-            receipt["log_head_digest"]=="sha256:"+canonical_digest(request["inception_operation"]),
-            "service registration receipt changed its actual registration key or method original")
-
-
-def organization_registrations(evidence):
-    organization=evidence["organization_id"]
-    request=evidence["ensure_request"]
-    first=evidence["issued"]["registration_receipt"]
-    refreshed=evidence["refreshed"]["registration_receipt"]
-    revoked=evidence["revoked"]["registration_receipt"]
-    require(evidence["issued"]["created"] is True and evidence["ensure_replay"]==evidence["first_get"]=={**evidence["issued"],"created":False},
-            "organization ensure/read lacks the original receipt and exact retry")
-    require(evidence["refresh_replay"]==evidence["refreshed"] and evidence["revoke_replay"]==evidence["final_get"]==evidence["revoked"] and
-            evidence["refreshed"]["created"] is False and evidence["revoked"]["created"] is False,
-            "organization refresh/revoke changed the accepted original")
-    require(first["status"]==refreshed["status"]=="active" and revoked["status"]=="revoked" and
-            first["registration_generation"]==refreshed["registration_generation"]==revoked["registration_generation"]==1 and
-            first["local_admin_subject_id"]==refreshed["local_admin_subject_id"]==revoked["local_admin_subject_id"]==evidence["administrator"],
-            "organization lifecycle changed the actual beneficiary or generation")
-    before=evidence["external_before"];after=evidence["external_after"]
-    require(len(before)==1 and len(after)==2 and before[0]==after[0] and evidence["public_history"]["entries"]==after and evidence["registry_native_history"]==[],
-            "local registry hosted, rewrote or fabricated external native history")
-    require(first["version_id"]==before[0]["versionId"] and refreshed["version_id"]==revoked["version_id"]==after[1]["versionId"] and
-            first["log_head_digest"]=="sha256:"+canonical_digest(before[0]) and
-            refreshed["log_head_digest"]==revoked["log_head_digest"]=="sha256:"+canonical_digest(after[1]),
-            "organization receipt is not pinned to the actual accepted native head")
-    require(evidence["accepted_inception"]["status"] in {"accepted","duplicate"} and evidence["accepted_inception"]["sequence"]==1 and
-            evidence["accepted_rotation"]["status"] in {"accepted","duplicate"} and evidence["accepted_rotation"]["sequence"]==2,
-            "external organization operations were not natively accepted")
-    exchanges=evidence["observations"]["exchanges"]
-    for name,challenge_name,snapshot_name,outcome in (("ensure_request","challenge","after_ensure",first),
-                                                    ("refresh_request","refresh_challenge","after_refresh",refreshed)):
-        request=evidence[name];challenge=evidence[challenge_name];snapshot=evidence[snapshot_name]
-        require(request["organization_id"]==challenge["organization_id"]==outcome["organization_id"]==organization and
-                request["organization_did"]==challenge["organization_did"]==outcome["organization_did"] and
-                request["challenge_id"]==challenge["challenge_id"] and
-                challenge["local_admin_subject_id"]==evidence["administrator"] and
-                challenge["requested_scopes"]==evidence["challenge_request"]["requested_scopes"]==outcome["delegated_scopes"],
-                "organization challenge did not bind the exact beneficiary/scopes")
-        require(any(row["request_body"]==request for row in exchanges),"organization artifact differs from the actual request")
-        rows=[row for row in snapshot["organization_registration_challenges"] if row["challenge_id"]==challenge["challenge_id"]]
-        require(len(rows)==1 and rows[0]["record"]["challenge"]==challenge and rows[0]["consumed_at"] and
-                rows[0]["consumed_request_digest"]=="sha256:"+canonical_digest(request) and
-                rows[0]["consumed_outcome_id"]==outcome["registration_receipt_id"],
-                "organization challenge lacks its exact atomic consumption ledger")
-    snapshot=evidence["after_revoke"]
-    outcomes=snapshot["organization_registration_outcomes"]
-    require(len(outcomes)==3 and {row["outcome_id"] for row in outcomes}=={r["registration_receipt_id"] for r in (first,refreshed,revoked)},
-            "organization lifecycle lacks its three immutable native outcomes")
-    for receipt in (first,refreshed,revoked):
-        require(any(row["outcome"]["registration_receipt"]==receipt for row in outcomes),"organization receipt differs from its native original")
-    states=snapshot["organization_registration_states"]
-    require(len(states)==1 and states[0]["current_generation"]==1 and states[0]["current_outcome_id"]==revoked["registration_receipt_id"] and
-            states[0]["state"]["generations"]["1"]["status"]=="revoked" and
-            states[0]["state"]["generations"]["1"]["terminal_reason"]=="organization_registration_withdrawn",
-            "organization revoke lacks its durable terminal current pointer")
 
 
 def mimi_control(evidence):
@@ -1733,8 +1660,7 @@ def native_active_erasure_gateway(evidence, observations, package, account):
     gateway=evidence["gateway"]["gateway_resolution"]
     history=evidence["gateway"]["gateway_history"]
     require(source==account["station_id"]==package["issuer_id"] and
-            source!=gateway["service_id"] and gateway["service_kind"]=="push_gateway" and history["native_history_supported"] is True and
-            history["entries"]==gateway["method_history_evidence"]["log_entries"] and
+            source!=gateway["service_id"] and gateway["service_kind"]=="push_gateway" and verified_gateway_history(history, gateway) and
             evidence["gateway"]["onboarded_station_resolution"]["service_id"]==source,
             "active Gateway native identity or full Account owner differs")
     before=evidence["before"]
@@ -2600,6 +2526,14 @@ def push_gateway_receipt(evidence, request, response):
             "push receipt lacks its actual Gateway native assertion method")
 
 
+def verified_gateway_history(history, resolution):
+    entries = history["entries"]
+    return (set(history) == {"did", "entries"} and isinstance(entries, list) and bool(entries)
+            and entries == resolution["method_history_evidence"]["log_entries"]
+            and history["did"] == resolution["normalized_did_document"]["did"]
+            == entries[-1]["state"]["id"])
+
+
 def push_gateway(evidence):
     apply_operation, notify_operation = "ak.edge.push.registration.command.apply.v1", "ak.edge.push.command.notify.v1"
     gateway = evidence["gateway"]
@@ -2607,9 +2541,7 @@ def push_gateway(evidence):
     source, device = evidence["source_station"], evidence["device"]
     request, response = evidence["accepted_request"], evidence["accepted"]
     require(source != evidence["other_station"] and source != resolution["service_id"] and
-            resolution["service_kind"] == "push_gateway" and history["native_history_supported"] is True and
-            history["entries"] == resolution["method_history_evidence"]["log_entries"] and
-            history["did"] == resolution["normalized_did_document"]["did"] and
+            resolution["service_kind"] == "push_gateway" and verified_gateway_history(history, resolution) and
             gateway["onboarded_station_resolution"]["service_id"] == source and
             len(evidence["processes"]) == 5 and gateway["process"] in evidence["processes"] and
             len(evidence["observations"]["issuer_bindings"]) == 2,
@@ -2784,7 +2716,7 @@ PROOFS = {"recovery_handoff": recovery_handoff, "agent_action_requests": agent_a
           "capture_blob": capture_blob, "account_device_pairing": account_device_pairing, "account_policy_recovery": account_policy_recovery,
           "account_private_storage": account_private_storage, "mls_interop": mls_interop,
           "account_consent": account_consent,"identity_reservations":identity_reservations,
-          "service_registrations":service_registrations,"organization_registrations":organization_registrations,"blob_presign":blob_presign}
+          "blob_presign":blob_presign}
 
 
 def deployment_boundary_guard(source_fence):
@@ -2958,6 +2890,9 @@ def evidence_coverage(document, directory: Path, execution: Path):
         "arkret-rust-sdk/crates/deployment-contracts/Cargo.toml",
         "arkret-rust-sdk/crates/deployment-contracts/src/account_projection.rs",
         "arkret-rust-sdk/crates/deployment-contracts/src/agent_session_authority.rs",
+        "arkret-rust-sdk/Cargo.toml",
+        "arkret-rust-sdk/crates/deployment-contracts/src/agent_runtime_key.rs",
+        "arkret-rust-sdk/crates/deployment-contracts/src/webvh.rs",
         "coland/crates/http/src/routing/identity/account_authority_client.rs",
         "coland/crates/http/src/routing/identity/auth_grant_dpop.rs",
         "coland/crates/http/src/state/authority_forward.rs",

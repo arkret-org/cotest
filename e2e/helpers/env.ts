@@ -173,10 +173,6 @@ export function coauthBaseUrl(key: ColandKey = "default"): string | undefined {
   )?.replace(/\/$/, "");
 }
 
-export function embeddedWebvhRegistrationBearer(): string | undefined {
-  return optionalEnv("COTEST_EMBEDDED_WEBVH_REGISTRATION_BEARER");
-}
-
 // The OAuth `client_id` coland is configured to advertise in
 // `/_arkret/describe.authentication_metadata.methods[].client_id` (coland config
 // `oidc_client_id`). The joint harness sets this to the coauth-seeded

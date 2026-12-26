@@ -30,11 +30,7 @@ impl ArkretServer {
                 "COLAND_RESUMABLE_UPLOAD_DIR",
                 blob.join("resumable-uploads"),
             )
-            .env("COLAND_OBJECT_STORAGE_LOCAL_ROOT", blob.join("objects"))
-            .env(
-                "COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER",
-                EMBEDDED_WEBVH_REGISTRATION_BEARER,
-            );
+            .env("COLAND_OBJECT_STORAGE_LOCAL_ROOT", blob.join("objects"));
         if !config
             .extra_env
             .iter()

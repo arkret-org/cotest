@@ -11,8 +11,7 @@
 // absent: the DID is only the identity/root-rotation anchor.
 
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
-import type { APIRequestContext } from "@playwright/test";
-import { canonicalJson, cotestWire, expectJsonOk } from "./coland-api";
+import { cotestWire } from "./coland-api";
 import {
   ed25519PrivateKeySeedB64url,
   encodeEd25519PubkeyMultibase,
@@ -76,24 +75,4 @@ export function buildWebvhGenesisEntry(
     version_created_at: input.versionTime,
     document: input.document(placeholderId),
   });
-}
-
-export async function submitPrincipalGenesisEntry(
-  request: APIRequestContext,
-  baseUrl: string,
-  built: BuiltWebvhGenesis,
-): Promise<void> {
-  const response = await request.post(
-    `${baseUrl.replace(/\/$/, "")}/_arkret/root/identity/did-operations`,
-    {
-      headers: { "content-type": "application/json" },
-      data: canonicalJson({
-        did: built.did,
-        did_method: "webvh",
-        sequence: 1,
-        operation: built.entry,
-      }),
-    },
-  );
-  await expectJsonOk(response, `submit principal inception ${built.did}`);
 }

@@ -1,9 +1,7 @@
 //! An independently published Org, admitted by the actual H operator process.
 use anyhow::{Context as _, Result, ensure};
 use arkret_event_draft::TypedEventDraft;
-use arkret_models_identity::{
-    AuthenticatedServiceResolution, DidOperationSubmitResponseBody, ResolutionCommitment,
-};
+use arkret_models_identity::{AuthenticatedServiceResolution, ResolutionCommitment};
 use arkret_models_kernel::authority_commit::{
     AuthorityForwardBranch, PeerAuthorityForwardEventRequestBody,
 };
@@ -24,7 +22,7 @@ pub(super) struct Organization {
     pub request: PeerAuthorityForwardEventRequestBody,
     pub bundle: RealmAuthorityBundle,
     pub cli: Value,
-    pub publication: DidOperationSubmitResponseBody,
+    pub publication: Vec<Value>,
 }
 impl Organization {
     pub fn account(&self) -> &AccountId {

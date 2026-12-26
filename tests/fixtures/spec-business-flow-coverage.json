@@ -6,7 +6,6 @@
       "status": "implemented",
       "surfaces": [
         "service_discovery",
-        "identity_registry",
         "identity_resolution",
         "security_transactions",
         "account_auth",
@@ -21,21 +20,9 @@
           ]
         },
         {
-          "operation_id": "ak.root.identity.read.resolve.v1",
-          "surfaces": [
-            "identity_registry"
-          ]
-        },
-        {
           "operation_id": "ak.open.principal.resolution.resource.get.v1",
           "surfaces": [
             "identity_resolution"
-          ]
-        },
-        {
-          "operation_id": "ak.root.identity.document.read.resolve.v1",
-          "surfaces": [
-            "identity_registry"
           ]
         },
         {
@@ -78,10 +65,10 @@
       "coverage": [
         {
           "kind": "ordinary",
-          "path": "../coland/crates/http/src/routing/identity/did.rs",
+          "path": "src/scenarios/identity_directory/identity.rs",
           "markers": [
-            "/_arkret/root/identity/resolve",
-            "/_arkret/root/identity/documents/resolve"
+            "station_self_hosts_verified_method_history",
+            "hosted_webvh_history"
           ]
         },
         {

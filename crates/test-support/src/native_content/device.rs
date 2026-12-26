@@ -55,12 +55,7 @@ pub async fn registered_device_client(
             && expected_authority.fragment().is_none(),
         "native content Station declares another Account Authority"
     );
-    let initial = &principal
-        .accepted_request
-        .identity_creation
-        .as_ref()
-        .context("native content registration intent absent")?
-        .initial_session;
+    let initial = &principal.accepted_request.identity_creation.initial_session;
     let state = garth::SessionGrantState::from_initial_registration_outcome(
         initial,
         principal.session_grant().clone(),
@@ -95,11 +90,7 @@ pub async fn seal_device_message(
         source.session()?.account_id() == account,
         "native content source has another Account"
     );
-    let creation = principal
-        .accepted_request
-        .identity_creation
-        .as_ref()
-        .context("native content registration intent absent")?;
+    let creation = &principal.accepted_request.identity_creation;
     let pcr = &creation.pcr_genesis_unit.create().require_realm_id()?;
     let device: arkret_wire::DeviceId = principal.device_id.parse()?;
     let method = arkret_wire::DidUrl::new(principal.event_verification_method.clone())

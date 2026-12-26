@@ -148,12 +148,8 @@ fn verification_method_for_actor(actor: &str) -> DidUrl {
 
 /// Project a Station account and take a development session for it.
 ///
-/// **This is not the canonical chain.** It posts a
-/// [`NonProtocolTestBody`](crate::harness::NonProtocolTestBody) to the
-/// deployment-private registration endpoint and then calls [`dev_login`], so
-/// nothing here exercises account authorization, the OAuth handoff, PCR
-/// genesis, or identity binding. The account it produces has no DID document it
-/// controls and no verified binding.
+/// This exercises only the private projection after test PCR provisioning.
+/// Canonical Account Authority registration and issuance are exercised separately.
 ///
 /// Use it where the test needs a principal to *exist* and is not about how one
 /// comes to exist. A scenario that claims to be services-live canonical must
@@ -176,24 +172,17 @@ pub async fn register_account_via_dev_login(
                 device_id.rsplit(':').next().unwrap_or("account")
             )
         });
-    let body = crate::harness::NonProtocolTestBody::new(serde_json::json!({
-        "did": did,
-        "handle": localpart,
-        "display_name": handle.trim_start_matches('@'),
-        "device_id": arkret_identifiers::DeviceId::new(device_id.clone())?,
-    }));
-    expect_json(
-        server.account_registration_request().json(&body),
-        StatusCode::OK,
+    register_account_with_localpart_via_dev_login(
+        server,
+        did.as_str(),
+        handle,
+        &localpart,
+        &device_id,
     )
-    .await?;
-
-    dev_login(server, did.as_str(), &device_id).await
+    .await
 }
 
-/// [`register_account_via_dev_login`] plus a primary localpart claim.
-///
-/// Carries the same caveat: development seam, not the canonical chain.
+/// Materialize the binding and primary localpart in a single authenticated call.
 pub async fn register_account_with_localpart_via_dev_login(
     server: &ArkretServer,
     did: &str,
@@ -201,18 +190,22 @@ pub async fn register_account_with_localpart_via_dev_login(
     localpart: &str,
     device_id: &str,
 ) -> Result<String> {
-    let token = register_account_via_dev_login(server, did, display_handle, device_id).await?;
+    let device_id = canonical_device_id(device_id);
+    let did = Did::new(did.to_owned())?;
+    let body = arkret_deployment_contracts::AccountProjectionRequestBody {
+        principal_id: project_did_to_core_id(&did)?,
+        did,
+        primary_localpart: arkret_wire::string_profiles::prepare_handle_localpart(localpart)
+            .map_err(|_| anyhow::anyhow!("invalid fixture localpart"))?,
+        display_name: Some(display_handle.trim_start_matches('@').to_owned()),
+        device_id: Some(arkret_identifiers::DeviceId::new(device_id.clone())?),
+    };
     expect_json(
-        server
-            .account_localpart_request(did)?
-            .json(&crate::harness::NonProtocolTestBody::new(json!({
-                "localpart": localpart,
-                "primary": true
-            }))),
+        server.account_registration_request().json(&body),
         StatusCode::OK,
     )
     .await?;
-    Ok(token)
+    dev_login(server, body.did.as_str(), &device_id).await
 }
 
 /// Take a session straight from the deployment-private dev-login endpoint.

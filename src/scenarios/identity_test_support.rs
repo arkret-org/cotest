@@ -184,6 +184,21 @@ pub async fn spawn_with_harness_account_authority_at(
     ArkretServer::spawn_with_database_url(name, database_url, extra_env).await
 }
 
+fn test_registration_anchor(
+    prepared: &PreparedPrincipalInception,
+) -> Result<PrincipalRegistrationAnchor> {
+    let principal_registration_anchor = PrincipalRegistrationAnchor::WebvhRegistration {
+        registration_did_operation: Box::new(prepared.webvh_operation.clone()),
+        log_entries: vec![serde_json::from_value(prepared.log_entry.clone())?],
+        witness_records: Vec::new(),
+        normalized_did_document: serde_json::from_value::<arkret_wire::W3cDidDocument>(
+            prepared.log_entry["state"].clone(),
+        )?
+        .try_into()?,
+    };
+    Ok(principal_registration_anchor)
+}
+
 async fn install_test_principal_control_document(
     server: &ArkretServer,
     actor: &str,
@@ -193,27 +208,55 @@ async fn install_test_principal_control_document(
         prepared.did == actor,
         "deterministic native inception does not reproduce test principal DID"
     );
-    let accepted = expect_json(
-        server.submit_identity_operation(&prepared.submit_body)?,
-        StatusCode::OK,
-    )
-    .await?;
+    use arkret_deployment_contracts::webvh::{WEBVH_ADMIT_PATH, WebvhAdmitRequest, WebvhReceipt};
+    let request = WebvhAdmitRequest {
+        account_authority_id: server.service_id().clone(),
+        anchor: test_registration_anchor(&prepared)?,
+    };
+    arkret_identity::validate_principal_registration_anchor(&request.anchor)?;
+    let location = Url::parse(&arkret_identity::DidWebvhResolver::log_url(
+        request.anchor.did(),
+    )?)?;
+    let entries = if location.origin() == server.base_url().origin() {
+        let accepted: WebvhReceipt = serde_json::from_value(
+            expect_json(
+                server
+                    .http()
+                    .post(server.url(WEBVH_ADMIT_PATH))
+                    .bearer_auth(HARNESS_INTERNAL_AUTHORITY_SECRET)
+                    .json(&request),
+                StatusCode::OK,
+            )
+            .await?,
+        )?;
+        accepted.validate_for_request(&request)?;
+        server.hosted_webvh_history(accepted.anchor.did()).await?
+    } else {
+        // A relocation fixture has its own listener. The Station must never
+        // admit a foreign locator into its personal hosting namespace.
+        anyhow::ensure!(
+            location.host_str() == Some("127.0.0.1") && location.scheme() == "https",
+            "unowned test method origin"
+        );
+        let bytes = server
+            .http()
+            .get(location)
+            .send()
+            .await?
+            .error_for_status()?
+            .bytes()
+            .await?;
+        arkret_identity::verify_did_webvh_v1_chain_and_witness_bytes(
+            request.anchor.did(),
+            &bytes,
+            None,
+        )?
+        .log
+        .raw_entries
+    };
     anyhow::ensure!(
-        matches!(accepted["status"].as_str(), Some("accepted" | "duplicate")),
-        "principal inception was not accepted idempotently: {accepted}"
-    );
-    let resolved = expect_json(
-        server.resolve_identity(&arkret_models_identity::identity::IdentityResolveRequestBody {
-            did: arkret_wire::Did::new(actor)?,
-            requested_evidence_kinds: Default::default(),
-        })?,
-        StatusCode::OK,
-    )
-    .await?;
-    anyhow::ensure!(
-        resolved["did_document"]["id"].as_str() == Some(actor)
-            && resolved["key_log_head"].as_str().is_some(),
-        "installed identity anchor is absent from resolved DID document: {resolved}"
+        entries == [prepared.log_entry.clone()],
+        "hosted principal history changed"
     );
     crate::harness::register_event_signing_identity(
         actor,
@@ -878,15 +921,7 @@ async fn bootstrap_test_device_authorization(
         &device_signer,
     )?;
     let unit = build_pcr_genesis_unit(create.into_event(), authorize.into_event(), initial)?;
-    let principal_registration_anchor = PrincipalRegistrationAnchor::WebvhRegistration {
-        registration_did_operation: Box::new(prepared.submit_body.clone()),
-        log_entries: vec![serde_json::from_value(prepared.log_entry.clone())?],
-        witness_records: Vec::new(),
-        normalized_did_document: serde_json::from_value::<arkret_wire::W3cDidDocument>(
-            prepared.log_entry["state"].clone(),
-        )?
-        .try_into()?,
-    };
+    let principal_registration_anchor = test_registration_anchor(&prepared)?;
     let validated_anchor =
         arkret_identity::validate_principal_registration_anchor(&principal_registration_anchor)?;
     // This harness stands in for the Account Authority and therefore owns the
@@ -896,7 +931,7 @@ async fn bootstrap_test_device_authorization(
         arkret_models_identity::account_subject_digest(server.service_id(), local_id)?;
     let issued_at = arkret_canonical::Timestamp::now();
     let registration_did_evidence =
-        sign_registration_did_evidence_draft(&prepared.submit_body, issued_at, &root_seed)?
+        sign_registration_did_evidence_draft(&prepared.webvh_operation, issued_at, &root_seed)?
             .accept(issued_at)?;
     let session_key = SigningKey::from_bytes(
         &Sha256::digest(format!("cotest:registration-session:{actor}:{device_id}").as_bytes())
@@ -940,10 +975,8 @@ async fn bootstrap_test_device_authorization(
     let control_proof = sign_identity_creation_control_proof(control_proof, &root_seed)?;
     let registration = arkret_models_kernel::account_operations::AccountRegisterRequestBody {
         display_name: None,
-        published_identity: None,
-        proof: None,
         policy_evidence: None,
-        identity_creation: Some(arkret_models_identity::IdentityCreationRegistration {
+        identity_creation: arkret_models_identity::IdentityCreationRegistration {
             identity_creation_lease_handle: control_proof.identity_creation_lease_handle.clone(),
             lease_fence: control_proof.lease_fence,
             principal_registration_anchor: principal_registration_anchor.clone(),
@@ -951,7 +984,7 @@ async fn bootstrap_test_device_authorization(
             control_proof: control_proof.clone(),
             pcr_genesis_unit: unit.clone(),
             initial_session: initial_session.clone(),
-        }),
+        },
     };
     registration.validate()?;
     let registration_request_digest = Hash::new(canonical_sha256(&registration)?)?;
@@ -1043,7 +1076,10 @@ fn did_web_host_to_url_authority(host: &str) -> String {
     host.replace("%3A", ":").replace("%3a", ":")
 }
 
-fn test_principal_inception(host: &str, local_id: &str) -> Result<PreparedPrincipalInception> {
+pub(crate) fn test_principal_inception(
+    host: &str,
+    local_id: &str,
+) -> Result<PreparedPrincipalInception> {
     let endpoint = Url::parse(&format!("https://{host}/"))
         .with_context(|| format!("invalid test principal WebVH host {host}"))?;
     let root_seed = test_principal_root_seed(host, local_id);
@@ -1053,7 +1089,6 @@ fn test_principal_inception(host: &str, local_id: &str) -> Result<PreparedPrinci
     let next_root_multibase =
         ed25519_pubkey_to_did_key_multibase(&next_root.verifying_key().to_bytes());
     prepare_principal_inception(&PrincipalInceptionInput {
-        provider_endpoint: &endpoint,
         principal_endpoint: &endpoint,
         local_id,
         also_known_as: &[],

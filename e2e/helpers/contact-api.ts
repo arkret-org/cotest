@@ -529,7 +529,7 @@ async function deliverInvite(
     // itself, so the covering StreamCommit and the locator hints that reach the
     // inviter's Station travel with the request.
     invite_commit: inviteCommit,
-    producer_signer_fact: await originalHumanSignerFactApi(
+    ...await originalHumanSignerFactApi(
       request, args.inviterToken,
       event as InviteDeliveryRequestBody["invite_event"], inviteCommit,
       { server: args.originServer },

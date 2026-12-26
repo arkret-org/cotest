@@ -77,7 +77,6 @@ pub async fn blob_presign() -> Result<()> {
 
 mod applet_installations;
 mod applet_managed_configuration;
-mod organization_registrations;
 mod peer_membership_reads;
 mod peer_signal;
 mod policy_recovery;
@@ -88,12 +87,6 @@ pub async fn recovery_policy_successor_republication() -> Result<()> {
 
 mod device_revoke;
 mod private_storage;
-mod service_registrations;
-
-pub async fn organization_registrations() -> Result<()> {
-    validate_registered_schema_bindings()?;
-    organization_registrations::run().await
-}
 
 pub async fn applet_managed_configuration() -> Result<()> {
     validate_registered_schema_bindings()?;
@@ -108,11 +101,6 @@ pub async fn applet_managed_signed_previews() -> Result<()> {
 pub async fn applet_installations() -> Result<()> {
     validate_registered_schema_bindings()?;
     crate::harness::heap_future(applet_installations::run).await
-}
-
-pub async fn service_registrations() -> Result<()> {
-    validate_registered_schema_bindings()?;
-    service_registrations::run().await
 }
 
 pub async fn identity_reservations() -> Result<()> {
@@ -554,7 +542,7 @@ fn native_station_key(
         "native signer differs from its independently admitted Station"
     );
     for material in &observations.accepted_identity_material {
-        let history: arkret_models_identity::IdentityLogListResponseBody =
+        let history: arkret_models_identity::WebvhHistory =
             serde_json::from_value(material["account_authority_history"].clone())?;
         if history.did != did {
             continue;
@@ -725,7 +713,7 @@ pub(crate) fn verify_native_station_commits(
         .accepted_identity_material
         .first()
         .context("verified PCR founding material absent")?;
-    let history: arkret_models_identity::IdentityLogListResponseBody =
+    let history: arkret_models_identity::WebvhHistory =
         serde_json::from_value(material["account_authority_history"].clone())?;
     for view in views {
         view.validate_shape()?;
@@ -777,12 +765,7 @@ fn verify_native_pcr_commits(
         .context("verified PCR founding material absent")?;
     let registration: arkret_models_kernel::account_operations::AccountRegisterRequestBody =
         serde_json::from_value(material["register_request"].clone())?;
-    let genesis = &registration
-        .identity_creation
-        .as_ref()
-        .context("founding unit absent")?
-        .pcr_genesis_unit
-        .events[0];
+    let genesis = &registration.identity_creation.pcr_genesis_unit.events[0];
     for view in views {
         ensure!(
             view.commit.stream_ref == genesis.stream_ref()?
@@ -1054,10 +1037,7 @@ pub async fn account_identity_creation() -> Result<()> {
         .context("independently verified registration original absent")?;
     let request: arkret_models_kernel::account_operations::AccountRegisterRequestBody =
         serde_json::from_value(proof["register_request"].clone())?;
-    let creation = request
-        .identity_creation
-        .as_ref()
-        .context("creation unit absent")?;
+    let creation = &request.identity_creation;
     ensure!(
         audit.principal_genesis_event == creation.pcr_genesis_unit.events[0]
             && audit.founding_device_authorize_event == creation.pcr_genesis_unit.events[1]

@@ -129,11 +129,7 @@ async fn exercise() -> Result<Value> {
     source.controller = source.station.rebind_actor_client(&source.controller)?;
     source
         .coauth
-        .bind_station(
-            &source.station,
-            "cotest-real-agent-session",
-            &source.webvh_registration_bearer,
-        )
+        .bind_station(&source.station, "cotest-real-agent-session")
         .await?;
     source
         .coauth

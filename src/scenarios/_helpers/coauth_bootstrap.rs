@@ -176,9 +176,8 @@ impl SpawnedCoauth {
         &mut self,
         station: &crate::harness::ArkretServer,
         shared_secret: &str,
-        registration_bearer: &str,
     ) -> Result<()> {
-        self.configure_station(station, shared_secret, registration_bearer)?;
+        self.configure_station(station, shared_secret)?;
         self.restart_same_config().await
     }
 
@@ -187,15 +186,9 @@ impl SpawnedCoauth {
         &mut self,
         station: &crate::harness::ArkretServer,
         shared_secret: &str,
-        registration_bearer: &str,
     ) -> Result<()> {
         self.kill_immediately()?;
-        patch_station_config_file(
-            &mut self.config,
-            station.base_url().as_str(),
-            shared_secret,
-            registration_bearer,
-        )?;
+        patch_station_config_file(&mut self.config, station.base_url().as_str(), shared_secret)?;
         self.station_ca_path = station.tls_ca_path().map(Path::to_path_buf);
         Ok(())
     }
@@ -319,13 +312,11 @@ impl PreparedCoauth {
         self,
         station_endpoint: &str,
         internal_authority_shared_secret: &str,
-        embedded_webvh_registration_bearer: &str,
         station_ca_path: Option<&Path>,
     ) -> Result<SpawnedCoauth> {
         self.spawn_for_station_with_chaos(
             station_endpoint,
             internal_authority_shared_secret,
-            embedded_webvh_registration_bearer,
             station_ca_path,
             None,
         )
@@ -336,7 +327,6 @@ impl PreparedCoauth {
         self,
         station_endpoint: &str,
         internal_authority_shared_secret: &str,
-        embedded_webvh_registration_bearer: &str,
         station_ca_path: Option<&Path>,
         chaos: Option<CoauthChaosConfig>,
     ) -> Result<SpawnedCoauth> {
@@ -352,7 +342,6 @@ impl PreparedCoauth {
             &mut bundle,
             station_endpoint,
             internal_authority_shared_secret,
-            embedded_webvh_registration_bearer,
         )?;
         if tls {
             let file = bundle.file.as_file_mut();
@@ -430,10 +419,6 @@ pub async fn spawn_coauth_with_station_and_chaos(
                 "cotest-ledger-chaos",
             ),
             ("COLAND_ACCOUNT_AUTHORITY_TRUST_DOMAIN", JOINT_TRUST_DOMAIN),
-            (
-                "COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER",
-                "cotest-webvh-chaos",
-            ),
         ],
     )
     .await?;
@@ -441,7 +426,6 @@ pub async fn spawn_coauth_with_station_and_chaos(
         .spawn_for_station_with_chaos(
             station.base_url().as_str(),
             "cotest-ledger-chaos",
-            "cotest-webvh-chaos",
             station.tls_ca_path(),
             Some(chaos),
         )
@@ -472,21 +456,14 @@ fn patch_station_config(
     bundle: &mut CoauthConfigBundle,
     endpoint: &str,
     internal_authority_shared_secret: &str,
-    embedded_webvh_registration_bearer: &str,
 ) -> Result<()> {
-    patch_station_config_file(
-        &mut bundle.file,
-        endpoint,
-        internal_authority_shared_secret,
-        embedded_webvh_registration_bearer,
-    )
+    patch_station_config_file(&mut bundle.file, endpoint, internal_authority_shared_secret)
 }
 
 fn patch_station_config_file(
     config_file: &mut NamedTempFile,
     endpoint: &str,
     internal_authority_shared_secret: &str,
-    embedded_webvh_registration_bearer: &str,
 ) -> Result<()> {
     let file = config_file.as_file_mut();
     file.seek(SeekFrom::Start(0))?;
@@ -511,18 +488,8 @@ fn patch_station_config_file(
             "name": "cotest-coland",
             "endpoint": endpoint,
             "internal_authority_shared_secret": internal_authority_shared_secret,
-            "embedded_webvh_registration_bearer": embedded_webvh_registration_bearer,
             "trust_domain": JOINT_TRUST_DOMAIN
         })])?,
-    );
-    arkret.insert(
-        "identity_registry".to_owned(),
-        serde_json::to_value(serde_json::json!({
-            "resolver": format!(
-                "{}/_arkret/root/identity/resolve",
-                endpoint.trim_end_matches('/')
-            )
-        }))?,
     );
     file.set_len(0)?;
     file.seek(SeekFrom::Start(0))?;

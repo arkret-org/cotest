@@ -337,7 +337,6 @@ fn portable_principal_inception() -> Result<PreparedPrincipalInception> {
     let next_root = public_multikey(RELOCATION_UPDATE_SEED);
     Ok(prepare_portable_principal_inception(
         &PrincipalInceptionInput {
-            provider_endpoint: &endpoint,
             principal_endpoint: &endpoint,
             local_id: "alice",
             also_known_as: &[],
@@ -353,7 +352,6 @@ fn principal_inception() -> Result<PreparedPrincipalInception> {
     let endpoint = Url::parse("https://webvh-provider.local/")?;
     let next_root = public_multikey([2_u8; 32]);
     Ok(prepare_principal_inception(&PrincipalInceptionInput {
-        provider_endpoint: &endpoint,
         principal_endpoint: &endpoint,
         local_id: "alice",
         also_known_as: &[],

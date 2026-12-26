@@ -302,11 +302,7 @@ impl ArkretServer {
         // The actor is the resolvable DID for the same reason: every other
         // constructor hands `TestActorClient` a `did:`, and the harness
         // projects to `ak:did_core:` where a business object needs it.
-        let creation = founded
-            .accepted_request
-            .identity_creation
-            .as_ref()
-            .context("accepted canonical registration has no identity creation unit")?;
+        let creation = &founded.accepted_request.identity_creation;
         let founding_authorization = creation
             .pcr_genesis_unit
             .events
@@ -393,18 +389,6 @@ impl ArkretServer {
         )?;
         client.track_controlled_realm(&principal.pcr_realm_id);
         Ok(client)
-    }
-
-    pub(crate) fn account_localpart_request(&self, did: &str) -> Result<reqwest::RequestBuilder> {
-        let account_id = arkret::project_did_to_core_id(&Did::new(did.to_owned())?)?;
-        let mut url = self.base_url();
-        url.path_segments_mut()
-            .map_err(|_| anyhow!("SUT base URL cannot carry path segments"))?
-            .extend(["_coland", "accounts", account_id.as_str(), "localparts"]);
-        Ok(self
-            .http()
-            .post(url)
-            .bearer_auth(EMBEDDED_WEBVH_REGISTRATION_BEARER))
     }
 
     pub(crate) fn actor_client(

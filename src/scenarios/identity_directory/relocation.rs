@@ -1,17 +1,17 @@
-//! Same-SCID relocation against independent, durable HTTPS Stations.
+//! Same-SCID relocation across three independent native HTTPS origins.
 
 use anyhow::{Result, ensure};
-use arkret_models_identity::{DidOperationSubmitRequestBody, IdentityResolveRequestBody};
+use arkret_models_identity::WebvhRegistrationOperation;
 use arkret_signatures::webvh::{
     PrincipalInceptionInput, PrincipalRotationInput, WebvhRelocationInput,
     prepare_principal_inception, prepare_principal_portability_update, prepare_principal_rotation,
     prepare_webvh_relocation,
 };
 use jiff::SignedDuration;
-use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::harness::{ArkretServer, expect_api_error, expect_json, expect_text};
+use crate::harness::ArkretServer;
+use crate::scenarios::_helpers::self_hosted_webvh::MethodHost;
 
 fn public(seed: &[u8; 32]) -> String {
     arkret_canonical::ed25519_pubkey_to_did_key_multibase(
@@ -22,7 +22,7 @@ fn public(seed: &[u8; 32]) -> String {
 }
 
 fn resign_successor(
-    body: &mut DidOperationSubmitRequestBody,
+    body: &mut WebvhRegistrationOperation,
     previous: &Value,
     seed: &[u8; 32],
 ) -> Result<()> {
@@ -44,85 +44,14 @@ fn resign_successor(
     Ok(())
 }
 
-async fn submit(
-    server: &ArkretServer,
-    body: &DidOperationSubmitRequestBody,
-    status: &str,
-) -> Result<Value> {
-    let outcome = expect_json(server.submit_identity_operation(body)?, StatusCode::OK).await?;
-    ensure!(
-        outcome["status"] == status,
-        "unexpected submit outcome: {outcome}"
-    );
-    Ok(outcome)
-}
-
-async fn assert_current(
-    server: &ArkretServer,
-    aliases: &[String],
-    entries: &[Value],
-) -> Result<()> {
-    let current = &entries.last().unwrap()["state"];
-    for alias in aliases {
-        let value = expect_json(
-            server.resolve_identity(&IdentityResolveRequestBody {
-                did: alias.parse()?,
-                requested_evidence_kinds: Default::default(),
-            })?,
-            StatusCode::OK,
-        )
-        .await?;
-        ensure!(
-            value["did_document"] == *current && value["sequence"] == entries.len(),
-            "alias did not reach the canonical head: {value}"
-        );
-    }
-    let log_url = server.url("/webvh/portable/did.jsonl");
-    let hosted_alias = entries.iter().any(|entry| {
-        entry
-            .pointer("/state/id")
-            .and_then(Value::as_str)
-            .and_then(|did| did.parse::<arkret_wire::Did>().ok())
-            .and_then(|did| arkret_identity::DidWebvhResolver::log_url(&did).ok())
-            .is_some_and(|url| url == log_url)
-    });
-    if !hosted_alias {
-        let response = server.http().get(log_url).send().await?;
-        ensure!(
-            response.status() == StatusCode::NOT_FOUND,
-            "foreign same-name history was served as a hosted alias"
-        );
-        return Ok(());
-    }
-    let body = expect_text(server.http().get(log_url), StatusCode::OK).await?;
-    let mut expected = String::new();
-    for entry in entries {
-        expected.push_str(&String::from_utf8(arkret_canonical::canonical_json_bytes(
-            entry,
-        )?)?);
-        expected.push('\n');
-    }
-    ensure!(
-        body == expected,
-        "hosted log changed or omitted a native original"
-    );
-    Ok(())
-}
-
 pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> Result<()> {
-    let hosting = [("COLAND_EMBEDDED_WEBVH_PROVIDER_ENABLED", "true")];
-    let mut a = ArkretServer::spawn_with_env("webvh-relocation-a", &hosting).await?;
-    let mut b = ArkretServer::spawn_with_env("webvh-relocation-b", &hosting).await?;
-    let mut c = ArkretServer::spawn_with_env("webvh-relocation-c", &hosting).await?;
-    let services = [
-        a.service_id().to_owned(),
-        b.service_id().to_owned(),
-        c.service_id().to_owned(),
-    ];
+    let station = ArkretServer::spawn("webvh-relocation-client").await?;
+    let mut a = MethodHost::start(&station).await?;
+    let mut b = MethodHost::start(&station).await?;
+    let mut c = MethodHost::start(&station).await?;
     let at = arkret_canonical::Timestamp::now() - SignedDuration::from_mins(10);
-    let a_url = a.base_url();
+    let a_url = a.base.clone();
     let inception = prepare_principal_inception(&PrincipalInceptionInput {
-        provider_endpoint: &a_url,
         principal_endpoint: &a_url,
         local_id: "portable",
         also_known_as: &[],
@@ -131,10 +60,10 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
         next_root_public_key_multibase: &public(&[162; 32]),
         witness_policy: None,
     })?;
-    for server in [&a, &b] {
-        submit(server, &inception.submit_body, "accepted").await?;
-    }
     let mut entries = vec![inception.log_entry.clone()];
+    let birth: arkret_wire::Did = inception.did.parse()?;
+    a.publish(&entries)?;
+    ensure!(a.read(&station, &birth).await? == entries);
     // An otherwise correctly signed move cannot enable its own permission.
     let mut late = prepare_principal_rotation(&PrincipalRotationInput {
         did: &inception.did,
@@ -145,7 +74,7 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
         next_root_public_key_multibase: &public(&[163; 32]),
         state: &inception.log_entry["state"],
     })?
-    .submit_body;
+    .webvh_operation;
     let unknown_alias = inception
         .did
         .replace(":webvh:portable", ":webvh:late-portable");
@@ -161,28 +90,14 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
     arkret_identity::verify_did_webvh_entry_controller_proofs(&serde_json::to_value(
         &late.operation,
     )?)?;
-    let refusal = expect_api_error(
-        a.submit_identity_operation(&late)?,
-        StatusCode::CONFLICT,
-        "did_method_successor_invalid",
-    )
-    .await?;
+    let mut illegal = entries.clone();
+    illegal.push(serde_json::to_value(&late.operation)?);
     ensure!(
-        refusal.detail.contains("predecessor") && refusal.detail.contains("portable"),
-        "relocation was refused for a different reason: {refusal:?}"
+        arkret_identity::verify_did_webvh_v1_log_and_witness_records(&late.did, &illegal, &[])
+            .is_err(),
+        "a signed successor cannot enable its own relocation"
     );
-    let still_original = expect_json(
-        a.resolve_identity(&IdentityResolveRequestBody {
-            did: inception.did.parse()?,
-            requested_evidence_kinds: Default::default(),
-        })?,
-        StatusCode::OK,
-    )
-    .await?;
-    ensure!(
-        still_original["sequence"] == 1,
-        "refused relocation changed the accepted head"
-    );
+    ensure!(a.read(&station, &birth).await? == entries);
     // Portability may be enabled by an earlier valid same-DID successor.
     let enabled = prepare_principal_portability_update(
         &PrincipalRotationInput {
@@ -196,30 +111,27 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
         },
         true,
     )?;
-    expect_api_error(
-        c.submit_identity_operation(&enabled.submit_body)?,
-        StatusCode::CONFLICT,
-        "cas_conflict",
-    )
-    .await?;
-    submit(&c, &inception.submit_body, "accepted").await?;
-    for server in [&a, &b, &c] {
-        submit(server, &enabled.submit_body, "accepted").await?;
-    }
+    ensure!(
+        arkret_identity::verify_did_webvh_v1_log_and_witness_records(
+            &birth,
+            std::slice::from_ref(&enabled.log_entry),
+            &[]
+        )
+        .is_err()
+    );
     entries.push(enabled.log_entry.clone());
+    a.publish(&entries)?;
     let scid = inception.did.split(':').nth(2).unwrap();
-    let target = |server: &ArkretServer| -> Result<String> {
-        let base = server.base_url();
+    let target = |server: &MethodHost| -> Result<String> {
+        let base = &server.base;
         let (authority, _) =
             arkret_signatures::webvh::webvh_authority_pair(base.host_str().unwrap(), base.port());
         Ok(format!("did:webvh:{scid}:{authority}:webvh:portable"))
     };
     let b_did = target(&b)?;
     let c_did = target(&c)?;
-    let mut aliases = vec![inception.did.clone()];
     let mut current = inception.did.clone();
-    let mut missed = Vec::new();
-    a.stop_external_process().await?;
+    a.stop().await;
     for (index, target) in [&b_did, &c_did].into_iter().enumerate() {
         let mut state: Value = serde_json::from_str(
             &serde_json::to_string(&entries.last().unwrap()["state"])?.replace(&current, target),
@@ -234,59 +146,36 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
             next_update_public_key_multibase: &public(&[164 + index as u8; 32]),
             state: &state,
         })?;
-        // Each Station has its own history and CAS; the old host can be offline
-        // while the new host accepts the holder's next original.
-        submit(&b, &moved.submit_body, "accepted").await?;
-        submit(&c, &moved.submit_body, "accepted").await?;
-        missed.push(moved.submit_body);
-        entries.push(moved.log_entry.clone());
-        aliases.push(target.clone());
+        entries.push(moved.log_entry);
         current = target.clone();
-        for server in [&b, &c] {
-            assert_current(server, &aliases, &entries).await?;
-        }
+        let host = if index == 0 { &b } else { &c };
+        host.publish(&entries)?;
+        ensure!(host.read(&station, &current.parse()?).await? == entries);
     }
-    a.start_external_process().await?;
-    expect_api_error(
-        a.submit_identity_operation(missed.last().unwrap())?,
-        StatusCode::CONFLICT,
-        "cas_conflict",
-    )
-    .await?;
-    for original in &missed {
-        submit(&a, original, "accepted").await?;
-        submit(&a, original, "duplicate").await?;
+    // The original location comes back behind. Never accept a missing link.
+    a.resume().await?;
+    ensure!(a.read(&station, &birth).await? == entries[..2]);
+    let mut gap = entries[..2].to_vec();
+    gap.push(entries.last().unwrap().clone());
+    ensure!(a.publish(&gap).is_err());
+    for host in [&mut a, &mut b, &mut c] {
+        host.publish(&entries)?;
+        host.publish(&entries)?;
+        host.stop().await;
+        host.resume().await?;
     }
-    assert_current(&a, &aliases, &entries).await?;
-    for server in [&mut a, &mut b, &mut c] {
-        server.restart_external_process().await?;
-        assert_current(server, &aliases, &entries).await?;
+    for (host, name) in [(&a, &inception.did), (&b, &b_did), (&c, &c_did)] {
+        ensure!(host.read(&station, &name.parse()?).await? == entries);
     }
-    ensure!(
-        [
-            a.service_id().to_owned(),
-            b.service_id().to_owned(),
-            c.service_id().to_owned()
-        ] == services,
-        "hosting changed a Station identity"
-    );
-    // A rival successor from the old cut cannot replace the accepted branch.
-    let mut fork = enabled.submit_body.clone();
-    fork.operation
-        .insert("state".into(), json!({"id": inception.did}));
-    expect_api_error(
-        a.submit_identity_operation(&fork)?,
-        StatusCode::CONFLICT,
-        "cas_conflict",
-    )
-    .await?;
-    assert_current(&a, &aliases, &entries).await?;
+    let mut fork = entries.clone();
+    fork[1]["state"]["id"] = json!(c_did);
+    ensure!(a.publish(&fork).is_err());
+    ensure!(a.read(&station, &birth).await? == entries);
     let witness_policy = arkret_models_identity::DidWebvhWitnessPolicy {
         threshold: 1,
         witnesses: vec![format!("did:key:{}", public(&[170; 32]))],
     };
     let unwitnessed = prepare_principal_inception(&PrincipalInceptionInput {
-        provider_endpoint: &a_url,
         principal_endpoint: &a_url,
         local_id: "unwitnessed",
         also_known_as: &[],
@@ -295,20 +184,15 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
         next_root_public_key_multibase: &public(&[172; 32]),
         witness_policy: Some(&witness_policy),
     })?;
-    let witness_refusal = expect_api_error(
-        a.submit_identity_operation(&unwitnessed.submit_body)?,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "schema_violation",
-    )
-    .await?;
     ensure!(
-        witness_refusal
-            .extensions
-            .get("reason_code")
-            .and_then(Value::as_str)
-            == Some("webvh_witness_proofs_unavailable"),
-        "wrong witness refusal: {witness_refusal:?}"
+        arkret_identity::verify_did_webvh_v1_log_and_witness_records(
+            &unwitnessed.did.parse()?,
+            &[unwitnessed.log_entry],
+            &[]
+        )
+        .is_err(),
+        "a controller proof cannot replace required witnesses"
     );
-    assert_current(&a, &aliases, &entries).await?;
+    ensure!(a.read(&station, &birth).await? == entries);
     Ok(())
 }

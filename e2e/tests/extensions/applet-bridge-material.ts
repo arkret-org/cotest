@@ -1,8 +1,8 @@
 import { createHash, randomBytes, type KeyObject } from "node:crypto";
 import { expect, test, type APIRequestContext } from "../../helpers/arkret-test";
-import { mockAppletRegistryBaseUrl, colandBaseUrl } from "../../helpers/env";
+import { mockAppletRegistryBaseUrl } from "../../helpers/env";
 import { canonicalEventTimestamp, canonicalJson, cotestWire, sdkEventEnvelopeProof, typedId } from "../../helpers/coland-api";
-import { submitPrincipalGenesisEntry, type BuiltWebvhGenesis } from "../../helpers/webvh-api";
+import { type BuiltWebvhGenesis } from "../../helpers/webvh-api";
 import type { ActorId, AppletInstallResponseBody } from "../../helpers/generated/spec-wire-objects";
 
 
@@ -174,18 +174,22 @@ export function requiredAppletServiceDid(signed: SignedPackage): string {
   return did;
 }
 
-export async function publishAppletServiceIdDocument(
+export async function verifyHostedAppletIdentity(
   request: APIRequestContext,
   signed: SignedPackage,
 ): Promise<void> {
   if (!signed.service_id_operation) {
     return;
   }
-  await submitPrincipalGenesisEntry(
-    request,
-    colandBaseUrl(),
-    signed.service_id_operation,
-  );
+  const origin = mockAppletRegistryBaseUrl();
+  const {did, entry} = signed.service_id_operation;
+  const localId = did.split(":").at(-1);
+  if (!origin || !localId || !/^applet-[a-z0-9-]+$/.test(localId)) {
+    throw new Error("missing hosted Applet DID locator");
+  }
+  const response = await request.get(new URL("/webvh/" + localId + "/did.jsonl", origin).href);
+  expect(response.status()).toBe(200);
+  expect((await response.text()).trim()).toBe(canonicalJson(entry));
 }
 
 export function installRegistrationFromResponse(

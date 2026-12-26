@@ -352,23 +352,6 @@ impl ProvisionEvidence {
         Ok(())
     }
 
-    async fn public_document(server: &ArkretServer, did: &Did) -> Result<Value> {
-        let resolved: arkret_models_identity::identity::IdentityResolveResponseBody =
-            serde_json::from_value(
-                expect_json(
-                    server.resolve_identity(
-                        &arkret_models_identity::identity::IdentityResolveRequestBody {
-                            did: did.clone(),
-                            requested_evidence_kinds: Default::default(),
-                        },
-                    )?,
-                    StatusCode::OK,
-                )
-                .await?,
-            )?;
-        Ok(serde_json::to_value(resolved.did_document)?)
-    }
-
     async fn invisible(&mut self, controller: &TestActorClient, agent: &DidCoreId) -> Result<()> {
         let list: AgentPage = serde_json::from_value(
             expect_json(controller.get("/_arkret/self/agents"), StatusCode::OK).await?,
@@ -431,7 +414,12 @@ impl ProvisionEvidence {
             arkret_canonical::DigestSuite::Sha256,
         )?;
         self.forward_assertions += 3;
-        let public = Self::public_document(server, &Did::new(prepared.did.as_str())?).await?;
+        use arkret_identity::DidResolver as _;
+        let public = serde_json::to_value(
+            arkret_identity::DidKeyResolver::new()
+                .resolve_did(&Did::new(prepared.did.as_str())?)?
+                .document,
+        )?;
         ensure!(
             public
                 .get("service")

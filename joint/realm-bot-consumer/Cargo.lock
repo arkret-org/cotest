@@ -488,9 +488,12 @@ version = "0.3.0"
 dependencies = [
  "arkret-canonical",
  "arkret-identifiers",
+ "arkret-models-collaboration",
+ "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-wire",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

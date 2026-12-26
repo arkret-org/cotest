@@ -10,7 +10,7 @@ import { sha256CanonicalJson, accountActorId, authHeaders, canonicalEventTimesta
 import { assertJointStackNotRequired, ensureRegistered, issueUserSession, openDpopUserPage, uniqueUser } from "../../helpers/users";
 import { generateWebvhKey } from "../../helpers/webvh-api";
 import type { ActorId, CapabilityGrantObject } from "../../helpers/generated/spec-wire-objects";
-import { buildRealmActorIdentity, botActorId, requireMockAppletRegistry, appletRegistrationPayload, publishAppletServiceIdDocument, typedAppletId, appletEventProof } from "./applet-bridge-material";
+import { buildRealmActorIdentity, botActorId, requireMockAppletRegistry, appletRegistrationPayload, verifyHostedAppletIdentity, typedAppletId, appletEventProof } from "./applet-bridge-material";
 import { createAppletInstallRealm, revokeAppletRuntime } from "./applet-bridge-lifecycle";
 import { capabilityGrantRefForAction, grantManagedActorActions } from "./applet-bridge-actor";
 import { serviceProxyManagedActorEvent, appletProducerKeyRef, rawDeliverAppletEvents, rejectServiceProxyMembership, expectAppletTransactionProblem, signedAppletTransactionHeaders } from "./applet-bridge-delivery";
@@ -36,7 +36,7 @@ test.describe("applet bridge", () => {
       const realm = await client.createRealm({ title: `AC ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
       const otherRealm = await client.createRealm({ title: `AC other ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
       const signed = await signPackage(request, requireMockAppletRegistry(), { package_handle: `package:ac:${stamp}`, namespace: `ac.${stamp}`, capabilities: ["ak.applet.bridge_error", "ak.applet.bot.provision"] });
-      await publishAppletServiceIdDocument(request, signed);
+      await verifyHostedAppletIdentity(request, signed);
       const registration_epoch_evidence = (appletRegistrationPayload(signed).manifest as Record<string,unknown>).registration_epoch_evidence;
       await client.gotoTimelineRealm(realm);
       await client.gotoAppPanel("/applets", ".applets-panel");
@@ -527,7 +527,7 @@ test.describe("applet bridge", () => {
         historyAccess: "since_join",
         mlsActivated: false,
       });
-      await publishAppletServiceIdDocument(request, signed);
+      await verifyHostedAppletIdentity(request, signed);
       const preInstallMembership = signedEventEnvelope({
         actorId: alice.id,
         realmId,
@@ -886,7 +886,7 @@ test.describe("applet bridge", () => {
       namespace: `bridge.evidence.carrier.${stamp}`,
     });
     const previewUrl = `${colandBaseUrl()}/_arkret/self/applets/install/preview`;
-    await publishAppletServiceIdDocument(request, signed);
+    await verifyHostedAppletIdentity(request, signed);
     const prepared = await prepareAppletInstallAuthoringBasis(
       request,
       aliceToken,

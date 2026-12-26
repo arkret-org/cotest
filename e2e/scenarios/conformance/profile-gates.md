@@ -38,8 +38,7 @@ Schema/operation/event 注册表 drift 由 `scenarios/conformance/registry-drift
   - `coland/src/routing/system/describe.rs::apply_claim_level_partition` —
     `claimed_profiles` 4 条 self_claimed,`verified_profiles=[]`
   - `coauth/crates/backend/src/handlers/arkret.rs` (T6.3) —
-    `claimed_profiles=Vec::new()` + `verified_profiles=Vec::new()`,coauth 不假 claim
-    `ak.profile.identity_registry.v1` (跟踪项 `_codex_test_gaps.md` G3.C3)
+    `claimed_profiles=Vec::new()` + `verified_profiles=Vec::new()`
 
 ## 拓扑
 
@@ -140,8 +139,7 @@ Phase B / Phase C 依赖 coland 尚未落地的 event-submit reject 路径,先 f
 ## Edge cases / sub-tests
 
 - **E1 coauth 分区独立**:coauth 当前 `claimed_profiles=[]`、`verified_profiles=[]`
-  (T6.3) — 子测试断言两个数组都为 `[]`,确保 coauth 没有 silent claim
-  `ak.profile.identity_registry.v1`(对应 G3.C3 跟踪项)
+  (T6.3)
 - **E2 verified_profiles entry shape**:一旦 cotest verifier 写入 `verified_profiles`,
   每条 entry MUST 携带 `verification_run_id` / `artifact_digest` / `artifact_ref` /
   `verifier_did` / `signature` / `timestamp`;Phase A 的 entry-shape 断言提前钉住未来形态

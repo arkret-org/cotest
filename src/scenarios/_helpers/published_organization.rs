@@ -1,16 +1,15 @@
 //! Publish an independent Organization and select its operational control key.
 use anyhow::{Context as _, Result, ensure};
-use arkret_models_identity::DidOperationSubmitResponseBody;
 use arkret_signatures::webvh::{OrganizationInceptionInput, PreparedPrincipalInception};
 use arkret_wire::{Did, DidUrl};
 use ed25519_dalek::SigningKey;
 
+use super::self_hosted_webvh::MethodHost;
 use crate::harness::deployment::ActualAgentDeployment;
-use crate::harness::expect_json;
 
 pub(crate) struct PublishedOrganization {
     pub inception: PreparedPrincipalInception,
-    pub publication: DidOperationSubmitResponseBody,
+    pub publication: Vec<serde_json::Value>,
     pub did: Did,
     pub control_key: SigningKey,
     pub control_method: DidUrl,
@@ -26,6 +25,7 @@ pub(crate) async fn publish(
     hosting: &ActualAgentDeployment,
     prefix: &str,
 ) -> Result<PublishedOrganization> {
+    let host = MethodHost::start(&hosting.station).await?;
     let root = entropy()?;
     let next = entropy()?;
     let control = entropy()?;
@@ -36,22 +36,25 @@ pub(crate) async fn publish(
     let local_id = format!("{prefix}-{}", uuid::Uuid::now_v7());
     let inception =
         arkret_signatures::webvh::prepare_organization_inception(&OrganizationInceptionInput {
-            provider_endpoint: &hosting.station.base_url(),
+            principal_endpoint: &host.base,
             local_id: &local_id,
             version_created_at: arkret_canonical::Timestamp::now(),
             root_seed: &root,
             next_root_public_key_multibase: &next_public,
             control_public_key: &control_key.verifying_key().to_bytes(),
         })?;
-    let publication: DidOperationSubmitResponseBody = serde_json::from_value(
-        expect_json(
-            hosting.station.submit_identity_operation(&inception.submit_body)?,
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
-    publication.validate_accepted_for_request(&inception.submit_body)?;
     let did = Did::new(&inception.did)?;
+    host.publish(std::slice::from_ref(&inception.log_entry))?;
+    let publication = host.read(&hosting.station, &did).await?;
+    ensure!(
+        publication == [inception.log_entry.clone()],
+        "host changed organization history"
+    );
+    hosting
+        .method_hosts
+        .lock()
+        .expect("method hosts")
+        .push(host);
     let document: arkret_identity::W3cDidDocument =
         serde_json::from_value(inception.log_entry["state"].clone())?;
     ensure!(

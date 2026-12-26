@@ -314,13 +314,13 @@ pub(super) async fn exercise(
     )
 }
 
-struct NativeContactHistory(Vec<arkret_models_identity::IdentityLogListResponseBody>);
+struct NativeContactHistory(Vec<arkret_models_identity::WebvhHistory>);
 impl arkret_identity::AuthorityDidHistoryResolver for NativeContactHistory {
     fn resolve_complete_history(
         &self,
         did: &arkret_wire::Did,
     ) -> std::result::Result<
-        arkret_models_identity::IdentityLogListResponseBody,
+        arkret_models_identity::WebvhHistory,
         arkret_identity::AuthorityHistoryUnavailable,
     > {
         self.0
@@ -338,7 +338,11 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
         serde_json::from_value(artifact["request"].clone())?;
     let response: PeerContactSubmitResponseBody =
         serde_json::from_value(artifact["response"].clone())?;
-    let histories = observations.accepted_identity_material.iter().map(|material|serde_json::from_value(material["account_authority_history"].clone())).collect::<std::result::Result<Vec<arkret_models_identity::IdentityLogListResponseBody>,_>>()?;
+    let histories = observations
+        .accepted_identity_material
+        .iter()
+        .map(|material| serde_json::from_value(material["account_authority_history"].clone()))
+        .collect::<std::result::Result<Vec<arkret_models_identity::WebvhHistory>, _>>()?;
     for history in &histories {
         let service = arkret_identifiers::project_did_to_core_id(&history.did)?;
         let _ =

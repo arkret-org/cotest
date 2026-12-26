@@ -147,20 +147,12 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         principal.pcr_realm_id != agent.agent_pcr,
         "Agent inherited controller PCR"
     );
-    let resolved: arkret_models_identity::identity::IdentityResolveResponseBody =
-        serde_json::from_value(
-            expect_json(
-                station.resolve_identity(
-                    &arkret_models_identity::identity::IdentityResolveRequestBody {
-                        did: agent.agent_did.clone(),
-                        requested_evidence_kinds: Default::default(),
-                    },
-                )?,
-                StatusCode::OK,
-            )
-            .await?,
-        )?;
-    let document = serde_json::to_value(resolved.did_document)?;
+    use arkret_identity::DidResolver as _;
+    let document = serde_json::to_value(
+        arkret_identity::DidKeyResolver::new()
+            .resolve_did(&agent.agent_did)?
+            .document,
+    )?;
     ensure!(
         document["id"] == agent.agent_did.as_str(),
         "did:key birth identity differs"

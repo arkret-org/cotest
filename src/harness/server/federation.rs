@@ -85,56 +85,37 @@ impl ArkretServer {
         self.signed_peer_request("POST", source, path, body, destination, idempotency_key)
     }
 
-    /// The Station forwards the signed native operation verbatim. Replaying
-    /// it signs a fresh envelope, including a new transport nonce.
-    pub(crate) fn submit_identity_operation(
+    /// Fetch the hosted method history at the path committed by the DID.
+    /// Keep the destination pinned to the owned test process.
+    pub(crate) async fn hosted_webvh_history(
         &self,
-        body: &arkret_models_identity::DidOperationSubmitRequestBody,
-    ) -> Result<reqwest::RequestBuilder> {
-        self.identity_post("/_arkret/root/identity/did-operations", body)
-    }
-
-    pub(crate) fn resolve_identity(
-        &self,
-        body: &arkret_models_identity::IdentityResolveRequestBody,
-    ) -> Result<reqwest::RequestBuilder> {
-        self.identity_post("/_arkret/root/identity/resolve", body)
-    }
-
-    fn identity_post(
-        &self,
-        path: &str,
-        body: &impl serde::Serialize,
-    ) -> Result<reqwest::RequestBuilder> {
-        let canonical = arkret_canonical::canonical_json_bytes(body)?;
-        let request = self.signed_peer_post_request_with_idempotency_key(
-            self,
-            path,
-            &canonical,
-            self.service_id(),
-            None,
+        did: &arkret_wire::Did,
+    ) -> Result<Vec<serde_json::Value>> {
+        let location = url::Url::parse(&arkret_identity::DidWebvhResolver::log_url(did)?)?;
+        anyhow::ensure!(
+            location.origin() == self.base_url().origin(),
+            "wrong hosted webvh locator"
+        );
+        let path = location.path();
+        let text = self
+            .http()
+            .get(self.url(path))
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?;
+        let entries: Vec<serde_json::Value> = text
+            .lines()
+            .map(serde_json::from_str)
+            .collect::<Result<_, _>>()?;
+        anyhow::ensure!(!entries.is_empty(), "hosted history is empty");
+        arkret_signatures::webvh::validate_webvh_history_at(
+            did,
+            &entries,
+            arkret_canonical::Timestamp::now(),
         )?;
-        Ok(reqwest::RequestBuilder::from_parts(self.http(), request))
-    }
-
-    pub(crate) fn identity_history(
-        &self,
-        did: &str,
-        receipt_head: Option<&str>,
-    ) -> Result<reqwest::RequestBuilder> {
-        let path = if receipt_head.is_some() {
-            "/_arkret/root/identity/receipts"
-        } else {
-            "/_arkret/root/identity/logs"
-        };
-        let mut query = url::form_urlencoded::Serializer::new(String::new());
-        query.append_pair("did", did);
-        if let Some(head) = receipt_head {
-            query.append_pair("head", head);
-        }
-        let target = format!("{path}?{}", query.finish());
-        let request = self.signed_peer_get_request(self, &target, self.service_id())?;
-        Ok(reqwest::RequestBuilder::from_parts(self.http(), request))
+        Ok(entries)
     }
 
     pub fn signed_peer_get_request(

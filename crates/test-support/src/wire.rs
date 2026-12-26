@@ -671,7 +671,17 @@ pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
         &fact,
         suite,
     )?;
-    Ok(serde_json::to_value(fact)?)
+    let [entry] = outcome.endpoint_auth_bundles.as_slice() else {
+        bail!("single-target invite requires one original endpoint bundle");
+    };
+    ensure!(
+        entry.endpoint_bundle_ref == fact.endpoint_bundle_ref,
+        "invite signer and endpoint bundle differ"
+    );
+    Ok(json!({
+        "producer_signer_fact": fact,
+        "endpoint_auth_bundles": [entry],
+    }))
 }
 
 #[derive(Deserialize)]
@@ -1204,7 +1214,6 @@ pub fn principal_registration_fixture(input: Value) -> Result<Value> {
     .context("derive principal recovery key material")?;
     let draft =
         arkret::webvh::prepare_principal_inception(&arkret::webvh::PrincipalInceptionInput {
-            provider_endpoint: &endpoint,
             principal_endpoint: &endpoint,
             local_id: &input
                 .handoff_request_id
@@ -1233,7 +1242,7 @@ pub fn principal_registration_fixture(input: Value) -> Result<Value> {
             .context("project prepared principal DID document")?;
     let principal_registration_anchor =
         arkret_models_identity::PrincipalRegistrationAnchor::WebvhRegistration {
-            registration_did_operation: Box::new(draft.submit_body.clone()),
+            registration_did_operation: Box::new(draft.webvh_operation.clone()),
             log_entries: vec![
                 serde_json::from_value(draft.log_entry.clone())
                     .context("prepared principal inception is not an object")?,

@@ -470,9 +470,12 @@ version = "0.3.0"
 dependencies = [
  "arkret-canonical",
  "arkret-identifiers",
+ "arkret-models-collaboration",
+ "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-wire",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1994,6 +1997,7 @@ name = "coauth-data"
 version = "0.3.0"
 dependencies = [
  "arkret-canonical",
+ "arkret-deployment-contracts",
  "arkret-identifiers",
  "arkret-locale",
  "arkret-models-identity",
@@ -2185,6 +2189,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "arkret-canonical",
+ "arkret-deployment-contracts",
  "arkret-identifiers",
  "arkret-identity",
  "arkret-locale",
@@ -2608,6 +2613,7 @@ dependencies = [
  "arkret-bridge-runtime",
  "arkret-canonical",
  "arkret-crypto",
+ "arkret-deployment-contracts",
  "arkret-event-draft",
  "arkret-http-client",
  "arkret-identifiers",

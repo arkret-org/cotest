@@ -86,19 +86,6 @@
       ]
     },
     {
-      "profile_id": "ak.profile.identity_registry.v1",
-      "spec_ref": "../arkret/spec/v1/artifacts/profiles/conformance-profiles.json",
-      "summary_status": "partial",
-      "requirements": [
-        { "name": "DID resolve", "status": "implemented", "sources": ["identity_directory"], "tests": ["identity_surface_and_receipts_work"] },
-        { "name": "DID document", "status": "implemented", "sources": ["identity_directory"], "tests": ["identity_surface_and_receipts_work"] },
-        { "name": "DID log fetch", "status": "implemented", "sources": ["identity_directory"], "tests": ["identity_surface_and_receipts_work"] },
-        { "name": "DID operation submit", "status": "pending", "sources": [], "tests": [] },
-        { "name": "key_log validation", "status": "pending", "sources": [], "tests": [] },
-        { "name": "receipt publication", "status": "implemented", "sources": ["identity_directory"], "tests": ["identity_surface_and_receipts_work"] }
-      ]
-    },
-    {
       "profile_id": "ak.profile.blob_node.v1",
       "spec_ref": "../arkret/spec/v1/artifacts/profiles/conformance-profiles.json",
       "summary_status": "partial",

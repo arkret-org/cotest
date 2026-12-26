@@ -74,7 +74,7 @@ test("Agent creation checks recovery before generating or publishing its DID @ag
     page.on("request", request => {
       const path = new URL(request.url()).pathname;
       if (request.method() === "POST" && (path === "/_arkret/self/agents"
-        || path === "/_arkret/root/identity/did-operations")) {
+        || path.startsWith("/webvh/") || path.startsWith("/u/") || path.startsWith("/_coland/"))) {
         writes.push(path);
       }
     });
@@ -181,7 +181,7 @@ for (const cut of ["before-send", "after-acceptance", "repeated-loss"] as const)
         const path = new URL(outbound.url()).pathname;
         if (outbound.method() !== "POST") { await route.continue(); return; }
         if (stopped) { await route.abort("failed"); return; }
-        if (path === "/_arkret/root/identity/did-operations") didCalls++;
+        if (path.startsWith("/webvh/") || path.startsWith("/u/") || path.startsWith("/_coland/")) didCalls++;
         if (path !== "/_arkret/self/agents") { await route.continue(); return; }
         const body = outbound.postDataJSON();
         expect(body.did).toMatch(/^did:key:/);
@@ -230,7 +230,7 @@ for (const cut of ["before-send", "after-acceptance", "repeated-loss"] as const)
       page.on("request", outbound => {
         const path = new URL(outbound.url()).pathname;
         if (outbound.method() !== "POST") return;
-        if (path === "/_arkret/root/identity/did-operations") didCalls++;
+        if (path.startsWith("/webvh/") || path.startsWith("/u/") || path.startsWith("/_coland/")) didCalls++;
         if (path === "/_arkret/self/agents") {
           keys.add(outbound.headers()["idempotency-key"]);
           commitHashes.push(digest(outbound.postData() ?? ""));

@@ -117,7 +117,6 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--owning-station", default="server1")
     parser.add_argument("--admin-audience")
-    parser.add_argument("--embedded-webvh-registration-bearer", required=True)
     parser.add_argument("--mock-email-base-url")
     return parser.parse_args()
 
@@ -165,9 +164,6 @@ def main() -> int:
         stations_by_name.append((name, trailing_slash(endpoint), bearer))
     if args.owning_station not in {name for name, _, _ in stations_by_name}:
         raise SystemExit("FATAL: owning Station is not present in --station values")
-    owning_station_url = next(
-        endpoint for name, endpoint, _ in stations_by_name if name == args.owning_station
-    )
     inkson_urls = list(args.inkson_base_url)
     if args.inkson_server2_base_url:
         inkson_urls.append(args.inkson_server2_base_url)
@@ -271,8 +267,6 @@ def main() -> int:
             f"    endpoint: {yaml_string(station_endpoint)}\n"
             "    internal_authority_shared_secret: "
             f"{yaml_string(station_bearer)}\n"
-            "    embedded_webvh_registration_bearer: "
-            f"{yaml_string(args.embedded_webvh_registration_bearer)}\n"
             "    trust_domain: ak:trust_domain:local.host\n"
         )
     arkret = (
@@ -280,10 +274,6 @@ def main() -> int:
         f"  owning_station: {args.owning_station}\n"
         "  stations:\n"
         f"{stations}"
-        "  identity_registry:\n"
-        "    resolver: "
-        f"{yaml_string(owning_station_url + '_arkret/root/identity/resolve')}\n"
-        "    proof_required_for_pairwise: false\n"
         "  deployment_profile: organization\n"
         "  principal_method: \"did:webvh\"\n"
         "  trust_domain: ak:trust_domain:local.host\n"

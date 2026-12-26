@@ -16,7 +16,6 @@ function New-CoauthJointConfig {
         [Parameter(Mandatory = $true)][string]$OAuthClientId,
         [Parameter(Mandatory = $true)][object[]]$StationChannelBindings,
         [string]$OwningStation = "server1",
-        [Parameter(Mandatory = $true)][string]$EmbeddedWebvhRegistrationBearer,
         [string]$MockEmailBaseUrl
     )
 
@@ -69,8 +68,7 @@ function New-CoauthJointConfig {
         "--keystore-master-key-file", $masterKeyFile,
         "--storage-root", $storageRoot,
         "--oauth-client-id", $OAuthClientId,
-        "--owning-station", $OwningStation,
-        "--embedded-webvh-registration-bearer", $EmbeddedWebvhRegistrationBearer
+        "--owning-station", $OwningStation
     )
     if ($MockEmailBaseUrl) {
         $patchArgs += @("--mock-email-base-url", $MockEmailBaseUrl)

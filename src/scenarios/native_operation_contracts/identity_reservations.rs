@@ -1,7 +1,6 @@
 //! Native frozen reservations, fresh authentication and published method history.
 use arkret_models_identity::{
-    DidOperationSubmitRequestBody, DidOperationSubmitResponseBody, IdentityAbandonmentRequestBody,
-    IdentityAbandonmentResponseBody, IdentityLogListResponseBody, PrincipalRegistrationAnchor,
+    IdentityAbandonmentRequestBody, IdentityAbandonmentResponseBody, PrincipalRegistrationAnchor,
 };
 use cotest_test_support::provisioning::{self, AccountHandoff, FoundingDeviceKey};
 
@@ -12,10 +11,7 @@ use crate::harness::expect_json;
 // Registration is a verified prerequisite. account_identity_creation owns
 // the operation's coverage and registry entry.
 const REGISTER: &str = "ak.gate.account.command.register.v1";
-const SCOPE: [&str; 2] = [
-    "ak.gate.account.identity_creation.command.abandon.v1",
-    "ak.root.identity.did_operation.command.submit.v1",
-];
+const SCOPE: [&str; 1] = ["ak.gate.account.identity_creation.command.abandon.v1"];
 
 async fn user(deployment: &ActualAgentDeployment, handle: &str) -> Result<reqwest::Client> {
     let ca = deployment
@@ -146,8 +142,8 @@ pub(super) async fn run() -> Result<()> {
         let facts=provisioning::describe_station(&bob,&deployment.endpoints).await?;
         let device=arkret_identifiers::new_prefixed_uuid7("ak:device:");
         let prepared=provisioning::prepare_principal_registration(&bob,provisioning::FoundPrincipalRequest {coauth_base:deployment.coauth.base_url(),station_base:&deployment.endpoints.coland_base_url,trust_domain:&facts.trust_domain,audience_id:&facts.service_id,device_id:&device,display_name:"Abandoned provisional owner"},&pending).await?;
-        let creation=prepared.register_body.identity_creation.as_ref().context("frozen creation absent")?;
-        // Freeze the real registration before registry I/O, without allowing PCR dispatch.
+        let creation=&prepared.register_body.identity_creation;
+        // Freeze the real registration before private Station I/O, without allowing PCR dispatch.
         let url=format!("{}/_arkret/gate/account/register",deployment.coauth.base_url().trim_end_matches('/'));
         let proof=arkret_signatures::dpop::build_dpop_proof(
             &arkret_signatures::dpop::DpopProofRequest::new("POST",&url).access_token(&pending.account_handoff_grant),
@@ -157,7 +153,7 @@ pub(super) async fn run() -> Result<()> {
             .header("DPoP",proof).json(&prepared.register_body).send().await;
         deployment.station.start_external_process().await?;
         let interrupted=interrupted?;
-        ensure!(interrupted.status()==reqwest::StatusCode::SERVICE_UNAVAILABLE,"registry interruption did not fail closed");
+        ensure!(interrupted.status()==reqwest::StatusCode::SERVICE_UNAVAILABLE,"Station interruption did not fail closed");
         let interruption:Value=interrupted.json().await?;
         let before=ledger(&deployment.coauth.pg.connect_url).await?;
         let station_database=deployment.station.owned_database_url().context("native Station database absent")?;
@@ -183,34 +179,27 @@ pub(super) async fn run() -> Result<()> {
         let published_handoff=handoff(&deployment,&charlie,FoundingDeviceKey::generate("published-owner")?).await?;
         let second_device=arkret_identifiers::new_prefixed_uuid7("ak:device:");
         let registration=provisioning::prepare_principal_registration(&charlie,provisioning::FoundPrincipalRequest {coauth_base:deployment.coauth.base_url(),station_base:&deployment.endpoints.coland_base_url,trust_domain:&facts.trust_domain,audience_id:&facts.service_id,device_id:&second_device,display_name:"Published owner"},&published_handoff).await?;
-        let candidate=registration.register_body.identity_creation.as_ref().context("published identity creation absent")?;
+        let candidate=&registration.register_body.identity_creation;
         let anchor=&candidate.principal_registration_anchor;
         let derived=arkret_identity::validate_principal_registration_anchor(anchor)?;
         let PrincipalRegistrationAnchor::WebvhRegistration {registration_did_operation,..}=anchor;
-        let native_request:DidOperationSubmitRequestBody=(**registration_did_operation).clone();
-        let issue=||deployment.station.submit_identity_operation(&native_request);
-        let published=cotest_test_support::operation_observation::send_json_exchange(SCOPE[1],issue()?).await?;
-        let accepted:DidOperationSubmitResponseBody=serde_json::from_value(published.clone())?;
-        accepted.validate_accepted_for_request(&native_request)?;
-        let root_replay=cotest_test_support::operation_observation::send_json_exchange(SCOPE[1],issue()?).await?;
-        let replayed:DidOperationSubmitResponseBody=serde_json::from_value(root_replay.clone())?;
-        replayed.validate_accepted_for_request(&native_request)?;
-        ensure!(replayed.accepted_at==accepted.accepted_at && replayed.operation_ref==accepted.operation_ref,"method replay changed its original acceptance");
-        let history:IdentityLogListResponseBody=serde_json::from_value(expect_json(deployment.station.identity_history(candidate.control_proof.did.as_str(),None)?,reqwest::StatusCode::OK).await?)?;
-        ensure!(history.did==candidate.control_proof.did && history.entries==vec![serde_json::to_value(&native_request.operation)?],"native publication does not retain the exact method original");
-        arkret_signatures::webvh::validate_webvh_history_at(&history.did,&history.entries,accepted.accepted_at)?;
+        let native_request=registration_did_operation.as_ref();
         let bind=&registration.register_body;
         let binding=post(&charlie,deployment.coauth.base_url(),&published_handoff,REGISTER,"/_arkret/gate/account/register",bind).await?;
+        let hosted = deployment.station.hosted_webvh_history(anchor.did()).await?;
+        ensure!(hosted == [serde_json::to_value(&native_request.operation)?], "registration did not host the exact native creation");
         let binding_replay=post(&charlie,deployment.coauth.base_url(),&published_handoff,REGISTER,"/_arkret/gate/account/register",bind).await?;
+        let replayed = deployment.station.hosted_webvh_history(anchor.did()).await?;
+        ensure!(replayed == hosted, "registration replay mutated the hosted history");
         let outcome=serde_json::from_value(binding.clone())?;
         garth::validate_identity_creation_outcome(&outcome,bind)?;
         ensure!(binding==binding_replay && derived.principal_id==candidate.control_proof.principal_id && derived.did==candidate.control_proof.did && derived.control_key_digest==candidate.control_proof.control_key_digest && candidate.initial_session.session_public_key.as_str()==published_handoff.device_key.canonical_public_jwk()?,"published registration changed its original, method or holder");
         let published_originals=ledger(&deployment.coauth.pg.connect_url).await?;
-        Ok::<_,anyhow::Error>(json!({"interruption":interruption,"frozen_register":prepared.register_body,"abandon_request":abandon,"abandoned":abandoned,"abandon_replay":replay,"before":before,"fresh_authentication":fresh_original,"after_abandonment":after,"pcr_count_before":absent_before,"pcr_count_after":absent_after,"native_request":native_request,"published":published,"root_replay":root_replay,"history":history,"validated_anchor":{"principal_id":derived.principal_id,"did_version_id":derived.did_version_id,"control_key_digest":derived.control_key_digest,"method_history_head":derived.method_history_head},"binding_request":bind,"binding":binding,"binding_replay":binding_replay,"published_originals":published_originals,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
+        Ok::<_,anyhow::Error>(json!({"interruption":interruption,"frozen_register":prepared.register_body,"abandon_request":abandon,"abandoned":abandoned,"abandon_replay":replay,"before":before,"fresh_authentication":fresh_original,"after_abandonment":after,"pcr_count_before":absent_before,"pcr_count_after":absent_after,"native_request":native_request,"hosted_history":hosted,"replayed_history":replayed,"validated_anchor":{"principal_id":derived.principal_id,"did_version_id":derived.did_version_id,"control_key_digest":derived.control_key_digest,"method_history_head":derived.method_history_head},"binding_request":bind,"binding":binding,"binding_replay":binding_replay,"published_originals":published_originals,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
     }).await;
     retain_attempt("identity-reservations", &observations)?;
     let mut artifact = result?;
-    validate_exchange_schemas(&observations, &[SCOPE[0], REGISTER, SCOPE[1]])?;
+    validate_exchange_schemas(&observations, &[SCOPE[0], REGISTER])?;
     artifact["case"] = json!("identity_reservations");
 
     artifact["scope"] = json!(SCOPE);
