@@ -134,7 +134,7 @@ pub(crate) async fn import_private_database(source: &str, destination: &str) -> 
 pub(crate) async fn require_stored_receipt(url: String, request_hash: String) -> Result<()> {
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut client = postgres::Client::connect(&url, postgres::NoTls)?;
-        let count: i64 = client.query_one("SELECT count(*) FROM idempotency_keys WHERE operation_id='ak.peer.events.command.submit.v1' AND request_hash=$1 AND response_body->'outcome'->>'status'='stored'", &[&request_hash])?.get(0);
+        let count: i64 = client.query_one("SELECT count(*) FROM idempotency_keys WHERE operation='ak.peer.events.command.submit.v1' AND request_hash=$1 AND response_body->'outcome'->>'status'='stored'", &[&request_hash])?.get(0);
         ensure!(count == 1, "matching original Stored receipt must still exist");
         Ok(())
     }).await??;

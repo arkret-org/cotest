@@ -53,7 +53,7 @@ pub async fn run_agent_provision_prerequisites_boundary() -> Result<()> {
     let controller_actor = serde_json::to_value(ActorId::account(account.clone()))?;
     let reservations: i64 = tokio::task::spawn_blocking(move || -> Result<i64> {
         let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-        Ok(db.query_one("SELECT count(*) FROM idempotency_keys WHERE operation_id='ak.self.agent.command.provision' AND authenticated_actor=$1", &[&controller_actor])?.get(0))
+        Ok(db.query_one("SELECT count(*) FROM idempotency_keys WHERE operation='ak.self.agent.command.provision' AND authenticated_actor=$1", &[&controller_actor])?.get(0))
     }).await??;
     ensure!(
         reservations == 0,

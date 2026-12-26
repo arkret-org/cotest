@@ -53,7 +53,7 @@ pub(super) async fn originals(
             let rows = db.query(query, &[&realm, &applet])?;
             result.insert(name.into(), json!(rows.into_iter().map(|r| r.get::<_, Value>(0)).collect::<Vec<_>>()));
         }
-        let rows = db.query("SELECT to_jsonb(i) FROM idempotency_keys i WHERE i.operation_id LIKE 'ak.self.applet.%' AND $1<>'' AND $2<>'' ORDER BY to_jsonb(i)::text", &[&realm,&applet])?;
+        let rows = db.query("SELECT to_jsonb(i) FROM idempotency_keys i WHERE i.operation LIKE 'ak.self.applet.%' AND $1<>'' AND $2<>'' ORDER BY to_jsonb(i)::text", &[&realm,&applet])?;
         result.insert("idempotency".into(),json!(rows.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>()));
         let rows = db.query("SELECT to_jsonb(e) FROM canonical_events e WHERE e.realm_id=$1 AND $2<>'' ORDER BY e.id", &[&realm,&applet])?;
         result.insert("events".into(),json!(rows.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>()));

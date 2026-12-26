@@ -738,7 +738,7 @@ def backup_challenge_combinations(evidence, exchanges):
         else:
             receipts = case["accepted"]["receipts"]
             expected_receipt = {"authenticated_actor": combination["authenticated_actor"],
-                                "request_hash": body_digest, "operation_id": "ak.self.keys.backup.command.erase",
+                                "request_hash": body_digest, "operation": "ak.self.keys.backup.command.erase",
                                 "idempotency_key": "ak.self.keys.backup.command.erase.v1:" + challenge["backup_id"] + ":" + request["request_id"]}
             require(case["before"]["backups"] == [case["envelope"]] and case["before"]["receipts"] == [] and
                     case["before"]["challenge"]["consumed_at"] is None and case["accepted"]["backups"] == [] and
@@ -2138,7 +2138,7 @@ def peer_contacts(evidence):
             "peer Contact changed retries must conflict under the signed header")
     stored_key = json.dumps([evidence["source_actor"], key], ensure_ascii=False,
                             sort_keys=True, separators=(",", ":"))
-    require(control == evidence["control_replay"] and control["operation_id"] == "ak.peer.contact.command.submit.v1" and
+    require(control == evidence["control_replay"] and control["operation"] == "ak.peer.contact.command.submit.v1" and
             control["authenticated_actor"] == {"kind": "service", "service_id": source} and
             control["idempotency_key"] == stored_key and
             control["request_hash"] == response["control_receipt"]["request_digest"] == "sha256:" + canonical_digest(request) and

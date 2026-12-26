@@ -414,7 +414,7 @@ pub async fn run_federation_concurrent_first_stored_live() -> Result<()> {
     let hash = arkret_canonical::sha256_digest(&body).as_str().to_owned();
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut client = postgres::Client::connect(&url, postgres::NoTls)?;
-        let row = client.query_one("SELECT count(*),bool_and(expires_at-created_at=interval '24 hours') FROM idempotency_keys WHERE operation_id='ak.peer.events.command.submit.v1' AND request_hash=$1", &[&hash])?;
+        let row = client.query_one("SELECT count(*),bool_and(expires_at-created_at=interval '24 hours') FROM idempotency_keys WHERE operation='ak.peer.events.command.submit.v1' AND request_hash=$1", &[&hash])?;
         ensure!(row.get::<_,i64>(0)==1 && row.get::<_,Option<bool>>(1)==Some(true),
             "concurrent first writer did not preserve one original 24-hour receipt");
         Ok(())
@@ -443,7 +443,7 @@ pub async fn run_federation_receipt_rollback_live() -> Result<()> {
         let mut client = postgres::Client::connect(&url, postgres::NoTls)?;
         // The owned test database injects an actual failing receipt INSERT;
         // no accepted authority, Event or policy row is seeded or altered.
-        client.batch_execute("CREATE FUNCTION harness_peer_receipt_abort() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.operation_id='ak.peer.events.command.submit.v1' THEN RAISE EXCEPTION 'owned test receipt INSERT failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER harness_peer_receipt_abort BEFORE INSERT ON idempotency_keys FOR EACH ROW EXECUTE FUNCTION harness_peer_receipt_abort()")?;
+        client.batch_execute("CREATE FUNCTION harness_peer_receipt_abort() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.operation='ak.peer.events.command.submit.v1' THEN RAISE EXCEPTION 'owned test receipt INSERT failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER harness_peer_receipt_abort BEFORE INSERT ON idempotency_keys FOR EACH ROW EXECUTE FUNCTION harness_peer_receipt_abort()")?;
         Ok(client)
     }).await??;
     let response = fixture
@@ -657,7 +657,7 @@ pub async fn run_federation_revoked_key_before_cache_live() -> Result<()> {
     let lock = tokio::task::spawn_blocking(move || -> Result<postgres::Client> {
         let mut client = postgres::Client::connect(&url, postgres::NoTls)?;
         let count: i64 = client.query_one(
-            "SELECT count(*) FROM idempotency_keys WHERE operation_id='ak.peer.events.command.submit.v1' AND request_hash=$1 AND response_body->'outcome'->>'status'='stored'",
+            "SELECT count(*) FROM idempotency_keys WHERE operation='ak.peer.events.command.submit.v1' AND request_hash=$1 AND response_body->'outcome'->>'status'='stored'",
             &[&original_hash])?.get(0);
         ensure!(count == 1, "the exact first Stored request has no unique durable receipt");
         client.batch_execute("BEGIN; LOCK TABLE idempotency_keys IN ACCESS EXCLUSIVE MODE")?;

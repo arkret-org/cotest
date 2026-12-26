@@ -57,7 +57,7 @@ class NativeContactAndWatchBindings(unittest.TestCase):
                     "control_receipt": {"request_digest": digest, "outcome": "accepted",
                                         "control_material_digest": material_digest}}
         op = "ak.peer.contact.command.submit.v1"
-        control = {"operation_id": op, "authenticated_actor": {"kind": "service", "service_id": "a"},
+        control = {"operation": op, "authenticated_actor": {"kind": "service", "service_id": "a"},
                    "idempotency_key": json.dumps([source, "key"], sort_keys=True, separators=(",", ":")),
                    "request_hash": digest, "response_status": 200, "response_body": response}
         row = {"operation_id": op, "request_body": request, "response_body": response, "response_status": 200,
@@ -88,7 +88,8 @@ class NativeContactAndWatchBindings(unittest.TestCase):
             ex["response_body"] = missing_material_digest["response"]
         with self.assertRaises(ValueError):
             gate.peer_contacts(missing_material_digest)
-        for identity, replacement in [("authenticated_actor", source), ("idempotency_key", "key")]:
+        for identity, replacement in [("authenticated_actor", source), ("idempotency_key", "key"),
+                                      ("operation", "ak.peer.events.command.submit.v1")]:
             changed = copy.deepcopy(proof)
             changed["control"][identity] = replacement
             with self.assertRaises(ValueError):

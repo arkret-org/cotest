@@ -632,7 +632,7 @@ pub(super) async fn run(
     // body, not just its delete-intent transcript, signature or request ID.
     let request_hash = arkret_canonical::canonical_sha256(&delete)?;
     let expected_receipt = json!({"authenticated_actor":authenticated_actor,
-        "request_hash":request_hash,"operation_id":"ak.self.keys.backup.command.erase",
+        "request_hash":request_hash,"operation":"ak.self.keys.backup.command.erase",
         "idempotency_key":key});
     ensure!(
         before["backups"] == json!([inactive])
@@ -647,7 +647,7 @@ pub(super) async fn run(
                     && rows[0]["response_body"].is_null()
                     && rows[0]["request_hash"] == expected_receipt["request_hash"]
                     && rows[0]["authenticated_actor"] == expected_receipt["authenticated_actor"]
-                    && rows[0]["operation_id"] == expected_receipt["operation_id"]
+                    && rows[0]["operation"] == expected_receipt["operation"]
                     && rows[0]["idempotency_key"] == expected_receipt["idempotency_key"]),
         "delete lacks one atomic consumed challenge/deletion/terminal receipt"
     );

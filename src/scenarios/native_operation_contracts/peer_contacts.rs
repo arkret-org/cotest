@@ -89,7 +89,7 @@ async fn control_original(
     ))?;
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
-        let row = db.query_one("SELECT to_jsonb(i) FROM idempotency_keys i WHERE authenticated_actor=$1 AND operation_id=$2 AND idempotency_key=$3", &[&actor, &OP, &key])?;
+        let row = db.query_one("SELECT to_jsonb(i) FROM idempotency_keys i WHERE authenticated_actor=$1 AND operation=$2 AND idempotency_key=$3", &[&actor, &OP, &key])?;
         Ok(row.get(0))
     }).await?
 }

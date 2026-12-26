@@ -140,7 +140,7 @@ pub(super) async fn verify_cut(
                 arkret_wire::ServiceOperationId::PeerCallMediaTokenExchangeIssueV1.as_str();
             Ok(client
                 .query_opt(
-                    "SELECT 1 FROM idempotency_keys WHERE operation_id=$1 AND idempotency_key=$2",
+                    "SELECT 1 FROM idempotency_keys WHERE operation=$1 AND idempotency_key=$2",
                     &[&operation, &nonce],
                 )?
                 .is_some())
