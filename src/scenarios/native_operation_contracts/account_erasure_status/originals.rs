@@ -15,6 +15,7 @@ pub(super) async fn issuer(
         let mut db=postgres::Client::connect(&url,postgres::NoTls)?;
         let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::RepeatableRead).read_only(true).start()?;
         let original=tx.query_one("SELECT to_jsonb(r)-'canonical_outcome',canonical_outcome,user_id::text FROM user_erasure_requests r WHERE request_id=$1",&[&request])?;
+        let handle_count:i64=tx.query_one("SELECT COUNT(*) FROM erasure_page_handles WHERE request_id=$1",&[&request])?.get(0);
         let stored:Vec<u8>=original.get(1);
         let application:arkret_models_identity::ErasureApplication=serde_json::from_value(serde_json::from_slice::<Value>(&stored)?["application"].clone())?;
         let bytes=arkret_canonical::canonical_json_bytes(&application)?;
@@ -29,7 +30,7 @@ pub(super) async fn issuer(
             WHERE r.request_id=$1 AND d.destination_id=$2 AND d.affected_peer_snapshot IS NOT NULL",
             &[&request,&application.account_id.station_id.as_str()])?.map(|row|row.get::<_,Value>(0));
         tx.commit()?;
-        Ok(json!({"home_seal":seal,"issuer_id":serde_json::from_slice::<Value>(&stored)?["issuer_id"],"intent":original.get::<_,Value>(0),"canonical_outcome_base64":base64::engine::general_purpose::STANDARD.encode(&bytes),
+        Ok(json!({"page_handle_count":handle_count,"home_seal":seal,"issuer_id":serde_json::from_slice::<Value>(&stored)?["issuer_id"],"intent":original.get::<_,Value>(0),"canonical_outcome_base64":base64::engine::general_purpose::STANDARD.encode(&bytes),
             "canonical_outcome":serde_json::from_slice::<Value>(&bytes)?,"records":records,"jobs":jobs,"authentications":authentications,"intents":intents,"bindings":binding}))
     }).await?
 }

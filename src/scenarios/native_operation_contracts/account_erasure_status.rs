@@ -326,10 +326,60 @@ async fn exercise() -> Result<Value> {
     );
     let status_url = format!("{path}/{}", request.request_id);
     let token = &recovered.read_grant.erasure_status_token;
+    // Exercise public error precedence with real holder proof and no
+    // writes to the issuer's handle table. Never decode a received cursor.
+    use arkret_server::cursor::Cursor as IssuerCursor;
+    use reqwest::StatusCode;
+    let now = arkret_canonical::Timestamp::now();
+    let past = now - jiff::SignedDuration::from_secs(60);
+    let mut rejections = Vec::new();
+    for (input, expected, reason, code) in [
+        (
+            IssuerCursor::new_at(past, 1000)?.with_barrier().encode()?,
+            StatusCode::BAD_REQUEST,
+            "cursor_invalid",
+            "invalid_request",
+        ),
+        (
+            IssuerCursor::new_at(past, 1000)?.encode()?,
+            StatusCode::CONFLICT,
+            "cursor_expired",
+            "stream_resync_required",
+        ),
+        (
+            IssuerCursor::new_at(now, 300_000)?.encode()?,
+            StatusCode::BAD_REQUEST,
+            "cursor_integrity_invalid",
+            "stream_resync_required",
+        ),
+    ] {
+        let mut url = reqwest::Url::parse(&status_url)?;
+        url.query_pairs_mut().append_pair("cursor", &input);
+        let proof = arkret_signatures::dpop::build_dpop_proof(
+            &arkret_signatures::dpop::DpopProofRequest::new("GET", &status_url).access_token(token),
+            signing_key,
+        )?;
+        let problem = crate::harness::expect_api_error(
+            source
+                .http
+                .get(url)
+                .header("Authorization", format!("DPoP {token}"))
+                .header("DPoP", proof.proof_jwt),
+            expected,
+            reason,
+        )
+        .await?;
+        ensure!(
+            problem.code() == code,
+            "unexpected holder continuation problem"
+        );
+        rejections.push(json!(problem));
+    }
     let after_refusal = originals::issuer(&source, &request).await?;
     for field in [
         "intent",
         "canonical_outcome_base64",
+        "page_handle_count",
         "records",
         "intents",
         "bindings",
@@ -615,7 +665,7 @@ async fn exercise() -> Result<Value> {
     receipt_evidence["seed"] = seed;
     receipt_evidence["completion"] = json!({"package":package,"after":completion});
     Ok(
-        json!({"request":request,"accepted":accepted["application"],"post_issuance_replay":{"status":401,"body":refusal},
+        json!({"request":request,"accepted":accepted["application"],"cursor_rejections":rejections,"post_issuance_replay":{"status":401,"body":refusal},
         "originals":originals,"originals_after_refusal":after_refusal,"canonical_outcome_before":original["canonical_outcome_base64"],
         "erasure_request_max_auth_age":max_auth_age,"deployment_policy":{"config_sha256":arkret_canonical::sha256_digest(&actual_configuration),"configured_erasure_request_max_auth_age":configuration["arkret"]["erasure_request_max_auth_age"]},"original_pcr":source.controller.principal.as_ref().unwrap().pcr_realm_id,
         "publications":publications,"replica":completion["replica"],"resolved":resolved,"resolve_request":resolve_request,

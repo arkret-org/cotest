@@ -1531,6 +1531,12 @@ def account_erasure_status(evidence):
             accepted["request_id"]==evidence["request"]["request_id"]==intent["request_id"] and
             intent["request_digest"]=="sha256:"+canonical_digest(evidence["request"]) and intent["record_issued_at"] and
             "withdrawal_window_ends_at" not in accepted,"erasure response did not retain its actual atomic intent and original acceptance")
+    require([(p["status"], p["type"], p["reason_code"]) for p in evidence["cursor_rejections"]] == [
+        (400, "https://arkret.org/problems/invalid_request", "cursor_invalid"),
+        (409, "https://arkret.org/problems/stream_resync_required", "cursor_expired"),
+        (400, "https://arkret.org/problems/stream_resync_required", "cursor_integrity_invalid"),
+    ] and evidence["originals_after_refusal"]["page_handle_count"] == 0,
+            "erasure holder cursor rejection changed classification or issued a handle")
     refusal=evidence["post_issuance_replay"]
     exchanges = evidence["observations"]["exchanges"]
     def erasure_exchange(operation):
