@@ -349,17 +349,9 @@ impl World {
         request: &KeyPackagesClaimRequestBody,
     ) -> Result<KeyPackageClaimRecord> {
         let bytes = arkret_canonical::base64url_decode(&keypackage.keypackage)?;
-        let (principal, device, agent) = match endpoint {
-            ClaimedEndpoint::BobDevice => (
-                self.bob.principal_id.clone(),
-                Some(self.bob_device.clone()),
-                None,
-            ),
-            ClaimedEndpoint::Agent => (
-                self.agent.principal_id.clone(),
-                None,
-                Some(self.agent.principal_id.clone()),
-            ),
+        let (device, agent) = match endpoint {
+            ClaimedEndpoint::BobDevice => (Some(self.bob_device.clone()), None),
+            ClaimedEndpoint::Agent => (None, Some(self.agent.principal_id.clone())),
         };
         let (recipient, authorization_event_ref) = match endpoint {
             ClaimedEndpoint::BobDevice => (
@@ -417,9 +409,7 @@ impl World {
             claim_id: claim_id.to_owned(),
             keypackage_ref: arkret_canonical::sha256_digest(&bytes),
             actor_id: keypackage.actor_id.clone(),
-            principal_id: Some(principal),
             device_id: device.clone(),
-            agent_id: agent.clone(),
             agent_verification_method: agent.as_ref().map(|_| self.agent_method.clone()),
             keypackage: keypackage.keypackage.clone(),
             capabilities: keypackage.capabilities.clone(),
@@ -675,7 +665,7 @@ impl Station {
     }
 
     fn read_variant(&mut self, world: &World, variant: &Value) -> Result<Value> {
-        ensure!(variant["operation_id"] == "ak.self.keys.keypackage_claim.read.resolve.v1");
+        ensure!(variant["operation"] == "ak.self.keys.keypackage_claim.read.resolve.v1");
         let reader = world
             .readers
             .get(required_str(variant, "reader")?)
@@ -743,7 +733,6 @@ fn names_reader(record: &KeyPackageClaimRecord, reader: &Reader) -> bool {
         Reader::Device { actor, device_id } => {
             &record.actor_id == actor
                 && record.device_id.as_ref() == Some(device_id)
-                && record.agent_id.is_none()
                 && record.agent_verification_method.is_none()
         }
         Reader::Agent {
@@ -751,7 +740,7 @@ fn names_reader(record: &KeyPackageClaimRecord, reader: &Reader) -> bool {
             verification_method,
             authorize_event_id,
         } => {
-            record.agent_id.as_ref() == Some(agent_id)
+            record.actor_id.signing_principal_id() == Some(agent_id)
                 && record.agent_verification_method.as_ref() == Some(verification_method)
                 && record.agent_key_authorize_event_id.as_ref() == Some(authorize_event_id)
                 && record.device_id.is_none()

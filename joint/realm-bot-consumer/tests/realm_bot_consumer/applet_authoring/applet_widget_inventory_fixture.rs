@@ -499,8 +499,7 @@ impl Fixture {
                 preview.revoke_plan.registration_event_id,
                 install.outcome.registration_event_ref
             );
-            let planned_fences = preview.revoke_plan.planned_fence_refs.clone();
-            let planned_widgets = preview.revoke_plan.widget_token_refs.clone();
+            let (planned_fences, planned_widgets) = preview.revoke_plan.local_effects().unwrap();
             let revoke_plan_digest =
                 Hash::new(arkret_canonical::canonical_sha256(&preview.revoke_plan).unwrap())
                     .unwrap();

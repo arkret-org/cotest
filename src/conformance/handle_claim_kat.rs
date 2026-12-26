@@ -86,8 +86,10 @@ pub fn run_handle_claim_kat_suite() -> Result<()> {
     // Validation fixes the issuer attestation at slot 0. Build the transcript
     // from that wire proof independently of the expected signing object.
     let signing_bytes = handle_claim_proof_signing_bytes(&core.proofs[0])?;
-    let expected_signing_bytes =
-        arkret_canonical::canonical_json_bytes(&fixture["proof_signing_input"])?;
+    let mut expected_signing_bytes = b"ak.handle_claim_proof.v1\n".to_vec();
+    expected_signing_bytes.extend(arkret_canonical::canonical_json_bytes(
+        &fixture["proof_signing_input"],
+    )?);
     ensure!(
         signing_bytes == expected_signing_bytes,
         "handle-claim proof signing transcript drifted from fixture KAT"

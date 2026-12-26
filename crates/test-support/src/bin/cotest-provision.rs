@@ -1088,7 +1088,7 @@ fn validate_private_path(path: &std::path::Path, directory: bool) -> Result<()> 
 fn principal_response(principal: &FoundedPrincipal) -> Value {
     let grant = principal.session_grant();
     json!({
-        "principal_id":principal.outcome.principal_id,"did":principal.did,
+        "principal_id":principal.outcome.binding_receipt.principal_id,"did":principal.did,
         "device_id":principal.device_id,"account_id":principal.account_id(),
         "event_verification_method":principal.event_verification_method,
         "recovery_key":principal.recovery_key,

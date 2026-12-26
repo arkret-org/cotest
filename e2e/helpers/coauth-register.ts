@@ -471,7 +471,6 @@ export async function registerCoauthPasswordAccount(
       )
     : [];
   const sessionOutcome = objectRecord(registered.issued_session);
-  const registeredPrincipalId = stringValue(registered.principal_id);
   const grantId = stringValue(sessionOutcome?.session_grant_id);
   const issuerId = stringValue(sessionOutcome?.issuer_id);
   const grantJwt = stringValue(sessionOutcome?.session_grant);
@@ -489,16 +488,15 @@ export async function registerCoauthPasswordAccount(
   );
   const principalId = projectDidToCoreId(did);
   if (
-    !registeredPrincipalId ||
-    registeredPrincipalId !== principalId ||
+    "principal_id" in registered ||
     !receipt ||
     receipt.principal_id !== principalId ||
     receipt.did !== did ||
-    pcrGenesisCommits.length !== 2 ||
+    pcrGenesisCommits.length !== 3 ||
     !sessionOutcome ||
     !grantId ||
     !grantJwt ||
-    !accountId?.principal_id ||
+    accountId?.principal_id !== principalId ||
     !accountId.station_id ||
     !issuerId ||
     issuerId !== accountId.station_id ||
@@ -509,7 +507,7 @@ export async function registerCoauthPasswordAccount(
   ) {
     throw new Error(
       `canonical account binding returned an incomplete outcome: ${JSON.stringify({
-        registeredPrincipalId,
+        registeredPrincipalId: accountId?.principal_id,
         expectedPrincipalId: principalId,
         receiptPrincipalId: receipt?.principal_id,
         receiptDid: receipt?.did,

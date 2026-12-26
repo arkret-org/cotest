@@ -828,7 +828,6 @@ fn signed_chain() -> Result<SignedChain> {
         signature: placeholder_signature(DetachedSignatureContext::RealmAuthorityCurrentAssertion)?,
     };
     let mut bundle = RealmAuthorityBundle {
-        realm_id: realm_id(),
         genesis_event,
         genesis_commit,
         producer_signer_fact: None,

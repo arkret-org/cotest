@@ -900,14 +900,8 @@ async fn bootstrap_test_device_authorization(
     // This harness stands in for the Account Authority and therefore owns the
     // opaque deployment-local account subject. Keep the production domain
     // separator and bind the fixture subject to its stable local account id.
-    let mut account_subject_preimage = b"ak.account.subject.v1\n".to_vec();
-    account_subject_preimage.extend(canonical_json_bytes(&serde_json::json!({
-        "account_authority_id": server.service_id(),
-        "account_local_id": local_id,
-    }))?);
-    let account_subject = Hash::new(arkret_canonical::canonical::sha256_digest(
-        &account_subject_preimage,
-    ))?;
+    let account_subject =
+        arkret_models_identity::account_subject_digest(server.service_id(), local_id)?;
     let issued_at = arkret_canonical::Timestamp::now();
     let registration_did_evidence =
         sign_registration_did_evidence_draft(&prepared.submit_body, issued_at, &root_seed)?
@@ -953,8 +947,6 @@ async fn bootstrap_test_device_authorization(
         })?;
     let control_proof = sign_identity_creation_control_proof(control_proof, &root_seed)?;
     let registration = arkret_models_kernel::account_operations::AccountRegisterRequestBody {
-        principal_id: principal_core_id.clone(),
-        did: principal.clone(),
         display_name: None,
         published_identity: None,
         proof: None,
@@ -962,7 +954,6 @@ async fn bootstrap_test_device_authorization(
         identity_creation: Some(arkret_models_identity::IdentityCreationRegistration {
             identity_creation_lease_handle: control_proof.identity_creation_lease_handle.clone(),
             lease_fence: control_proof.lease_fence,
-            did: principal.clone(),
             principal_registration_anchor: principal_registration_anchor.clone(),
             registration_did_evidence_draft: registration_did_evidence.draft(),
             control_proof: control_proof.clone(),

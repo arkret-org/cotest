@@ -167,7 +167,7 @@ pub(super) async fn run() -> Result<()> {
         let fresh=handoff(&deployment,&bob,holder).await?;
         ensure!(fresh.binding["identity_creation_lease"]["identity_creation_lease_handle"]==json!(creation.identity_creation_lease_handle),"fresh authentication changed the frozen lease");
         let fresh_original=ledger(&deployment.coauth.pg.connect_url).await?;
-        let abandon=IdentityAbandonmentRequestBody {request_id:arkret_identifiers::new_prefixed_uuid7("ak:request:").parse()?,identity_creation_lease_handle:creation.identity_creation_lease_handle.clone(),lease_fence:creation.lease_fence,principal_id:prepared.register_body.principal_id.clone(),did_version_id:creation.registration_did_evidence_draft.version_id.clone()};
+        let abandon=IdentityAbandonmentRequestBody {request_id:arkret_identifiers::new_prefixed_uuid7("ak:request:").parse()?,identity_creation_lease_handle:creation.identity_creation_lease_handle.clone(),lease_fence:creation.lease_fence,principal_id:creation.control_proof.principal_id.clone(),did_version_id:creation.registration_did_evidence_draft.version_id.clone()};
         abandon.validate()?;
         let abandoned=post(&bob,deployment.coauth.base_url(),&fresh,SCOPE[0],"/_arkret/gate/account/identity-creations/abandon",&abandon).await?;
         let typed:IdentityAbandonmentResponseBody=serde_json::from_value(abandoned.clone())?;
@@ -198,15 +198,15 @@ pub(super) async fn run() -> Result<()> {
         let replayed:DidOperationSubmitResponseBody=serde_json::from_value(root_replay.clone())?;
         replayed.validate_accepted_for_request(&native_request)?;
         ensure!(replayed.accepted_at==accepted.accepted_at && replayed.operation_ref==accepted.operation_ref,"method replay changed its original acceptance");
-        let history:IdentityLogListResponseBody=serde_json::from_value(expect_json(deployment.controller.get("/_arkret/root/identity/logs").query(&[("did",candidate.did.as_str())]),reqwest::StatusCode::OK).await?)?;
-        ensure!(history.did==candidate.did && history.entries==vec![serde_json::to_value(&native_request.operation)?],"native publication does not retain the exact method original");
+        let history:IdentityLogListResponseBody=serde_json::from_value(expect_json(deployment.controller.get("/_arkret/root/identity/logs").query(&[("did",candidate.control_proof.did.as_str())]),reqwest::StatusCode::OK).await?)?;
+        ensure!(history.did==candidate.control_proof.did && history.entries==vec![serde_json::to_value(&native_request.operation)?],"native publication does not retain the exact method original");
         arkret_signatures::webvh::validate_webvh_history_at(&history.did,&history.entries,accepted.accepted_at)?;
         let bind=&registration.register_body;
         let binding=post(&charlie,deployment.coauth.base_url(),&published_handoff,REGISTER,"/_arkret/gate/account/register",bind).await?;
         let binding_replay=post(&charlie,deployment.coauth.base_url(),&published_handoff,REGISTER,"/_arkret/gate/account/register",bind).await?;
         let outcome=serde_json::from_value(binding.clone())?;
         garth::validate_identity_creation_outcome(&outcome,bind)?;
-        ensure!(binding==binding_replay && derived.principal_id==bind.principal_id && derived.did==bind.did && derived.control_key_digest==candidate.control_proof.control_key_digest && candidate.initial_session.session_public_key.as_str()==published_handoff.device_key.canonical_public_jwk()?,"published registration changed its original, method or holder");
+        ensure!(binding==binding_replay && derived.principal_id==candidate.control_proof.principal_id && derived.did==candidate.control_proof.did && derived.control_key_digest==candidate.control_proof.control_key_digest && candidate.initial_session.session_public_key.as_str()==published_handoff.device_key.canonical_public_jwk()?,"published registration changed its original, method or holder");
         let published_originals=ledger(&deployment.coauth.pg.connect_url).await?;
         Ok::<_,anyhow::Error>(json!({"interruption":interruption,"frozen_register":prepared.register_body,"abandon_request":abandon,"abandoned":abandoned,"abandon_replay":replay,"before":before,"fresh_authentication":fresh_original,"after_abandonment":after,"pcr_count_before":absent_before,"pcr_count_after":absent_after,"native_request":native_request,"published":published,"root_replay":root_replay,"history":history,"validated_anchor":{"principal_id":derived.principal_id,"did_version_id":derived.did_version_id,"control_key_digest":derived.control_key_digest,"method_history_head":derived.method_history_head},"binding_request":bind,"binding":binding,"binding_replay":binding_replay,"published_originals":published_originals,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
     }).await;

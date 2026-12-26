@@ -632,7 +632,7 @@ fn capacity_setup(world: &World, variant: &Value, recipients: &[&str]) -> Result
 fn execute(world: &World, member_y: &mut Option<MemberStation>, variant: &Value) -> Result<Value> {
     match (
         required_str(variant, "station")?,
-        required_str(variant, "operation_id")?,
+        required_str(variant, "operation")?,
     ) {
         ("governance", "ak.self.events.command.submit.v1") => governance_submit(world, variant),
         ("member_y", operation) => {

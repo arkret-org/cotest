@@ -30,16 +30,22 @@ pub fn run_resolution_commitment_kat_suite() -> Result<()> {
     let vectors = fixture["vectors"]
         .as_array()
         .context("resolution-commitment vectors[] missing")?;
-    ensure!(
-        vectors.len() >= 6,
-        "expected >= 6 resolution commitment KAT vectors, got {}",
-        vectors.len()
-    );
+    let mut expected = std::collections::BTreeSet::from([
+        "human_pcr",
+        "agent_inception",
+        "calendar_service",
+        "schema_service",
+        "websocket_service",
+    ]);
 
     for vector in vectors {
         let evidence_id = vector["evidence_id"]
             .as_str()
             .context("vector.evidence_id missing")?;
+        ensure!(
+            expected.remove(evidence_id),
+            "duplicate or unregistered resolution evidence {evidence_id}"
+        );
         let adapter_version = vector["adapter_version"]
             .as_str()
             .context("vector.adapter_version missing")?;
@@ -67,6 +73,10 @@ pub fn run_resolution_commitment_kat_suite() -> Result<()> {
         }
     }
 
+    ensure!(
+        expected.is_empty(),
+        "missing resolution evidence: {expected:?}"
+    );
     Ok(())
 }
 

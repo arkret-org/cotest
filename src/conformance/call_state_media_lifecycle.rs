@@ -285,17 +285,21 @@ fn valid_recording_artifact() -> CallRecordingArtifact {
         )
         .unwrap()),
         created_at: ts("2026-06-19T00:00:00.000Z"),
-        deletion_audit: Some(CallRecordingDeletionAudit {
-            trigger: CallRecordingDeletionTrigger::RetentionExpiry,
-            status: CallRecordingDeletionStatus::Completed,
-            requested_by: None,
-            trigger_event_id: None,
-            requested_at: ts("2026-06-20T00:00:00.000Z"),
-            completed_at: Some(ts("2026-06-20T00:00:01.000Z")),
-            erasure_receipt_ref: Some("ak:receipt:019a7360-0000-7000-8000-000000000007".to_owned()),
-            legal_hold_ref: None,
-            failure_reason_code: None,
-        }),
+        deletion_audit: None,
+    }
+}
+
+fn completed_deletion_audit() -> CallRecordingDeletionAudit {
+    CallRecordingDeletionAudit {
+        trigger: CallRecordingDeletionTrigger::RetentionExpiry,
+        status: CallRecordingDeletionStatus::Completed,
+        requested_by: None,
+        trigger_event_id: None,
+        requested_at: ts("2026-06-20T00:00:00.000Z"),
+        completed_at: Some(ts("2026-06-20T00:00:01.000Z")),
+        erasure_receipt_ref: Some("ak:receipt:019a7360-0000-7000-8000-000000000007".to_owned()),
+        legal_hold_ref: None,
+        failure_reason_code: None,
     }
 }
 
@@ -348,35 +352,37 @@ fn value_has_backend_direct_ref(value: &Value) -> bool {
     }
 }
 
-fn evaluate_recording_result_artifact_shape(
-    value: Value,
-    deletion_completed: bool,
-) -> std::result::Result<(), &'static str> {
+fn evaluate_recording_result_artifact_shape(value: Value) -> std::result::Result<(), &'static str> {
     if value_has_backend_direct_ref(&value) {
         return Err(arkret_wire::ReasonCode::RECORDING_ARTIFACT_PIPELINE_BYPASSED);
     }
     let payload: CallStatePayload =
         serde_json::from_value(value).map_err(|_| arkret_wire::ErrorCode::SCHEMA_VIOLATION)?;
     payload.validate_recording_result_artifact()?;
-    let artifact = payload
+    if payload
         .recording_transition
         .as_ref()
-        .and_then(|transition| transition.capture_metadata.as_ref())
-        .and_then(|result| result.artifact.as_ref())
-        .ok_or(arkret_wire::ErrorCode::SCHEMA_VIOLATION)?;
-    if deletion_completed {
-        let audit = artifact
-            .deletion_audit
-            .as_ref()
-            .ok_or(arkret_wire::ErrorCode::SCHEMA_VIOLATION)?;
-        if audit.status != CallRecordingDeletionStatus::Completed
-            || audit
-                .erasure_receipt_ref
-                .as_deref()
-                .is_none_or(str::is_empty)
-        {
-            return Err(arkret_wire::ErrorCode::SCHEMA_VIOLATION);
-        }
+        .is_none_or(|transition| transition.to != CallRecordingState::Ready)
+    {
+        return Err(arkret_wire::ErrorCode::SCHEMA_VIOLATION);
+    }
+    Ok(())
+}
+
+// Deletion is a separate service audit, never a rewrite of the accepted Ready event.
+fn validate_completed_deletion(
+    ready: &CallRecordingArtifact,
+    audit: Option<&CallRecordingDeletionAudit>,
+) -> std::result::Result<(), &'static str> {
+    let audit = audit.ok_or(arkret_wire::ErrorCode::SCHEMA_VIOLATION)?;
+    if audit.status != CallRecordingDeletionStatus::Completed
+        || audit
+            .erasure_receipt_ref
+            .as_deref()
+            .is_none_or(str::is_empty)
+        || Some(audit.trigger) != ready.retention.deletion_trigger
+    {
+        return Err(arkret_wire::ErrorCode::SCHEMA_VIOLATION);
     }
     Ok(())
 }
@@ -405,16 +411,14 @@ pub fn run_recording_result_artifact_shape_vector() -> Result<()> {
     {
         bail!("recording wire fixture lost its exact ciphertext STREAM geometry");
     }
-    evaluate_recording_result_artifact_shape(
-        serde_json::to_value(ready_call_state_payload(Some(valid))).unwrap(),
-        true,
-    )
+    evaluate_recording_result_artifact_shape(serde_json::to_value(ready_call_state_payload(
+        Some(valid.clone()),
+    ))?)
     .map_err(|code| anyhow::anyhow!("valid recording control rejected before mutations: {code}"))?;
 
-    match evaluate_recording_result_artifact_shape(
-        serde_json::to_value(ready_call_state_payload(None)).unwrap(),
-        false,
-    ) {
+    match evaluate_recording_result_artifact_shape(serde_json::to_value(ready_call_state_payload(
+        None,
+    ))?) {
         Err(code) if code == arkret_wire::ErrorCode::SCHEMA_VIOLATION => {}
         other => bail!("ready recording without artifact must be schema_violation, got {other:?}"),
     }
@@ -423,7 +427,7 @@ pub fn run_recording_result_artifact_shape_vector() -> Result<()> {
         serde_json::to_value(ready_call_state_payload(Some(valid_recording_artifact()))).unwrap();
     direct_result["recording_transition"]["capture_metadata"]["recording_url"] =
         json!("https://s3.amazonaws.com/bucket/recording.mp4");
-    match evaluate_recording_result_artifact_shape(direct_result, false) {
+    match evaluate_recording_result_artifact_shape(direct_result) {
         Err(code) if code == arkret_wire::ReasonCode::RECORDING_ARTIFACT_PIPELINE_BYPASSED => {}
         other => bail!("backend direct result URL must be pipeline bypass, got {other:?}"),
     }
@@ -432,46 +436,42 @@ pub fn run_recording_result_artifact_shape_vector() -> Result<()> {
         serde_json::to_value(ready_call_state_payload(Some(valid_recording_artifact()))).unwrap();
     direct_artifact["recording_transition"]["capture_metadata"]["artifact"]["destination"] =
         json!("livekit://egress/recording-1");
-    match evaluate_recording_result_artifact_shape(direct_artifact, false) {
+    match evaluate_recording_result_artifact_shape(direct_artifact) {
         Err(code) if code == arkret_wire::ReasonCode::RECORDING_ARTIFACT_PIPELINE_BYPASSED => {}
         other => {
             bail!("backend direct artifact destination must be pipeline bypass, got {other:?}")
         }
     }
 
-    let mut missing_audit = valid_recording_artifact();
-    missing_audit.deletion_audit = None;
-    let missing_audit =
-        serde_json::to_value(ready_call_state_payload(Some(missing_audit))).unwrap();
-    evaluate_recording_result_artifact_shape(missing_audit.clone(), false).map_err(|code| {
-        anyhow::anyhow!("ready artifact without completed-deletion claim rejected: {code}")
-    })?;
-    match evaluate_recording_result_artifact_shape(missing_audit, true) {
+    let audit = completed_deletion_audit();
+    cotest_test_support::wire::validate_spec_json_value(
+        "schemas/call-recording-artifact.schema.json#/$defs/call_recording_deletion_audit",
+        &serde_json::to_value(&audit)?,
+    )?;
+    validate_completed_deletion(&valid, Some(&audit))
+        .map_err(|code| anyhow::anyhow!("valid service deletion audit rejected: {code}"))?;
+    let mut premature = valid.clone();
+    premature.deletion_audit = Some(audit.clone());
+    premature.validate()?;
+    match evaluate_recording_result_artifact_shape(serde_json::to_value(ready_call_state_payload(
+        Some(premature),
+    ))?) {
         Err(code) if code == arkret_wire::ErrorCode::SCHEMA_VIOLATION => {}
-        other => bail!("completed deletion without deletion_audit must fail closed, got {other:?}"),
+        other => bail!("Ready cannot claim a completed deletion, got {other:?}"),
     }
-
-    let mut missing_receipt = valid_recording_artifact();
-    missing_receipt
-        .deletion_audit
-        .as_mut()
-        .unwrap()
-        .erasure_receipt_ref = None;
-    match evaluate_recording_result_artifact_shape(
-        serde_json::to_value(ready_call_state_payload(Some(missing_receipt))).unwrap(),
-        true,
-    ) {
-        Err(code) if code == arkret_wire::ErrorCode::SCHEMA_VIOLATION => {}
-        other => {
-            bail!("completed deletion without erasure_receipt_ref must fail closed, got {other:?}")
+    let mut missing_receipt = audit;
+    missing_receipt.erasure_receipt_ref = None;
+    for invalid in [None, Some(&missing_receipt)] {
+        match validate_completed_deletion(&valid, invalid) {
+            Err(code) if code == arkret_wire::ErrorCode::SCHEMA_VIOLATION => {}
+            other => bail!("completed deletion requires audit and erasure receipt, got {other:?}"),
         }
     }
-
-    evaluate_recording_result_artifact_shape(
-        serde_json::to_value(ready_call_state_payload(Some(valid_recording_artifact()))).unwrap(),
-        true,
-    )
-    .map_err(|code| anyhow::anyhow!("valid recording artifact unexpectedly rejected: {code}"))?;
+    let mut invalid_artifact = valid;
+    invalid_artifact.deletion_audit = Some(missing_receipt);
+    if invalid_artifact.validate().is_ok() {
+        bail!("the SDK accepted a deletion audit without an erasure receipt");
+    }
 
     for terminal_from in ["ready", "failed"] {
         let mut from_terminal =

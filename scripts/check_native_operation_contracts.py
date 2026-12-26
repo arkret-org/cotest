@@ -158,8 +158,8 @@ def account_identity_creation(evidence):
     require(onboarding == evidence["onboarding"] and
             onboarding["handoff_request_id"] == handoff["request_body"]["request_id"] and
             onboarding["account_subject"] == handoff["response_body"]["account_subject"] and
-            onboarding["binding"] == {"state": "bound", "principal_id": register["request_body"]["principal_id"],
-                                       "did": register["request_body"]["did"]},
+            onboarding["binding"] == {"state": "bound", "principal_id": register["request_body"]["identity_creation"]["control_proof"]["principal_id"],
+                                       "did": register["request_body"]["identity_creation"]["control_proof"]["did"]},
             "onboarding projection is not the exact accepted account binding")
     require(decoded_json(originals["handoff_original_bytes_base64url"]) ==
             originals["handoff_original"] == handoff["response_body"], "handoff original changed")
@@ -202,7 +202,7 @@ def account_identity_creation(evidence):
             "ak:session_grant:" + stored["grant_id"] == metadata["id"] == issued["session_grant_id"] and
             stored["issuer_id"] == metadata["issuer_id"] == issued["issuer_id"] == issuer and
             metadata["account_id"] == issued["account_id"] == account and
-            account["principal_id"] == register["request_body"]["principal_id"] and
+            account["principal_id"] == register["request_body"]["identity_creation"]["control_proof"]["principal_id"] and
             stored["audience_id"] == metadata["audience_id"] == issued["audience_id"] == initial["audience_id"] == issuer,
             "registration receipt has no independent issuer/Account/audience/UUIDv7 binding")
     holder = json.loads(initial["session_public_key"])
@@ -1151,7 +1151,7 @@ def identity_reservations(evidence):
             sealed_registration_matches(records[0], challenge) and evidence["binding_replay"]==challenge and
             records[0]["register_request_digest"]=="sha256:"+canonical_digest(bind) and
             records[0]["principal_registration_anchor"]==creation["principal_registration_anchor"] and
-            bind["did"]==native["did"] and bind["principal_id"]==anchor["principal_id"] and
+            creation["control_proof"]["did"]==native["did"] and creation["control_proof"]["principal_id"]==anchor["principal_id"] and
             anchor["did_version_id"]==native["operation"]["versionId"] and
             anchor["method_history_head"]=="sha256:"+canonical_digest(native["operation"]) and
             anchor["control_key_digest"]==creation["control_proof"]["control_key_digest"] and
@@ -1838,7 +1838,7 @@ def mimi_message(evidence):
     signing_bytes = (transcript["context"] + "\n" + json.dumps(
         transcript, ensure_ascii=False, sort_keys=True, separators=(",", ":"))).encode()
     require("context" not in receipt and receipt == evidence["response"]["content_mapping_receipt"] and
-            receipt["mapped_event_id"] == event["event_id"] == evidence["response"]["event_id"] and
+            receipt["mapped_event_id"] == event["event_id"] and "event_id" not in evidence["response"] and
             receipt["original_envelope_digest"] == "sha256:" + canonical_digest(request) and
             receipt["mimi_room_uri"] == binding["mimi_room_uri"] and
             receipt["proof"]["payload_digest"] == "sha256:" + hashlib.sha256(signing_bytes).hexdigest() and
@@ -2354,7 +2354,7 @@ def call_invitation(evidence):
         authorize = evidence[name]
         require(authorize["event"]["kind"] == "ak.device.authorize" and authorize["event"]["actor_id"] == actor and
                 authorize["commit"]["event_id"] == authorize["event"]["event_id"] and
-                any(row["register_request"]["principal_id"] == actor["account_id"]["principal_id"] and
+                any(row["register_request"]["identity_creation"]["control_proof"]["principal_id"] == actor["account_id"]["principal_id"] and
                     row["station_resolution"]["service_id"] == actor["account_id"]["station_id"] and
                     row["register_request"]["identity_creation"]["pcr_genesis_unit"]["events"][1] == authorize["event"]
                     for row in evidence["observations"]["accepted_identity_material"]),

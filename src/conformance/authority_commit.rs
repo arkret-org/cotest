@@ -860,7 +860,6 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
     };
 
     let bundle = RealmAuthorityBundle {
-        realm_id: realm_id.clone(),
         genesis_event,
         genesis_commit,
         producer_signer_fact: None,
@@ -1163,7 +1162,7 @@ fn commit_governance_generation_is_current(
         .validate_shape()
         .map_err(|error| anyhow!("authority bundle is invalid: {error}"))?;
     ensure!(
-        commit.realm_id() == Some(&bundle.realm_id),
+        commit.realm_id() == Some(&bundle.current_assertion.realm_id),
         "commit belongs to another Realm"
     );
     ensure!(

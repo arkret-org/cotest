@@ -3573,8 +3573,14 @@ try {
     if (-not $SkipBuild) {
         # Source inspection stays offline. Prepare all selected Rust workspace
         # locks first so new pinned Git dependencies work on a cold machine.
-        $cargoDependencyRoots = @($sourceFreezePaths.Values | Where-Object {
-            $_ -and (Test-Path -LiteralPath (Join-Path $_ 'Cargo.toml') -PathType Leaf)
+        # Keep the source inventory intact, but only prepare the standalone
+        # Savfox lock when the runner actually starts that workspace.
+        $cargoDependencyRoots = @(foreach ($name in $sourceFreezePaths.Keys) {
+            if ($name -eq 'savfox' -and -not $StartSavfox) { continue }
+            $root = $sourceFreezePaths[$name]
+            if ($root -and (Test-Path -LiteralPath (Join-Path $root 'Cargo.toml') -PathType Leaf)) {
+                $root
+            }
         })
         Initialize-LockedCargoDependencyCache -RepositoryRoots $cargoDependencyRoots
     }

@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use anyhow::{Result, anyhow, ensure};
 use arkret::{
-    DidCoreId, EventId, Hash, MlsGovernanceBindingPayload, RealmId, ScopeRef, Sidecar,
+    DidCoreId, EventId, MlsGovernanceBindingPayload, RealmId, ScopeRef, Sidecar,
     SidecarEventExchangeBinding, SidecarExchangeControl, SidecarExchangeProjection,
     SidecarViewState,
 };
@@ -259,6 +259,26 @@ pub(super) fn run_access() -> Result<super::SuiteExecutionResult> {
                 .all(|k| input["observed"][*k] == 0);
                 json!({"conformant":clean})
             }
+            Some(VECTOR_ID_SIDECAR_REVOKE_FAIL_CLOSED)
+                if input.get("control_position").is_some() =>
+            {
+                let number = |field: &str| {
+                    input[field]
+                        .as_u64()
+                        .ok_or_else(|| anyhow!("{id} missing {field}"))
+                };
+                let visible = match input["reader"].as_str() {
+                    Some("controller") => true,
+                    Some("agent") => {
+                        input["active"] == true
+                            && input["consumed"] == true
+                            && number("cursor_generation")? == number("current_generation")?
+                            && number("control_position")? >= number("readable_floor")?
+                    }
+                    _ => return Err(anyhow!("{id} unknown Sidecar reader")),
+                };
+                json!({"visible":visible,"exact":if visible { "present" } else { "not_found" }})
+            }
             Some(VECTOR_ID_SIDECAR_REVOKE_FAIL_CLOSED) => {
                 let active = input["accepted"] == "active";
                 json!({"delivery":active,"execution":active,"write":active,"exchange_open":input["exchange_open"]})
@@ -306,7 +326,17 @@ pub(super) fn run_access() -> Result<super::SuiteExecutionResult> {
             assertions: 1,
         });
     }
-    ensure!(cases.len() == 26);
+    ensure!(cases.len() == 32);
+    for name in [
+        "controller_complete_history",
+        "agent_reentry_pre_floor",
+        "agent_current_floor",
+        "agent_old_cursor",
+        "agent_missing_consume",
+        "agent_removed",
+    ] {
+        ensure!(ids.contains(name), "missing Sidecar history case {name}");
+    }
     Ok(super::SuiteExecutionResult {
         entrypoint: "ak.suite.sidecar.access.v1",
         fixture: FILE,

@@ -370,12 +370,24 @@ impl Ledger {
         )?;
         let canonical = bytes(request)?;
         if let Some((original, outcome)) = &self.issued {
-            return if original == &canonical {
-                Ok(outcome.clone())
-            } else {
-                Err("duplicate_conflict".into())
-            };
+            check(original == &canonical, "duplicate_conflict")?;
+            check(
+                instant(&source["now"])? < instant(&outcome["issued_session"]["expires_at"])?,
+                "session_grant_replay_expired",
+            )?;
+            return Ok(outcome.clone());
         }
+        check(
+            &source["fetched_receipt"] == r,
+            "server-fetched receipt differs from the accepted original",
+        )?;
+        let qualified = &kat["qualified_inputs"];
+        check(
+            source["candidate_method"] == qualified["candidate_method"]
+                && source["candidate_public_key"] == qualified["candidate_public_key"],
+            "completion signer differs from the accepted candidate",
+        )?;
+        verify_receipt(r, qualified)?;
         check(
             source["account_state"] == "active"
                 || (source["account_state"] == "deactivated"
@@ -582,8 +594,14 @@ pub(super) fn check_freeze_and_atomic_effects(kat: &Value) -> Result<(), String>
         "different transaction on the old basis left CAS residue",
     )?;
     let mut expired = kat["completion_qualified_inputs"].clone();
-    expired["now"] = json!("2099-01-01T00:00:00.000Z");
     let request = &kat["completion_request"];
+    expired["now"] = request["accepted_device_possession_proof"]["expires_at"].clone();
+    let mut substituted = kat["completion_qualified_inputs"].clone();
+    substituted["fetched_receipt"]["signature_proof"]["signature"] = json!("A".repeat(86));
+    check(
+        ledger.complete(request, &substituted, kat).is_err() && ledger.issued.is_none(),
+        "completion accepted a changed server-fetched receipt",
+    )?;
     check(
         ledger.complete(request, &expired, kat).is_err() && ledger.issued.is_none(),
         "unaccepted expired completion occupied issuance",
@@ -592,7 +610,16 @@ pub(super) fn check_freeze_and_atomic_effects(kat: &Value) -> Result<(), String>
     let issued = ledger.issued.clone();
     check(
         ledger.complete(request, &expired, kat)? == first && ledger.issued == issued,
-        "accepted completion expiry minted another outcome",
+        "proof expiry changed the live issued outcome",
+    )?;
+    let mut grant_expired = expired.clone();
+    grant_expired["now"] = first["issued_session"]["expires_at"].clone();
+    check(
+        ledger
+            .complete(request, &grant_expired, kat)
+            .is_err_and(|error| error == "session_grant_replay_expired")
+            && ledger.issued == issued,
+        "expired grant replayed or reissued",
     )?;
     expired["current_device_active"] = json!(false);
     check(
@@ -697,7 +724,8 @@ pub(super) fn cases(kat: &Value, cases: &[Value]) -> Result<Vec<ReferenceProject
                     )?;
                     let first = ledger.complete(&request, &current, kat)?;
                     current["account_state"] = json!("active");
-                    current["now"] = json!("2099-01-01T00:00:00.000Z");
+                    current["now"] =
+                        request["accepted_device_possession_proof"]["expires_at"].clone();
                     check(
                         ledger.complete(&request, &current, kat)? == first,
                         "completion response loss minted another outcome",

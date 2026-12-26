@@ -336,7 +336,7 @@ async fn the_canonical_chain_founds_a_principal_end_to_end() {
         "grant account id names a different Station"
     );
     assert_eq!(
-        principal.outcome.principal_id, account_id.principal_id,
+        principal.outcome.binding_receipt.principal_id, account_id.principal_id,
         "register outcome and grant name different principals"
     );
 

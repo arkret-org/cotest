@@ -420,7 +420,7 @@ impl ProvisionEvidence {
         genesis: &Event,
     ) -> Result<()> {
         ensure!(
-            prepared.principal_control_realm_id == genesis.require_realm_id()?
+            prepared.principal_control_realm_id() == genesis.require_realm_id()?
                 && prepared.genesis_event.event == *genesis,
             "provision did not freeze the content-bound genesis"
         );
@@ -445,7 +445,7 @@ impl ProvisionEvidence {
             "accepted inception published a future Agent PCR service"
         );
         self.forward_assertions += 1;
-        self.invisible(controller, &prepared.agent_id).await?;
+        self.invisible(controller, prepared.agent_id()?).await?;
 
         let before = self.snapshot().await?;
         let problem = crate::harness::expect_api_error(
@@ -467,7 +467,7 @@ impl ProvisionEvidence {
         ensure!(
             self.state(
                 &genesis.require_realm_id().expect("Realm event"),
-                &prepared.agent_id
+                prepared.agent_id()?
             )
             .await?
             .is_none(),
@@ -532,7 +532,7 @@ impl ProvisionEvidence {
             .event
             .require_realm_id()?
             .to_string();
-        let agent = original.agent_id.to_string();
+        let agent = original.agent_id()?.to_string();
         let event_id = original.provision_event.event.event_id.to_string();
         let url = self.database_url.clone();
         let projections: bool = tokio::task::spawn_blocking(move || -> Result<_> {
@@ -651,7 +651,7 @@ impl ProvisionEvidence {
         let did = Did::new(format!("did:key:{public}"))?;
         let agent_id = arkret_wire::project_did_to_core_id(&did)?;
         ensure!(
-            agent_id != original.agent_id,
+            &agent_id != original.agent_id()?,
             "PCR collision requires another Agent"
         );
         let slug = "genesis-claim-collision".to_owned();
@@ -665,7 +665,7 @@ impl ProvisionEvidence {
                 &account_id.principal_id,
                 &principal.pcr_realm_id,
                 &agent_id,
-                &original.principal_control_realm_id,
+                &original.principal_control_realm_id(),
                 &slug,
                 &scope_digest,
                 arkret_models_identity::handle::HandleVisibility::Private,
@@ -684,11 +684,10 @@ impl ProvisionEvidence {
         ensure!(
             candidate.event_id != provision_event.event_id
                 && candidate.payload["principal_control_realm_id"]
-                    == original.principal_control_realm_id.as_str(),
+                    == original.principal_control_realm_id().as_str(),
             "second provision is not a distinct content-bound claim of the same PCR id"
         );
         let mut request = original.clone();
-        request.agent_id = agent_id;
         request.did = arkret_wire::DidKey::new(did.as_str()).map_err(anyhow::Error::msg)?;
         request.slug = slug;
         request.provision_event = arkret_wire::EventAdmissionSubmission::new(candidate);

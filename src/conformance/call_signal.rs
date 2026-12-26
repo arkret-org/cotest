@@ -388,14 +388,17 @@ pub fn run_outer_metadata_minimal_vector() -> Result<()> {
         }
     }
 
-    // `session` tops out at 120 seconds; the `setup` TTL above it must not be
-    // reachable by relabelling the class.
+    // The session ceiling is inclusive. Validate the registered rejection
+    // independently of its human-readable diagnostic.
+    signed_call_signal_envelope(SignalClass::Session, 120, &signing_key)?.validate_structural()?;
     let over_ttl = signed_call_signal_envelope(SignalClass::Session, 121, &signing_key)?;
     let error = over_ttl
         .validate_structural()
         .err()
         .ok_or_else(|| anyhow!("a 121s `session` signal must exceed the class TTL ceiling"))?;
-    if !format!("{error}").contains("signal_ttl_out_of_range") {
+    if error.error_code() != Some(arkret_wire::ErrorCode::InvalidRequest)
+        || error.reason_code() != Some(arkret_wire::ReasonCode::SignalTtlOutOfRange)
+    {
         bail!("class TTL overflow must report signal_ttl_out_of_range, got: {error}");
     }
     Ok(())

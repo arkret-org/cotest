@@ -201,7 +201,6 @@ fn verified_commit() -> (StreamCommit, VerifiedStreamCommit) {
     )
     .unwrap();
     let bundle = RealmAuthorityBundle {
-        realm_id: event.require_realm_id().unwrap().clone(),
         genesis_event: event,
         genesis_commit: commit.clone(),
         producer_signer_fact: None,

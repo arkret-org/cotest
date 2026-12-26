@@ -36,7 +36,7 @@ impl Organization {
             .expect("verified Org full Account")
     }
     pub fn realm(&self) -> &RealmId {
-        &self.bundle.realm_id
+        &self.bundle.current_assertion.realm_id
     }
 }
 

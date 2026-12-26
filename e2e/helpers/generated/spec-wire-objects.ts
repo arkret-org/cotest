@@ -5748,7 +5748,22 @@ export type SidecarEnsureResponseBody = {
     }>;
   };
   "claimed_agent_keypackages": Array<{
-    "claims": unknown[];
+    "claims": Array<{
+      "actor_id"?: {
+        "kind": "account";
+        [key: string]: unknown;
+      } | {
+        "kind": "realm";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    } | {
+      "actor_id"?: {
+        "kind": "account";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    }>;
     "claim_receipt": {
       "claim_request_token": string;
       "request_digest": string;
@@ -6236,7 +6251,22 @@ export type SidecarEnsureResponseBody = {
     }>;
   };
   "claimed_agent_keypackages": Array<{
-    "claims": unknown[];
+    "claims": Array<{
+      "actor_id"?: {
+        "kind": "account";
+        [key: string]: unknown;
+      } | {
+        "kind": "realm";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    } | {
+      "actor_id"?: {
+        "kind": "account";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    }>;
     "claim_receipt": {
       "claim_request_token": string;
       "request_digest": string;

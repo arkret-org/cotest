@@ -159,6 +159,7 @@ fn agent_evidence_contract() -> Result<SuiteExecutionResult> {
 const EVENT_ACCEPTANCE: &str = "ak.suite.event.atomic_acceptance.v1";
 const EVENT_SECTIONS: &[&str] = &[
     "/event_cases",
+    "/initial_placement_cases",
     "/discussion_writes/cases",
     "/read_cursor_merge",
 ];
@@ -211,11 +212,19 @@ fn direct_signal_contract() -> Result<SuiteExecutionResult> {
 
 const ATOMIC_UNITS: &str = "ak.suite.state.registered_atomic_units.v1";
 const APPLET_MANAGEMENT: &str = "ak.suite.applet.management_source.v1";
+const APPLET_COMMAND_DISCOVERY: &str = "ak.suite.applet.command_discovery.v1";
 
 // The reference model supplies contract observations only. Registering this as
 // Runner::Cases keeps it out of production and live decision-point credit.
 fn applet_management_contract() -> Result<SuiteExecutionResult> {
     run_reference_contract(APPLET_MANAGEMENT, "applet-management-source-fixture.json")
+}
+
+fn applet_command_discovery_contract() -> Result<SuiteExecutionResult> {
+    run_reference_contract(
+        APPLET_COMMAND_DISCOVERY,
+        "applet-command-discovery-fixture.json",
+    )
 }
 
 fn atomic_units_contract() -> Result<SuiteExecutionResult> {
@@ -332,6 +341,7 @@ const RUNNERS: &[(&str, Runner)] = &[
     (AGENT_EVIDENCE, Runner::CasesAcross { run: agent_evidence_contract, pointers: AGENT_SECTIONS }),
     (EVENT_ACCEPTANCE, Runner::CasesAcross { run: event_acceptance_contract, pointers: EVENT_SECTIONS }),
     (APPLET_MANAGEMENT, Runner::Cases(applet_management_contract)),
+    (APPLET_COMMAND_DISCOVERY, Runner::Cases(applet_command_discovery_contract)),
     (MANAGED_ACTOR_AUTHORITY, Runner::Cases(managed_actor_contract)),
     (REVOKE_ATOMIC, Runner::Cases(revoke_contract)),
     (LIGHTWEIGHT_GHOST, Runner::Cases(lightweight_ghost_contract)),
@@ -1366,7 +1376,7 @@ mod tests {
         let mut declared = case_sections(&fixture, AGENT_SECTIONS)?;
         declared.reverse();
         result.assert_complete_against_cases(&declared)?;
-        ensure!(result.cases.len() == 25);
+        ensure!(result.cases.len() == 24);
         Ok(())
     }
 
@@ -1377,7 +1387,7 @@ mod tests {
         let mut declared = case_sections(&fixture, EVENT_SECTIONS)?;
         declared.reverse();
         result.assert_complete_against_cases(&declared)?;
-        ensure!(result.cases.len() == 137);
+        ensure!(result.cases.len() == 138);
         Ok(())
     }
 
@@ -1429,6 +1439,7 @@ mod tests {
             direct_signal_contract,
             atomic_units_contract,
             applet_management_contract,
+            applet_command_discovery_contract,
         ] {
             let result = run()?;
             let mut fixture = super::super::load_fixture_value(result.fixture)?;
@@ -1482,7 +1493,7 @@ mod tests {
             *count += 1;
         }
         ensure!(counts.len() == 8 && counts.values().all(|n| *n > 0));
-        ensure!(counts.get("named_suite") == Some(&108));
+        ensure!(counts.get("named_suite") == Some(&107));
         println!(
             "{}",
             serde_json::json!({"inventory":counts,"execution_credit":false})
@@ -1867,7 +1878,7 @@ mod tests {
         else {
             return Err(anyhow!("Strand Watch returned no per-case results"));
         };
-        ensure!(execution.cases.len() == 62);
+        ensure!(execution.cases.len() == 65);
         println!("[named-watch] {execution:#?}");
         Ok(())
     }

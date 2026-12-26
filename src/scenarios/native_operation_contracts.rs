@@ -287,6 +287,11 @@ mod tests {
             ),
             (
                 ServiceOperationId::SELF_AGENT_ACTION_REQUEST_COMMAND_SETTLE_V1,
+                Some("request_id"),
+                Some("decision"),
+            ),
+            (
+                ServiceOperationId::PEER_AGENT_ACTION_REQUEST_COMMAND_SETTLE_V1,
                 Some("attestation"),
                 Some("decision"),
             ),

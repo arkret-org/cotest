@@ -958,7 +958,7 @@ pub(super) fn submit_participation_selection(case: &Value) -> Result<()> {
     let selection: AgentParticipationSetPayload = serde_json::from_value(payload.clone())?;
     let authored = world.author_payload(case, payload)?;
     let mut station = Station::default();
-    let operation = required_str(case, "operation_id")?;
+    let operation = required_str(case, "operation")?;
     let submit = |station: &mut Station| {
         station.submit(&world, operation, &authored.caller, &authored.event)
     };
@@ -1121,7 +1121,7 @@ fn run_case(world: &World, case_name: &str, variants: &[&Value]) -> Result<usize
                     other => bail!("{name}: unknown retry_bytes {other}"),
                 };
                 (
-                    variant["operation_id"]
+                    variant["operation"]
                         .as_str()
                         .unwrap_or(operation)
                         .to_owned(),
@@ -1129,7 +1129,7 @@ fn run_case(world: &World, case_name: &str, variants: &[&Value]) -> Result<usize
                 )
             }
             None => (
-                required_str(variant, "operation_id")?.to_owned(),
+                required_str(variant, "operation")?.to_owned(),
                 world.author(variant)?,
             ),
         };

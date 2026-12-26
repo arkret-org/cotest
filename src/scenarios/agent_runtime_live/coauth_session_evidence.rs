@@ -1118,7 +1118,7 @@ mod operation_error_tests {
         if let Some(reason) = reason {
             value["reason_code"] = serde_json::json!(reason);
             if reason == "human_approval_required" {
-                value["approval_request_id"] =
+                value["approval_request_handle"] =
                     serde_json::json!("opaque_metadata_contract_request");
             }
         }

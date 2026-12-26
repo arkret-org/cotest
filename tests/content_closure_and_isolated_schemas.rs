@@ -10,6 +10,9 @@ use arkret_models_collaboration::sidecar::SidecarExchangeControl;
 use arkret_models_collaboration::signal_plaintext::TypingPlaintext;
 use arkret_models_collaboration::synthesis_collab_signal::SynthesisCollabSignalPlaintext;
 use arkret_models_crypto::recovery_policy::RecoveryPolicySummary;
+use arkret_models_crypto::{
+    RecoveryCreateResponseBody, RecoveryTransactionCompletion, RecoveryTransactionCreateRequestBody,
+};
 use arkret_models_kernel::governance::realm_invite_link::RealmInviteLinkToken;
 use arkret_policy::grant_authority::AuthorityError;
 use arkret_wire::{BlobRef, SchemaId};
@@ -286,7 +289,9 @@ fn recovery_policy_summary_rejects_any_mirror_field_drift() {
         "policy": policy_json,
         "methods": []
     });
-    let valid: RecoveryPolicySummary = serde_json::from_value(summary_json.clone()).unwrap();
+    let mut valid: RecoveryPolicySummary = serde_json::from_value(summary_json.clone()).unwrap();
+    valid.validate_shape().unwrap();
+    valid.recovery_policy_ref = None;
     valid.validate_shape().unwrap();
 
     for (mutated_field, bad_val) in [
@@ -294,22 +299,84 @@ fn recovery_policy_summary_rejects_any_mirror_field_drift() {
             "policy_id",
             json!("ak:policy:01904100-0000-7000-8000-000000000099"),
         ),
+        (
+            "account_id",
+            json!({"principal_id": "ak:did_core:web:bob.example", "station_id": "ak:did_core:web:station.example"}),
+        ),
         ("policy_revision", json!(3)),
         ("trust_domain", json!("ak:trust_domain:evil.example")),
+        (
+            "supersedes_id",
+            json!("ak:policy:01904100-0000-7000-8000-000000000009"),
+        ),
         ("issued_at", json!("2026-12-25T00:01:00.000Z")),
         ("expires_at", json!("2027-12-26T00:00:00.000Z")),
+        ("methods", json!([{"kind":"did_root"}])),
         (
             "recovery_policy_ref",
             json!({"policy_id": "ak:policy:01904100-0000-7000-8000-000000000099", "policy_revision": 2}),
         ),
+        (
+            "recovery_policy_ref",
+            json!({"policy_id": policy_json["policy_id"], "policy_revision": 3}),
+        ),
     ] {
         let mut drifted = summary_json.clone();
         drifted[mutated_field] = bad_val;
-        let parsed: std::result::Result<RecoveryPolicySummary, _> = serde_json::from_value(drifted);
-        if let Ok(summary) = parsed {
+        if mutated_field != "recovery_policy_ref" {
+            drifted
+                .as_object_mut()
+                .unwrap()
+                .remove("recovery_policy_ref");
+        }
+        let summary: RecoveryPolicySummary = serde_json::from_value(drifted).unwrap();
+        assert!(
+            summary.validate_shape().is_err(),
+            "drifted mirror field `{mutated_field}` must fail RecoveryPolicySummary::validate_shape"
+        );
+    }
+}
+
+#[test]
+fn recovery_create_binds_response_and_attestation_to_request_receipt() {
+    let fixture = arkret_schema_conformance::spec_json_artifact(
+        "fixtures/security-transaction-resilience-fixture.json",
+    )
+    .unwrap();
+    let kat = &fixture["single_submit_recovery_kat"];
+    let request = RecoveryTransactionCreateRequestBody::new(
+        serde_json::from_value(kat["receipt"].clone()).unwrap(),
+    )
+    .unwrap();
+    let expected: RecoveryTransactionCompletion =
+        serde_json::from_value(kat["expected_outcome"].clone()).unwrap();
+    let response = RecoveryCreateResponseBody::from_completion(&expected);
+    assert_eq!(
+        response.clone().into_verified_completion(&request).unwrap(),
+        expected
+    );
+    for (field, value) in [
+        (
+            "account_id",
+            json!({"principal_id": "ak:did_core:web:bob.example", "station_id": "ak:did_core:web:station.example"}),
+        ),
+        (
+            "transaction_id",
+            json!("ak:transaction:019ba000-0000-7000-8000-000000000099"),
+        ),
+    ] {
+        for nested in [false, true] {
+            let mut body = serde_json::to_value(&response).unwrap();
+            let target = if nested {
+                &mut body["completion_attestation"]
+            } else {
+                &mut body
+            };
+            target[field] = value.clone();
+            let changed: RecoveryCreateResponseBody = serde_json::from_value(body).unwrap();
             assert!(
-                summary.validate_shape().is_err(),
-                "drifted mirror field `{mutated_field}` must fail RecoveryPolicySummary::validate_shape"
+                changed.into_verified_completion(&request).is_err(),
+                "{field}, nested={nested}"
             );
         }
     }

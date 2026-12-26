@@ -326,7 +326,7 @@ async fn realm_review_governance(fixture: &Fixture, action: &str) {
     };
     let payload = PolicyActionStatePayload {
         policy_id: None,
-        action_id: Some(
+        policy_action_name: Some(
             arkret_wire::RealmPolicyActionId::new(format!(
                 "review_{}",
                 uuid::Uuid::now_v7().simple()

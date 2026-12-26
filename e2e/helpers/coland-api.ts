@@ -1286,7 +1286,7 @@ export async function acceptPreparedInviteApi(
   // Prepare is context, not a reservation: repeating it returns the same
   // authority bundle and the same Realm stream head, and reserves nothing.
   expect(prepared.request_id).toBe(input.request_id);
-  expect(prepared.authority_bundle?.realm_id).toBe(realmId);
+  expect(prepared.authority_bundle?.current_assertion.realm_id).toBe(realmId);
   const head = prepared.authority_bundle.current_assertion.realm_stream_head as CommitStreamHead;
   expect(head.stream_ref).toEqual({ kind: "realm", realm_id: realmId });
   expect(typeof head.stream_position).toBe("number");

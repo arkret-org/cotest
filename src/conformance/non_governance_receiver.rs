@@ -495,7 +495,6 @@ impl World {
         let handoff_id = handoff.handoff_id.clone();
         let chain_head = (change_commit.commit_id.clone(), 1);
         let bundle = RealmAuthorityBundle {
-            realm_id: realm_id.clone(),
             genesis_event,
             genesis_commit,
             producer_signer_fact: None,

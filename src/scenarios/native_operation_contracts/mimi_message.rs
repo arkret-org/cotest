@@ -126,9 +126,15 @@ pub(super) async fn exercise(
         "actual encrypted MIMI message refused: {status} {response}"
     );
     let typed: MimiSubmitMessageResponseBody = serde_json::from_value(response.clone())?;
+    typed.validate()?;
     let event_id = typed
-        .event_ref
-        .context("actual inbound MIMI mapping omitted its accepted Event")?;
+        .content_mapping_receipt
+        .context("actual inbound MIMI mapping omitted its signed receipt")?
+        .arkret_event_id;
+    ensure!(
+        event_id == original.event_id,
+        "MIMI receipt mapped a different Event"
+    );
     let committed = mls::accepted_full_view(&bob.client, &event_id).await?;
     ensure!(
         committed.event == original && committed.event.actual_signer() == &alice.actor,

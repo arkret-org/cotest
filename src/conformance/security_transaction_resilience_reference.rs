@@ -135,6 +135,7 @@ fn validate_fixture(fixture: &SecurityTransactionResilienceFixture) -> Result<()
     const EXPECTED_ASSERTIONS: &[&str] = &[
         "Recovery is one exact signed receipt containing two EventAdmissionSubmission slots; it has no prepare plan or outer terminal signature.",
         "Recovery success atomically creates distinct consecutive Commits, device/generation/session terminal and native content-recovery fence.",
+        "The existing completion operation obtains the original success closure server-side and verifies a fresh accepted-device PoP for the new holder.",
     ];
     let assertions = fixture
         .assertions
@@ -142,6 +143,9 @@ fn validate_fixture(fixture: &SecurityTransactionResilienceFixture) -> Result<()
         .map(String::as_str)
         .collect::<BTreeSet<_>>();
     let expected = EXPECTED_ASSERTIONS.iter().copied().collect::<BTreeSet<_>>();
+    if assertions.len() != fixture.assertions.len() {
+        return Err("duplicate resilience assertion".to_owned());
+    }
     if assertions != expected {
         let missing = expected
             .difference(&assertions)

@@ -932,9 +932,7 @@ pub(crate) fn owned_agent_request(
         device_seed,
     )?;
     Ok(AgentProvisionRequestBody {
-        agent_id,
         did: arkret_wire::DidKey::new(agent_did.as_str()).map_err(anyhow::Error::msg)?,
-        principal_control_realm_id: agent_pcr,
         slug,
         requested_scope: scope.clone(),
         provision_event: arkret_wire::EventAdmissionSubmission::new(provision_event),
@@ -966,8 +964,8 @@ pub(super) async fn provision_bound_agent(
     };
     let commit_body = owned_agent_request(server, controller, controller_account, label, scope)?;
     let agent_did = Did::new(commit_body.did.as_str())?;
-    let agent_account = AccountId::new(commit_body.agent_id.clone(), station);
-    let agent_pcr = commit_body.principal_control_realm_id.clone();
+    let agent_account = AccountId::new(commit_body.agent_id()?.clone(), station);
+    let agent_pcr = commit_body.principal_control_realm_id();
     let provision_event = &commit_body.provision_event.event;
     let genesis = &commit_body.genesis_event.event;
     let delegation = genesis.event_id.clone();
@@ -989,7 +987,7 @@ pub(super) async fn provision_bound_agent(
     let creation: arkret_models_kernel::events_payloads::realm::RealmCreatePayload =
         serde_json::from_value(serde_json::to_value(&genesis.payload)?)?;
     let digest = arkret_signatures::agent::agent_requested_scope_digest(
-        &commit_body.agent_id,
+        commit_body.agent_id()?,
         &controller_account.principal_id,
         scope,
     )?;
@@ -998,18 +996,17 @@ pub(super) async fn provision_bound_agent(
             .birth_anchor_assertion
             .as_ref()
             .context("missing Agent birth assertion")?,
-        &commit_body.agent_id,
+        commit_body.agent_id()?,
         controller_account,
         &creation.object.genesis_salt,
         &digest,
     )?;
     let head = arkret_canonical::sha256_digest(agent_did.as_str().as_bytes());
     ensure!(
-        complete.agent_id == commit_body.agent_id
+        &complete.agent_id == commit_body.agent_id()?
             && complete.agent_account_id == agent_account
             && complete.controller_account_id == *controller_account
             && complete.principal_control_realm_id == agent_pcr
-            && complete.did.as_str() == agent_did.as_str()
             && complete.initial_resolution.did == agent_did
             && complete.initial_resolution.version_id == format!("synthetic-did-{head}")
             && complete.initial_resolution.method_history_head == head,
@@ -1977,7 +1974,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     arkret::verify_keypackage_claim_outcome(&outcome, &station_resolution)?;
     let add_claim = outcome.claims[0].clone();
     ensure!(
-        add_claim.agent_id.as_ref() == Some(&agent.agent_account.principal_id)
+        add_claim.actor_id.signing_principal_id() == Some(&agent.agent_account.principal_id)
             && add_claim.agent_verification_method.as_ref() == Some(&agent.verification_method)
             && add_claim.agent_key_authorize_event_id.as_ref() == Some(&agent.key_authorization)
             && add_claim.keypackage_ref == add_keypackage.keypackage_ref.to_string(),
@@ -2215,8 +2212,6 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             "actor" => {
                 let record = &mut changed.claims[0];
                 record.actor_id = ActorId::account(controller_account.clone());
-                record.principal_id = Some(controller_account.principal_id.clone());
-                record.agent_id = Some(controller_account.principal_id.clone());
                 record.agent_verification_method = Some(controller_method.clone());
             }
             "station" => {

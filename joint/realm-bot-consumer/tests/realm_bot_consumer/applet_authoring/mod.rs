@@ -1681,7 +1681,7 @@ impl AppletAuthoringFactory {
             expected_identity: identity,
             expected_installation: installation,
             preview_subject_key: preview,
-            operation_id: operation.to_owned(),
+            operation: operation.to_owned(),
             idempotency_key: format!("contract-{}", uuid::Uuid::now_v7()),
             operation_approvals: None,
         }
@@ -1721,7 +1721,7 @@ fn finalized(
         },
         idempotency_record: coland_storage::IdempotencyRecord {
             authenticated_actor: input.admin_actor_id.clone(),
-            operation_id: input.operation_id.clone(),
+            operation: input.operation.clone(),
             idempotency_key: input.idempotency_key.clone(),
             request_hash: input.canonical_request_hash.to_string(),
             response_status: 201,

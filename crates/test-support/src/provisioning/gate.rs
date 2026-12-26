@@ -417,8 +417,8 @@ impl FoundedPrincipal {
         garth::validate_identity_creation_outcome(&self.outcome, &self.accepted_request)?;
         let grant = &self.outcome.issued_session;
         ensure!(
-            self.did == self.accepted_request.did.as_str()
-                && grant.account_id.principal_id == self.accepted_request.principal_id
+            self.did == self.outcome.binding_receipt.did.as_str()
+                && grant.account_id.principal_id == self.outcome.binding_receipt.principal_id
                 && grant.audience_id == grant.account_id.station_id
                 && grant.device_id.as_ref().map(|id| id.as_str()) == Some(self.device_id.as_str())
                 && self.event_verification_method == format!("{}#{}", self.did, self.device_id)
@@ -765,7 +765,7 @@ pub async fn submit_prepared_principal_registration(
         .context("bind registration outcome to its canonical request")?;
     let grant = &outcome.issued_session;
     ensure!(
-        grant.account_id.principal_id == accepted_request.principal_id
+        grant.account_id.principal_id == outcome.binding_receipt.principal_id
             && grant.account_id.station_id.as_str() == audience_id
             && grant.audience_id.as_str() == audience_id
             && grant.device_id.as_ref().map(|id| id.as_str()) == Some(device_id)

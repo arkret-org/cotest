@@ -699,7 +699,7 @@ pub(super) async fn run() -> Result<()> {
                 && authorize["payload"]["device_public_key_did"] == expected_did,
             "accepted native authorize differs from actual signing key"
         );
-        ensure!(observations.accepted_identity_material.iter().any(|material| material["register_request"]["principal_id"]==json!(account.principal_id) && material["station_resolution"]["service_id"]==json!(account.station_id) && material["register_request"]["identity_creation"]["pcr_genesis_unit"]["events"][1]==*authorize),"Device original is not in this full Account's actual accepted native founding unit");
+        ensure!(observations.accepted_identity_material.iter().any(|material| material["register_request"]["identity_creation"]["control_proof"]["principal_id"]==json!(account.principal_id) && material["station_resolution"]["service_id"]==json!(account.station_id) && material["register_request"]["identity_creation"]["pcr_genesis_unit"]["events"][1]==*authorize),"Device original is not in this full Account's actual accepted native founding unit");
         keys.push(arkret_signatures::PublicKeyMaterial::Ed25519Raw { bytes: public });
     }
     for original in artifact["originals"]

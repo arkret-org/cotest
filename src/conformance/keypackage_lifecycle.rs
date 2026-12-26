@@ -105,8 +105,74 @@ struct KeypackageLifecycleFixture {
     covers_vectors: Vec<String>,
     security_evidence: Vec<super::SecurityEvidenceRow>,
     unsigned_selector_transcripts: Vec<Value>,
+    upload_replay_cases: Vec<UploadReplayCase>,
     cases: Vec<Value>,
     expiry_security_case: ExpirySecurityCase,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UploadReplayCase {
+    case_id: String,
+    active: bool,
+    elapsed: u64,
+    body: Vec<Option<String>>,
+    expected: Value,
+    new_packages: usize,
+}
+
+fn validate_upload_replay(cases: &[UploadReplayCase]) -> Result<()> {
+    let mut inventory = BTreeSet::new();
+    let mut receipts = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for case in cases {
+        anyhow::ensure!(seen.insert(case.case_id.as_str()), "duplicate upload case");
+        let before = inventory.len();
+        let digest = arkret_canonical::canonical_sha256(&case.body)?;
+        let actual = if !case.active {
+            json!("denied")
+        } else if let Some((first, count)) = receipts.get(&digest).copied()
+            && case
+                .elapsed
+                .checked_sub(first)
+                .is_some_and(|age| age < 86_400)
+        {
+            json!(count)
+        } else {
+            let packages = case.body.iter().flatten().collect::<BTreeSet<_>>();
+            if case.body.is_empty()
+                || case
+                    .body
+                    .iter()
+                    .any(|item| item.as_ref().is_none_or(String::is_empty))
+            {
+                json!("invalid")
+            } else if packages.len() != case.body.len() || !packages.is_disjoint(&inventory) {
+                json!("duplicate")
+            } else {
+                inventory.extend(packages);
+                receipts.insert(digest, (case.elapsed, case.body.len()));
+                json!(case.body.len())
+            }
+        };
+        anyhow::ensure!(
+            actual == case.expected && inventory.len() - before == case.new_packages,
+            "KeyPackage upload {} returned {actual} with {} new packages",
+            case.case_id,
+            inventory.len() - before
+        );
+    }
+    for id in [
+        "first_batch",
+        "lost_receipt",
+        "authorization_changed",
+        "changed_body",
+        "outside_retention",
+        "malformed_member",
+    ] {
+        anyhow::ensure!(seen.contains(id), "missing upload replay case {id}");
+    }
+    Ok(())
 }
 
 /// The captured-Welcome evidence block of
@@ -167,6 +233,7 @@ fn validate_keypackage_lifecycle_fixture_metadata(
         bail!("keypackage lifecycle fixture suite drifted");
     }
 
+    validate_upload_replay(&fixture.upload_replay_cases)?;
     let covers = &fixture.covers_vectors;
     let cases = &fixture.cases;
 
@@ -282,7 +349,6 @@ fn claim_record_value(input: ClaimRecordInput<'_>) -> Value {
                 "station_id": "ak:did_core:webvh:z6mkfixtureservice"
             }
         },
-        "principal_id": principal_id.as_str(),
         "device_id": device_id.as_str(),
         "keypackage": "AQID",
         "capabilities": ["ak.content.v1"],

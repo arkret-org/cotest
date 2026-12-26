@@ -126,11 +126,22 @@ fn independent_domain_separated_digest(domain: &str, value: &Value) -> Result<St
 }
 
 fn validate_founding_transcript_vector(vector: &FoundingTranscriptVector) -> Result<()> {
+    let kat = load_artifact_json("fixtures/canonical-json-digest-kat-fixture.json")?;
+    let case = kat["cases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|case| case["case_id"] == "direct_conversation_founding_unit")
+        .ok_or_else(|| anyhow!("missing direct conversation founding-unit digest vector"))?;
+    let domain = "ak.direct_conversation.founding_unit.v1";
+    if case["domain"] != domain
+        || case["expected_digest"]
+            != independent_domain_separated_digest(domain, &case["transcript"])?
+    {
+        bail!("registered founding-unit digest does not match the five-Event transcript");
+    }
     let unit_material = json!({"event_ids": vector.event_ids});
-    let independent_unit = independent_domain_separated_digest(
-        "ak.direct_conversation.founding_unit.v1",
-        &unit_material,
-    )?;
+    let independent_unit = independent_domain_separated_digest(domain, &unit_material)?;
     if independent_unit != vector.expected_founding_unit_digest {
         bail!("Cotest founding-unit transcript digest drifted");
     }

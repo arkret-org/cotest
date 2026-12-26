@@ -123,10 +123,11 @@ pub fn run_agent_provision_vector() -> Result<()> {
         })
     {
         let item = &row["instance"];
-        let did: arkret_wire::Did = serde_json::from_value(item["did"].clone())?;
+        let did: arkret_wire::Did =
+            serde_json::from_value(item["initial_resolution"]["did"].clone())?;
         let agent = arkret_wire::project_did_to_core_id(&did)?;
         anyhow::ensure!(
-            item["initial_resolution"]["did"] == item["did"] && item["agent_id"] == agent.as_str(),
+            item.get("did").is_none() && item["agent_id"] == agent.as_str(),
             "Agent birth identity differs from its resolution"
         );
         anyhow::ensure!(item.get("status").is_none());
@@ -370,8 +371,12 @@ pub fn run_agent_runtime_key_authorization_vector() -> Result<()> {
         claim.proof_of_possession.created_at,
         claim.proof_of_possession.expires_at,
     )?;
+    let canonical = case["canonical_transcript_json"]
+        .as_str()
+        .ok_or_else(|| anyhow!("missing canonical Agent claim transcript"))?;
+    let context = arkret_wire::ProofContextId::AGENT_RUNTIME_KEY_CLAIM_PROOF_V1;
     anyhow::ensure!(
-        case["canonical_transcript_json"].as_str() == Some(std::str::from_utf8(&transcript)?),
+        transcript == format!("{context}\n{canonical}").as_bytes(),
         "Agent claim target transcript differs"
     );
     Ok(())
@@ -938,7 +943,7 @@ pub fn validate_agent_human_approval_http_response(status: u16, body: &Value) ->
         "status",
         "detail",
         "reason_code",
-        "approval_request_id",
+        "approval_request_handle",
     ] {
         if !object.contains_key(required) {
             bail!("human-approval problem missing {required}");

@@ -16,7 +16,7 @@
       "ak:event:AS_LTHQu5UtXbAIUOgUFzEY5nFJzI1cgPvxODB_NnHSR",
       "ak:event:AUsid3fU3R_GHG-IT0hkHQK00SHT_TKMsItVMfys2r-K"
     ],
-    "expected_founding_unit_digest": "sha256:cdfdb6c92eb87ca0c2c9b951cf83e96daa7828e6baa27cb4a1a8ac687eb6e6ba",
+    "expected_founding_unit_digest": "sha256:3020b832523b39ac778045e58b882e4161d4347380f6efd46ad6d255f30e49f3",
     "expected_realm_id": "ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD",
     "expected_main_strand_id": "ak:strand:AS_LTHQu5UtXbAIUOgUFzEY5nFJzI1cgPvxODB_NnHSR"
   },
@@ -169,7 +169,7 @@
     "resolve_response": {
       "state": "found",
       "coordinates": {
-        "pair_key": "sha256:6457016d972d540b582137f8436a76e92d3e4fd53ea9859bb390f33c9eb3fd0a",
+        "pair_key": "sha256:38e42ebd79b413f3f1f316e7072dfab275e2cc83a0cddac36c0d46a2594a7db1",
         "realm_id": "ak:realm:Af-BcSQlU1OLsK_s3qms1wnA0sSHd7tqhZUbndr27MIr",
         "main_strand_id": "ak:strand:AZ-m1WoJMcvcmuv8zYbD6W7EWy8CWdxsoD-QYgNkHZp3",
         "binding_event_id": "ak:event:AamoRNGFU65QceSF_1sOMBzEncXa6v055qULEAVWcDYs"
@@ -179,7 +179,7 @@
     },
     "binding_event_id": "ak:event:AamoRNGFU65QceSF_1sOMBzEncXa6v055qULEAVWcDYs",
     "binding_payload": {
-      "pair_key": "sha256:6457016d972d540b582137f8436a76e92d3e4fd53ea9859bb390f33c9eb3fd0a",
+      "pair_key": "sha256:38e42ebd79b413f3f1f316e7072dfab275e2cc83a0cddac36c0d46a2594a7db1",
       "unordered_participant_ids": [
         {
           "kind": "account",
