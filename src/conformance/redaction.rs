@@ -799,15 +799,36 @@ fn assert_hard_erasure_receipt() -> Result<()> {
         "accepted receipt without proofs"
     );
 
+    let hold = &case["hold_expectation"];
+    anyhow::ensure!(
+        hold.as_object().is_some_and(|fields| fields.len() == 3)
+            && hold["outcome"] == "blocked_by_legal_hold"
+            && hold["erased_classes"] == json!([])
+            && hold["legal_hold_ref"].is_string(),
+        "hard erasure fixture must preserve protected bytes and identify the legal hold"
+    );
     let mut blocked = receipt.clone();
-    blocked["outcome"] = json!("blocked_by_legal_hold");
-    blocked["erased_classes"] = json!([]);
-    if receipt_validator.is_valid(&blocked) {
+    blocked["outcome"] = hold["outcome"].clone();
+    blocked["erased_classes"] = hold["erased_classes"].clone();
+    if receipt_validator.is_valid(&blocked) || !invalid_package(blocked.clone()) {
         bail!(
             "hard_erasure_receipt: blocked_by_legal_hold receipt without legal_hold_ref was accepted (legal hold must be evidenced)"
         );
     }
-    blocked["legal_hold_ref"] = json!("ak:policy:0196417d-8400-7000-8000-000000000000");
+    blocked["legal_hold_ref"] = hold["legal_hold_ref"].clone();
+    let held: ErasureReceiptPackage = serde_json::from_value(blocked.clone())?;
+    let held_input = held.receipt.canonical_proof_input()?;
+    anyhow::ensure!(
+        arkret_signatures::verify_ed25519_raw_transcript_signature(
+            &held_input,
+            &signature,
+            &public
+        )
+        .is_err(),
+        "completed proof must not authenticate the legal hold"
+    );
+    let held_signature = arkret_signatures::sign_native_ed25519(&key, &held_input);
+    blocked["proofs"][0]["signature"] = json!(held_signature);
     if !receipt_validator.is_valid(&blocked) {
         let detail = receipt_validator
             .iter_errors(&blocked)
@@ -821,6 +842,11 @@ fn assert_hard_erasure_receipt() -> Result<()> {
 
     let blocked_package: ErasureReceiptPackage = serde_json::from_value(blocked.clone())?;
     blocked_package.validate_bindings()?;
+    arkret_signatures::verify_ed25519_raw_transcript_signature(
+        &blocked_package.receipt.canonical_proof_input()?,
+        &held_signature,
+        &public,
+    )?;
     blocked["supersedes_receipt_id"] = json!("ak:receipt:01970e58-0004-7000-8000-000000000010");
     anyhow::ensure!(
         !receipt_validator.is_valid(&blocked) && invalid_package(blocked),

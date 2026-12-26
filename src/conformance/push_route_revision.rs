@@ -24,12 +24,50 @@ struct PushNotifyOutcomeFixture {
     description: String,
     runner: Value,
     request_context: Value,
+    registration_intents: Vec<RegistrationIntent>,
     /// Free-form instances validated by their referenced JSON Schemas.
     schema_validation_cases: Vec<Value>,
     /// Trusted public push-gateway registration handoff lifecycle.
     #[serde(rename = "registration_handoff_lifecycle_cases")]
     _registration_handoff_lifecycle_cases: Vec<Value>,
     device_push_route_revision_cases: Vec<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegistrationIntent {
+    operation: String,
+    body: Value,
+    registration_intent_digest: String,
+}
+
+fn verify_registration_intents(intents: &[RegistrationIntent]) -> Result<()> {
+    use arkret_push::{PushRegisterDeviceIntent, PushUnregisterDeviceIntent};
+    use arkret_wire::ServiceOperationId::{
+        EdgePushDeviceRegistrationCommandRegisterV1 as Register,
+        EdgePushDeviceRegistrationCommandUnregisterV1 as Unregister,
+    };
+
+    let mut seen = std::collections::HashSet::new();
+    for intent in intents {
+        let op = intent.operation.as_str();
+        anyhow::ensure!(seen.insert(op), "duplicate push intent for {op}");
+        let digest = if op == Register.as_str() {
+            serde_json::from_value::<PushRegisterDeviceIntent>(intent.body.clone())?
+                .registration_intent_digest()?
+        } else if op == Unregister.as_str() {
+            serde_json::from_value::<PushUnregisterDeviceIntent>(intent.body.clone())?
+                .registration_intent_digest()?
+        } else {
+            bail!("unexpected push intent operation {op}");
+        };
+        anyhow::ensure!(
+            digest.as_str() == intent.registration_intent_digest,
+            "push registration intent digest mismatch for {op}"
+        );
+    }
+    anyhow::ensure!(seen.len() == 2, "expected both push registration intents");
+    Ok(())
 }
 
 pub fn run_push_route_revision_suite() -> Result<()> {
@@ -45,6 +83,7 @@ pub fn run_push_route_revision_suite() -> Result<()> {
     {
         bail!("push notification fixture metadata drifted");
     }
+    verify_registration_intents(&fixture.registration_intents)?;
     verify_closed_sdk_payloads(&fixture)?;
     let cases = &fixture.device_push_route_revision_cases;
 
@@ -155,5 +194,26 @@ fn verify_closed_sdk_payloads(fixture: &PushNotifyOutcomeFixture) -> Result<()> 
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn registration_intents_bind_both_operations_and_exact_request_bodies() -> Result<()> {
+    let fixture = load_artifact_json("fixtures/push-notify-outcome-fixture.json")?;
+    let mut intents: Vec<RegistrationIntent> =
+        serde_json::from_value(fixture["registration_intents"].clone())?;
+    verify_registration_intents(&intents)?;
+    assert!(verify_registration_intents(&intents[..1]).is_err());
+    intents.reverse();
+    verify_registration_intents(&intents)?;
+    for i in 0..intents.len() {
+        let other = intents[1 - i].registration_intent_digest.clone();
+        let original = std::mem::replace(&mut intents[i].registration_intent_digest, other);
+        assert!(verify_registration_intents(&intents).is_err());
+        intents[i].registration_intent_digest = original;
+    }
+    let other = intents[1].operation.clone();
+    intents[0].operation = other;
+    assert!(verify_registration_intents(&intents).is_err());
     Ok(())
 }
