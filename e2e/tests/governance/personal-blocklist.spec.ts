@@ -441,7 +441,7 @@ test.describe("personal blocklist", () => {
         encryption_key: generateKeyPairSync("x25519").publicKey.export({ format: "jwk" }).x!,
         capabilities: ["blind_wakeup"],
         registration_intent_digest: `sha256:${sha256CanonicalJson({
-          operation_id: "ak.edge.push.device_registration.command.register.v1", body: intent,
+          operation: "ak.edge.push.device_registration.command.register.v1", body: intent,
         })}`,
       },
     });
