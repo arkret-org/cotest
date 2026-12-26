@@ -7,16 +7,9 @@ publish.workspace = true
 
 [workspace]
 resolver = "3"
-# `crates/test-support` is the light build edge: SDK-only dependencies, so the
-# tools that live there do not compile Inkson or the coland implementation
-# crates the root package pulls in.
-#
-# **The dependency arrow points one way: `cotest` -> `cotest-test-support`.**
-# It is not a preference. The crate exists so the browserless lane can build its
-# two binaries without Inkson's wasm, and a dependency back on the root package
-# would drag all of it in and destroy that property by construction. So
-# test-support never names the root package, and anything it would need from
-# there does not belong in it.
+# The root harness depends on test-support. Inkson integration belongs in
+# inkson-client-tests, which depends on both the harness and Inkson.
+# Keep test-support independent of the root harness and product runtimes.
 #
 # What that settles in practice: the canonical provisioning chain lives in
 # test-support, because both the root harness and the TypeScript suite (through
@@ -28,7 +21,7 @@ resolver = "3"
 #
 # `cargo xtask check-package-graph` is that arrow as a gate: it resolves this
 # workspace with `cargo metadata` and fails when the light edge can reach
-# Inkson, Dioxus, a `coland-*` crate or the root package, by a normal, build or
+# Inkson, UI frameworks, a `coland-*` crate or the root package, by a normal, build or
 # (from the light edge itself) dev edge.
 members = [
     "crates/inkson-client-tests",
