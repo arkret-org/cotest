@@ -418,7 +418,7 @@ pub(super) async fn positive_direct(
     Ok(())
 }
 
-fn envelope(
+pub(super) fn envelope(
     agent: &AgentRuntimeSession,
     realm: &RealmId,
     state_ref: &EventId,

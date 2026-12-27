@@ -95,24 +95,72 @@ async fn refusal<T: serde::Serialize>(
         .body(arkret_canonical::canonical_json_bytes(body)?)
         .send()
         .await?;
+    let status = response.status();
     ensure!(
-        matches!(
-            response.status(),
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-        ),
-        "terminal request reached a non-authorization result: {}",
-        response.status()
+        status == StatusCode::FORBIDDEN,
+        "{path}: expected deactivation, got {status}"
     );
-    let _: arkret_wire::Problem = response.json().await?;
+    let problem: arkret_wire::Problem = response.json().await?;
+    problem.validate()?;
+    ensure!(
+        problem.status == status.as_u16()
+            && problem.code() == arkret_wire::ErrorCode::ACCOUNT_STATE_BLOCKED
+            && problem.diagnostic_code() == arkret_wire::ReasonCode::AGENT_DEACTIVATED,
+        "{path}: expected deactivation, got {}",
+        problem.diagnostic_code()
+    );
     Ok(())
 }
 
-async fn relay_positions(database_url: &str) -> Result<serde_json::Value> {
+pub(super) async fn relay_positions(database_url: &str) -> Result<serde_json::Value> {
     let url = database_url.to_owned();
     tokio::task::spawn_blocking(move || -> Result<_> {
         let mut database = postgres::Client::connect(&url, postgres::NoTls)?;
         Ok(database.query_one("SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.realm_id), '[]'::jsonb) FROM signal_relay_position r", &[])?.get(0))
     }).await?
+}
+
+pub(super) async fn bind_runtime(
+    station: &ArkretServer,
+    controller: &TestActorClient,
+    agent: &AgentRuntimeSession,
+    issuer: &MockCoauthIntrospectionServer,
+) -> Result<TestActorClient> {
+    let authorization = controller
+        .sdk()
+        .committed_event_get(&agent.key_authorization)
+        .await?;
+    let payload = AgentKeyAuthorizePayload::try_from(
+        authorization
+            .reducer_input()
+            .context("original key authorization")?,
+    )?;
+    let grant = crate::scenarios::bridge_contracts::session_grant::mock_agent_session_grant(
+        agent.agent_account.principal_id.as_str(),
+        station.service_id().as_str(),
+    );
+    issuer.bind_agent_runtime_grant(
+        &grant,
+        &agent.key_authorization,
+        &payload,
+        &agent.runtime_key.verifying_key(),
+    )?;
+    let runtime = station.client_with_agent_runtime_grant(
+        agent.agent_did.as_str(),
+        "terminal-runtime",
+        grant,
+        agent.runtime_key.clone(),
+    )?;
+    let runtime = station.bind_native_host_session(runtime, issuer).await?;
+    ensure!(
+        runtime
+            .get("/_arkret/self/device-messages")
+            .send()
+            .await?
+            .status()
+            == StatusCode::OK
+    );
+    Ok(runtime)
 }
 
 pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
@@ -124,44 +172,13 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
             AgentTransition::Resume,
         )
         .await?;
-    let authorization = material
-        .controller
-        .sdk()
-        .committed_event_get(&material.agent.key_authorization)
-        .await?;
-    let payload = AgentKeyAuthorizePayload::try_from(
-        authorization
-            .reducer_input()
-            .context("original key authorization")?,
-    )?;
-    let grant = crate::scenarios::bridge_contracts::session_grant::mock_agent_session_grant(
-        material.agent.agent_account.principal_id.as_str(),
-        material.station.service_id().as_str(),
-    );
-    material.issuer.bind_agent_runtime_grant(
-        &grant,
-        &material.agent.key_authorization,
-        &payload,
-        &material.agent.runtime_key.verifying_key(),
-    )?;
-    let runtime = material.station.client_with_agent_runtime_grant(
-        material.agent.agent_did.as_str(),
-        "terminal-runtime",
-        grant,
-        material.agent.runtime_key.clone(),
-    )?;
-    let runtime = material
-        .station
-        .bind_native_host_session(runtime, material.issuer)
-        .await?;
-    ensure!(
-        runtime
-            .get("/_arkret/self/device-messages")
-            .send()
-            .await?
-            .status()
-            == StatusCode::OK
-    );
+    let runtime = bind_runtime(
+        material.station,
+        material.controller,
+        material.agent,
+        material.issuer,
+    )
+    .await?;
     let keys = current_key(&material).await?;
     ensure!(matches!(
         keys.resolutions.as_slice(),

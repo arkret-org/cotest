@@ -428,9 +428,9 @@ pub(super) async fn send_controller_add(
 pub(super) struct PendingJoin {
     pub realm: RealmId,
     strand: arkret_wire::StrandId,
-    state_ref: EventId,
+    pub state_ref: EventId,
     controller: ArkretMlsGroup,
-    agent: ArkretMlsGroup,
+    pub agent: ArkretMlsGroup,
     acknowledgement_token: String,
     pub consume: arkret_models_crypto::RecipientMlsDurableReceipt,
     pub claim_deadline: arkret_canonical::Timestamp,

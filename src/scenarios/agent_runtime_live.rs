@@ -52,6 +52,7 @@ mod watch_evidence;
 pub use watch_evidence::run_registered_agent_watch_live;
 mod act_on_behalf_conjunction;
 mod act_on_behalf_evidence;
+mod authorization_expiry;
 mod binding_evidence;
 pub(crate) mod coauth_session_evidence;
 mod content_ceiling_evidence;
@@ -99,6 +100,7 @@ pub use act_on_behalf_conjunction::{
     REVIEWED_APPROVAL_CONTENT_CASES, run_agent_act_on_behalf_production,
 };
 pub use act_on_behalf_evidence::run_agent_act_on_behalf_boundary;
+pub use authorization_expiry::run_agent_authorization_expiry;
 pub use binding_evidence::{run_agent_runtime_binding_admission, run_savfox_mls_recipient};
 pub use claim_expiry_evidence::run_agent_claim_expiry_production;
 pub use coauth_session_evidence::{
@@ -1460,22 +1462,32 @@ async fn revoke_runtime_key(
 
 /// An Agent publishes and durably joins using its authorized runtime key.
 pub async fn run_agent_keypackage_upload_live() -> Result<()> {
-    run_agent_keypackage_journey(false).await
+    run_agent_keypackage_journey(PackageScenario::Upload).await
 }
 
 pub async fn run_agent_keypackage_terminal_live() -> Result<()> {
-    run_agent_keypackage_journey(true).await
+    run_agent_keypackage_journey(PackageScenario::Deactivate).await
+}
+
+pub async fn run_agent_station_expiry() -> Result<()> {
+    crate::harness::heap_future(|| run_agent_keypackage_journey(PackageScenario::Expire)).await
 }
 
 pub async fn run_signal_native() -> Result<()> {
     crate::harness::heap_future(presence_evidence::run_native).await
 }
 
-async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
-    let group_name = if terminal {
-        "agent-terminal-keypackage"
-    } else {
-        "agent-keypackage-upload"
+enum PackageScenario {
+    Upload,
+    Deactivate,
+    Expire,
+}
+
+async fn run_agent_keypackage_journey(scenario: PackageScenario) -> Result<()> {
+    let group_name = match scenario {
+        PackageScenario::Upload => "agent-keypackage-upload",
+        PackageScenario::Deactivate => "agent-terminal-keypackage",
+        PackageScenario::Expire => "agent-expired-keypackage",
     };
     let Some(database) = database(group_name)? else {
         return Ok(());
@@ -1515,7 +1527,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "ak.message.create",
     ];
     let mut operations = operations.to_vec();
-    if terminal {
+    if !matches!(scenario, PackageScenario::Upload) {
         operations.extend([
             ServiceOperationId::SELF_SIGNAL_COMMAND_SEND_V1,
             "ak.typing.broadcast",
@@ -1536,6 +1548,18 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         &operations,
     )
     .await?;
+    if matches!(scenario, PackageScenario::Expire) {
+        return crate::harness::heap_future(|| {
+            authorization_expiry::station_expiry(
+                station,
+                &controller,
+                &mut agent,
+                &coauth,
+                &database.connect_url,
+            )
+        })
+        .await;
+    }
     agent.runtime = station
         .bind_native_host_session(agent.runtime, &coauth)
         .await?;
@@ -2829,7 +2853,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         key == &frozen_key,
         "historical Agent signer query used the later PCR state"
     );
-    if terminal {
+    if matches!(scenario, PackageScenario::Deactivate) {
         tokio::spawn(async move {
             let station = group.server(0);
             terminal_evidence::exercise(terminal_evidence::Materials {

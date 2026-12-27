@@ -140,6 +140,17 @@ async fn current_agent_endpoints_complete_remote_recovery_roster() -> anyhow::Re
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn expired_agent_authorization_blocks_a_live_claim_and_whole_signal_batch()
+-> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_station_expiry().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_authorization_expiry_precedes_replay_and_predecessor_expiry() -> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_authorization_expiry().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn same_key_renewal_fences_original_session_and_unconsumed_claim() -> anyhow::Result<()> {
     cotest::scenarios::agent_runtime_live::run_agent_same_key_claim_isolation().await
 }

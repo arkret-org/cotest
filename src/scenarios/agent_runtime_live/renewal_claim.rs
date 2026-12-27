@@ -126,8 +126,12 @@ async fn activate(
     Ok(())
 }
 
-async fn renew(deployment: &ActualAgentDeployment, agent: &mut AgentRuntimeSession) -> Result<()> {
-    let controller = &deployment.controller;
+pub(super) async fn renew(
+    station: &ArkretServer,
+    controller: &TestActorClient,
+    agent: &mut AgentRuntimeSession,
+    lifetime: Option<jiff::SignedDuration>,
+) -> Result<arkret_canonical::Timestamp> {
     let before = controller
         .sdk()
         .committed_event_get(&agent.key_authorization)
@@ -153,6 +157,13 @@ async fn renew(deployment: &ActualAgentDeployment, agent: &mut AgentRuntimeSessi
         |exchange| runtime_proof(exchange, &agent.runtime_key),
     )
     .await?;
+    let certificate_deadline = payload.expires_at.context("certified key deadline")?;
+    let deadline = lifetime.map_or(certificate_deadline, |ttl| {
+        (payload.issued_at + ttl).min(certificate_deadline)
+    });
+    // Without an explicit authorization limit, the certificate still caps
+    // the grant. Exercise both wire shapes against the same real issuer.
+    payload.expires_at = lifetime.map(|_| deadline);
     let event = longevity_evidence::renewal(controller, agent, &payload)?;
     // Same raw key and same runtime installation. No new pairing Claim.
     let result: AuthoritySubmitResponseBody = serde_json::from_value(
@@ -172,10 +183,7 @@ async fn renew(deployment: &ActualAgentDeployment, agent: &mut AgentRuntimeSessi
         bail!("same-key authorization was not committed");
     };
     commit.validate_content_address()?;
-    crate::scenarios::human_device_producer_live::ensure_commit_signed_by(
-        &commit,
-        &deployment.station,
-    )?;
+    crate::scenarios::human_device_producer_live::ensure_commit_signed_by(&commit, station)?;
     ensure!(
         commit.event_ref == event.event_id
             && event.event_id != agent.key_authorization
@@ -184,7 +192,7 @@ async fn renew(deployment: &ActualAgentDeployment, agent: &mut AgentRuntimeSessi
     );
     agent.key_authorization = event.event_id;
     agent.endpoint_bundle = bundle;
-    Ok(())
+    Ok(deadline)
 }
 
 async fn refuse(
@@ -339,7 +347,7 @@ async fn same_key_claim_isolation() -> Result<()> {
             ),
         "the original Agent package was not a live unconsumed claim"
     );
-    heap_future(|| renew(&deployment, &mut agent)).await?;
+    heap_future(|| renew(station, controller, &mut agent, None)).await?;
 
     // The predecessor is still in its validity window. Replacement, not its
     // own TTL, must reject the holder before any lookup of this old claim.
