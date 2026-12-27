@@ -73,6 +73,14 @@ async fn current_origin_fixture_with_plaintext(
     name: &str,
     member_plaintext: bool,
 ) -> Result<Option<CurrentOriginFixture>> {
+    current_origin_with_auditor(name, member_plaintext, None).await
+}
+
+async fn current_origin_with_auditor(
+    name: &str,
+    member_plaintext: bool,
+    audit: Option<(&EphemeralPg, &std::path::Path)>,
+) -> Result<Option<CurrentOriginFixture>> {
     let Some(governance_database) = database(name)? else {
         return Ok(None);
     };
@@ -87,14 +95,22 @@ async fn current_origin_fixture_with_plaintext(
         HARNESS_INTERNAL_AUTHORITY_SECRET,
     )
     .await?;
-    let Some(group) = TestServerGroup::try_multi_external_with_node_envs(
-        name,
-        &[
-            station_env(&governance_database.connect_url, &coauth),
-            station_env(&member_database.connect_url, &coauth),
-        ],
-    )
-    .await?
+    let mut stations = vec![
+        station_env(&governance_database.connect_url, &coauth),
+        station_env(&member_database.connect_url, &coauth),
+    ];
+    if let Some((auditor, policy)) = audit {
+        ensure!(
+            auditor.connect_url != governance_database.connect_url
+                && auditor.connect_url != member_database.connect_url
+        );
+        stations[1].push((
+            "COLAND_ERASURE_AUDIT_POLICY".to_owned(),
+            policy.to_str().context("audit policy path")?.to_owned(),
+        ));
+        stations.push(station_env(&auditor.connect_url, &coauth));
+    }
+    let Some(group) = TestServerGroup::try_multi_external_with_node_envs(name, &stations).await?
     else {
         skip_or_fail(name, "prebuilt Coland unavailable")?;
         return Ok(None);

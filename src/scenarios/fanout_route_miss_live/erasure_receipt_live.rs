@@ -1,4 +1,6 @@
 //! Actual Station process receipt acceptance stays independent of Realm lifetime.
+mod audit;
+
 use arkret_models_kernel::events_payloads::event_wire::ErasureTrigger;
 use arkret_models_kernel::governance::erasure::*;
 
@@ -181,7 +183,7 @@ async fn verify_receipt_history(
     url: &str,
     partial: &ErasureReceiptPackage,
     reverse: bool,
-) -> Result<()> {
+) -> Result<(ErasureReceiptPackage, ErasureReceiptPackage)> {
     check_originals(url, &[partial]).await?;
     let mut hold = partial.clone();
     hold.receipt.receipt_id = next_receipt_id()?;
@@ -239,7 +241,7 @@ async fn verify_receipt_history(
         "[erasure-history] reverse={reverse} earlier_release_tested={} same_ms=1 manifest_change_refused=1 fork_refused=1 cross_boundary_refused=1 exact_originals=3",
         !reverse
     );
-    Ok(())
+    Ok((hold, release))
 }
 
 pub async fn run(ban: bool) -> Result<()> {
@@ -248,7 +250,20 @@ pub async fn run(ban: bool) -> Result<()> {
     } else {
         "erasure-leave-holder"
     };
-    let Some(mut fixture) = Box::pin(current_origin_fixture(name)).await? else {
+    let Some(auditor_db) = database(name)? else {
+        return Ok(());
+    };
+    let root = std::env::current_dir()?.join("artifacts/hard-erasure-receipt-rail");
+    std::fs::create_dir_all(&root)?;
+    let directory = tempfile::tempdir_in(root)?;
+    let policy = directory.path().join("audit.json");
+    let Some(mut fixture) = Box::pin(current_origin_with_auditor(
+        name,
+        true,
+        Some((&auditor_db, &policy)),
+    ))
+    .await?
+    else {
         return Ok(());
     };
     let receiver_url = fixture._member_database.connect_url.clone();
@@ -486,7 +501,7 @@ pub async fn run(ban: bool) -> Result<()> {
         String::from_utf8_lossy(&answer)
     );
     ensure!(rows(&receiver_url).await? == accepted);
-    verify_receipt_history(
+    let (hold, release) = verify_receipt_history(
         fixture.group.server(0),
         fixture.group.server(1),
         &receiver_url,
@@ -494,19 +509,32 @@ pub async fn run(ban: bool) -> Result<()> {
         ban,
     )
     .await?;
+    let ledger = rows(&receiver_url).await?;
+    Box::pin(audit::exercise(
+        fixture.group.server(1),
+        fixture.group.server(2),
+        &policy,
+        &package,
+        &hold,
+        &release,
+    ))
+    .await?;
+    ensure!(
+        rows(&receiver_url).await? == ledger,
+        "auditor read mutated receipt custody"
+    );
     ensure!(acceptance_rows(&receiver_url).await? == before);
-    std::fs::create_dir_all("artifacts/hard-erasure-receipt-rail")?;
     std::fs::write(
         format!("artifacts/hard-erasure-receipt-rail/{name}.json"),
         serde_json::to_vec_pretty(&json!({
             "scenario":name,"message_commit":message_commit,"redaction_commit":redaction_commit,"departure_commit":departure_commit,
             "unreplicated_terminal":terminal_commit,"package":package,"key":key,"body":String::from_utf8(body)?,
             "wrong_position_package":wrong,"wrong_position_rejection":rejection,
-            "original_acknowledgement":acceptance,"before_receipt":before,"after_restart":accepted,
+            "hold":hold,"release":release,"original_acknowledgement":acceptance,"before_receipt":before,"after_restart":accepted,
         }))?,
     )?;
     eprintln!(
-        "[erasure-process] departure={} actual_station_processes=2 real_redaction_trigger=1 later_terminal_not_replicated=1 signed_receipt_accepted=1 commit_inclusion_checked=1 wrong_position_rejected=1 receipt_signature_and_ack_id_verified=1 receiver_process_restart=1 exact_replay_bytes=2 invalid_or_conflicting_package_zero_writes=2 realm_acceptance_rows_unchanged=1 no_live_or_physical_completion_claim=1",
+        "[erasure-process] departure={} actual_station_processes=3 real_redaction_trigger=1 later_terminal_not_replicated=1 signed_receipt_accepted=1 commit_inclusion_checked=1 wrong_position_rejected=1 receipt_signature_and_ack_id_verified=1 receiver_process_restart=1 exact_replay_bytes=2 invalid_or_conflicting_package_zero_writes=2 realm_acceptance_rows_unchanged=1 no_live_or_physical_completion_claim=1",
         if ban { "ban" } else { "leave" }
     );
     Ok(())
