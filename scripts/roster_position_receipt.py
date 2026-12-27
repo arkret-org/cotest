@@ -14,11 +14,11 @@ nodes AS (
            c.governance_generation AS generation, e.kind AS kind,
            COALESCE(e.state='committed' AND e.realm_id=c.realm_id
                AND e.kind=e.envelope->>'kind'
-               AND e.envelope->>'event_id'=c.commit_json->>'event_ref'
+               AND e.envelope->>'event_id'=c.commit_json->>'event_id'
                AND c.commit_json->>'commit_id'=c.commit_id
                AND c.commit_json->'stream_ref'=c.stream_ref
                AND (c.commit_json->>'stream_position')::bigint=c.stream_position
-               AND c.commit_json->>'realm_id'=c.realm_id, false) AS full
+               AND c.commit_json#>>'{stream_ref,realm_id}'=c.realm_id, false) AS full
     FROM stream_commits c CROSS JOIN stream
     LEFT JOIN canonical_events e ON e.pk=c.event_pk
     WHERE c.realm_id=:'realm' AND c.stream_ref=stream.ref
@@ -33,14 +33,17 @@ nodes AS (
 ), signed AS (
     SELECT id, generation, owner, head->>'commit_id' AS head_id,
         (head->>'stream_position')::bigint AS head_pos,
-        doc#>>'{signature,signed_digest}' AS digest,
-        doc#>>'{signature,context}'='ak.realm_snapshot_signature.v1' AS context,
+        doc AS manifest,
+        COALESCE(doc#>>'{signature,signature}' <> ''
+          AND doc#>>'{signature,verification_method}' <> ''
+          AND doc#>>'{signature,created_at}' <> '', false) AS signature_present,
         (doc->>'realm_id'=:'realm' AND doc->>'snapshot_id'=id
           AND (doc->>'governance_generation')::bigint=generation) AS bound,
         (SELECT jsonb_agg(jsonb_build_object('kind',entry#>>'{selector,kind}',
             'id',entry#>>'{revision,commit_id}','pos',(entry#>>'{revision,stream_position}')::bigint))
-         FROM jsonb_array_elements(doc->'current_state_entries') entry CROSS JOIN stream
-         WHERE entry->'source_stream_ref'=stream.ref) AS entries
+         FROM realm_state_snapshot_pages pages
+         CROSS JOIN LATERAL jsonb_array_elements(pages.entries) entry
+         WHERE pages.snapshot_id=snapshots.id) AS entries
     FROM snapshots
 ), cut AS (
     SELECT head_commit_id AS id, head_stream_position AS pos, snapshot_stream_position AS snap_pos
@@ -78,23 +81,26 @@ def main():
     home, governor = read('HOME'), read('GOVERNOR')
     local = {n['pos']: n for n in home['nodes']}
     origin = {n['pos']: n for n in governor['nodes']}
-    registry = json.loads((Path(os.environ['COTEST_SPEC_ARTIFACTS_ROOT']) /
+    registry = json.loads((Path(os.environ.get('COTEST_SPEC_ARTIFACTS_ROOT') or
+                                Path(__file__).resolve().parents[2] / 'arkret/spec/v1/artifacts') /
                            'registry/event-kind-registry.json').read_text())
     writers = {r['event_kind']: {w['state_family'] for w in r.get('state_writes', [])}
                for r in registry['event_kinds']}
     known_families = set().union(*writers.values())
-    pair = {(s['id'], s['digest'], s['owner']) for s in governor['snapshots']}
+    pair = {(s['id'], s['owner']): s['manifest'] for s in governor['snapshots']}
     cut = home['cut'] or {}
     samples = []
     for s in sorted(home['snapshots'], key=lambda row: (row['head_pos'], row['owner'], row['id'])):
         h = origin.get(s['head_pos'], {})
         entries = {}
         for r in s['entries'] or []:
-            if r['kind'] in known_families:
+            # Revisions no longer carry a source stream. Only credit entries
+            # whose exact commit belongs to the inspected Realm stream.
+            if r['kind'] in known_families and origin.get(r['pos'], {}).get('id') == r['id']:
                 entries.setdefault(r['pos'], []).append(r)
         samples.append((s, entries, {'owner': s['owner'], 'head': s['head_pos'],
-            'issued_on_both': (s['id'], s['digest'], s['owner']) in pair,
-            'stored_signature_context': s['context'], 'bound_header': s['bound'],
+            'issued_on_both': pair.get((s['id'], s['owner'])) == s['manifest'],
+            'signature_present': s['signature_present'], 'bound_header': s['bound'],
             'same_generation': s['generation'] == home['generation'] == governor['generation'],
             'governor_head_matches': h.get('id') == s['head_id'],
             'installed_snapshot_position': s['head_pos'] == cut.get('snap_pos')}))

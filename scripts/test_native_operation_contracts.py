@@ -495,6 +495,41 @@ class NativeOperationContractGates(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate.verify_bootstrap_pages(request, response, rows[:-1] + [changed])
 
+    def test_bootstrap_known_endpoint_is_a_separate_fresh_exchange(self):
+        bundle = {"account_id": "owner"}
+        ref = gate.endpoint_bundle_address(bundle)
+        manifest = {"snapshot_id":"snapshot", "governance_generation":"0", "realm_id":"realm"}
+        query = {"realm_id":"realm", "request_id":"first"}
+        authority = {"genesis_event":"source", "genesis_commit":"commit"}
+        response = {"request_id":"first", "authority_bundle":authority,
+                    "producer_signer_fact":{"endpoint_bundle_ref":ref},
+                    "snapshot":{"manifest":manifest, "pages":[[1]]},
+                    "endpoint_auth_bundles":[{"endpoint_bundle_ref":ref, "bundle":bundle}]}
+        first = dict(response, snapshot={"manifest":manifest, "next_cursor":"next"})
+        def exchange(body, result):
+            return {"operation_id":"ak.peer.realm_join.read.bootstrap.v1",
+                    "request_body":body, "response_body":result}
+        warm = dict(first, request_id="second")
+        del warm["endpoint_auth_bundles"]
+        rows = [
+            exchange(query, first),
+            exchange(dict(query, **manifest, cursor="next"), {"request_id":"first",
+                "snapshot_page":{"snapshot_id":"snapshot", "page_index":0, "entries":[1]}}),
+            exchange(dict(query, request_id="second", known_endpoint_bundle_refs=[ref]), warm),
+        ]
+        gate.verify_bootstrap_pages(query, response, rows)
+        for mutation in [
+            lambda items: items.pop(),
+            lambda items: items[-1]["request_body"].update(request_id="first"),
+            lambda items: items[-1]["request_body"].update(known_endpoint_bundle_refs=["wrong"]),
+            lambda items: items[-1]["response_body"].update(endpoint_auth_bundles=response["endpoint_auth_bundles"]),
+            lambda items: items[-1]["response_body"]["authority_bundle"].update(genesis_commit="another"),
+        ]:
+            altered = copy.deepcopy(rows)
+            mutation(altered)
+            with self.assertRaises(ValueError):
+                gate.verify_bootstrap_pages(query, response, altered)
+
     def test_snapshot_receive_cut_cannot_be_an_earlier_remote_signature_or_expired_time(self):
         evidence = {"bootstrap": {"authority_bundle": {"current_assertion": {
             "signature": {"created_at": "2026-10-26T00:00:00Z"}, "expires_at": "2026-10-26T00:05:00Z"}},
@@ -754,6 +789,23 @@ class NativeOperationContractGates(unittest.TestCase):
 
 
 
+class PeerEndpointBundleTests(unittest.TestCase):
+    def test_only_the_attested_content_address_selects_one_bundle(self):
+        bundle = {"account_id": "component"}
+        tagged = bytes([1]) + hashlib.sha256(b'{"account_id":"component"}').digest()
+        ref = "ak:endpoint_bundle:" + base64.urlsafe_b64encode(tagged).decode("ascii")
+        row = {"endpoint_liveness_attestation": {"endpoint_bundle_ref": ref}}
+        entry = {"endpoint_bundle_ref": ref, "bundle": bundle}
+        keys = {"endpoint_auth_bundles": [entry]}
+        self.assertEqual(gate.selected_endpoint_bundle(keys, row), bundle)
+        for rows in ([], [entry, entry], [dict(entry, endpoint_bundle_ref="other")],
+                     [dict(entry, bundle={"account_id":"other"})]):
+            with self.assertRaises(ValueError):
+                gate.selected_endpoint_bundle({"endpoint_auth_bundles": rows}, row)
+        with self.assertRaises(ValueError):
+            gate.selected_endpoint_bundle(keys, dict(row, endpoint_bundle_ref=ref))
+
+
 class AppletInstallationProofGates(unittest.TestCase):
     """Component-only mutation tests. No process/crypto/native credit exists here."""
     @staticmethod
@@ -847,6 +899,7 @@ class AppletInstallationProofGates(unittest.TestCase):
             problem = {"type":"https://arkret.org/problems/"+code, "status":409}
             if reason:
                 problem["reason_code"] = reason
+                problem["recovery_class"] = "resync_state_and_rebase"
             exchange(operation, body, problem, 409, {"idempotency-key":key})
             return exchanges.pop()
         wrong = dict(request, plan_digest="sha256:"+gate.canonical_digest("different plan"))
@@ -879,6 +932,18 @@ class AppletInstallationProofGates(unittest.TestCase):
             changed=copy.deepcopy(evidence)
             changed["observations"]["exchanges"]=[x for x in changed["observations"]["exchanges"] if x["operation_id"]!=operation]
             with self.subTest(operation=operation),self.assertRaises(ValueError):gate.applet_installations(changed)
+
+    def test_applet_install_rejects_current_row_disclosure_and_wrong_recovery(self):
+        for index, field in [(0, "current_registration"), (0, "detail"), (1, "recovery_class")]:
+            evidence = self.component()
+            row = evidence["revision_errors"][index]
+            problem = row["response_body"]
+            problem[field] = ("fail_terminal_no_retry" if field == "recovery_class" else
+                              evidence["registration"]["commit"]["commit_id"])
+            raw = json.dumps(problem).encode()
+            row["decoded_response_bytes_base64url"] = base64.urlsafe_b64encode(raw).decode().rstrip("=")
+            with self.assertRaisesRegex(ValueError, "CAS/plan refusal"):
+                gate.applet_installations(evidence)
 
     def test_applet_install_recovery_requires_distinct_keys_cas_and_fence(self):
         for tamper in [

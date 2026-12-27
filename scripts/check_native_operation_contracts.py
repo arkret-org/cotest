@@ -966,6 +966,25 @@ def snapshot_pages(stored):
 def verify_bootstrap_pages(request, response, exchanges):
     manifest, pages = response["snapshot"]["manifest"], response["snapshot"]["pages"]
     rows = [row for row in exchanges if row["operation_id"] == "ak.peer.realm_join.read.bootstrap.v1"]
+    bundles = response.get("endpoint_auth_bundles", [])
+    if bundles:
+        require(len(bundles) == 1 and len(rows) == len(pages) + 2
+                and "known_endpoint_bundle_refs" not in request,
+                "cold bootstrap must send the genesis bundle before a separate cached lookup")
+        ref = response["producer_signer_fact"]["endpoint_bundle_ref"]
+        require(bundles[0]["endpoint_bundle_ref"] == ref == endpoint_bundle_address(bundles[0]["bundle"]),
+                "bootstrap genesis does not bind its original endpoint bundle")
+        cached = rows.pop()
+        query, answer = cached["request_body"], cached["response_body"]
+        fresh_id = query.get("request_id")
+        require(fresh_id and fresh_id != request["request_id"] and
+                query == dict(request, request_id=fresh_id, known_endpoint_bundle_refs=[ref]) and
+                answer["request_id"] == fresh_id and "endpoint_auth_bundles" not in answer and
+                answer["producer_signer_fact"] == response["producer_signer_fact"] and
+                answer["authority_bundle"]["genesis_commit"] == response["authority_bundle"]["genesis_commit"] and
+                answer["authority_bundle"]["genesis_event"] == response["authority_bundle"]["genesis_event"] and
+                answer["snapshot"]["manifest"]["realm_id"] == request["realm_id"],
+                "cached bootstrap repeated a bundle or changed its request or genesis authority")
     require(len(rows) == 1 + len(pages) and rows[0]["request_body"] == request,
             "bootstrap manifest or continuations missing")
     first = rows[0]["response_body"]
@@ -1003,6 +1022,23 @@ def native_genesis_realm(original):
     return realm
 
 
+def endpoint_bundle_address(bundle):
+    tagged = bytes.fromhex("01" + canonical_digest(bundle))
+    return "ak:endpoint_bundle:" + base64.urlsafe_b64encode(tagged).decode("ascii")
+
+
+def selected_endpoint_bundle(keys, row):
+    """Bind the attested ref to one exact, content-addressed bundle."""
+    ref = row["endpoint_liveness_attestation"]["endpoint_bundle_ref"]
+    matches = [item["bundle"] for item in keys.get("endpoint_auth_bundles", [])
+               if item.get("endpoint_bundle_ref") == ref]
+    require("endpoint_bundle_ref" not in row and len(matches) == 1,
+            "peer lookup requires one bundle addressed only by the liveness attestation")
+    require(ref == endpoint_bundle_address(matches[0]),
+            "peer endpoint bundle does not match its attested content address")
+    return matches[0]
+
+
 def peer_membership_reads(evidence, genesis, observations):
     native_snapshot_receive_cut(evidence)
     request=evidence["bootstrap_request"]
@@ -1030,13 +1066,14 @@ def peer_membership_reads(evidence, genesis, observations):
     require(entry["account_id"]==evidence["member_account_id"] and set(entry["device_keys"])=={device}, "peer device selectors drifted")
     row=entry["device_keys"][device]
     attestation=row["endpoint_liveness_attestation"]
-    bundle=next((b["bundle"] for b in keys.get("endpoint_auth_bundles",[]) if b.get("endpoint_bundle_ref")==row["endpoint_bundle_ref"]),None)
-    require(bundle is not None and row["endpoint_bundle_ref"]==attestation["endpoint_bundle_ref"] and
+    bundle=selected_endpoint_bundle(keys, row)
+    require(keys["device_generations"][0]["account_id"]==entry["account_id"] and
             bundle["account_id"]==entry["account_id"] and
             attestation["device_authorize_event_id"]==evidence["member_authorize_event_id"] and
             int(bundle["generation_entries"][-1]["certificate"]["device_generation"])==int(keys["device_generations"][0]["generation_state"]["current_device_generation"]) and
             bool(attestation.get("signature")),
             "peer device attestation substituted the original accepted key or generation")
+    require(bool(response.get("endpoint_auth_bundles")), "cold peer bootstrap omitted genesis evidence")
     verify_bootstrap_pages(request, response, observations["exchanges"])
     by_id={row["operation_id"]:row for row in observations["exchanges"]}
     for operation, request_member, response_member in [
@@ -2356,6 +2393,13 @@ def applet_installations(evidence):
                 problem["type"] == "https://arkret.org/problems/" + code and
                 problem.get("reason_code") == reason and problem["status"] == row["response_status"] == status,
                 "Applet rejection lacks matching original bytes or failure classification")
+        if code == "failed_precondition":
+            fields = {"type", "title", "status", "detail", "instance", "reason_code", "recovery_class"}
+            current = evidence["registration"]["commit"]["commit_id"]
+            require(problem.get("recovery_class") == "resync_state_and_rebase" and
+                    set(problem) <= fields and
+                    all(current not in problem.get(field, "") for field in ("title", "detail", "instance")),
+                    "Applet CAS/plan refusal leaks current state or lacks the required recovery class")
         return row["explicit_request_headers"]["idempotency-key"]
 
     wrong_plan = dict(request, plan_digest="sha256:" + canonical_digest("different plan"))
