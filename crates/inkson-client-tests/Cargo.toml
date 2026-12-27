@@ -40,6 +40,7 @@ tokio = { workspace = true, features = ["io-util", "macros", "process", "rt-mult
 zeroize = { workspace = true }
 
 [dev-dependencies]
+chime = { workspace = true, features = ["http"] }
 jsonschema = { workspace = true, default-features = false, features = ["resolve-file"] }
 serial_test = { workspace = true }
 

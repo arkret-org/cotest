@@ -2,7 +2,8 @@
 use super::*;
 
 impl ArkretServer {
-    pub(crate) async fn restart_with_native_push_gateway(
+    /// Restart this owned Station with the supplied authenticated gateway.
+    pub async fn restart_with_native_push_gateway(
         &mut self,
         resolution: &arkret_models_identity::AuthenticatedServiceResolution,
         receipt_method: &arkret_wire::DidUrl,

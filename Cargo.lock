@@ -2819,6 +2819,7 @@ dependencies = [
  "arkret-wire",
  "async-trait",
  "base64 0.23.1",
+ "chime",
  "cotest",
  "ed25519-dalek",
  "futures-util",
