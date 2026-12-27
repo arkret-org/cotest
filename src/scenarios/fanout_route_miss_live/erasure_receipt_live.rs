@@ -9,6 +9,27 @@ use super::terminal_restart_live::{fanout, tombstone};
 use super::*;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows;
 
+/// The historical holder has no independent local hard-erasure decision.
+/// A received package can only add its receipt and acknowledgement originals.
+async fn no_local_feedback(url: &str) -> Result<()> {
+    let url = url.to_owned();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+        let row = db.query_one(
+            "SELECT NOT EXISTS (SELECT 1 FROM pending_origin_feedback)
+                AND NOT EXISTS (SELECT 1 FROM federation_outbox
+                                WHERE endpoint='/_arkret/peer/erasure-receipts')
+                AND NOT EXISTS (SELECT 1 FROM idempotency_keys
+                                WHERE operation='coland://internal/idempotency'
+                                  AND idempotency_key LIKE 'erasure-receipt:lookup:%'
+                                  AND response_body#>>'{package,issuer_id}'=authenticated_actor->>'service_id')",
+            &[],
+        )?;
+        ensure!(row.get::<_, bool>(0), "receipt alone created a local receipt or feedback task");
+        Ok(())
+    }).await?
+}
+
 async fn rows(url: &str) -> Result<Value> {
     let mut rows = acceptance_rows(url).await?;
     let url = url.to_owned();
@@ -336,6 +357,7 @@ pub async fn run(ban: bool) -> Result<()> {
     settled(&source_url, &departure_commit, "delivered").await?;
     let (_, terminal_commit) = tombstone(&fixture).await?;
     ensure!(fanout(&source_url, &terminal_commit).await?.is_empty());
+    no_local_feedback(&receiver_url).await?;
     let before = acceptance_rows(&receiver_url).await?;
     ensure!(
         !before["stream_commits"]
@@ -429,6 +451,7 @@ pub async fn run(ban: bool) -> Result<()> {
         acceptance_rows(&receiver_url).await? == before,
         "receipt changed Realm acceptance/live state"
     );
+    no_local_feedback(&receiver_url).await?;
     let accepted = rows(&receiver_url).await?;
     fixture
         .group
@@ -509,6 +532,7 @@ pub async fn run(ban: bool) -> Result<()> {
         ban,
     )
     .await?;
+    no_local_feedback(&receiver_url).await?;
     let ledger = rows(&receiver_url).await?;
     Box::pin(audit::exercise(
         fixture.group.server(1),
@@ -524,6 +548,7 @@ pub async fn run(ban: bool) -> Result<()> {
         "auditor read mutated receipt custody"
     );
     ensure!(acceptance_rows(&receiver_url).await? == before);
+    no_local_feedback(&receiver_url).await?;
     std::fs::write(
         format!("artifacts/hard-erasure-receipt-rail/{name}.json"),
         serde_json::to_vec_pretty(&json!({

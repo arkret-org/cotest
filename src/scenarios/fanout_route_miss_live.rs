@@ -49,6 +49,7 @@ pub mod frozen_authority_live;
 pub mod genesis_install;
 pub mod idempotency_live;
 pub mod origin_binding_live;
+pub mod redaction_projection;
 pub mod service_route_live;
 pub mod terminal_consumers_live;
 pub mod terminal_gap_live;
