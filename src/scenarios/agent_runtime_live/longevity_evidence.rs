@@ -3,7 +3,7 @@
 use super::*;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores;
 
-fn renewal(
+pub(super) fn renewal(
     controller: &TestActorClient,
     agent: &AgentRuntimeSession,
     payload: &AgentKeyAuthorizePayload,

@@ -138,3 +138,8 @@ async fn replacement_runtime_recovers_its_remote_realm_roster() -> anyhow::Resul
 async fn current_agent_endpoints_complete_remote_recovery_roster() -> anyhow::Result<()> {
     cotest::scenarios::agent_runtime_live::run_current_endpoint_recovery_roster().await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn same_key_renewal_fences_original_session_and_unconsumed_claim() -> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_same_key_claim_isolation().await
+}

@@ -92,6 +92,7 @@ mod privacy_evidence;
 mod provision_conjunction;
 mod provision_evidence;
 mod provision_start_evidence;
+mod renewal_claim;
 mod session_content_direct_evidence;
 mod terminal_evidence;
 pub use act_on_behalf_conjunction::{
@@ -160,6 +161,7 @@ pub use provision_evidence::{
     run_agent_provision_key_scope_boundary,
 };
 pub use provision_start_evidence::run_agent_provision_prerequisites_boundary;
+pub use renewal_claim::run_agent_same_key_claim_isolation;
 pub use session_content_direct_evidence::run_agent_direct_content_session_boundary;
 
 const GROUP: &str = "agent-runtime-session";

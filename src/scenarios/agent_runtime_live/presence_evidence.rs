@@ -323,7 +323,7 @@ pub(super) async fn positive_direct(
     material: &terminal_evidence::Materials<'_>,
     runtime: &TestActorClient,
     joined: &mut direct_mls_evidence::Joined,
-) -> Result<SignalEnvelope> {
+) -> Result<()> {
     let head =
         crate::scenarios::websocket_live::realm_head(material.controller, joined.realm.as_str())
             .await?
@@ -415,19 +415,7 @@ pub(super) async fn positive_direct(
     println!(
         "[agent-presence-direct] actual_positive_ingress=1 exact_websocket_delivery=1 actual_garth_verification_decryption=1 actual_online_projection=1 real_wallclock_expiry_offline=1 lifecycle_readiness_still_active_ready=1 direct_still_found=1"
     );
-    let head =
-        crate::scenarios::websocket_live::realm_head(material.controller, joined.realm.as_str())
-            .await?
-            .commit_id;
-    envelope(
-        material.agent,
-        &joined.realm,
-        &joined.state_ref,
-        &mut joined.agent,
-        &head,
-        PresenceState::Online,
-        2,
-    )
+    Ok(())
 }
 
 fn envelope(
@@ -507,7 +495,7 @@ fn envelope(
 pub(super) async fn unmapped_ordinary(
     material: &mut terminal_evidence::Materials<'_>,
     runtime: &TestActorClient,
-) -> Result<SignalEnvelope> {
+) -> Result<()> {
     material
         .controller
         .grant_realm_actions_to(
@@ -560,13 +548,41 @@ pub(super) async fn unmapped_ordinary(
     println!(
         "[agent-presence] ordinary_unmapped_content_fail_closed=1 actual_presence_delivery_claim=0 full_footprint_unchanged=1"
     );
-    envelope(
-        material.agent,
-        material.realm,
-        material.state_ref,
-        material.group,
-        &head,
-        PresenceState::Online,
-        2,
-    )
+    Ok(())
+}
+
+/// Sign both controls only after the independent claim and MLS setup. Their
+/// normal 30-second lifetime must still cover deactivation and each POST.
+pub(super) async fn terminal_controls(
+    material: &mut terminal_evidence::Materials<'_>,
+    joined: &mut direct_mls_evidence::Joined,
+) -> Result<[SignalEnvelope; 2]> {
+    let ordinary =
+        crate::scenarios::websocket_live::realm_head(material.controller, material.realm.as_str())
+            .await?
+            .commit_id;
+    let direct =
+        crate::scenarios::websocket_live::realm_head(material.controller, joined.realm.as_str())
+            .await?
+            .commit_id;
+    Ok([
+        envelope(
+            material.agent,
+            material.realm,
+            material.state_ref,
+            material.group,
+            &ordinary,
+            PresenceState::Online,
+            2,
+        )?,
+        envelope(
+            material.agent,
+            &joined.realm,
+            &joined.state_ref,
+            &mut joined.agent,
+            &direct,
+            PresenceState::Online,
+            2,
+        )?,
+    ])
 }

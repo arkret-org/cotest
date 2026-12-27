@@ -208,30 +208,23 @@ pub(super) fn genesis_material(
     ))
 }
 
-/// The controller side uses only public recipient evidence. The consumer keeps
-/// exclusive custody of the private package, including when it is another process.
-pub(super) async fn send_controller_add(
+/// The same authenticated controller claim is used before and after renewal.
+pub(super) async fn claim_agent_package(
     station: &ArkretServer,
     controller_client: &TestActorClient,
-    recipient: Recipient<'_>,
-    founded: direct_evidence::Founded,
+    recipient: &Recipient<'_>,
+    scope: &ScopeRef,
     package_ref: &str,
-) -> Result<ControllerAdd> {
-    let realm = founded.coordinates.realm_id.clone();
-    let scope = ScopeRef::Realm {
-        realm_id: realm.clone(),
-    };
+) -> Result<(
+    KeyPackagesClaimRequestBody,
+    arkret_models_crypto::KeyPackageClaimRecord,
+)> {
     let principal = controller_client
         .principal
         .as_ref()
         .context("accepted controller")?;
     let method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
-    let mut controller = founded.controller;
-    let genesis = founded.genesis_ref;
-    let (_, tree) = controller.public_group_state_bytes()?;
-    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree);
-    ensure!(controller.scope() == &scope && controller.epoch() == 0);
     let mut claim_entropy = [0_u8; 16];
     getrandom::fill(&mut claim_entropy)
         .map_err(|error| anyhow::anyhow!("Direct claim entropy: {error}"))?;
@@ -295,9 +288,43 @@ pub(super) async fn send_controller_add(
         claim.keypackage_ref == package_ref,
         "Station selected another package"
     );
+    ensure!(
+        claim.actor_id == ActorId::account(recipient.account.clone())
+            && &claim.authorization_event_id == recipient.authorization
+            && matches!(&claim.endpoint, arkret_wire::EndpointId::AgentRuntime { verification_method } if verification_method == recipient.method)
+    );
+    Ok((request, claim.clone()))
+}
+
+/// The controller side uses only public recipient evidence. The consumer keeps
+/// exclusive custody of the private package, including when it is another process.
+pub(super) async fn send_controller_add(
+    station: &ArkretServer,
+    controller_client: &TestActorClient,
+    recipient: Recipient<'_>,
+    founded: direct_evidence::Founded,
+    package_ref: &str,
+) -> Result<ControllerAdd> {
+    let realm = founded.coordinates.realm_id.clone();
+    let scope = ScopeRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let principal = controller_client
+        .principal
+        .as_ref()
+        .context("accepted controller")?;
+    let method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
+        .map_err(anyhow::Error::msg)?;
+    let mut controller = founded.controller;
+    let genesis = founded.genesis_ref;
+    let (_, tree) = controller.public_group_state_bytes()?;
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree);
+    ensure!(controller.scope() == &scope && controller.epoch() == 0);
+    let (request, claim) =
+        claim_agent_package(station, controller_client, &recipient, &scope, package_ref).await?;
     let binding = MlsGovernanceBindingPayload::new(scope.clone(), Some(genesis.clone()), 0, 1, 0)?;
     let add = controller.add_member_with_governance_binding(
-        &arkret::mls_key_package_record_from_claim(claim)?,
+        &arkret::mls_key_package_record_from_claim(&claim)?,
         &binding,
     )?;
     let (commit_payload, material) =
@@ -392,19 +419,32 @@ pub(super) async fn send_controller_add(
     Ok(ControllerAdd {
         controller,
         request,
-        claim: claim.clone(),
+        claim,
         welcome,
         accepted,
     })
 }
 
-pub(super) async fn join(
+pub(super) struct PendingJoin {
+    pub realm: RealmId,
+    strand: arkret_wire::StrandId,
+    state_ref: EventId,
+    controller: ArkretMlsGroup,
+    agent: ArkretMlsGroup,
+    acknowledgement_token: String,
+    pub consume: arkret_models_crypto::RecipientMlsDurableReceipt,
+    pub claim_deadline: arkret_canonical::Timestamp,
+    // Keep the durable Welcome and receipt alive until the caller is finished.
+    _directory: tempfile::TempDir,
+}
+
+pub(super) async fn prepare_join(
     station: &ArkretServer,
     controller_client: &TestActorClient,
     agent_session: &AgentRuntimeSession,
     runtime: &TestActorClient,
     founded: direct_evidence::Founded,
-) -> Result<Joined> {
+) -> Result<PendingJoin> {
     let realm = founded.coordinates.realm_id.clone();
     let strand = founded.coordinates.main_strand_id.clone();
     let scope = ScopeRef::Realm {
@@ -571,6 +611,44 @@ pub(super) async fn join(
         receipt,
     )?;
     let consume = persist_and_reopen_agent_consume(&consume, &directory.path().join("consume"))?;
+    Ok(PendingJoin {
+        realm,
+        strand,
+        state_ref: commit.event_id.clone(),
+        controller,
+        agent,
+        acknowledgement_token,
+        consume,
+        claim_deadline: request.expires_at.min(claim.claim_attestation.expires_at),
+        _directory: directory,
+    })
+}
+
+pub(super) async fn join(
+    station: &ArkretServer,
+    controller_client: &TestActorClient,
+    agent_session: &AgentRuntimeSession,
+    runtime: &TestActorClient,
+    founded: direct_evidence::Founded,
+) -> Result<Joined> {
+    let PendingJoin {
+        realm,
+        strand,
+        state_ref,
+        controller,
+        agent,
+        acknowledgement_token,
+        consume,
+        _directory,
+        ..
+    } = Box::pin(prepare_join(
+        station,
+        controller_client,
+        agent_session,
+        runtime,
+        founded,
+    ))
+    .await?;
     runtime.sdk().keypackages_consume(&consume).await?;
     runtime
         .post("/_arkret/self/device-messages/ack")
@@ -601,12 +679,12 @@ pub(super) async fn join(
     else {
         bail!("accepted Direct MLS binding did not resolve Found");
     };
-    ensure!(group_state_ref == commit.event_id);
+    ensure!(group_state_ref == state_ref);
     let binding = coordinates
         .binding_event_ref
         .context("found Direct accepted binding")?;
     ensure!(
-        binding == commit.event_id,
+        binding == state_ref,
         "resolver did not bind the accepted Add"
     );
     println!(
@@ -616,7 +694,7 @@ pub(super) async fn join(
         realm,
         strand,
         binding,
-        state_ref: commit.event_id.clone(),
+        state_ref,
         controller,
         agent,
     })

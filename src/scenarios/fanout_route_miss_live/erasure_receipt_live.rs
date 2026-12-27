@@ -35,6 +35,7 @@ fn package(
     source: &ArkretServer,
     message: &Event,
     redaction: &Event,
+    inclusion: arkret_wire::CommittedEventRef,
 ) -> Result<ErasureReceiptPackage> {
     let id = arkret_identifiers::ReceiptId::new_v7_at(
         arkret_canonical::Timestamp::now()
@@ -70,7 +71,7 @@ fn package(
             erased_classes: Some(Vec::new()),
             verification_linkage: Some(ErasureVerificationLinkage {
                 retained_digests: None,
-                commit_inclusion: None,
+                commit_inclusion: Some(inclusion),
                 redaction_authorization_ref: Some(
                     arkret_models_kernel::governance::erasure::ErasureAuthorizationRef::Event(
                         redaction.event_id.clone(),
@@ -174,8 +175,47 @@ pub async fn run(ban: bool) -> Result<()> {
             .iter()
             .any(|row| row["commit_id"] == terminal_commit.commit_id.as_str())
     );
-    let package = package(fixture.group.server(0), &message, &redaction)?;
-    let body = arkret_canonical::canonical_json_bytes(&package.clone())?;
+    // A receipt may refer to the retained subject or its redaction trigger.
+    let commit = if ban {
+        &redaction_commit
+    } else {
+        &message_commit
+    };
+    let inclusion = arkret_wire::CommittedEventRef {
+        event_id: commit.event_ref.clone(),
+        commit_id: commit.commit_id.clone(),
+        stream_ref: commit.stream_ref.clone(),
+        stream_position: commit.stream_position,
+    };
+    // Give the mismatched pointer its own valid issuer signature, receipt ID and
+    // request key so that replay/conflict handling cannot mask proof validation.
+    let mut misplaced = inclusion.clone();
+    misplaced.stream_position += 1;
+    let wrong = package(fixture.group.server(0), &message, &redaction, misplaced)?;
+    let wrong_key = format!("ak:outbox:erasure-receipt:{}", wrong.receipt.receipt_id);
+    let (status, refusal) = fixture
+        .group
+        .server(1)
+        .signed_peer_post_with_idempotency_key(
+            fixture.group.server(0),
+            "/_arkret/peer/erasure-receipts",
+            &arkret_canonical::canonical_json_bytes(&wrong)?,
+            fixture.group.server(1).service_id(),
+            Some(&wrong_key),
+        )
+        .await?;
+    ensure!(status == StatusCode::OK, "misplaced receipt: {status}");
+    let ErasureReceiptSubmitResponseBody::Rejected(rejection) = serde_json::from_slice(&refusal)?
+    else {
+        bail!("receiver accepted an incorrect commit position");
+    };
+    ensure!(
+        rejection.receipt_id == wrong.receipt.receipt_id
+            && rejection.reason_code == ErasureReceiptRejectionReason::ErasureReceiptProofInvalid
+    );
+    ensure!(acceptance_rows(&receiver_url).await? == before);
+    let package = package(fixture.group.server(0), &message, &redaction, inclusion)?;
+    let body = arkret_canonical::canonical_json_bytes(&package)?;
     let key = format!("ak:outbox:erasure-receipt:{}", package.receipt.receipt_id);
     let (status, first) = fixture
         .group
@@ -298,11 +338,12 @@ pub async fn run(ban: bool) -> Result<()> {
         serde_json::to_vec_pretty(&json!({
             "scenario":name,"message_commit":message_commit,"redaction_commit":redaction_commit,"departure_commit":departure_commit,
             "unreplicated_terminal":terminal_commit,"package":package,"key":key,"body":String::from_utf8(body)?,
+            "wrong_position_package":wrong,"wrong_position_rejection":rejection,
             "original_acknowledgement":acceptance,"before_receipt":before,"after_restart":accepted,
         }))?,
     )?;
     eprintln!(
-        "[erasure-process] departure={} actual_station_processes=2 real_redaction_trigger=1 later_terminal_not_replicated=1 signed_receipt_accepted=1 receipt_signature_and_ack_id_verified=1 receiver_process_restart=1 exact_replay_bytes=2 invalid_or_conflicting_package_zero_writes=2 realm_acceptance_rows_unchanged=1 no_live_or_physical_completion_claim=1",
+        "[erasure-process] departure={} actual_station_processes=2 real_redaction_trigger=1 later_terminal_not_replicated=1 signed_receipt_accepted=1 commit_inclusion_checked=1 wrong_position_rejected=1 receipt_signature_and_ack_id_verified=1 receiver_process_restart=1 exact_replay_bytes=2 invalid_or_conflicting_package_zero_writes=2 realm_acceptance_rows_unchanged=1 no_live_or_physical_completion_claim=1",
         if ban { "ban" } else { "leave" }
     );
     Ok(())
