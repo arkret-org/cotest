@@ -200,8 +200,9 @@ pub async fn register_account_with_localpart_via_dev_login(
         display_name: Some(display_handle.trim_start_matches('@').to_owned()),
         device_id: Some(arkret_identifiers::DeviceId::new(device_id.clone())?),
     };
+    use crate::harness::CanonicalJsonBody as _;
     expect_json(
-        server.account_registration_request().json(&body),
+        server.account_registration_request().canonical_json(&body)?,
         StatusCode::OK,
     )
     .await?;

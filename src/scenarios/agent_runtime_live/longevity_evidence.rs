@@ -227,8 +227,8 @@ pub(super) async fn renew_with_real_issuer(
         &stale,
         &agent.runtime_key,
         None,
-        arkret_wire::ErrorCode::SIGNATURE_INVALID,
-        Some(arkret_wire::ReasonCode::PROOF_INVALID),
+        arkret_wire::ErrorCode::ENDPOINT_REVOKED_OR_FENCED,
+        Some(arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED),
     )
     .await?;
     let (grant, request) = coauth_session_evidence::issue_runtime_session(

@@ -100,6 +100,18 @@ impl MethodHost {
         let current = entries.last().context("empty history")?;
         let did = Did::new(current["state"]["id"].as_str().context("method subject")?)?;
         arkret_identity::verify_did_webvh_v1_log_and_witness_records(&did, entries, &[])?;
+        self.write_history(entries, current)
+    }
+
+    /// Organization inception also binds an operational control key. The
+    /// Human-only identity-anchor profile forbids that key.
+    pub fn publish_organization(&self, did: &Did, inception: &Value) -> Result<()> {
+        let entries = std::slice::from_ref(inception);
+        arkret_identity::verify_did_webvh_v1_chain_and_witness_records(did, entries, &[])?;
+        self.write_history(entries, inception)
+    }
+
+    fn write_history(&self, entries: &[Value], current: &Value) -> Result<()> {
         let mut log = Vec::new();
         let mut paths = Vec::new();
         for entry in entries {

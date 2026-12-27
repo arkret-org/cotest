@@ -71,7 +71,11 @@ fn package(
             verification_linkage: Some(ErasureVerificationLinkage {
                 retained_digests: None,
                 commit_inclusion: None,
-                redaction_authorization_ref: Some(redaction.event_id.to_string()),
+                redaction_authorization_ref: Some(
+                    arkret_models_kernel::governance::erasure::ErasureAuthorizationRef::Event(
+                        redaction.event_id.clone(),
+                    ),
+                ),
             }),
             legal_hold_ref: None,
             completed_at: at,

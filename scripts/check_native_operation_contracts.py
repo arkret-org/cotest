@@ -159,12 +159,20 @@ def account_identity_creation(evidence):
             onboarding["handoff_request_id"] == handoff["request_body"]["request_id"] and
             onboarding["account_subject"] == handoff["response_body"]["account_subject"] and
             onboarding["binding"] == {"state": "bound", "principal_id": register["request_body"]["identity_creation"]["control_proof"]["principal_id"],
-                                       "did": register["request_body"]["identity_creation"]["control_proof"]["did"]},
+                                       "did": register["request_body"]["identity_creation"]["control_proof"]["did"],
+                                       "principal_control_realm_id": evidence["station_readback"]["principal_control_realm_id"]},
             "onboarding projection is not the exact accepted account binding")
     require(decoded_json(originals["handoff_original_bytes_base64url"]) ==
             originals["handoff_original"] == handoff["response_body"], "handoff original changed")
     lease = originals["identity_creation_lease"]
-    require(lease["state"] == "completed" and bool(lease["registry_receipt"]) and
+    hosting = lease["hosting_receipt"]
+    creation = register["request_body"]["identity_creation"]
+    require(set(hosting) == {"anchor", "status", "accepted_at"} and
+            hosting["status"] in ("accepted", "duplicate") and bool(hosting["accepted_at"]) and
+            hosting["anchor"] == creation["principal_registration_anchor"] and
+            "sha256:" + canonical_digest(hosting["anchor"]) == creation["control_proof"]["registration_anchor_digest"],
+            "Station hosting receipt differs from the exact registration anchor")
+    require(lease["state"] == "completed" and
             bool(lease["pcr_genesis_outcome"]) and sealed_registration_matches(lease, register["response_body"]),
             "native identity creation lacks the full accepted saga")
     require(any(row["lease_id"] == register["request_body"]["identity_creation"]["identity_creation_lease_handle"] and
@@ -227,7 +235,20 @@ def account_identity_creation(evidence):
             metadata["session_chain_handle"] == stored["session_chain_handle"] and stored["lifecycle_state"] == "active" and
             stored["successor_grant_id"] is None and issued.get("previous_session_grant_id") is None,
             "registration changed the initial scope, validity or independent issuer chain")
-    require(bool(evidence["station_readback"]), "Station audit readback absent")
+    audit = evidence["station_readback"]
+    commits = audit["genesis_commits"]
+    events = creation["pcr_genesis_unit"]["events"]
+    require(audit["principal_control_realm_id"] == creation["control_proof"]["pcr_realm_id"]
+            and events == [audit["principal_genesis_event"], audit["founding_device_authorize_event"],
+                           audit["initial_recovery_policy_event"]]
+            and [event["kind"] for event in events] == ["ak.realm.create", "ak.device.authorize", "ak.policy.set"]
+            and commits == register["response_body"]["pcr_genesis_commits"] and len(commits) == 3
+            and len({row["commit_id"] for row in commits}) == 3
+            and all(row["stream_position"] == i and row["event_id"] == events[i]["event_id"]
+                    and row["stream_ref"] == commits[0]["stream_ref"]
+                    and row["stream_ref"]["realm_id"] == audit["principal_control_realm_id"]
+                    and row["previous_commit_id"] == (commits[i-1]["commit_id"] if i else None)
+                    for i, row in enumerate(commits)), "Station audit must pair all three consecutive founding commits")
     live = [row for row in observations["exchanges"] if row["operation_id"] == handoff["operation_id"]]
     require(len(live) >= 2 and live[0]["request_json_base64url"] == live[1]["request_json_base64url"] and
             live[0]["response_body"] == live[1]["response_body"] and
@@ -2211,7 +2232,7 @@ def applet_installations(evidence):
     snapshots = evidence["snapshots"]
     before, installed, revoked = (snapshots[name] for name in ("before", "installed", "revoked"))
     require(snapshots["after_preview"] == before and snapshots["install_replay"] == installed and
-            snapshots["revoke_preview"] == installed and snapshots["after_replays"] == revoked and
+            snapshots["revoke_preview"] == snapshots["recovered"] and snapshots["after_replays"] == revoked and
             evidence["install_replay"] == evidence["old_install_replay"] == install and
             evidence["revoke_replay"] == evidence["revoked"],
             "Applet preview/replay wrote effects, changed an outcome or revived the old install")
@@ -2311,10 +2332,66 @@ def applet_installations(evidence):
             "sha256:" + canonical_digest(previews[0]["response_body"]["plan"]) == request["plan_digest"],
             "Applet install is not bound to its actual preview")
     installs = actual("ak.self.applet.command.install.v1")
-    require(len(installs) == 3 and [x["response_status"] for x in installs] == [200,200,200] and
+    install_key, recovery_key = evidence["install_key"], evidence["recovery_key"]
+    require(len(installs) == 5 and
+            [x["explicit_request_headers"]["idempotency-key"] for x in installs] ==
+            [install_key, install_key, recovery_key, install_key, recovery_key] and
             all(x["request_body"] == request and x["response_body"] == install and
-                x["explicit_request_headers"]["idempotency-key"] == evidence["install_key"] for x in installs),
-            "Applet install exact replay changed its actual body, identity or response")
+                x["response_status"] == 200 and x["method"] == "POST" and
+                x["url"] == installs[0]["url"] for x in installs),
+            "Applet recovery changed its actual body, identity or response")
+
+    recovered = snapshots["recovered"]
+    slots = [r for r in recovered["idempotency"] if r["idempotency_key"] == recovery_key]
+    require(len(slots) == 1 and slots[0]["response_body"] == install and slots[0]["response_status"] == 200 and
+            slots[0]["request_hash"] == "sha256:" + canonical_digest(request) and
+            dict(recovered, idempotency=[r for r in recovered["idempotency"] if r not in slots]) == installed,
+            "Applet cross-key recovery changed more than one replay slot")
+
+    def refusal(row, expected, code, reason, status=409):
+        problem = row["response_body"]
+        require(row["method"] == "POST" and row["url"] == installs[0]["url"] and
+                row["request_body"] == decoded_json(row["request_json_base64url"]) == expected and
+                problem == decoded_json(row["decoded_response_bytes_base64url"]) and
+                problem["type"] == "https://arkret.org/problems/" + code and
+                problem.get("reason_code") == reason and problem["status"] == row["response_status"] == status,
+                "Applet rejection lacks matching original bytes or failure classification")
+        return row["explicit_request_headers"]["idempotency-key"]
+
+    wrong_plan = dict(request, plan_digest="sha256:" + canonical_digest("different plan"))
+    require(refusal(evidence["install_conflict"], wrong_plan, "duplicate_conflict", None) == install_key,
+            "Applet changed plan was not tested under the accepted key")
+    revision_keys = []
+    event_ids = {basis["registration_event"]["event_id"]}
+    require(len(evidence["revision_errors"]) == 2, "missing Applet CAS or plan probe")
+    for row, revision, reason in zip(evidence["revision_errors"],
+            (None, evidence["registration"]["commit"]["commit_id"]),
+            ("commit_revision_mismatch", "applet_install_plan_mismatch")):
+        event = row["request_body"]["authoring_request_basis"]["registration_event"]
+        source = basis["registration_event"]
+        require(event["event_id"] not in event_ids and all(event[k] == source[k] for k in
+                ("actor_id", "scope_ref", "kind")) and
+                event["payload"] == dict(source["payload"], expected_commit_id=revision),
+                "Applet revision probe lost its distinct registration or expected commit")
+        event_ids.add(event["event_id"])
+        expected = dict(wrong_plan, authoring_request_basis=dict(basis, registration_event=event))
+        revision_keys.append(refusal(row, expected, "failed_precondition", reason))
+    fence_key = refusal(evidence["after_fence"], request, "failed_precondition", "commit_revision_mismatch")
+    transfer, moved = evidence["transfer"], snapshots["transferred"]
+    event = transfer["event"]
+    successor = event["payload"]["patch"]["controller_actor_id"]
+    require(event["kind"] == "ak.realm.owner.transfer" and event["actor_id"] == actor and
+            event["scope_ref"] == scope and successor["kind"] == "account" and successor != actor and
+            transfer["commit"]["event_id"] == event["event_id"] and
+            int(transfer["commit"]["stream_position"]) > int(revoke["commit"]["stream_position"]) and
+            {"event":event, "commit":transfer["commit"]} in moved["committed"] and
+            moved == snapshots["after_denial"] and
+            refusal(evidence["denied"], request, "capability_denied",
+                    "applet_registration_unauthorized", 403) == recovery_key,
+            "former owner recovered an installation or changed durable effects")
+    keys = [install_key, recovery_key, *revision_keys, fence_key]
+    require(all(isinstance(k, str) and k for k in keys) and len(set(keys)) == len(keys),
+            "Applet recovery, CAS, plan and fenced replay require independent keys")
     reads = actual("ak.edge.applet.authority_material.read.resolve.v1")
     require(len(reads) == 3 and [x["response_body"] for x in reads] == [evidence[n] for n in ("active","inactive","still_inactive")] and
             all(x["request_body"] == material_request and x["response_status"] == 200 for x in reads),

@@ -147,6 +147,42 @@ async fn material(
     )?)
 }
 
+async fn rejected(
+    changed_request: reqwest::RequestBuilder,
+    code: &str,
+    reason: Option<&str>,
+) -> Result<Value> {
+    let sent = cotest_test_support::operation_observation::freeze_request(&changed_request)?
+        .context("missing rejected request")?;
+    let body = sent
+        .body()
+        .and_then(reqwest::Body::as_bytes)
+        .context("missing rejected bytes")?;
+    let status = if code == "capability_denied" {
+        reqwest::StatusCode::FORBIDDEN
+    } else {
+        reqwest::StatusCode::CONFLICT
+    };
+    let received = crate::harness::expect_response(changed_request, status).await?;
+    let conflict = received.json()?;
+    ensure!(
+        conflict["type"] == format!("https://arkret.org/problems/{code}")
+            && conflict["status"] == status.as_u16()
+            && conflict.get("reason_code").and_then(Value::as_str) == reason,
+        "wrong Applet rejection: {conflict}"
+    );
+    Ok(json!({
+        "method": sent.method().as_str(),
+        "url": sent.url().as_str(),
+        "explicit_request_headers": {"idempotency-key": sent.headers()["idempotency-key"].to_str()?},
+        "request_body": serde_json::from_slice::<Value>(body)?,
+        "request_json_base64url": arkret_canonical::base64url_encode(body),
+        "response_status": received.status.as_u16(),
+        "response_body": conflict,
+        "decoded_response_bytes_base64url": arkret_canonical::base64url_encode(&received.body)
+    }))
+}
+
 async fn scenario() -> Result<Value> {
     let deployment =
         crate::harness::deployment::actual_agent_deployment("native-applet-installations").await?;
@@ -154,11 +190,48 @@ async fn scenario() -> Result<Value> {
     let realm: RealmId = crate::scenarios::human_device_producer_live::create_realm_with_join_rule(
         &member.client,
         "Native Applet installation",
-        "closed",
+        "public",
         &[&deployment.station],
     )
     .await?
     .parse()?;
+    let successor = super::mls_interop::member(
+        crate::harness::deployment::additional_controller(
+            &deployment,
+            "successor",
+            "ak:device:01904100-0000-7000-8000-000000000002",
+        )
+        .await?,
+        deployment.station.service_id(),
+    )?;
+    crate::scenarios::human_device_producer_live::prepare_join(
+        &successor.client,
+        realm.as_str(),
+        &deployment.station,
+        &arkret_identifiers::new_prefixed_uuid7("ak:request:"),
+        arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent::MemberJoin,
+    )
+    .await?;
+    let join = successor
+        .client
+        .author_event(
+            realm.as_str(),
+            EventKind::MemberState.as_str(),
+            crate::scenarios::human_device_producer_live::membership_payload(
+                realm.as_str(),
+                successor.account.clone(),
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,
+                "native configuration successor",
+            )?,
+        )
+        .await?;
+    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+        &successor.client,
+        &successor.account,
+        successor.device.as_str(),
+        &join,
+    )
+    .await?;
     let service = RecorderService::start(&deployment).await?;
     let resolution = service.current_resolution(&deployment.station).await?;
     ensure!(
@@ -188,14 +261,18 @@ async fn scenario() -> Result<Value> {
         "install preview wrote business authority"
     );
     let install_key = arkret_identifiers::new_prefixed_uuid7("ak:request:");
-    let send_install = || {
+    let send_install = |key: &str, body: &arkret_models_applet::AppletInstallRequestBody| {
         member
             .client
             .post("/_arkret/self/applets/install")
-            .header("idempotency-key", &install_key)
-            .json(&install_request)
+            .header("idempotency-key", key)
+            .json(body)
     };
-    let installed = expect_json(send_install(), reqwest::StatusCode::OK).await?;
+    let installed = expect_json(
+        send_install(&install_key, &install_request),
+        reqwest::StatusCode::OK,
+    )
+    .await?;
     let install: AppletInstallResponseBody = serde_json::from_value(installed.clone())?;
     install.validate()?;
     let registration = accepted_full_view(&member.client, &registration_event.event_id).await?;
@@ -259,12 +336,97 @@ async fn scenario() -> Result<Value> {
             && only(&installed_rows, "grants")?["status"] == "active",
         "real installation/Grant did not freeze its exact instance/source"
     );
-    let install_replay = expect_json(send_install(), reqwest::StatusCode::OK).await?;
+    let install_replay = expect_json(
+        send_install(&install_key, &install_request),
+        reqwest::StatusCode::OK,
+    )
+    .await?;
     let install_replay_rows = originals(database, &realm, &install.applet_id).await?;
     ensure!(
         install_replay == installed && install_replay_rows == installed_rows,
         "install exact replay changed its result or durable effects"
     );
+
+    // A retained key binds the entire body. A fresh key can recover only
+    // the identical signed originals of an installation still in force.
+    let mut wrong_plan = install_request.clone();
+    wrong_plan.plan_digest =
+        arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&"different plan")?)?;
+    let install_conflict = rejected(
+        send_install(&install_key, &wrong_plan),
+        "duplicate_conflict",
+        None,
+    )
+    .await?;
+    let recovery_key = arkret_identifiers::new_prefixed_uuid7("ak:request:");
+    let recovered = expect_json(
+        send_install(&recovery_key, &install_request),
+        reqwest::StatusCode::OK,
+    )
+    .await?;
+    let recovered_rows = originals(database, &realm, &install.applet_id).await?;
+    let mut prior = recovered_rows.clone();
+    let slots = prior["idempotency"]
+        .as_array_mut()
+        .context("missing install key slots")?;
+    let index = slots
+        .iter()
+        .position(|r| r["idempotency_key"] == recovery_key)
+        .context("fresh key has no retained slot")?;
+    let slot = slots.remove(index);
+    ensure!(
+        recovered == installed
+            && prior == installed_rows
+            && slot["response_body"] == installed
+            && slot["response_status"] == 200
+            && slot["request_hash"] == arkret_canonical::canonical_sha256(&install_request)?,
+        "fresh-key recovery changed more than the replay slot"
+    );
+
+    // Re-author the registration so this is no longer an exact recovery.
+    // Stale CAS must win over a bad plan. The current CAS must reach plan validation.
+    let mut revision_errors = Vec::new();
+    for (expected, reason) in [
+        (None, "commit_revision_mismatch"),
+        (
+            Some(registration.commit.commit_id.clone()),
+            "applet_install_plan_mismatch",
+        ),
+    ] {
+        let mut attempt = wrong_plan.clone();
+        let event = member
+            .client
+            .author_event(
+                realm.as_str(),
+                EventKind::AppletRegistration.as_str(),
+                serde_json::to_value(
+                    service
+                        .package
+                        .to_registration(&service.epoch_evidence, expected)?,
+                )?,
+            )
+            .await?;
+        ensure!(
+            event.event_id != registration.event.event_id,
+            "CAS probe reused accepted registration"
+        );
+        attempt.authoring_request_basis.registration_event = event;
+        revision_errors.push(
+            rejected(
+                send_install(
+                    &arkret_identifiers::new_prefixed_uuid7("ak:request:"),
+                    &attempt,
+                ),
+                "failed_precondition",
+                Some(reason),
+            )
+            .await?,
+        );
+        ensure!(
+            originals(database, &realm, &install.applet_id).await? == recovered_rows,
+            "rejected registration changed durable effects"
+        );
+    }
 
     let material_request = AppletAuthorityMaterialRequestBody {
         effective_scope: ScopeRef::realm(realm.clone()),
@@ -280,7 +442,7 @@ async fn scenario() -> Result<Value> {
         true,
     )?;
     ensure!(
-        originals(database, &realm, &install.applet_id).await? == installed_rows,
+        originals(database, &realm, &install.applet_id).await? == recovered_rows,
         "authority material read wrote business state"
     );
     // One syntactically valid but cryptographically false signature, with the
@@ -308,7 +470,7 @@ async fn scenario() -> Result<Value> {
         "material did not reject the invalid signature at its registered gate"
     );
     ensure!(
-        originals(database, &realm, &install.applet_id).await? == installed_rows,
+        originals(database, &realm, &install.applet_id).await? == recovered_rows,
         "invalid material signature changed business effects"
     );
 
@@ -345,7 +507,7 @@ async fn scenario() -> Result<Value> {
     );
     let after_revoke_preview = originals(database, &realm, &install.applet_id).await?;
     ensure!(
-        after_revoke_preview == installed_rows,
+        after_revoke_preview == recovered_rows,
         "revoke preview wrote business authority"
     );
     // The installation issuer signs directly. Applet revoke submissions
@@ -456,30 +618,21 @@ async fn scenario() -> Result<Value> {
         .post(&revoke_path)
         .header("idempotency-key", &revoke_key)
         .json(&changed);
-    let sent = cotest_test_support::operation_observation::freeze_request(&changed_request)?
-        .context("missing changed revoke request")?;
-    let body = sent
-        .body()
-        .and_then(reqwest::Body::as_bytes)
-        .context("missing changed revoke bytes")?;
-    let received =
-        crate::harness::expect_response(changed_request, reqwest::StatusCode::CONFLICT).await?;
-    let conflict = received.json()?;
-    let revoke_conflict = json!({
-        "method": sent.method().as_str(),
-        "url": sent.url().as_str(),
-        "explicit_request_headers": {"idempotency-key": sent.headers()["idempotency-key"].to_str()?},
-        "request_body": serde_json::from_slice::<Value>(body)?,
-        "request_json_base64url": arkret_canonical::base64url_encode(body),
-        "response_status": received.status.as_u16(),
-        "response_body": conflict,
-        "decoded_response_bytes_base64url": arkret_canonical::base64url_encode(&received.body)
-    });
-    ensure!(
-        conflict["type"] == "https://arkret.org/problems/duplicate_conflict",
-        "changed Applet revoke plan must fail against the original key before reevaluation"
-    );
-    let old_install_replay = expect_json(send_install(), reqwest::StatusCode::OK).await?;
+    let revoke_conflict = rejected(changed_request, "duplicate_conflict", None).await?;
+    let after_fence = rejected(
+        send_install(
+            &arkret_identifiers::new_prefixed_uuid7("ak:request:"),
+            &install_request,
+        ),
+        "failed_precondition",
+        Some("commit_revision_mismatch"),
+    )
+    .await?;
+    let old_install_replay = expect_json(
+        send_install(&install_key, &install_request),
+        reqwest::StatusCode::OK,
+    )
+    .await?;
     let after_replays = originals(database, &realm, &install.applet_id).await?;
     ensure!(
         revoke_replay == revoked
@@ -500,14 +653,52 @@ async fn scenario() -> Result<Value> {
         originals(database, &realm, &install.applet_id).await? == revoked_rows,
         "final audit read wrote business effects"
     );
+    // An accepted key can still return its original receipt after revocation.
+    // Transfer ownership, then retry that same key and body as the former owner.
+    ensure!(
+        expect_json(
+            send_install(&recovery_key, &install_request),
+            reqwest::StatusCode::OK
+        )
+        .await?
+            == installed
+    );
+    use crate::scenarios::strand_watch_live::owner_transfer;
+    let (_, revision) =
+        owner_transfer::root(&member.client, &deployment.station, &realm, None).await?;
+    let consent = owner_transfer::consent(&member.client, &successor.client, &realm, revision)?;
+    let transfer = owner_transfer::event(&member.client, &consent).await?;
+    let commit = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+        &member.client,
+        &member.account,
+        member.device.as_str(),
+        &transfer,
+    )
+    .await?;
+    let transfer_view = accepted_full_view(&successor.client, &transfer.event_id).await?;
+    ensure!(transfer_view.event == transfer && transfer_view.commit == commit);
+    let transferred = originals(database, &realm, &install.applet_id).await?;
+    require_original(&transferred, &transfer_view)?;
+    let denied = rejected(
+        send_install(&recovery_key, &install_request),
+        "capability_denied",
+        Some("applet_registration_unauthorized"),
+    )
+    .await?;
+    let after_denial = originals(database, &realm, &install.applet_id).await?;
+    ensure!(
+        transferred == after_denial,
+        "unauthorized replay modified authority"
+    );
     Ok(
         json!({"realm_id":realm,"station_id":deployment.station.service_id(),"actor_id":member.actor,"service_resolution":resolution,"package":service.package,
-        "install_request":install_request,"install_key":install_key,"installed":installed,"install_replay":install_replay,
-        "registration":registration,"grant":grant,"material_request":material_request,"active":active,"invalid_material_signature":{"status":bad_status.as_u16(),"problem":bad_problem},"inactive":inactive,"still_inactive":still_inactive,
+        "install_request":install_request,"install_key":install_key,"installed":installed,
+        "install_conflict":install_conflict,"recovery_key":recovery_key,"revision_errors":revision_errors,"after_fence":after_fence,"install_replay":install_replay,
+        "transfer":transfer_view,"denied":denied,"registration":registration,"grant":grant,"material_request":material_request,"active":active,"invalid_material_signature":{"status":bad_status.as_u16(),"problem":bad_problem},"inactive":inactive,"still_inactive":still_inactive,
         "revoke_preview_request":revoke_preview_request,"revoke_preview":preview,"revoke_request":revoke_request,"revoke_key":revoke_key,
         "revoke_conflict":revoke_conflict,"revoke":revoke,"revoked":revoked,"revoke_replay":revoke_replay,"old_install_replay":old_install_replay,
         "snapshots":{"before":before,"after_preview":after_preview,"installed":installed_rows,"install_replay":install_replay_rows,
-            "revoke_preview":after_revoke_preview,"revoked":revoked_rows,"after_replays":after_replays},
+            "recovered":recovered_rows,"transferred":transferred,"after_denial":after_denial,"revoke_preview":after_revoke_preview,"revoked":revoked_rows,"after_replays":after_replays},
         "processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}),
     )
 }
@@ -517,7 +708,7 @@ pub(super) async fn run() -> Result<()> {
     retain_attempt("applet-installations", &observations)?;
     let mut artifact = result?;
     validate_exchange_schemas(&observations, &SCOPE)?;
-    let originals = ["registration", "grant", "revoke"]
+    let originals = ["registration", "grant", "revoke", "transfer"]
         .into_iter()
         .map(|name| serde_json::from_value::<CommittedEventFullView>(artifact[name].clone()))
         .collect::<std::result::Result<Vec<_>, _>>()?;

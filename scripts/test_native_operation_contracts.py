@@ -827,7 +827,38 @@ class AppletInstallationProofGates(unittest.TestCase):
                               "explicit_request_headers":h,"request_json_base64url":base64.urlsafe_b64encode(raw).decode().rstrip("=")})
         intent = {k:copy.deepcopy(v) for k,v in basis.items() if k not in {"registration_event","capability_grant_events"}}
         exchange("ak.self.applet.install.read.preview.v1",{"install_intent":intent,"applet_package":copy.deepcopy(package)},{"plan":install_plan})
-        for status in [200,200,200]:exchange("ak.self.applet.command.install.v1",request,install,status,{"idempotency-key":"component-install-key"})
+        operation = "ak.self.applet.command.install.v1"
+        evidence["recovery_key"] = "recovery"
+        installed["idempotency"] = []
+        recovered = dict(installed, idempotency=[{"idempotency_key":"recovery", "response_body":install,
+            "response_status":200, "request_hash":"sha256:"+gate.canonical_digest(request)}])
+        transfer = original("ak.realm.owner.transfer","transfer",3,
+            {"patch":{"controller_actor_id":{"kind":"account","account_id":{"principal_id":"successor"}}}})
+        moved = dict(revoked, committed=revoked["committed"]+[transfer])
+        evidence["transfer"] = transfer
+        evidence["snapshots"].update(recovered=recovered, revoke_preview=recovered, transferred=moved, after_denial=moved)
+        exchange(operation, request, {"type":"https://arkret.org/problems/capability_denied", "status":403,
+            "reason_code":"applet_registration_unauthorized"}, 403, {"idempotency-key":"recovery"})
+        evidence["denied"] = exchanges.pop()
+        for key in [evidence["install_key"], evidence["install_key"], "recovery", evidence["install_key"], "recovery"]:
+            exchange(operation, request, install, headers={"idempotency-key":key})
+        def rejected(key, body, reason):
+            code = "failed_precondition" if reason else "duplicate_conflict"
+            problem = {"type":"https://arkret.org/problems/"+code, "status":409}
+            if reason:
+                problem["reason_code"] = reason
+            exchange(operation, body, problem, 409, {"idempotency-key":key})
+            return exchanges.pop()
+        wrong = dict(request, plan_digest="sha256:"+gate.canonical_digest("different plan"))
+        evidence["install_conflict"] = rejected(evidence["install_key"], wrong, None)
+        evidence["revision_errors"] = []
+        for revision, reason in [(None, "commit_revision_mismatch"), (reg["commit"]["commit_id"], "applet_install_plan_mismatch")]:
+            attempt = copy.deepcopy(wrong)
+            event = attempt["authoring_request_basis"]["registration_event"]
+            event["event_id"] = "probe-"+reason
+            event["payload"]["expected_commit_id"] = revision
+            evidence["revision_errors"].append(rejected(reason, attempt, reason))
+        evidence["after_fence"] = rejected("fenced", request, "commit_revision_mismatch")
         for name in ["active","inactive","still_inactive"]:exchange("ak.edge.applet.authority_material.read.resolve.v1",evidence["material_request"],evidence[name])
         exchange("ak.self.applet.revoke.read.preview.v1",evidence["revoke_preview_request"],evidence["revoke_preview"])
         for _ in range(2):exchange("ak.self.applet.command.revoke.v1",revoke_request,outcome,headers={"idempotency-key":"component-revoke-key"})
@@ -848,6 +879,25 @@ class AppletInstallationProofGates(unittest.TestCase):
             changed=copy.deepcopy(evidence)
             changed["observations"]["exchanges"]=[x for x in changed["observations"]["exchanges"] if x["operation_id"]!=operation]
             with self.subTest(operation=operation),self.assertRaises(ValueError):gate.applet_installations(changed)
+
+    def test_applet_install_recovery_requires_distinct_keys_cas_and_fence(self):
+        for tamper in [
+            lambda x: x.update(recovery_key=x["install_key"]),
+            lambda x: x["revision_errors"].reverse(),
+            lambda x: x["revision_errors"].pop(),
+            lambda x: x["revision_errors"][0]["explicit_request_headers"].update({"idempotency-key":"recovery"}),
+            lambda x: x["revision_errors"][1].update(request_json_base64url="e30"),
+            lambda x: x["after_fence"].update(decoded_response_bytes_base64url="e30"),
+            lambda x: x["install_conflict"].update(response_status=200),
+            lambda x: x["denied"].update(response_status=409),
+            lambda x: x["transfer"]["event"]["payload"]["patch"].update(controller_actor_id=x["actor_id"]),
+            lambda x: x["snapshots"]["after_denial"].update(events=[]),
+            lambda x: x["snapshots"]["recovered"]["idempotency"].clear(),
+        ]:
+            evidence = self.component()
+            tamper(evidence)
+            with self.assertRaises(ValueError):
+                gate.applet_installations(evidence)
 
     def test_applet_revoke_conflict_requires_separate_matching_originals(self):
         evidence = self.component()
@@ -881,7 +931,7 @@ class AppletInstallationProofGates(unittest.TestCase):
             lambda x:x["revoked"].update(status="in_progress"),
             lambda x:x["snapshots"]["after_preview"]["events"].append({"unexpected":"preview-effect"}),
             lambda x:x["observations"]["exchanges"][1]["explicit_request_headers"].update({"idempotency-key":"new-key"}),
-            lambda x:x["observations"]["exchanges"][4]["explicit_request_headers"].update({"source-service-id":"borrowed-station"}),
+            lambda x:next(row for row in x["observations"]["exchanges"] if row["operation_id"] == "ak.edge.applet.authority_material.read.resolve.v1")["explicit_request_headers"].update({"source-service-id":"borrowed-station"}),
             lambda x:x["invalid_material_signature"].update(status=200),
             lambda x:x["invalid_material_signature"]["problem"].update(type="https://arkret.org/problems/invalid_request"),
             lambda x:x["invalid_material_signature"]["problem"].pop("reason_code"),

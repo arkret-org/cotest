@@ -87,7 +87,7 @@ async fn exercise() -> Result<Value> {
     let target = json!({"kind":"strand", "realm_id":realm, "object_ref":strand});
     let proposal = json!({"action":"ak.message.create", "target":target, "text":"unapproved"});
     let request = serde_json::from_value(json!({
-        "request_id":unique_uuid7(),
+        "request_id":format!("ak:request:{}", unique_uuid7()),
         "agent_id":agent.agent_account.principal_id,
         "controller_account_id":h.account,
         "proposed_action":"ak.message.create",

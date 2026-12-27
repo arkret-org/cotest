@@ -44,7 +44,7 @@ pub(crate) async fn publish(
             control_public_key: &control_key.verifying_key().to_bytes(),
         })?;
     let did = Did::new(&inception.did)?;
-    host.publish(std::slice::from_ref(&inception.log_entry))?;
+    host.publish_organization(&did, &inception.log_entry)?;
     let publication = host.read(&hosting.station, &did).await?;
     ensure!(
         publication == [inception.log_entry.clone()],

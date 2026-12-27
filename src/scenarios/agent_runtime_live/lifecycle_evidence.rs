@@ -216,10 +216,10 @@ async fn refused(
         .body(bytes)
         .send()
         .await?;
-    ensure!(response.status().is_client_error());
+    ensure!(response.status() == reqwest::StatusCode::FORBIDDEN);
     let problem: arkret_wire::Problem = response.json().await?;
     ensure!(
-        problem.code() == arkret_wire::ErrorCode::FAILED_PRECONDITION
+        problem.code() == arkret_wire::ErrorCode::ACCOUNT_STATE_BLOCKED
             && problem
                 .extensions
                 .get("reason_code")

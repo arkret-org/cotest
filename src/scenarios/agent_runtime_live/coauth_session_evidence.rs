@@ -115,19 +115,21 @@ async fn verify_private_runtime_key(
         account_authority_id: station.service_id().clone(),
         authorization_event_id: Some(agent.key_authorization.clone()),
     };
+    use crate::harness::CanonicalJsonBody as _;
     let read = |request: &AgentRuntimeKeyRequest| {
         station
             .http()
             .post(station.url(AGENT_RUNTIME_KEY_PATH))
-            .json(request)
+            .canonical_json(request)
     };
     for request in [
-        read(&target),
-        read(&target).bearer_auth("wrong-station-channel"),
+        read(&target)?,
+        read(&target)?.bearer_auth("wrong-station-channel"),
     ] {
+        let status = request.send().await?.status();
         ensure!(
-            request.send().await?.status() == reqwest::StatusCode::UNAUTHORIZED,
-            "private Agent authorization accepted an unauthenticated caller"
+            status == reqwest::StatusCode::UNAUTHORIZED,
+            "private Agent call without a valid channel credential returned {status}, expected 401"
         );
     }
     let foreign = "ak:did_core:web:other.example".parse::<arkret_wire::DidCoreId>()?;
@@ -136,7 +138,7 @@ async fn verify_private_runtime_key(
     let mut wrong_station = target.clone();
     wrong_station.agent_account_id.station_id = foreign;
     for other in [wrong_authority, wrong_station] {
-        let response = read(&other)
+        let response = read(&other)?
             .bearer_auth(REAL_INTERNAL_SECRET)
             .send()
             .await?;
@@ -152,7 +154,7 @@ async fn verify_private_runtime_key(
             "cross-station response disclosed Agent evidence"
         );
     }
-    let snapshot: AgentRuntimeKeySnapshot = read(&target)
+    let snapshot: AgentRuntimeKeySnapshot = read(&target)?
         .bearer_auth(REAL_INTERNAL_SECRET)
         .send()
         .await?
@@ -565,7 +567,7 @@ async fn lifecycle_refusals(
         &fresh_session_request(request, &issue_url, &agent.runtime_key)?,
         &agent.runtime_key,
         None,
-        ErrorCode::FAILED_PRECONDITION,
+        ErrorCode::ACCOUNT_STATE_BLOCKED,
         Some(ReasonCode::AGENT_PAUSED),
     )
     .await
@@ -639,7 +641,7 @@ async fn lifecycle_refusals(
         &fresh_session_request(request, &issue_url, &agent.runtime_key)?,
         &agent.runtime_key,
         None,
-        ErrorCode::FAILED_PRECONDITION,
+        ErrorCode::CAPABILITY_DENIED,
         Some(ReasonCode::ACCOUNTABILITY_GRANT_MISSING),
     )
     .await
@@ -684,7 +686,7 @@ async fn lifecycle_refusals(
         &fresh_session_request(request, &issue_url, &agent.runtime_key)?,
         &agent.runtime_key,
         None,
-        ErrorCode::FAILED_PRECONDITION,
+        ErrorCode::ACCOUNT_STATE_BLOCKED,
         Some(ReasonCode::AGENT_DEACTIVATED),
     )
     .await

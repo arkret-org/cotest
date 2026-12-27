@@ -1000,11 +1000,6 @@ pub async fn account_identity_creation() -> Result<()> {
                 == arkret_canonical::canonical_sha256(&registration.response_body)?,
         "register response is not the issuer's exact accepted outcome"
     );
-    ensure!(
-        ledger["identity_creation_lease"]["registry_receipt"].is_object()
-            && ledger["identity_creation_lease"]["pcr_genesis_outcome"].is_object(),
-        "registry and PCR admission originals absent"
-    );
     let lease = &ledger["identity_creation_lease"];
     let creation = &registration.request_body["identity_creation"];
     ensure!(
@@ -1038,6 +1033,17 @@ pub async fn account_identity_creation() -> Result<()> {
     let request: arkret_models_kernel::account_operations::AccountRegisterRequestBody =
         serde_json::from_value(proof["register_request"].clone())?;
     let creation = &request.identity_creation;
+    let hosting: arkret_deployment_contracts::webvh::WebvhReceipt =
+        serde_json::from_value(lease["hosting_receipt"].clone())
+            .context("Station hosting receipt absent or malformed")?;
+    hosting.validate_for_request(&arkret_deployment_contracts::webvh::WebvhAdmitRequest {
+        account_authority_id: deployment.station.service_id().clone(),
+        anchor: creation.principal_registration_anchor.clone(),
+    })?;
+    ensure!(
+        lease["pcr_genesis_outcome"].is_object(),
+        "PCR admission original absent"
+    );
     ensure!(
         audit.principal_genesis_event == creation.pcr_genesis_unit.events[0]
             && audit.founding_device_authorize_event == creation.pcr_genesis_unit.events[1]

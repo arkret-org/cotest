@@ -5,6 +5,9 @@
 //! result per fixture case. The report intentionally retains every unwired
 //! entrypoint so migration work cannot be hidden by a green fixture parser.
 
+#[path = "named_protocol_edges.rs"]
+mod protocol_edges;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
@@ -269,7 +272,7 @@ fn run_contract_at(
     } else {
         path.replace('/', ".")
     };
-    let output = std::process::Command::new(python)
+    let output = std::process::Command::new(&python)
         .args(["-B", "-m", &module, "--case-results"])
         .args(sections.map(|_| file))
         .current_dir(spec)
@@ -310,6 +313,9 @@ fn run_contract_at(
         ledger.record(&identity(&result.case_id), result.assertions, true)?;
     }
     ledger.assert_complete()?;
+    if file == "protocol-edge-cases-fixture.json" {
+        protocol_edges::check(&fixture, spec, &python)?;
+    }
     Ok(SuiteExecutionResult {
         entrypoint,
         fixture: file,

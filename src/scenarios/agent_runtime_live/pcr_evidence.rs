@@ -586,12 +586,22 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         let genesis = events.iter().find(|event| event.kind == arkret_wire::EventKind::RealmCreate).context("actual Agent genesis")?;
         ensure!(genesis.actor_id == agent_actor && genesis.executed_by.as_ref() == Some(&controller_actor), "genesis creator is not the Agent under controller execution");
         ensure!(events.iter().filter(|event| event.kind == arkret_wire::EventKind::RealmCreate).count() == 1 && genesis.require_realm_id().expect("Realm event") == RealmId::from_event_id(&genesis.event_id), "Agent PCR lacks one exact event-derived genesis");
-        let genesis_commit: arkret_wire::StreamCommit = serde_json::from_value(db.query_one("SELECT commit_json FROM stream_commits WHERE realm_id=$1 AND stream_position=0", &[&agent_realm.as_str()])?.get(0))?;
+        let genesis_commit: arkret_wire::StreamCommit = serde_json::from_value(db.query_one("SELECT commit_json FROM stream_commits WHERE realm_id=$1 AND stream_ref->>'kind'='realm' AND stream_position=0", &[&agent_realm.as_str()]).context("unique Agent PCR genesis commit")?.get(0))?;
         ensure!(genesis_commit.event_ref == genesis.event_id && genesis_commit.governance_generation == 0, "genesis lacks its generation-zero covering Commit");
         ensure!(genesis.payload["object"]["governance_station_id"] == station_id.as_str(), "genesis names another generation-zero governance Station");
         ensure!(genesis.payload["object"]["purpose"] == "agent_control" && genesis.payload["object"]["initial_history_access"] == "since_join" && genesis.payload["object"].get("founding_device_descriptor").is_none(), "Agent genesis does not use the shared control Realm policy");
-        let history = db.query_one("SELECT value->'history_access',current_commit_id FROM realm_bootstrap_current_states WHERE realm_id=$1 AND state_family='realm_settings'", &[&agent_realm.as_str()])?;
-        ensure!(history.get::<_,serde_json::Value>(0) == "since_join" && history.get::<_,String>(1) == genesis_commit.commit_id.as_str(), "shared control history current is not derived from the exact Agent genesis");
+        // RealmCreate projects the immutable genesis object. An ordinary
+        // settings row would require a separate accepted settings update.
+        let history = db.query_one(
+            "SELECT value,current_commit_id FROM realm_bootstrap_current_states
+             WHERE realm_id=$1 AND state_family='realm_genesis'",
+            &[&agent_realm.as_str()],
+        ).context("unique Agent PCR bootstrap genesis")?;
+        let stored: serde_json::Value = history.get(0);
+        ensure!(stored == genesis.payload["object"]
+            && stored["initial_history_access"] == "since_join"
+            && history.get::<_, String>(1) == genesis_commit.commit_id.as_str(),
+            "stored Agent history policy differs from the exact genesis");
         ensure!(events.iter().all(|event| event.kind != arkret_wire::EventKind::MlsGenesis), "unexpected MLS genesis before encryption assertion");
         let groups: i64 = db.query_one("SELECT count(*) FROM mls_group_current_states WHERE realm_id=$1", &[&agent_realm.as_str()])?.get(0);
         ensure!(groups == 0, "Agent PCR acquired MLS state before ak.mls.genesis");

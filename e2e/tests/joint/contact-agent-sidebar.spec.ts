@@ -26,7 +26,7 @@ jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
       const stamp = Date.now();
       const slug = `contacts-${stamp.toString(36)}`;
       await jointRealm.bobPage.completeRecoveryKeySetupIfPrompted(30_000);
-      const pendingAgentId = await provisionPendingAgent(
+      const createdAgentId = await provisionAgent(
         request,
         jointRealm.aliceSession,
         jointRealm.alicePage,
@@ -100,7 +100,7 @@ jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
       await expect(
         aliceSelfGroup.locator(
           ".contact-sidebar-agent-row",
-        ).filter({ has: alicePage.getByText(`Agent: ${pendingAgentId} · Controller: ${jointRealm.alice.id}`, { exact: true }) }),
+        ).filter({ has: alicePage.getByText(`Agent: ${createdAgentId} · Controller: ${jointRealm.alice.id}`, { exact: true }) }),
       ).toHaveCount(0);
       await expect(aliceSelfGroup).not.toContainText("Agents");
 
@@ -203,7 +203,7 @@ function requiredString(
   return value;
 }
 
-async function provisionPendingAgent(
+async function provisionAgent(
   request: APIRequestContext,
   controller: DpopUserSession,
   controllerPage: JointUserPage,
@@ -220,6 +220,7 @@ async function provisionPendingAgent(
   await expect(page.locator(".agent-admin-provision-button")).toBeEnabled();
 
   let idempotencyKey = "";
+  let provisionAttempts = 0;
   let releaseCommit = () => {};
   const commitGate = new Promise<void>((resolve) => {
     releaseCommit = resolve;
@@ -231,6 +232,7 @@ async function provisionPendingAgent(
   const holdCommit = async (route: Parameters<Parameters<typeof page.route>[1]>[0]) => {
     const intercepted = route.request();
     if (intercepted.method() === "POST") {
+      provisionAttempts += 1;
       const body = asJsonObject(intercepted.postDataJSON(), "provision request");
       idempotencyKey = intercepted.headers()["idempotency-key"] ?? "";
       observeCommit(body);
@@ -255,9 +257,11 @@ async function provisionPendingAgent(
     const genesisSubmission = asJsonObject(commit.genesis_event, "genesis admission");
     const genesis = asJsonObject(genesisSubmission.event, "Agent genesis");
     expect(genesis.kind).toBe("ak.realm.create");
+    expect(genesis.scope_ref).toEqual({ kind: "realm_genesis" });
     const principalControlRealmId = retypeEventDerivedId(
       requiredString(genesis, "event_id", "Agent genesis"), "realm",
     );
+    expect(principalControlRealmId).not.toBe(controllerRealmId);
     expect(genesis.actor_id).toEqual(accountActorId(agentId));
     expect(genesis.executed_by).toEqual(accountActorId(controller.user.id));
     expect(genesis.authorization_ref).toBe("ak.authority.owned_agent_birth_anchor.v1");
@@ -265,7 +269,7 @@ async function provisionPendingAgent(
     expect(birth.birth_anchor_assertion).toMatchObject({
       signature_algorithm: "Ed25519", signature: expect.stringMatching(/^[A-Za-z0-9_-]{86}$/),
     });
-    expect(birth.object).toMatchObject({ initial_resolution: { did } });
+    expect(birth.object).toMatchObject({ purpose: "agent_control", initial_resolution: { did } });
     expect(commit.slug).toBe(agentSlug);
     const requestedScopeDigest = `sha256:${sha256CanonicalJson({
       agent_id: agentId,
@@ -341,6 +345,7 @@ async function provisionPendingAgent(
       "account_authority_base_url", "agent_account_id", "agent_id", "controller_account_id",
       "initial_resolution", "principal_control_realm_id", "station_base_url",
     ]);
+    expect(provisionAttempts).toBe(1);
     expect(first.agent_id).toBe(agentId);
     expect(first.principal_control_realm_id).toBe(principalControlRealmId);
     expect(first.initial_resolution).toEqual(asJsonObject(birth.object, "genesis object").initial_resolution);

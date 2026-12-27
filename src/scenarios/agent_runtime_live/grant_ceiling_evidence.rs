@@ -314,8 +314,8 @@ pub async fn run_agent_key_grant_ceiling_boundary() -> Result<()> {
                     .post("/_arkret/self/events")
                     .header(reqwest::header::CONTENT_TYPE, "application/json")
                     .body(fresh_bytes),
-                StatusCode::CONFLICT,
-                "failed_precondition",
+                StatusCode::FORBIDDEN,
+                "capability_denied",
             )
             .await?;
             ensure!(

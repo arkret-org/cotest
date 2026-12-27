@@ -27,7 +27,7 @@ use crate::scenarios::human_device_producer_live::{
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
 
 mod handoff_matrix;
-mod owner_transfer;
+pub(crate) mod owner_transfer;
 
 const GROUP: &str = "strand-watch-current-live";
 const ALICE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002361";

@@ -41,7 +41,7 @@ fn account(client: &TestActorClient) -> Result<AccountId> {
     ))
 }
 
-async fn root(
+pub(crate) async fn root(
     client: &TestActorClient,
     governor_station: &ArkretServer,
     realm: &RealmId,
@@ -153,7 +153,7 @@ async fn root(
     }
 }
 
-fn consent(
+pub(crate) fn consent(
     author: &TestActorClient,
     successor: &TestActorClient,
     realm: &RealmId,
@@ -411,7 +411,7 @@ async fn rejected_queries(
     Ok(())
 }
 
-async fn event(
+pub(crate) async fn event(
     author: &TestActorClient,
     component: &RealmOwnerTransferAcceptance,
 ) -> Result<Event> {

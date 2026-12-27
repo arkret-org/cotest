@@ -357,7 +357,7 @@ pub async fn run_agent_claim_expiry_production() -> Result<crate::conformance::S
             &database.connect_url,
             &deactivated_material.submission,
             "agent_deactivated",
-            arkret_wire::ErrorCode::FAILED_PRECONDITION,
+            arkret_wire::ErrorCode::ACCOUNT_STATE_BLOCKED,
             Some("agent_deactivated"),
         )
         .await?,
