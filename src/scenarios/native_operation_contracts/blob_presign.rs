@@ -142,6 +142,7 @@ async fn verify_mint_rejection(
     allowed: &[ErrorCode],
 ) -> Result<()> {
     let problem: arkret_wire::Problem = serde_json::from_value(response.json()?)?;
+    problem.validate()?;
     ensure!(
         allowed.iter().any(|code| {
             code.as_str() == problem.code()
@@ -520,7 +521,7 @@ pub(super) async fn run() -> Result<()> {
         temporarily_hide_nonce_index(database,false).await?;
         unavailable?;
         let unavailable_mint = unavailable_mint?;
-        ensure!(unavailable_mint.json()?.get("reason_code").is_none());
+        ensure!(unavailable_mint.json()?["reason_code"] == arkret_wire::ReasonCode::SERVICE_UNAVAILABLE);
         verify_mint_rejection(unavailable_mint,&[ErrorCode::TemporarilyUnavailable]).await?;
         let tightened=policy(&deployment.controller,&realm,false).await?;
         deny_presigned_download(&http,&policy_url).await?;
@@ -570,7 +571,8 @@ pub(super) async fn run() -> Result<()> {
         allow_presigned_download(&http,&erasure_url,&content).await?;
         seed_verified_receipt(&deployment.station,database,&uploaded.blob_ref,&realm,&redaction.event.event_id,"completed","blob_store").await?;
         deny_presigned_download(&http,&erasure_url).await?;
-        expect_api_error(deployment.controller.post("/_arkret/self/blobs/presign").json(&request),reqwest::StatusCode::NOT_FOUND,"not_found").await?;
+        let erased=expect_api_error(deployment.controller.post("/_arkret/self/blobs/presign").json(&request),reqwest::StatusCode::NOT_FOUND,"not_found").await?;
+        ensure!(erased.diagnostic_code() == arkret_wire::ReasonCode::BLOB_REDACTED);
         Ok::<_,anyhow::Error>(json!({"realm_id":realm,"realm_genesis":realm_genesis,"allowed":allowed,"tightened":tightened,"moderation_decision":decision,"moderation_lift":lifted,"redaction":redaction,"upload":uploaded,"content_base64url":arkret_canonical::base64url_encode(&content),"content_digest":arkret_canonical::sha256_digest(&content),"request":request,"issued":issued,"authorization_record":grant,"token_sha256":arkret_canonical::base64url_encode(&digest),"fetched_base64url":arkret_canonical::base64url_encode(&fetched),"repeated_base64url":arkret_canonical::base64url_encode(&repeated),"head_length":head_length,"head_errors":head_errors,"denied_status":denied_status.as_u16(),"denied":denied_body,"originals":durable,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
     }).await;
     retain_attempt("blob-presign", &observations)?;
