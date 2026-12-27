@@ -62,7 +62,7 @@ def component():
         fact = {"event_id": event["event_id"], "method_history_evidence": {"kind": "webvh_log"},
                 "approval_signatures": original["approval_signatures"]}
         fact["producer_resolution" if producer == "service" else "public_key_base64url"] = {"service_id": g} if producer == "service" else "component"
-        bundle = {"realm_id": realm, "genesis_event": event, "genesis_commit": commit, "producer_signer_fact": fact,
+        bundle = {"genesis_event": event, "genesis_commit": commit, "producer_signer_fact": fact,
                   "current_route_record": {"service_id": g}, "authority_transitions": [],
                   "current_assertion": {"realm_id": realm, "current_service_id": g, "current_generation": "0",
                                         "realm_stream_head": {"commit_id": "commit-" + producer, "stream_position": "0"}}}
@@ -145,6 +145,9 @@ class PeerConsentStructuralProof(unittest.TestCase):
             "wrong_cli_product": lambda e: e["organizations"][0]["admission_cli"]["cli"].update(sha256="different"),
             "wrong_G_original": lambda e: e["organizations"][0]["admission_retry_cli"].update(report={}),
             "wrong_proof": lambda e: e["organizations"][0]["original_submission"].update(event={"producer_proof": "other"}),
+            "duplicate_realm": lambda e: e["organizations"][0]["bundle"].update(realm_id="realm-service"),
+            "wrong_asserted_realm": lambda e: e["organizations"][0]["bundle"]["current_assertion"].update(realm_id="other"),
+            "missing_asserted_realm": lambda e: e["organizations"][0]["bundle"]["current_assertion"].pop("realm_id"),
             "missing_public_fact": lambda e: e["organizations"][0]["bundle"].pop("producer_signer_fact"),
             "wrong_finite_votes": lambda e: e["organizations"][0]["bundle"]["producer_signer_fact"].update(approval_signatures=[]),
             "H_private_audit_fallback": lambda e: e["organizations"][0]["before"]["h"].update(g_sources=[{"copied": True}]),

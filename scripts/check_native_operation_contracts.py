@@ -531,15 +531,26 @@ def survivor_reconfirmation(evidence):
             "survivor lacks an accepted certificate from the preceding generation")
     pending = registration["response_body"]
     final = confirmed["response_body"]
-    require(pending == initial["response_body"] and pending["candidate"] == candidate and
-            candidate["device_generation"] >= 2 and "candidate_pop_signature" not in pending and
-            final == {**pending, "candidate_pop_signature": confirmed["request_body"]["candidate_pop_signature"]} and
-            confirmed["request_body"]["candidate_digest"] == pending["candidate_digest"] and
-            initial["request_body"]["nonce"] != confirmed["request_body"]["nonce"],
+    # The response only carries the original candidate, never a digest mirror.
+    digest = "sha256:" + canonical_digest(candidate)
+    submit = confirmed["request_body"]
+    bundle = pending["current_endpoint_auth_bundle"]
+    require(set(pending) == {"candidate", "current_endpoint_auth_bundle"} and
+            pending == initial["response_body"] and pending["candidate"] == candidate and
+            candidate["device_generation"] >= 2 and bundle["account_id"] == candidate["account_id"] and
+            bundle["capability_certificates"] == [] and
+            len(bundle["generation_entries"]) == candidate["device_generation"] and
+            bundle["generation_entries"][-1]["certificate"]["device_generation"] == candidate["device_generation"] and
+            not {"candidate_digest", "candidate_pop_signature"}.intersection(initial["request_body"]) and
+            submit.get("candidate_digest") == digest and submit.get("candidate_pop_signature") and
+            final == {**pending, "candidate_pop_signature": submit["candidate_pop_signature"]} and
+            registration["explicit_request_headers"].get("idempotency-key") == digest and
+            initial["request_body"]["nonce"] != submit["nonce"],
             "survivor confirmation replaced its original candidate or current authority")
     for row in (initial, confirmed):
         request = row["request_body"]
-        require(request["account_id"] == candidate["account_id"] and
+        require(row["explicit_request_headers"].get("idempotency-key") == "sha256:" + canonical_digest(request) and
+                request["account_id"] == candidate["account_id"] and
                 request["endpoint_subject"] == candidate["endpoint_subject"] and request["holder_signature"] and
                 not {"authorization", "dpop", "signature", "signature-input"}.intersection(row["explicit_request_headers"]),
                 "survivor exchange requires independent holder custody")
@@ -1930,14 +1941,22 @@ def mimi_message(evidence):
             envelope["encryption_context"]["group_state_event_id"] == state["event_id"] and
             bool(envelope["ciphertext"]),
             "MIMI lost the participant-signed original or substituted its encrypted slot")
+    require(receipt == evidence["response"]["content_mapping_receipt"] and
+            receipt["mimi_room_uri"] == binding["mimi_room_uri"],
+            "MIMI receipt differs from the persisted room mapping")
+    mimi_mapping_receipt(request, evidence["response"], event)
+
+
+def mimi_mapping_receipt(request, response, event):
+    receipt = response["content_mapping_receipt"]
     transcript = {key: value for key, value in receipt.items() if key != "proof"}
     transcript["context"] = "ak.mimi_content_mapping_receipt_proof.v1"
     signing_bytes = (transcript["context"] + "\n" + json.dumps(
         transcript, ensure_ascii=False, sort_keys=True, separators=(",", ":"))).encode()
-    require("context" not in receipt and receipt == evidence["response"]["content_mapping_receipt"] and
-            receipt["mapped_event_id"] == event["event_id"] and "event_id" not in evidence["response"] and
+    require("context" not in receipt and receipt["receipt_kind"] == "content_mapping_receipt" and
+            response["delivery"]["status"] in {"accepted", "partial"} and
+            receipt["mapped_event_id"] == event["event_id"] and "event_id" not in response and
             receipt["original_envelope_digest"] == "sha256:" + canonical_digest(request) and
-            receipt["mimi_room_uri"] == binding["mimi_room_uri"] and
             receipt["proof"]["payload_digest"] == "sha256:" + hashlib.sha256(signing_bytes).hexdigest() and
             bool(receipt["proof"].get("signature")) and "jws" not in receipt["proof"],
             "MIMI receipt did not bind its admitted original and room")
@@ -2024,13 +2043,22 @@ def peer_events(evidence, observations):
     response = evidence["response"]
     accepted = evidence["accepted"]
     original = evidence["origin_original"]
+    resolution = request.get("producer_service_resolution")
+    require(isinstance(resolution, dict) and resolution.get("service_id") == evidence["origin_service_id"] and
+            resolution.get("service_kind") == "station" and bool(resolution.get("method_history_evidence")) and
+            bool(resolution.get("normalized_did_document")),
+            "peer Events lacks the authenticated producing Station resolution")
     require(evidence["origin_service_id"] != evidence["target_service_id"] and
-            request["submission_kind"] == response["submission_kind"] == "authority_forward" and
+            request.get("submission_kind") == "authority_forward" and set(response) == {"response_body"} and
+            bool(request.get("session_anchor_at")) and "service_resolutions" not in request and
             request["event_submission"] == original["original_submission_json"] and
             evidence["device_evidence_original"] in original["device_evidence_originals"] and
             request == original["peer_request_json"] and
-            evidence["device_evidence_original"]["evidence_json"]["evidence"] == request["producer_device_evidence"] and
-            evidence["device_evidence_original"]["evidence_json"]["service_resolutions"] == request["service_resolutions"] and
+            evidence["device_evidence_original"]["station_id"] == evidence["origin_service_id"] and
+            evidence["device_evidence_original"]["evidence_json"] == {
+                "evidence": request["producer_device_evidence"],
+                "producer_service_resolution": request["producer_service_resolution"],
+            } and
             [evidence["device_evidence_original"]["endpoint"]] == request["endpoint_auth_bundles"] and
             request["event_submission"]["event"] == accepted["event"] and
             original["terminal_outcome_json"]["commit"] == response["response_body"]["commit"] == accepted["commit"] and
@@ -2048,7 +2076,9 @@ def peer_events(evidence, observations):
     auth = ev["event_authorization"]
     bundle = next((b["bundle"] for b in request.get("endpoint_auth_bundles", [])
                    if b.get("endpoint_bundle_ref") == attestation["endpoint_bundle_ref"]), None)
-    unsigned = {key: value for key, value in request.items() if key not in {"producer_device_evidence", "service_resolutions"}}
+    # This ordinary Account forward binds the session anchor and the endpoint dictionary.
+    unsigned = {key: value for key, value in request.items()
+                if key not in {"producer_device_evidence", "producer_service_resolution"}}
     require(bundle is not None and
             bundle["account_id"]["station_id"] == evidence["origin_service_id"] and
             accepted["event"]["actor_id"] == {"kind": "account", "account_id": bundle["account_id"]} and
@@ -2199,10 +2229,13 @@ def peer_keypackage_claims(evidence):
             unbound["response"]["type"].endswith("/signature_invalid") and
             unbound["request"]["producer_device_evidence"] != remote["request"]["producer_device_evidence"] and
             missing["request"] == {k:v for k,v in remote["request"].items() if k != "producer_device_evidence"} and
-            remote["response"]["event_id"] == remote["event"]["event_id"] and
+            remote["request"]["producer_service_resolution"]["service_id"] == remote["source"] and
+            remote["request"]["producer_device_evidence"]["event_authorization"]["forward_body_digest"] ==
+            "sha256:" + canonical_digest(missing["request"]) and
             unbound["request"]["producer_device_evidence"] and
             missing["request"] == {k:v for k,v in unbound["request"].items() if k != "producer_device_evidence"},
             "cross-Station MIMI accepted absent or peer-only Device evidence")
+    mimi_mapping_receipt(remote["request"], remote["response"], remote["event"])
     mls_roster_claim(evidence["mls_add"], evidence)
 
 
@@ -2803,13 +2836,39 @@ def recovery_handoff(evidence):
     request = local["request_body"]
     cleanup = local["response_body"]["delivery"]["cleanup"]
     proof = cleanup["retirement_proof"]
-    require(proof["state"] == "removed" and proof["remaining_old_leaf_count"] == 0 and
+    # The native retirement case installs the accepted RFC Remove. Its original
+    # signed cut, not a redundant leaf counter, is carried across the handoff.
+    entry = {key: request[key] for key in ("effective_scope", "genesis_event_id")}
+    intent = {"inventory_entry": entry, "replacement": ready[-1]["replacement"],
+              "inventory_digest": request["inventory_digest"], "nonce_base64url": request["nonce_base64url"]}
+    request_digest = "sha256:" + hashlib.sha256(b"ak.mls.recovery_scope_cleanup_request.v1\n" +
+        json.dumps(intent, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    proof_digest = "sha256:" + canonical_digest(proof)
+    attestor = local["response_body"]["attestor_signing_key"]
+    cut = proof["scope_cut"]
+    require(set(cleanup) == {"retirement_proof"} and proof["state"] == "removed" and
+            set(proof) == {"state", "replacement", "inventory_digest", "inventory_entry_digest", "request_digest",
+                           "effective_scope", "genesis_event_id", "governance_station_id", "governance_generation",
+                           "scope_cut", "group_state_event_id", "epoch", "nonce_base64url", "attested_at",
+                           "verification_method", "signature"} and
             proof["governance_station_id"] == handoff["from_service_id"] and
+            proof["governance_generation"] == handoff["from_generation"] and
+            cut["stream_ref"] == request["effective_scope"] and cut["stream_ref"]["realm_id"] == handoff["realm_id"] and
+            cut["event_id"] == proof["group_state_event_id"] and
+            any(head["stream_ref"] == cut["stream_ref"] and
+                (head["stream_position"] > cut["stream_position"] or
+                 (head["stream_position"] == cut["stream_position"] and head["commit_id"] == cut["commit_id"]))
+                for head in activation["final_stream_heads"]) and
+            proof["request_digest"] == request_digest and
+            proof["inventory_entry_digest"] == "sha256:" + canonical_digest(entry) and
+            proof["replacement"]["authorization_event_id"] == request["authorization_event_id"] and
             proof["replacement"] == ready[-1]["replacement"] and
             request["authorization_event_id"] == ready[-1]["pcr_cut"]["event_id"] and
             all(proof[key] == request[key] for key in
                 ("inventory_digest", "effective_scope", "genesis_event_id", "nonce_base64url")) and
-            proof["signature"] and local["response_body"]["attestor_signing_key"],
+            len(decoded_bytes(proof["signature"])) == 64 and
+            attestor["proof_digest"] == proof_digest and attestor["verification_method"] == proof["verification_method"] and
+            len(decoded_bytes(attestor["public_key_base64url"])) == 32,
             "retirement did not remove the prior generation at the authenticated cut")
     peers = rows("peer.mls.recovery_scope.command.reconcile")
     retired = [row for row in peers if "cleanup" in row["response_body"]]
@@ -2821,7 +2880,13 @@ def recovery_handoff(evidence):
         att = row["request_body"]["attestation"]
         response = row["response_body"]
         delivery = response["delivery_attestation"]
-        require(response["cleanup"] == cleanup and att["signature"] and delivery["signature"] and
+        require(response["cleanup"] == cleanup and len(decoded_bytes(att["signature"])) == 64 and
+                len(decoded_bytes(delivery["signature"])) == 64 and
+                all(att[key] == value for key, value in intent.items()) and
+                delivery["proof_digest"] == proof_digest and delivery["request_digest"] == request_digest and
+                delivery["authorization_digest"] == "sha256:" + canonical_digest(att) and
+                delivery["recipient_service_id"] == row["request_body"]["origin_resolution"]["service_id"] ==
+                    proof["replacement"]["actor_id"]["account_id"]["station_id"] and
                 delivery["nonce_base64url"] == att["nonce_base64url"] == request["nonce_base64url"] and
                 att["inventory_digest"] == request["inventory_digest"] and
                 delivery["delivery_challenge_base64url"] == att["delivery_challenge_base64url"] and

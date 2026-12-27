@@ -45,20 +45,20 @@ def check(e, *, require, decode, digest):
     cases = e["organizations"]
     require(len(cases) == 2 and [c["producer"] for c in cases] == ["service", "device"],
             "both legal Org producer branches must use the real H CLI")
-    require(cases[0]["bundle"]["realm_id"] != cases[1]["bundle"]["realm_id"],
+    require(cases[0]["bundle"]["current_assertion"]["realm_id"] != cases[1]["bundle"]["current_assertion"]["realm_id"],
             "the two original Org inceptions were conflated")
     for c in cases:
         original, bundle = c["original_submission"], c["bundle"]
         event, commit = bundle["genesis_event"], bundle["genesis_commit"]
         assertion = bundle["current_assertion"]
-        holder, realm = c["self_request"]["holder_account_id"], bundle["realm_id"]
+        holder, realm = c["self_request"]["holder_account_id"], assertion["realm_id"]
         require(holder["station_id"] == h and event == original["event"] and
                 event["actor_id"] == {"kind": "account", "account_id": holder} and
                 event["scope_ref"] == {"kind": "realm_genesis"} and
                 commit["stream_ref"] == {"kind": "realm", "realm_id": realm} and
                 commit["event_id"] == event["event_id"] and
                 int(commit["stream_position"]) == int(commit["governance_generation"]) == 0 and
-                assertion["realm_id"] == realm and assertion["current_service_id"] == g and
+                "realm_id" not in bundle and assertion["current_service_id"] == g and
                 bundle["current_route_record"]["service_id"] == g and int(assertion["current_generation"]) == 0 and
                 bundle["authority_transitions"] == [] and original["approval_signatures"],
                 "an arbitrary public bundle substituted for the H accepted exact Org source")

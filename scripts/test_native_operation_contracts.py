@@ -587,25 +587,93 @@ class NativeOperationContractGates(unittest.TestCase):
         prior = {"account_id": "account", "device_generation": 1, "endpoint_subject": "device",
                  "candidate_pop_signature": "prior", "issuer_signature": "issuer"}
         candidate = {"account_id": "account", "device_generation": 2, "endpoint_subject": "device"}
-        pending = {"candidate": candidate, "candidate_digest": "digest"}
+        digest = "sha256:" + gate.canonical_digest(candidate)
+        bundle = {"account_id": "account", "capability_certificates": [],
+                  "generation_entries": [{"certificate": {"device_generation": n}} for n in (1, 2)]}
+        pending = {"candidate": candidate, "current_endpoint_auth_bundle": bundle}
         request = {"account_id": "account", "endpoint_subject": "device", "holder_signature": "holder"}
         operation = "ak.gate.station.endpoint_reconfirmation.command.exchange.v1"
         initial = {"operation_id": operation, "request_body": dict(request, nonce="one"),
                    "explicit_request_headers": {}, "response_body": pending}
         confirmed = {"operation_id": operation, "explicit_request_headers": {},
-                     "request_body": dict(request, nonce="two", candidate_digest="digest", candidate_pop_signature="pop"),
+                     "request_body": dict(request, nonce="two", candidate_digest=digest, candidate_pop_signature="pop"),
                      "response_body": dict(pending, candidate_pop_signature="pop")}
+        for row in (initial, confirmed):
+            row["explicit_request_headers"]["idempotency-key"] = "sha256:" + gate.canonical_digest(row["request_body"])
         rows = [{"operation_id": "ak.self.endpoint_reconfirmation.command.register.v1",
+                 "explicit_request_headers": {"idempotency-key": digest},
                  "request_body": {"candidate": candidate}, "response_body": pending}, initial, confirmed]
         evidence = {"survivor": {"event": {"payload": {"endpoint_capability_certificate": prior}}},
                     "observations": {"exchanges": rows}}
         gate.survivor_reconfirmation(evidence)
         for obj, changes in ((prior, {"endpoint_subject": "different"}), (prior, {"device_generation": 2}),
                              (initial["request_body"], {"nonce": "two"}),
+                             (initial["request_body"], {"candidate_digest": digest}),
+                             (pending, {"candidate_digest": digest}),
+                             (confirmed["request_body"], {"candidate_digest": "other"}),
+                             (confirmed["explicit_request_headers"], {"idempotency-key": "other"}),
+                             (bundle, {"capability_certificates": ["unexpected delegation"]}),
                              (confirmed["explicit_request_headers"], {"authorization": "injected"}),
                              (confirmed["response_body"], {"candidate_pop_signature": "changed"})):
             with self.subTest(changes=changes), patch.dict(obj, changes), self.assertRaises(ValueError):
                 gate.survivor_reconfirmation(evidence)
+
+    def test_recovery_handoff_binds_the_original_remove_and_both_deliveries(self):
+        # Domain gate only. The native case accepts the real RFC Remove and
+        # installs it in the MLS group before collecting the signed proof.
+        def digest(value):
+            return "sha256:" + gate.canonical_digest(value)
+
+        def row(name, request, response):
+            return {"operation_id": f"ak.{name}.v1", "request_body": request, "response_body": response}
+
+        signature = base64.urlsafe_b64encode(b"s" * 64).decode().rstrip("=")
+        key = base64.urlsafe_b64encode(b"k" * 32).decode().rstrip("=")
+        scope = {"kind": "realm", "realm_id": "realm"}
+        replacement = {"actor_id": {"account_id": {"station_id": "home"}}, "authorization_event_id": "auth"}
+        entry = {"effective_scope": scope, "genesis_event_id": "genesis"}
+        intent = {"replacement": replacement, "inventory_digest": "inventory", "inventory_entry": entry,
+                  "nonce_base64url": "nonce"}
+        request_digest = "sha256:" + hashlib.sha256(b"ak.mls.recovery_scope_cleanup_request.v1\n" +
+            json.dumps(intent, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        handoff = {"realm_id": "realm", "from_generation": "0", "to_generation": "1", "from_service_id": "old",
+                   "to_service_id": "new", "snapshot_id": "s", "old_authority_signature": "a",
+                   "new_authority_acceptance_signature": "b"}
+        head = {"stream_ref": scope, "stream_position": 9, "commit_id": "head"}
+        activation = {"handoff": handoff, "snapshot": {"snapshot_id": "s"}, "final_stream_heads": [head],
+                      "private_state": {"state_digest": "private"}}
+        proof = dict(entry, state="removed", replacement=replacement, inventory_digest="inventory",
+                     inventory_entry_digest=digest(entry), request_digest=request_digest, governance_station_id="old",
+                     governance_generation="0", scope_cut=dict(head, event_id="remove"), group_state_event_id="remove",
+                     epoch="2", nonce_base64url="nonce", attested_at="at", verification_method="signer", signature=signature)
+        cleanup = {"retirement_proof": proof}
+        attestor = {"proof_digest": digest(proof), "verification_method": "signer", "public_key_base64url": key}
+        rows = [dict(row("peer.realm_authority.command.handoff", activation, handoff), url=url)
+                for url in ("old", "new")]
+        rows.append(row("self.mls.content_recovery.resource.get", {},
+                        dict(state="prepared", inventory_blob_ref="blob", replacement=replacement, pcr_cut={"event_id": "auth"})))
+        rows.append(row("self.mls.recovery_scope.command.reconcile",
+                        dict(entry, authorization_event_id="auth", nonce_base64url="nonce", inventory_digest="inventory"),
+                        {"delivery": {"cleanup": cleanup}, "attestor_signing_key": attestor}))
+        operation = "peer.mls.recovery_scope.command.reconcile"
+        rows.append(row(operation, {}, {"state": "pending"}))
+        for destination, generation in (("old", "0"), ("new", "1")):
+            att = dict(intent, destination_service_id=destination, delivery_challenge_base64url=destination, signature=signature)
+            delivery = dict(request_digest=request_digest, authorization_digest=digest(att), proof_digest=digest(proof),
+                            recipient_service_id="home", governance_station_id=destination, governance_generation=generation,
+                            nonce_base64url="nonce", delivery_challenge_base64url=destination, signature=signature)
+            rows.append(row(operation, {"attestation": att, "origin_resolution": {"service_id": "home"}},
+                            {"cleanup": cleanup, "delivery_attestation": delivery}))
+        evidence = {"processes": [{"origin": i} for i in range(6)],
+                    "observations": {"exchanges": rows, "accepted_identity_material": [{}, {}, {}]}}
+        gate.recovery_handoff(evidence)
+        for obj, changes in ((proof, {"remaining_old_leaf_count": 0}), (cleanup, {"state": "removed"}),
+                             (proof, {"group_state_event_id": "substituted"}), (proof, {"request_digest": "other"}),
+                             (proof, {"inventory_entry_digest": "other"}), (head, {"stream_position": 8}),
+                             (attestor, {"verification_method": "other"}), (delivery, {"proof_digest": "other"}),
+                             (delivery, {"authorization_digest": "other"}), (delivery, {"recipient_service_id": "other"})):
+            with self.subTest(changes=changes), patch.dict(obj, changes), self.assertRaises(ValueError):
+                gate.recovery_handoff(evidence)
 
     def test_altered_or_unbound_native_original_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
