@@ -37,12 +37,7 @@ fn package(
     redaction: &Event,
     inclusion: arkret_wire::CommittedEventRef,
 ) -> Result<ErasureReceiptPackage> {
-    let id = arkret_identifiers::ReceiptId::new_v7_at(
-        arkret_canonical::Timestamp::now()
-            .as_millisecond()
-            .try_into()?,
-    )
-    .to_string();
+    let id = next_receipt_id()?;
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let trigger = ErasureTrigger::Event {
         event_id: redaction.event_id.clone(),
@@ -64,7 +59,10 @@ fn package(
                 kind: ErasureSubjectKind::Event,
                 subject_ref: message.event_id.to_string(),
             },
-            applicable_storage_boundaries: vec![scope.storage_boundary],
+            applicable_storage_boundaries: vec![
+                ErasureStorageBoundary::ProjectionStore,
+                scope.storage_boundary,
+            ],
             supersedes_receipt_id: None,
             scope: Some(scope),
             outcome: ErasureAttemptOutcome::PartiallyCompleted,
@@ -86,6 +84,162 @@ fn package(
     };
     sign(source, &mut package)?;
     Ok(package)
+}
+
+fn next_receipt_id() -> Result<String> {
+    Ok(arkret_identifiers::ReceiptId::new_v7_at(
+        arkret_canonical::Timestamp::now()
+            .as_millisecond()
+            .try_into()?,
+    )
+    .to_string())
+}
+
+async fn deliver_receipt(
+    source: &ArkretServer,
+    receiver: &ArkretServer,
+    package: &ErasureReceiptPackage,
+    accept: bool,
+) -> Result<()> {
+    let id = &package.receipt.receipt_id;
+    let key = format!("ak:outbox:erasure-receipt:{id}");
+    let bytes = arkret_canonical::canonical_json_bytes(package)?;
+    let mut first = None;
+    for _ in 0..2 {
+        let (status, body) = receiver
+            .signed_peer_post_with_idempotency_key(
+                source,
+                "/_arkret/peer/erasure-receipts",
+                &bytes,
+                receiver.service_id(),
+                Some(&key),
+            )
+            .await?;
+        ensure!(status == StatusCode::OK, "receipt decision: {status}");
+        match serde_json::from_slice::<ErasureReceiptSubmitResponseBody>(&body)? {
+            ErasureReceiptSubmitResponseBody::Accepted(ack) => ensure!(
+                accept
+                    && ack.receipt_id == *id
+                    && ack.status == ErasureReceiptAcceptanceStatus::Accepted,
+                "unexpected acceptance for {id}"
+            ),
+            ErasureReceiptSubmitResponseBody::Rejected(rejection) => ensure!(
+                !accept
+                    && rejection.receipt_id == *id
+                    && rejection.reason_code
+                        == ErasureReceiptRejectionReason::ErasureReceiptProofInvalid,
+                "unexpected rejection for {id}"
+            ),
+        }
+        if let Some(previous) = &first {
+            ensure!(previous == &body, "decision changed on exact replay");
+        }
+        first = Some(body);
+    }
+    Ok(())
+}
+
+async fn check_originals(url: &str, expected: &[&ErasureReceiptPackage]) -> Result<()> {
+    let url = url.to_owned();
+    let first = &expected[0].receipt;
+    let issuer = first.issuer_id.to_string();
+    let trigger = json!(first.trigger);
+    let subject = json!(first.subject);
+    let actual = tokio::task::spawn_blocking(move || -> Result<Vec<Value>> {
+        let mut connection = postgres::Client::connect(&url, postgres::NoTls)?;
+        let rows = connection.query(
+            "SELECT response_body->'package' FROM idempotency_keys
+             WHERE idempotency_key LIKE 'erasure-receipt:lookup:%'
+               AND response_body#>>'{package,issuer_id}' = $1
+               AND response_body#>'{package,trigger}' = $2
+               AND response_body#>'{package,subject}' = $3",
+            &[&issuer, &trigger, &subject],
+        )?;
+        Ok(rows.iter().map(|row| row.get(0)).collect())
+    })
+    .await??;
+    ensure!(
+        actual.len() == expected.len(),
+        "expected {} retained receipts, found {}",
+        expected.len(),
+        actual.len()
+    );
+    for entry in expected {
+        ensure!(
+            actual.contains(&json!(entry.receipt)),
+            "missing exact signed receipt"
+        );
+    }
+    Ok(())
+}
+
+// These are signed reports from the peer. Receiving a report cannot prove
+// physical deletion at this Station or authorize local deletion.
+async fn verify_receipt_history(
+    source: &ArkretServer,
+    receiver: &ArkretServer,
+    url: &str,
+    partial: &ErasureReceiptPackage,
+    reverse: bool,
+) -> Result<()> {
+    check_originals(url, &[partial]).await?;
+    let mut hold = partial.clone();
+    hold.receipt.receipt_id = next_receipt_id()?;
+    let scope = hold.receipt.scope.as_mut().context("projection scope")?;
+    scope.storage_boundary = ErasureStorageBoundary::ProjectionStore;
+    scope.service_scope = None;
+    hold.receipt.outcome = ErasureAttemptOutcome::BlockedByLegalHold;
+    hold.receipt.legal_hold_ref = Some(format!("sha256:{}", "a".repeat(64)));
+    sign(source, &mut hold)?;
+    let mut release = hold.clone();
+    release.receipt.receipt_id = next_receipt_id()?;
+    release.receipt.outcome = ErasureAttemptOutcome::Completed;
+    release.receipt.erased_classes = Some(vec![ErasedClass::ProjectionRows]);
+    release.receipt.supersedes_receipt_id = Some(hold.receipt.receipt_id.clone());
+    release.receipt.legal_hold_ref = None;
+    sign(source, &mut release)?;
+    ensure!(release.receipt.completed_at == hold.receipt.completed_at);
+    let (first, late) = if reverse {
+        (&release, &hold)
+    } else {
+        (&hold, &release)
+    };
+    // Check the cross-boundary pointer before the projection has a history
+    // of its own, so the rejection cannot be caused by a competing release.
+    let mut crossed = release.clone();
+    crossed.receipt.receipt_id = next_receipt_id()?;
+    crossed.receipt.supersedes_receipt_id = Some(partial.receipt.receipt_id.clone());
+    sign(source, &mut crossed)?;
+    deliver_receipt(source, receiver, &crossed, false).await?;
+    let mut changed = first.clone();
+    changed.receipt.receipt_id = next_receipt_id()?;
+    changed.receipt.applicable_storage_boundaries = vec![ErasureStorageBoundary::ProjectionStore];
+    sign(source, &mut changed)?;
+    deliver_receipt(source, receiver, &changed, false).await?;
+    check_originals(url, &[partial]).await?;
+    deliver_receipt(source, receiver, first, true).await?;
+    check_originals(url, &[partial, first]).await?;
+    if !reverse {
+        let mut premature = release.clone();
+        premature.receipt.receipt_id = next_receipt_id()?;
+        premature.receipt.completed_at =
+            hold.receipt.completed_at - jiff::SignedDuration::from_millis(1);
+        sign(source, &mut premature)?;
+        deliver_receipt(source, receiver, &premature, false).await?;
+        check_originals(url, &[partial, first]).await?;
+    }
+    deliver_receipt(source, receiver, late, true).await?;
+    let mut fork = release.clone();
+    fork.receipt.receipt_id = next_receipt_id()?;
+    sign(source, &mut fork)?;
+    deliver_receipt(source, receiver, &fork, false).await?;
+    deliver_receipt(source, receiver, first, true).await?;
+    check_originals(url, &[partial, &hold, &release]).await?;
+    eprintln!(
+        "[erasure-history] reverse={reverse} earlier_release_tested={} same_ms=1 manifest_change_refused=1 fork_refused=1 cross_boundary_refused=1 exact_originals=3",
+        !reverse
+    );
+    Ok(())
 }
 
 pub async fn run(ban: bool) -> Result<()> {
@@ -332,6 +486,15 @@ pub async fn run(ban: bool) -> Result<()> {
         String::from_utf8_lossy(&answer)
     );
     ensure!(rows(&receiver_url).await? == accepted);
+    verify_receipt_history(
+        fixture.group.server(0),
+        fixture.group.server(1),
+        &receiver_url,
+        &package,
+        ban,
+    )
+    .await?;
+    ensure!(acceptance_rows(&receiver_url).await? == before);
     std::fs::create_dir_all("artifacts/hard-erasure-receipt-rail")?;
     std::fs::write(
         format!("artifacts/hard-erasure-receipt-rail/{name}.json"),
