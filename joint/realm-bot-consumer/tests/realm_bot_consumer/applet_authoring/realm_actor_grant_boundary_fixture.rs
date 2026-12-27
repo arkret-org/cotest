@@ -27,7 +27,7 @@ async fn grant_boundary_assert_rejected(
     event: &Event,
     status: StatusCode,
     value: Value,
-    reason: &str,
+    reason_code: arkret_wire::ReasonCode,
 ) {
     assert_eq!(
         status,
@@ -41,7 +41,7 @@ async fn grant_boundary_assert_rejected(
         AppletTransactionResponseBody::Rejected {
             rejections: vec![arkret_models_applet::AppletEventRejection {
                 event_id: Some(event.event_id.clone()),
-                reason_code: arkret_wire::ReasonCode::from_wire(reason),
+                reason_code,
                 retry_after_ms: None,
             }],
             retry_after_ms: None,
@@ -79,7 +79,8 @@ async fn grant_boundary_assert_source_rejected(
     assert_eq!(problem.title, expected_code.title());
     assert_eq!(problem.detail, expected_detail);
     if expected_code == arkret_wire::ErrorCode::CapabilityDenied
-        && expected_detail == "conflict: applet_revoked: Applet authorization grant is no longer active"
+        && expected_detail
+            == "conflict: applet_revoked: Applet authorization grant is no longer active"
     {
         assert_eq!(
             json!(problem.extensions),
@@ -364,7 +365,7 @@ pub(super) async fn grant_authority_boundaries(
             &relinquish,
             status,
             problem,
-            arkret_wire::ReasonCode::GRANT_RELINQUISH_NOT_SUBJECT,
+            arkret_wire::ReasonCode::GrantRelinquishNotSubject,
         )
     })
     .await;
@@ -436,7 +437,7 @@ pub(super) async fn grant_authority_boundaries(
             &stale,
             status,
             problem,
-            arkret_wire::ErrorCode::CAS_CONFLICT,
+            arkret_wire::ReasonCode::CommitRevisionMismatch,
         )
     })
     .await;
