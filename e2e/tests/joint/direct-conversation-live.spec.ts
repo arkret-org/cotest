@@ -471,8 +471,40 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       });
       return;
     }
-    await founder!.locator(".rail-account").click();
-    await founder!.locator(".account-page-settings").click();
+    // The first encrypted chat can open recovery while the follow-up resolve
+    // is held. Do not dismiss a backup that the paired device will need.
+    const founderUser = acceptedPage === alice ? alicePage : bobPage;
+    const founderSession = acceptedPage === alice ? aliceSession : bobSession;
+    for (const selector of [".rail-account", ".account-page-settings"]) {
+      const control = acceptedPage.locator(selector);
+      await expect(control).toBeVisible();
+      await expect(control).toBeEnabled();
+      try {
+        await control.click({ trial: true, timeout: 5_000 });
+      } catch (error) {
+        const hit = await control.evaluate(element => {
+          const box = element.getBoundingClientRect();
+          const target = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return {
+            centerInViewport: target !== null,
+            centerHitsControl: element.contains(target),
+            centerHitsShell: target?.matches(".workspace-shell") === true,
+            inertAncestor: element.closest("[inert]") !== null,
+          };
+        });
+        const backup = await acceptedPage.getByRole("dialog", { name: "Back up encrypted history", exact: true }).isVisible();
+        const restore = await acceptedPage.getByRole("dialog", { name: "Restore encryption keys", exact: true }).isVisible();
+        await test.info().attach("direct-founder-navigation-blocker", {
+          contentType: "application/json",
+          body: JSON.stringify({ accountButton: selector === ".rail-account", ...hit, backup, restore }),
+        });
+        if (!hit.centerInViewport || hit.centerHitsControl || !(backup || restore)) throw error;
+        const key = recoveryKeys.get(acceptedPage) ?? founderSession.recoveryKey;
+        if (!key) throw new Error("Direct navigation requires the founder's confirmed Recovery Key");
+        expect(await founderUser.completeMlsAccountRecoveryIfPrompted(key)).toBe(true);
+      }
+      await control.click();
+    }
     await expect(founder!.locator(".settings-content-column")).toBeVisible();
     await founder!.goBack();
     await expect(founder!).toHaveURL(url => url.pathname === firstPath);
