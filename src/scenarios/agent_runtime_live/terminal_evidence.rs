@@ -177,13 +177,13 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
         direct,
     ))
     .await?;
-    let direct_presence = Box::pin(presence_evidence::positive_direct(
+    Box::pin(presence_evidence::positive_direct(
         &material,
         &runtime,
         &mut joined_direct,
     ))
     .await?;
-    let presence = presence_evidence::unmapped_ordinary(&mut material, &runtime).await?;
+    presence_evidence::unmapped_ordinary(&mut material, &runtime).await?;
     let first = material.group.identity().key_package_record()?;
     let second = material.group.identity().key_package_record()?;
     let private = tempfile::NamedTempFile::new()?;
@@ -257,12 +257,6 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
         original,
     )
     .await?;
-    let durable = tempfile::NamedTempFile::new()?;
-    std::fs::write(
-        durable.path(),
-        serde_json::to_vec(&material.group.export_state_record()?)?,
-    )?;
-    durable.as_file().sync_all()?;
     let terminal_claim = claim_request(&material, &second.keypackage_ref)?;
     let pending = claim_expiry_evidence::replacement_material_with_ttl(
         material.station,
@@ -276,6 +270,13 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
         pending.claim.proof_of_possession.expires_at
             > arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(90)
     );
+    let controls = presence_evidence::terminal_controls(&mut material, &mut joined_direct).await?;
+    let durable = tempfile::NamedTempFile::new()?;
+    std::fs::write(
+        durable.path(),
+        serde_json::to_vec(&material.group.export_state_record()?)?,
+    )?;
+    durable.as_file().sync_all()?;
     let terminal_started = Instant::now();
     key_replacement_evidence::lifecycle(material.controller, material.agent, "deactivate").await?;
     let deadline = terminal_started + Duration::from_secs(60);
@@ -292,12 +293,11 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
     }
     let before = acceptance_rows_with_agent_stores(material.database_url, true).await?;
     let relay_before = relay_positions(material.database_url).await?;
-    ensure!(
-        arkret_canonical::Timestamp::now() < presence.expires_at
-            && arkret_canonical::Timestamp::now() < direct_presence.expires_at,
-        "terminal Signal controls expired before the authorization gate was exercised"
-    );
-    for signal in [presence, direct_presence] {
+    for signal in controls {
+        ensure!(
+            arkret_canonical::Timestamp::now() < signal.expires_at,
+            "terminal Signal control expired before the authorization gate was exercised"
+        );
         let batch = arkret_models_collaboration::signal_operations::SignalBatchSubmitRequestBody {
             signals: vec![signal],
         };
