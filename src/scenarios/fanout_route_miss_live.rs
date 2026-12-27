@@ -46,6 +46,7 @@ const CAROL_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002004";
 
 pub mod erasure_receipt_live;
 pub mod frozen_authority_live;
+pub mod genesis_install;
 pub mod idempotency_live;
 pub mod origin_binding_live;
 pub mod service_route_live;

@@ -168,3 +168,9 @@ async fn removed_origin_binding_refuses_exact_replay_under_the_unchanged_active_
 {
     cotest::scenarios::fanout_route_miss_live::origin_binding_live::run_removed_origin_binding_replay_live().await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn member_bootstrap_retains_revoked_genesis_and_rolls_back_failed_install() -> Result<()> {
+    cotest::scenarios::fanout_route_miss_live::genesis_install::run().await
+}
