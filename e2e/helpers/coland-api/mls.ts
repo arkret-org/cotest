@@ -16,7 +16,8 @@ import { snapshotBody } from "../snapshot-url";
 import { createHash, createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
 import { expect, type APIRequestContext } from "@playwright/test";
 import { type ColandKey, colandBaseUrl, colandServiceId } from "../env";
-import { authHeaders, expectJsonOk, wireErrCode } from "./request";
+import { authHeaders, expectJsonOk } from "./request";
+import { readCurrentSnapshot } from "../direct-current-snapshot";
 import { canonicalJson, cotestWire } from "./wire-client";
 import type { KeyPackagesUploadResponseBody, MlsGroupValue } from "../generated/spec-wire-objects";
 import { uint64Decimal, uint64Value } from "../uint64-decimal";
@@ -237,21 +238,13 @@ export async function readScopeMlsGroupCurrentApi(
   server?: ColandKey,
 ): Promise<MlsGroupValue | undefined> {
   const url = new URL(`${colandBaseUrl(server)}/_arkret/self/realm-state-snapshots/head/resolve`);
-  const deadline = Date.now() + 30_000;
-  let response;
-  for (;;) {
-    response = await request.post(url.toString(), { data: snapshotBody(realmId),
-      headers: authHeaders(token, "POST", url.toString()),
-    });
-    if (response.status() !== 503 || Date.now() >= deadline) break;
-    const problem: unknown = await response.json().catch(() => undefined);
-    if (wireErrCode(problem) !== "realm_state_snapshot_unavailable") break;
-    // Snapshot schema section 3 requires one complete durable cut. A raced
-    // read is retried; no cached row or partial response stands in for it.
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  const snapshot = await verifiedSnapshot(request, colandBaseUrl(server), token, realmId,
-    await expectJsonOk(response, `read Realm state snapshot for ${realmId}`));
+  const snapshot = await readCurrentSnapshot(
+    timeout => request.post(url.toString(), {
+      data: snapshotBody(realmId), headers: authHeaders(token, "POST", url.toString()), timeout,
+    }),
+    body => verifiedSnapshot(request, colandBaseUrl(server), token, realmId, body),
+    { timeoutMs: 30_000 },
+  );
   const scopeKey = canonicalJson(scopeRef);
   const entries = snapshot.entries.filter(
     (entry) =>

@@ -1,4 +1,5 @@
 import { verifiedSnapshot } from "./snapshot-pages";
+import { isPendingSnapshotHead } from "./direct-current-snapshot";
 import { requireGrantAction } from "./generated/spec-wire-objects";
 import { snapshotBody } from "./snapshot-url";
 import {
@@ -2574,7 +2575,7 @@ export async function readRealmSnapshotHead(request: APIRequestContext, token: s
 export async function pendingRealmSnapshot(response: Pick<APIResponse, "status" | "json">): Promise<boolean> {
   return response.status() === 404 ||
     (response.status() === 503 &&
-      wireErrCode(await response.json()) === "realm_state_snapshot_unavailable");
+      isPendingSnapshotHead(response.status(), await response.json()));
 }
 
 export function joinedRealmActors(snapshot: {

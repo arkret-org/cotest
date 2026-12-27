@@ -1338,6 +1338,18 @@ export async function flatTopicChats(alice: Page, bob: Page, mainMessages: Direc
       })).catch(() => null);
       return { participant, history, targets, geometry, runtime: samples };
     }));
+    // The joint runner can retain only the line reporter. Keep a bounded,
+    // identifier-free summary there as well as the detailed attachment.
+    for (const { participant, targets } of diagnostics) {
+      const pending = targets.filter(target => target.crypto_pending > 0);
+      if (!pending.length) continue;
+      const history = pending[0].history as Record<string, unknown>;
+      const records = history.exact_records;
+      console.warn("Direct pending plaintext", JSON.stringify({
+        participant, pending: pending.length, checkpoint: history.checkpoint_position,
+        material: Array.isArray(records) ? records[0]?.material : undefined,
+      }));
+    }
     await test.info().attach("direct-content-public-diagnostics", {
       contentType: "application/json", body: JSON.stringify(diagnostics),
     });

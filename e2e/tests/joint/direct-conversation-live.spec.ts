@@ -475,6 +475,9 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     // is held. Do not dismiss a backup that the paired device will need.
     const founderUser = acceptedPage === alice ? alicePage : bobPage;
     const founderSession = acceptedPage === alice ? aliceSession : bobSession;
+    const founderKey = recoveryKeys.get(acceptedPage) ?? founderSession.recoveryKey;
+    if (!founderKey) throw new Error("Direct navigation requires the founder's confirmed Recovery Key");
+    await founderUser.completeMlsAccountRecoveryIfPrompted(founderKey);
     for (const selector of [".rail-account", ".account-page-settings"]) {
       const control = acceptedPage.locator(selector);
       await expect(control).toBeVisible();
@@ -499,9 +502,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
           body: JSON.stringify({ accountButton: selector === ".rail-account", ...hit, backup, restore }),
         });
         if (!hit.centerInViewport || hit.centerHitsControl || !(backup || restore)) throw error;
-        const key = recoveryKeys.get(acceptedPage) ?? founderSession.recoveryKey;
-        if (!key) throw new Error("Direct navigation requires the founder's confirmed Recovery Key");
-        expect(await founderUser.completeMlsAccountRecoveryIfPrompted(key)).toBe(true);
+        expect(await founderUser.completeMlsAccountRecoveryIfPrompted(founderKey)).toBe(true);
       }
       await control.click();
     }
@@ -524,11 +525,17 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
   // The first click may belong to the non-founder. Once the selected founder
   // creates the pair, opening the same sidebar row must resolve its coordinates.
   for (const [page, peer] of [[alice, bobSession.user.id], [bob, aliceSession.user.id]] as const) {
+    const user = page === alice ? alicePage : bobPage;
+    if (mode === "normal" && !new URL(page.url()).pathname.startsWith("/direct/")) {
+      const key = recoveryKeys.get(page) ?? (page === alice ? aliceSession : bobSession).recoveryKey;
+      if (!key) throw new Error("Direct reopen requires the holder's accepted Recovery Key");
+      await user.completeMlsAccountRecoveryIfPrompted(key);
+    }
     await expect(async () => {
       if (!new URL(page.url()).pathname.startsWith("/direct/")) {
-        await page.getByRole("link", { name: "Contacts", exact: true }).click();
+        await user.clickWithPassivePromptRetry(page.getByRole("link", { name: "Contacts", exact: true }));
         const row = await contactMessage(page, accountActorId(peer, peer === bobSession.user.id && remoteBob ? "server2" : "default").account_id);
-        await row.click();
+        await user.clickWithPassivePromptRetry(row);
       }
       await expect(page).toHaveURL(/\/direct\/ak:realm:.*\/ak:strand:/, { timeout: 5_000 });
     }).toPass({ timeout: 180_000, intervals: [2_000] });
@@ -846,7 +853,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     const backups = new URL("/_arkret/self/keys/backups?backup_kind=secret_storage", colandBaseUrl()).href;
     await expect.poll(async () => {
       const response = await request.get(backups, {
-        headers: selfPathHeadersForDpopSession(aliceSession, "GET", backups),
+        headers: selfPathHeadersForDpopSession({ ...aliceSession, grantJwt: await currentAliceToken() }, "GET", backups),
       });
       if (!response.ok()) return false;
       const { active_series, backups: entries } = await response.json();

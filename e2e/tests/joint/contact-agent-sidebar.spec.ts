@@ -65,15 +65,16 @@ jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
       // while the founding evidence converges.
       await Promise.all([bobPage, alicePage].map(page => page.reload({ waitUntil: "domcontentloaded" })));
       const participants = [
-        [bobPage, jointRealm.aliceSession.accountId],
-        [alicePage, jointRealm.bobSession.accountId],
+        [jointRealm.bobPage, jointRealm.aliceSession.accountId],
+        [jointRealm.alicePage, jointRealm.bobSession.accountId],
       ] as const;
-      await Promise.all(participants.map(async ([page, peer]) => {
-        await page.getByRole("link", { name: "Contacts", exact: true }).click();
+      await Promise.all(participants.map(async ([user, peer]) => {
+        const page = user.page;
+        await user.clickWithPassivePromptRetry(page.getByRole("link", { name: "Contacts", exact: true }));
         await expect(async () => {
           if (!new URL(page.url()).pathname.startsWith("/direct/")) {
             const message = await contactMessage(page, peer);
-            await message.click({ timeout: 5_000 });
+            await user.clickWithPassivePromptRetry(message);
           }
           await expect(page).toHaveURL(/\/direct\/ak:realm:.*\/ak:strand:/, { timeout: 8_000 });
         }).toPass({ timeout: 180_000, intervals: [2_000] });
@@ -164,7 +165,7 @@ jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
           .filter({ has: aliceContact });
         const toggle = aliceGroup.locator(".contact-sidebar-agent-toggle");
         await expect(toggle).toContainText("Agents 1");
-        await toggle.click();
+        await jointRealm.bobPage.clickWithPassivePromptRetry(toggle);
         const allowedAgentRow = aliceGroup
           .locator(".contact-sidebar-agent-row")
           .filter({ hasText: allowedAgent.display_name });

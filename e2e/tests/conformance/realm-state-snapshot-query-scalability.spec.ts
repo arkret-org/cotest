@@ -1,3 +1,4 @@
+import { isPendingSnapshotHead } from "../../helpers/direct-current-snapshot";
 import { downloadSnapshot, snapshotByIdUrl } from "../../helpers/snapshot-pages";
 // Conformance — Snapshot / Query / Scalability Vectors
 // Contract: e2e/scenarios/conformance/realm-state-snapshot-query-scalability.md
@@ -124,11 +125,8 @@ test.describe("conformance snapshot/query/scalability vectors @fully-implemented
         const response = await request.post(headUrl, { data: snapshotBody(realmId),
           headers: authHeaders(token, "POST", headUrl),
         });
-        if (response.status() === 503) {
-          const problem = await response.json() as { type?: string };
-          if (problem.type?.endsWith("/realm_state_snapshot_unavailable")) {
-            return response.status();
-          }
+        if (response.status() === 503 && isPendingSnapshotHead(response.status(), await response.json())) {
+          return response.status();
         }
         snapshot = await expectJsonOk(response, "read signed snapshot head") as Record<string, any>;
         return response.status();
