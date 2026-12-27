@@ -1358,9 +1358,21 @@ def capture_blob(evidence):
             "stored ciphertext differs from the upload, single charge or receipt")
 
 
+def presigned_blob_content(evidence):
+    content = evidence["content_base64url"]
+    require(content == evidence["fetched_base64url"] == evidence["repeated_base64url"],
+            "native bearer URL did not return the original stored bytes twice")
+    raw = decoded_bytes(content)
+    digest = hashlib.sha256(raw)
+    upload = evidence["upload"]
+    require(len(raw) == upload["size_bytes"] > 0 and
+            evidence["content_digest"] == "sha256:" + digest.hexdigest() and
+            upload["blob_ref"] == "ak:blob:" + base64.urlsafe_b64encode(b"\x01" + digest.digest()).decode(),
+            "presigned blob receipt differs from the uploaded bytes")
+
+
 def blob_presign(evidence):
-    content=evidence["content_base64url"]
-    require(content==evidence["fetched_base64url"]==evidence["repeated_base64url"],"native bearer URL did not return the original stored bytes twice")
+    presigned_blob_content(evidence)
     blob=evidence["originals"]["blob"]
     upload=evidence["upload"]
     payload=evidence["authorization_record"]
@@ -1688,6 +1700,17 @@ def erasure_receiver_membership(relationship, account):
             "receipt recipient has no exact cross-Station membership")
 
 
+def erasure_uploads(uploads):
+    for name, expected in (("before", 1), ("after", 0)):
+        observed = uploads[name]
+        ledger = observed["ledger"]
+        require(type(observed["files"]) is int and observed["files"] == expected * 4 and
+                all(type(n) is int for n in ledger.values()) and ledger == {
+                    "keys": expected * 2, "pending": expected, "completed": expected,
+                    "reservations": expected, "receipts": expected, "orphan_metadata": 0,
+                }, "private upload staging, reservation or completion erasure differs")
+
+
 def native_erasure_receipts(evidence, terminal, observations):
     package=evidence["package"]
     receipt=package
@@ -1709,6 +1732,7 @@ def native_erasure_receipts(evidence, terminal, observations):
             "native completed receipt has incomplete classes or malformed proof binding")
     for field in ("data","backups","private_events","routes"):
         require(bool(before[field]),f"native erasure has no real pre-existing {field}")
+    erasure_uploads(evidence["seed"]["uploads"])
     require(all(any(row["payload"] == evidence["seed"][field] for row in before["backups"])
                 for field in ("backup", "core_backup")),
             "erasure did not start with the actual accepted encrypted backup")

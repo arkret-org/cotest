@@ -417,7 +417,7 @@ pub(super) async fn run() -> Result<()> {
         let content=arkret_canonical::canonical_json_bytes(&json!({"message":"Actual native presigned object","realm_id":realm,"request_id":arkret_identifiers::new_prefixed_uuid7("ak:request:")}))?;
         let upload_value=expect_json(deployment.controller.post("/_arkret/self/blobs/upload").header("Idempotency-Key",uuid::Uuid::now_v7().to_string()).multipart(crate::scenarios::delivery_media::blob_upload_form(&content,"application/json")?.text("scope_ref",serde_json::json!({"kind":"realm","realm_id":realm}).to_string())),reqwest::StatusCode::OK).await?;
         let uploaded:BlobUploadResponseBody=serde_json::from_value(upload_value.clone())?;
-        ensure!(uploaded.size_bytes==content.len() as u64 && uploaded.blob_ref.as_str().ends_with(arkret_canonical::sha256_digest(&content).trim_start_matches("sha256:")),"blob receipt does not bind the actual uploaded bytes");
+        ensure!(uploaded.size_bytes==content.len() as u64 && uploaded.blob_ref==arkret_wire::BlobRef::from_bytes(&content),"blob receipt does not bind the actual uploaded bytes");
         let request=BlobPresignRequestBody {blob_ref:uploaded.blob_ref.clone(),scope_ref:Some(arkret_wire::ScopeRef::realm(realm.clone())),max_age_ms:Some(90_000),purpose:Some("download".into())};
         let before=arkret_canonical::Timestamp::now();
         let value=expect_json(deployment.controller.post("/_arkret/self/blobs/presign").json(&request),reqwest::StatusCode::OK).await?;
@@ -492,14 +492,17 @@ pub(super) async fn run() -> Result<()> {
         expect_api_error(deployment.controller.post("/_arkret/self/blobs/presign").json(&request),reqwest::StatusCode::NOT_FOUND,"not_found").await?;
         let current=remove_moderation_projection(database,&realm,&uploaded.blob_ref).await?;
         let stale=deny_presigned_download(&http,&moderated_url).await;
+        let stale_mint=send_recorded(deployment.controller.post("/_arkret/self/blobs/presign").json(&request)).await;
         restore_moderation_projection(database,current).await?;
         stale?;
+        verify_mint_rejection(stale_mint?, &[ErrorCode::TemporarilyUnavailable]).await?;
         let lifted=commit_blob_governance(&deployment,&realm,EventKind::ModerationDecisionLift,json!({
             "target_ref":uploaded.blob_ref,
             "decision_event_id":decision.event.event_id,
             "expected_commit_id":decision.commit.commit_id,
         })).await?;
         allow_presigned_download(&http,&moderated_url,&content).await?;
+        println!("[blob-moderation] hard_deny_mint=404 missing_projection_mint=503 lifted_original_read=200");
         let other_content=[content.as_slice(),b"\n"].concat();
         let to_redact:BlobUploadResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blobs/upload").header("Idempotency-Key",uuid::Uuid::now_v7().to_string()).multipart(crate::scenarios::delivery_media::blob_upload_form(&other_content,"application/json")?.text("scope_ref",serde_json::json!({"kind":"realm","realm_id":realm}).to_string())),reqwest::StatusCode::OK).await?)?;
         let to_redact_request=BlobPresignRequestBody{blob_ref:to_redact.blob_ref.clone(),..request.clone()};
@@ -507,7 +510,8 @@ pub(super) async fn run() -> Result<()> {
         let redaction=commit_blob_governance(&deployment,&realm,EventKind::Redaction,json!({"target_ref":to_redact.blob_ref})).await?;
         deny_presigned_download(&http,&to_redact_url.url.parse()?).await?;
         let redaction_mint=send_recorded(deployment.controller.post("/_arkret/self/blobs/presign").json(&to_redact_request)).await?;
-        verify_mint_rejection(redaction_mint,&[ErrorCode::NotFound,ErrorCode::FailedPrecondition]).await?;
+        ensure!(redaction_mint.json()?["reason_code"] == arkret_wire::ReasonCode::BLOB_REDACTED);
+        verify_mint_rejection(redaction_mint,&[ErrorCode::NotFound]).await?;
         let policy_issued:BlobPresignResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blobs/presign").json(&request),reqwest::StatusCode::OK).await?)?;
         let policy_url:reqwest::Url=policy_issued.url.parse()?;
         temporarily_hide_nonce_index(database,true).await?;

@@ -5,6 +5,7 @@ mod originals;
 mod private_seed;
 mod receipts;
 mod transport;
+mod uploads;
 
 use super::*;
 use crate::harness::{expect_json, expect_response};
@@ -185,6 +186,7 @@ async fn exercise() -> Result<Value> {
         crate::harness::heap_future(|| receipts::qualify_receiver(&source, &target)).await?;
     let mut live_gateway = active_gateway::register(&mut source).await?;
     let mut seed = private_seed::seed(&mut source).await?;
+    let staged = uploads::prepare(&source).await?;
     seed["before"] = originals::station(&source).await?;
     ensure!(
         seed["before"]["canonical_pcr"]["events"]
@@ -401,6 +403,7 @@ async fn exercise() -> Result<Value> {
         "worker did not actually complete physical erasure"
     );
     let active_gateway = live_gateway.completed(&source, &package).await?;
+    seed["uploads"] = staged.erased(&source).await?;
     for class in [
         "data",
         "backups",

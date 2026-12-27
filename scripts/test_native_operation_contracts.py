@@ -352,6 +352,34 @@ class NativeOperationContractGates(unittest.TestCase):
             with self.assertRaises(ValueError, msg=case):
                 gate.holder_erasure_pages(broken, application)
 
+    def test_presign_requires_the_exact_suite_tagged_content_address(self):
+        digest = hashlib.sha256(b"abc")
+        ref = "ak:blob:" + base64.urlsafe_b64encode(b"\x01" + digest.digest()).decode()
+        evidence = dict(content_base64url="YWJj", fetched_base64url="YWJj", repeated_base64url="YWJj",
+                        content_digest="sha256:" + digest.hexdigest(), upload=dict(size_bytes=3, blob_ref=ref))
+        gate.presigned_blob_content(evidence)
+        for change in (dict(upload=dict(blob_ref="ak:blob:" + digest.hexdigest(), size_bytes=3)),
+                       dict(upload=dict(blob_ref=ref, size_bytes=4)),
+                       dict(content_digest="sha256:" + "0" * 64), dict(repeated_base64url="YWJk"),
+                       dict(content_base64url="YWJk", fetched_base64url="YWJk", repeated_base64url="YWJk")):
+            with self.assertRaises(ValueError):
+                gate.presigned_blob_content({**evidence, **change})
+
+    def test_upload_erasure_requires_prior_files_and_exact_ledger_cleanup(self):
+        import copy
+        uploads = {name: {"files": 4*n, "ledger": {
+            "keys": 2*n, "pending": n, "completed": n,
+            "reservations": n, "receipts": n, "orphan_metadata": 0}}
+            for name, n in (("before", 1), ("after", 0))}
+        gate.erasure_uploads(uploads)
+        for name in uploads:
+            for field in ["files", *uploads[name]["ledger"]]:
+                invalid = copy.deepcopy(uploads)
+                section = invalid[name] if field == "files" else invalid[name]["ledger"]
+                section[field] = int(not section[field])
+                with self.assertRaises(ValueError, msg=(name, field)):
+                    gate.erasure_uploads(invalid)
+
     def test_delayed_erasure_requires_two_exact_authenticated_reads_after_deadline(self):
         import copy
         application = {"request_id": "r", "account_id": {"principal_id": "p", "station_id": "h"}}

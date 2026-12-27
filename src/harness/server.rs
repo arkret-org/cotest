@@ -449,6 +449,11 @@ impl ArkretServer {
         &self.service_id
     }
 
+    /// Local test storage only. Attached deployments have no owned paths.
+    pub(crate) fn owned_blob_root(&self) -> Option<&std::path::Path> {
+        self.blob_root.as_deref()
+    }
+
     /// The managed database behind this native SUT, for acceptance footprints.
     pub fn owned_database_url(&self) -> Option<&str> {
         self._database
