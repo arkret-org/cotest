@@ -184,27 +184,40 @@ async function eventIds(
     .sort();
 }
 
-async function createThreeServerRealm(
+type Trio = [Participant, Participant, Participant];
+
+async function provisionParticipants(
   request: APIRequestContext,
   label: string,
-): Promise<ThreeServerRealm> {
+): Promise<Trio> {
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const participants: Participant[] = [
+  const participants: Trio = [
     { user: uniqueUser(`${label}-alice-${stamp}`, "server1"), token: "", server: "server1" },
     { user: uniqueUser(`${label}-bob-${stamp}`, "server2"), token: "", server: "server2" },
     { user: uniqueUser(`${label}-carol-${stamp}`, "server3"), token: "", server: "server3" },
   ];
-  for (const participant of participants) {
+  await Promise.all(participants.map(async (participant) => {
     await ensureRegistered(request, participant.user, { server: participant.server });
     participant.token = await issueUserSession(request, participant.user, {
       server: participant.server,
     });
-  }
-  const [alice, bob, carol] = participants;
+  }));
+  const [, bob, carol] = participants;
   await Promise.all([
     allowExplicitInviteNotifications(request, bob),
     allowExplicitInviteNotifications(request, carol),
   ]);
+  return participants;
+}
+
+async function createThreeServerRealm(
+  request: APIRequestContext,
+  label: string,
+  existing?: Trio,
+): Promise<ThreeServerRealm> {
+  const participants = existing ?? await provisionParticipants(request, label);
+  const [alice, bob, carol] = participants;
+  const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const realmId = await createRealmApi(request, alice.token, {
     title: `${label} ${stamp}`,
     discoverability: "listed",
@@ -395,7 +408,12 @@ test.describe("three-server federation P0 @three-server-p0", () => {
     // federation.md §4.1.1: targets are the routing services of effective
     // joined members; when bob (server2's only member) leaves, server2 stops
     // receiving later Commits while server3 keeps converging.
-    const realm = await createThreeServerRealm(request, "p0-isolation");
+    // Leave one Realm while the same actors stay joined in another. A
+    // Station-wide fanout cutoff would also silence Bob in the sentinel.
+    const participants = await provisionParticipants(request, "p0-isolation");
+    const realm = await createThreeServerRealm(request, "p0-isolation", participants);
+    const sentinel = await createThreeServerRealm(request, "p0-sentinel", participants);
+    expect(sentinel.realmId).not.toBe(realm.realmId);
     const baseline = `server2 baseline ${Date.now()}`;
     await sendMessageApi(request, realm.alice.token, realm.realmId, baseline, { server: "server1" });
     await waitForText(request, realm.bob, realm.realmId, baseline);
@@ -421,10 +439,13 @@ test.describe("three-server federation P0 @three-server-p0", () => {
       return (await request.get(url, { headers: authHeaders(realm.bob.token, "GET", url) })).status();
     };
     await expect.poll(committedAtServer2, { timeout: 20_000, intervals: [1_000, 2_000, 4_000] }).toBe(404);
-    const sentinel = await createThreeServerRealm(request, "p0-sentinel");
     const sentinelBody = `sentinel server1-server3 ${Date.now()}`;
     await sendMessageApi(request, sentinel.carol.token, sentinel.realmId, sentinelBody, { server: "server3" });
-    await waitForText(request, sentinel.alice, sentinel.realmId, sentinelBody);
+    await Promise.all([
+      waitForText(request, sentinel.alice, sentinel.realmId, sentinelBody),
+      waitForText(request, sentinel.bob, sentinel.realmId, sentinelBody),
+    ]);
+    expect(await committedAtServer2()).toBe(404);
   });
 
   test("P0.3 a lagging server recovers through the authorized peer stream scan without duplicate materialization", async ({ request }, testInfo) => {

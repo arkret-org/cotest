@@ -2345,8 +2345,10 @@ async function readCommitStreamCut(
     const commits = body.committed_events;
     expect(Array.isArray(commits), "stream scan must return committed_events").toBeTruthy();
     for (const { commit } of commits) {
-      expect(canonicalJson(commit.stream_ref), "accepted cut belongs to the requested stream")
-        .toBe(canonicalJson(streamRef));
+      // Both sides are decoded JSON. Compare every field without starting two
+      // SDK subprocesses per Commit. The signed request still uses SDK bytes.
+      expect(commit.stream_ref, "accepted cut belongs to the requested stream")
+        .toStrictEqual(streamRef);
       if (commit.commit_id === commitId) {
         exact = {
           stream_ref: commit.stream_ref,

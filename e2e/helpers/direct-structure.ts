@@ -896,9 +896,11 @@ export async function rejectDirectStructureEvent(proof: DirectStructureProof, te
   sender?: { token: string; server?: ColandKey; actor?: ActorId; scope?: Record<string, unknown>; currentToken?: () => Promise<string> }) {
   const realm = requireEventRealmId(template);
   const snapshot = () => readDirectCurrentSnapshot(proof, realm);
-  const beforeHead = await readCommitStreamHeadApi(proof.request, proof.token, realm);
+  const [beforeHead, beforeSnapshot] = await Promise.all([
+    readCommitStreamHeadApi(proof.request, proof.token, realm),
+    snapshot(),
+  ]);
   expect(beforeHead, "refusal must have a real observer's accepted head").toBeDefined();
-  const beforeSnapshot = await snapshot();
   const before = beforeSnapshot.entries;
   const event = rawSignedEventEnvelope({
     actorId: sender?.actor ?? template.actor_id as ActorId, realmId: realm, kind, payload,
@@ -939,15 +941,18 @@ export async function rejectDirectStructureEvent(proof: DirectStructureProof, te
   }
   expect(body.commit === undefined, "refused write must omit Commit").toBe(true);
   expect(body.commits === undefined, "refused write must omit Commits").toBe(true);
-  const afterHead = await readCommitStreamHeadApi(proof.request, proof.token, realm);
+  const [afterHead, afterSnapshot, after] = await Promise.all([
+    readCommitStreamHeadApi(proof.request, proof.token, realm),
+    snapshot(),
+    scanRealmStreamApi(proof.request, proof.token, realm, { afterPosition: beforeHead!.stream_position }),
+  ]);
   expect(afterHead, "refusal observer retains its actual accepted head").toBeDefined();
   expect(afterHead!.stream_ref).toEqual(beforeHead!.stream_ref);
   const unchangedRows = (entries: Array<Record<string, any>>) => orderByCanonicalKey(
     entries,
     row => canonicalJson(row.selector),
   );
-  expect(unchangedRows((await snapshot()).entries)).toEqual(unchangedRows(before));
-  const after = await scanRealmStreamApi(proof.request, proof.token, realm, { afterPosition: beforeHead!.stream_position });
+  expect(unchangedRows(afterSnapshot.entries)).toEqual(unchangedRows(before));
   expect(after.truncated).toBe(false);
   expect(after.commits.length).toBe(after.eventSlots.length);
   expect(after.events.some(row => row?.event_id === event.event_id), "refused Event never enters the accepted stream").toBe(false);
