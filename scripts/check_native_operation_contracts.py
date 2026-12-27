@@ -349,6 +349,29 @@ def session_clock_evidence(evidence, refresh, exchanges, old, new):
             "fast DPoP did not fail on the same valid Device original accepted with fresh DPoP")
 
 
+def session_issuer_operation(phase, ledger, request, holder_jkt, body):
+    proof = request["accepted_device_possession_proof"]
+    require(proof["holder_jkt"] == holder_jkt, "issuer operation changed its verified holder")
+    if phase == "issued":
+        intent = {"request": request, "holder_jkt": holder_jkt}
+        identity = "sha256:" + canonical_digest({"proof_kind": "account_handoff",
+                                                 "account_id": proof["account_id"],
+                                                 "request_id": proof["request_id"]})
+    else:
+        require(phase == "refreshed", "unknown issuer operation")
+        # The stored intent is the complete signed body. Only the replay key uses
+        # the refresh request domain separator (key-management §6.3).
+        intent = request
+        signed = json.dumps(request, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        digest = hashlib.sha256(b"ak.session_grant_refresh.request.v1\n" + signed).hexdigest()
+        identity = "refresh:" + proof["predecessor_session_grant_ref"]["id"] + ":sha256:" + digest
+    require(ledger["request_identity"] == identity and
+            ledger["canonical_intent"].startswith("\\x" + b"sg1:".hex()) and
+            ledger["canonical_intent_digest"] == "\\x" + canonical_digest(intent) and
+            ledger["outcome_digest"] == "\\x" + canonical_digest(body),
+            "issuer operation changed its exact request/holder binding or canonical outcome")
+
+
 def account_device_sessions(evidence):
     account_logout(evidence["logout"], evidence)
     originals = evidence["authority_originals"]
@@ -430,11 +453,7 @@ def account_device_sessions(evidence):
                 instant(metadata["expires_at"]) == instant(body["expires_at"]) == instant(grant["expires_at"]) == instant(ledger["grant_expires_at"]) and
                 instant(metadata["not_before"]) == instant(ledger["grant_not_before"]),
                 "native session expiry or accepted-device proof window changed")
-        intent = canonical({"request": request, "holder_jkt": verified["holder_jkt"]})
-        require(ledger["canonical_intent"].startswith("\\x" + b"sg1:".hex()) and
-                ledger["canonical_intent_digest"] == "\\x" + hashlib.sha256(intent).hexdigest() and
-                ledger["outcome_digest"] == "\\x" + canonical_digest(body),
-                "issuer operation changed its exact request/holder binding or canonical outcome")
+        session_issuer_operation(phase, ledger, request, verified["holder_jkt"], body)
     issued = outcomes["issued"]
     refreshed = outcomes["refreshed"]
     old = metadata_by_phase["issued"]
