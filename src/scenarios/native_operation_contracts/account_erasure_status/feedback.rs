@@ -123,3 +123,118 @@ pub(super) async fn resume_delivery(target: &Deployment, held: &Delivery) -> Res
     })
     .await?
 }
+
+/// These two disposable Stations have exactly one erasure trigger. Inspect
+/// every receipt destination, including extra rows with a different key or
+/// payload. Retry state may change, but the row identity and bytes may not.
+async fn outbound(
+    station: &Deployment,
+    peer: &Deployment,
+    package: &ErasureReceiptPackage,
+) -> Result<Value> {
+    let url = database(station)?;
+    let destination = peer.station.service_id().to_string();
+    let expected = arkret_canonical::canonical_json_string(package)?;
+    let key = format!("ak:outbox:erasure-receipt:{}", package.receipt.receipt_id);
+    ensure!(&package.receipt.issuer_id == station.station.service_id());
+    tokio::task::spawn_blocking(move || -> Result<Value> {
+        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+        // The source worker persists its completion just before enqueue.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+        loop {
+            let row = db.query_opt(
+                "SELECT id,peer_id,idempotency_key,payload_json FROM federation_outbox
+                 WHERE endpoint='/_arkret/peer/erasure-receipts'",
+                &[],
+            )?;
+            if let Some(row) = row {
+                let id: String = row.get(0);
+                let peer: String = row.get(1);
+                let stored_key: String = row.get(2);
+                let bytes: String = row.get(3);
+                ensure!(
+                    !id.is_empty() && peer == destination && stored_key == key && bytes == expected,
+                    "receipt outbox substituted the issuer, destination, key or original"
+                );
+                return Ok(json!({"id":id,"peer_id":peer,"idempotency_key":stored_key,
+                    "payload":serde_json::from_str::<Value>(&bytes)?}));
+            }
+            ensure!(
+                std::time::Instant::now() < deadline,
+                "missing receipt outbox original"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    })
+    .await?
+}
+
+pub(super) async fn routes(
+    source: &Deployment,
+    target: &Deployment,
+    primary: &ErasureReceiptPackage,
+    reply: &Delivery,
+) -> Result<Value> {
+    let origin = outbound(source, target, primary).await?;
+    let receiver = outbound(target, source, &reply.package).await?;
+    ensure!(receiver["id"] == reply.id && receiver["idempotency_key"] == reply.key);
+    Ok(json!({"origin":origin,"receiver":receiver}))
+}
+
+pub(super) async fn origin_rows(source: &Deployment, reply: &Delivery) -> Result<Value> {
+    let receipt = &reply.package.receipt;
+    originals::receiver(&source.station, &receipt.issuer_id, &receipt.receipt_id).await
+}
+
+/// Re-submit the receiver's unmodified signed package to the origin using
+/// its original outbox key. A new RFC 9421 signature is required per attempt.
+pub(super) async fn replay(
+    source: &Deployment,
+    target: &Deployment,
+    reply: &Delivery,
+) -> Result<Value> {
+    let before = origin_rows(source, reply).await?;
+    let receipt = &reply.package.receipt;
+    let accepted = json!({"status":"accepted","receipt_id":receipt.receipt_id});
+    let lookup = format!(
+        "erasure-receipt:lookup:{}:{}",
+        receipt.issuer_id, receipt.receipt_id
+    );
+    let rows = before.as_array().context("origin feedback custody")?;
+    ensure!(
+        rows.len() == 2
+            && rows.iter().any(
+                |r| r["operation"] == "ak.peer.erasure_receipt.command.submit.v1"
+                    && r["idempotency_key"] == reply.key
+                    && r["response_body"] == accepted
+            )
+            && rows
+                .iter()
+                .any(|r| r["operation"] == "coland://internal/idempotency"
+                    && r["idempotency_key"] == lookup
+                    && r["response_body"]["acceptance"] == accepted
+                    && r["response_body"]["package"] == json!(reply.package)),
+        "origin did not retain the exact worker feedback and acknowledgement"
+    );
+    let mut first = None;
+    for _ in 0..2 {
+        let (bytes, outcome) = transport::post(
+            &source.station,
+            &target.station,
+            "/_arkret/peer/erasure-receipts",
+            &reply.package,
+            &reply.key,
+        )
+        .await?;
+        ensure!(
+            outcome == accepted && first.as_ref().is_none_or(|original| original == &bytes),
+            "feedback replay changed its accepted acknowledgement"
+        );
+        first = Some(bytes);
+        ensure!(
+            origin_rows(source, reply).await? == before,
+            "feedback replay rewrote origin custody"
+        );
+    }
+    Ok(before)
+}

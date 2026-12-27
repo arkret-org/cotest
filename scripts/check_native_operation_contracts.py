@@ -1684,6 +1684,8 @@ def account_erasure_status(evidence):
         require(any(job["payload"]["body"]==publication["body"] and job["payload"]["idempotency_key"]==publication["key"] and
                     job["payload"]["body_digest"]=="sha256:"+canonical_digest(publication["body"]) for job in jobs),
                 "native publication was reconstructed rather than retained from the actual durable job")
+    require(evidence["delayed_feedback"]["delivered"] == evidence["receipt_evidence"]["single_hop"]["before"]["receiver"]["payload"],
+            "holder winner is not the exact feedback sent to the origin")
     native_erasure_receipts(evidence["receipt_evidence"],records[-1],evidence["observations"])
     require(evidence["active_gateway"]["gateway"]["process"] in evidence["processes"], "actual Gateway process is absent from the frozen binary evidence")
     native_active_erasure_gateway(evidence["active_gateway"],evidence["observations"],evidence["receipt_evidence"]["package"],records[-1]["account_id"])
@@ -1789,11 +1791,49 @@ def native_erasure_receipts(evidence, terminal, observations):
             len(lookups)==1 and lookups[0]["response_body"]["package"]==package and
             lookups[0]["response_body"]["acceptance"]==acknowledgement,
             "native receiver lacks its exact atomic response and lookup custody")
-    exchanges=[row for row in observations["exchanges"] if row["operation_id"].startswith("ak.peer.erasure_receipt.")]
-    require(len(exchanges)>=4 and all(row["response_status"]==200 and
-            row["explicit_request_headers"]["source-service-id"]==evidence["source_id"] and
-            row["explicit_request_headers"]["destination-service-id"]==evidence["receiver_id"] for row in exchanges),
-            "receipt operations have no actual qualified cross-Station transports")
+    exchanges = [row for row in observations["exchanges"] if row["operation_id"].startswith("ak.peer.erasure_receipt.")]
+    verify_receipt_routes(evidence, exchanges)
+
+
+def verify_receipt_routes(evidence, exchanges):
+    origin, receiver = evidence["source_id"], evidence["receiver_id"]
+    flow = evidence["single_hop"]
+    routes = flow["before"]
+    reply = routes["receiver"]["payload"]
+    require(origin != receiver and flow["after"] == routes and set(routes) == {"origin", "receiver"} and
+            reply["issuer_id"] == receiver and evidence["package"]["issuer_id"] == origin,
+            "feedback replay changed an original route or generated an echo")
+    for name, peer, package in (("origin", receiver, evidence["package"]), ("receiver", origin, reply)):
+        row = routes[name]
+        require(row["id"] and row["peer_id"] == peer and row["payload"] == package and
+                row["idempotency_key"] == "ak:outbox:erasure-receipt:" + package["receipt_id"],
+                "receipt outbox changed its owner, peer, package or idempotency key")
+    key = routes["receiver"]["idempotency_key"]
+    ack = {"status": "accepted", "receipt_id": reply["receipt_id"]}
+    rows = flow["origin_originals"]
+    command = "ak.peer.erasure_receipt.command.submit.v1"
+    lookup = "erasure-receipt:lookup:" + receiver + ":" + reply["receipt_id"]
+    require(rows == flow["origin_after"] and len(rows) == 2 and all(r["response_status"] == 200 for r in rows) and
+            any(r["operation"] == command and r["idempotency_key"] == key and r["response_body"] == ack and
+                r["authenticated_actor"] == {"kind": "service", "service_id": receiver} and
+                r["request_hash"] == "sha256:" + canonical_digest(reply) for r in rows) and
+            any(r["operation"] == "coland://internal/idempotency" and r["idempotency_key"] == lookup and
+                r["authenticated_actor"] == {"kind": "service", "service_id": origin} and
+                r["response_body"]["package"] == reply and r["response_body"]["acceptance"] == ack for r in rows),
+            "origin did not preserve the single authenticated feedback and acknowledgement")
+    forwards = [x for x in exchanges if x["explicit_request_headers"]["source-service-id"] == origin]
+    replays = [x for x in exchanges if x["explicit_request_headers"]["source-service-id"] == receiver]
+    require(len(forwards) == 6 and len(replays) == 2 and len(forwards) + len(replays) == len(exchanges) and
+            all(x["response_status"] == 200 and x["explicit_request_headers"]["destination-service-id"] == receiver
+                for x in forwards) and
+            all(x["operation_id"] == command and x["method"] == "POST" and x["response_status"] == 200 and
+                x["explicit_request_headers"]["destination-service-id"] == origin and
+                x["explicit_request_headers"]["idempotency-key"] == key and
+                x["request_body"] == reply and x["response_body"] == ack for x in replays) and
+            replays[0]["decoded_response_bytes_base64url"] == replays[1]["decoded_response_bytes_base64url"] and
+            decoded_json(replays[0]["decoded_response_bytes_base64url"]) == ack,
+            "receipt transports lack the original direction or byte-identical one-hop feedback replay")
+
 
 def registered_push_route(registration, registered):
     event = registration["event"]

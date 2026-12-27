@@ -496,12 +496,19 @@ async fn exercise() -> Result<Value> {
             && partial.receipts == [package.receipt.clone()],
         "a local completion or remote status acceptance closed a missing feedback slot"
     );
+    let original_routes = feedback::routes(&source, &target, &package, &held).await?;
+    ensure!(
+        feedback::origin_rows(&source, &held).await? == json!([]),
+        "feedback was already accepted while the only delivery was suspended"
+    );
     feedback::resume_delivery(&target, &held).await?;
     let delivered = feedback::wait_for_delivery(&target, &terminal_record, true).await?;
     ensure!(
         delivered == held,
         "receipt or idempotency key changed during delayed delivery"
     );
+    let original_feedback =
+        crate::harness::heap_future(|| feedback::replay(&source, &target, &delivered)).await?;
     let evidence = read_cut().await?;
     let recovered_coverage = evidence.validate_coverage(&terminal_record.account_authority_id)?;
     ensure!(
@@ -714,6 +721,16 @@ async fn exercise() -> Result<Value> {
         &target_resolution,
     )
     .await?;
+    let final_routes = feedback::routes(&source, &target, &package, &delivered).await?;
+    let final_feedback = feedback::origin_rows(&source, &delivered).await?;
+    ensure!(
+        final_routes == original_routes && final_feedback == original_feedback,
+        "receipt delivery, replay or receiver restart created an echo or changed custody"
+    );
+    receipt_evidence["single_hop"] = json!({
+        "before":original_routes,"after":final_routes,
+        "origin_originals":original_feedback,"origin_after":final_feedback
+    });
     receipt_evidence["relationship"] = relationship;
     receipt_evidence["receiver_trigger"] = receiver_trigger;
     receipt_evidence["seed"] = seed;
