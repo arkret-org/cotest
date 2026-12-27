@@ -1,4 +1,12 @@
 import type { CDPSession, Page } from "@playwright/test";
+import { sha256CanonicalJson } from "./coland-api/wire-client";
+
+// The proof signs the digest, but does not carry it. Use the same canonical
+// preimage for both observed transports without retaining the envelope.
+export function observedSignalDigest(envelope: Record<string, unknown>): string {
+  const { proof: _proof, ...unsigned } = envelope;
+  return "sha256:" + sha256CanonicalJson(unsigned);
+}
 
 type PublicSignalArrival = {
   envelope_digest: string; sent_at_ms: number; expires_at_ms: number;
@@ -44,16 +52,14 @@ export async function observeSignalTransport(page: Page, realm: string) {
       const payload = object(outer.payload);
       if (outer.kind !== "data" || payload.kind !== "signal") return;
       const envelope = object(payload.envelope);
-      const proof = object(envelope.proof);
       const stamp = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
-      if (object(envelope.scope_ref).realm_id !== realm || typeof proof.envelope_digest !== "string"
-        || !/^sha256:[a-f0-9]{64}$/.test(proof.envelope_digest)
+      if (object(envelope.scope_ref).realm_id !== realm || !envelope.proof
         || typeof envelope.sent_at !== "string" || !stamp.test(envelope.sent_at)
         || typeof envelope.expires_at !== "string" || !stamp.test(envelope.expires_at)) return;
       const sent = Date.parse(envelope.sent_at), expires = Date.parse(envelope.expires_at);
       if (!Number.isFinite(sent) || !Number.isFinite(expires)) return;
       signalCount++;
-      if (arrivals.length < 64) arrivals.push({ envelope_digest: proof.envelope_digest,
+      if (arrivals.length < 64) arrivals.push({ envelope_digest: observedSignalDigest(envelope),
         sent_at_ms: sent, expires_at_ms: expires, cdp_timestamp_ms: value.timestamp * 1000,
         callback_at_ms: Date.now() });
     } catch { /* Malformed frames supply no timing evidence. */ }

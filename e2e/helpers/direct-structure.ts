@@ -22,7 +22,7 @@ import { readCurrentSnapshot } from "./direct-current-snapshot";
 import type { ActorId, CommitStreamHead } from "./generated/spec-wire-objects";
 import { waitForAcceptedDirectCut } from "./direct-accepted-cut";
 import { waitForDurableCurrentCut } from "./durable-current-cut";
-import { observeSignalTransport } from "./signal-transport-observation";
+import { observeSignalTransport, observedSignalDigest } from "./signal-transport-observation";
 import { uint64Decimal } from "./uint64-decimal";
 import { publicMlsRuntimeDiagnostic } from "./mls-runtime-diagnostics";
 import { readOrdinaryHistoryDiagnostic } from "./ordinary-history-diagnostics";
@@ -294,13 +294,12 @@ async function realTyping(page: Page, realm: string, strand: string, typing: boo
       const rows: typeof transports = [];
       const observedAt = Date.now();
       for (const envelope of batch.signals) {
-        const digest = envelope?.proof?.envelope_digest;
-        if (envelope?.realm_id !== realm || envelope?.signal_class !== "session"
-          || !/^sha256:[a-f0-9]{64}$/.test(digest)
+        if (envelope?.scope_ref?.realm_id !== realm || envelope?.signal_class !== "session"
+          || !envelope.proof
           || !Number.isFinite(Date.parse(envelope.sent_at))
           || !Number.isFinite(Date.parse(envelope.expires_at))) continue;
         // Retain only public envelope coordinates, never ciphertext or proof.
-        rows.push({ envelope_digest: String(digest), sent_at: String(envelope.sent_at),
+        rows.push({ envelope_digest: observedSignalDigest(envelope), sent_at: String(envelope.sent_at),
           expires_at: String(envelope.expires_at), request_observed_at: observedAt });
       }
       if (rows.length === 0) return;
@@ -323,7 +322,7 @@ async function realTyping(page: Page, realm: string, strand: string, typing: boo
   page.on("request", onRequest);
   page.on("response", onResponse);
   let result: {
-      accepted: boolean; dispatched_recipient_count?: number; envelope_digest: string;
+      accepted: boolean; envelope_digest: string;
       group_id: string; epoch: number; sender_actor_id: unknown; sender_device_id: string;
       error?: string; failure_stage?: string;
     } | undefined;
@@ -359,6 +358,11 @@ async function realSignalReceiver(page: Page, clear = false): Promise<Array<Reco
     { timeout: 30_000 }).toBe("function");
   return page.evaluate(clear => JSON.parse((window as any).__inkson_signal_receiver_evidence(clear ? "clear" : "read")), clear);
 }
+function receivedAndAdmitted(rows: Array<Record<string, any>>, digest: string): boolean {
+  const stages = rows.filter(row => row.envelope_digest === digest).map(row => row.receive_stage);
+  return stages.includes("frame_received") && stages.includes("admitted");
+}
+
 async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string, chat: string,
   proof: DirectStructureProof) {
   const target = proof.boundaryTargets?.realmStrand;
@@ -387,7 +391,8 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
   positive = await realTyping(alice, realm, chat, true);
   positiveDigest = positive.envelope_digest;
   expect(positive.accepted, "same-group positive Typing must reach the actual Station").toBe(true);
-  expect(positive.dispatched_recipient_count ?? 0).toBeGreaterThan(0);
+  // A sender receipt proves admission only. Check delivery by the exact
+  // envelope digest on the receiving device, including the negative probe.
   let receiverEvidence: Array<Record<string, any>> = [];
   await expect.poll(async () => {
     const evidence = await realSignalReceiver(bob);
@@ -443,12 +448,14 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
   }
   const negative = await realTyping(alice, realm, target!, true);
   expect(negative.accepted, "wrong plaintext target must still have a legal encrypted outer Signal").toBe(true);
-  expect(negative.dispatched_recipient_count ?? 0).toBeGreaterThan(0);
+  expect(negative.envelope_digest).not.toBe(positive.envelope_digest);
   expect(negative.group_id === positive.group_id && negative.epoch === positive.epoch,
     "positive and negative use the same genuine MLS group/epoch").toBe(true);
   let rows: Array<Record<string, any>> = [];
   await expect.poll(async () => {
-    rows = (await realSignalReceiver(bob)).filter(row => row.target_ref?.kind === "strand" && row.target_ref.strand_id === target
+    const evidence = await realSignalReceiver(bob);
+    if (!receivedAndAdmitted(evidence, negative.envelope_digest)) return false;
+    rows = evidence.filter(row => row.target_ref?.kind === "strand" && row.target_ref.strand_id === target
       && isDeepStrictEqual(row.sender_actor_id, negative.sender_actor_id)
       && row.sender_endpoint?.device_id === negative.sender_device_id);
     return rows.some(row => row.admitted_and_decrypted === true && row.target_scope_matches === false);
@@ -468,6 +475,7 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
   let stoppedRows: Array<Record<string, any>> = [];
   await expect.poll(async () => {
     stoppedRows = await realSignalReceiver(bob);
+    if (!receivedAndAdmitted(stoppedRows, stopped.envelope_digest)) return false;
     return stoppedRows.some(row => row.target_ref?.kind === "strand" && row.target_ref.strand_id === chat
       && row.typing === false && row.target_scope_matches === true && row.live_applied === true
       && row.visible_count === 0 && isDeepStrictEqual(row.sender_actor_id, positive.sender_actor_id)
@@ -966,7 +974,7 @@ export async function directStructureLifecycleGate(alice: Page, bob: Page, proof
   await rejectDirectStructureEvent(proof, topicAuthor, `${name}-topic`, "ak.space.archive", { space_id: topicId, expected_commit_id: topicCommit },
     "direct_conversation_participant_authority_denied", name === "leave" ? proof.peer : undefined);
   await rejectDirectStructureEvent(proof, chat, `${name}-watch`, "ak.strand.watch.set", {
-    strand_id: chatId, level: "muted",
+    strand_id: chatId, level: "muted", expected_commit_id: null,
   }, "direct_conversation_participant_authority_denied", proof.peer);
   if (name === "leave") {
     const accepted = await structureWrite(alice, "archive_topic_target", "ak.space.archive", undefined, topicId);
@@ -982,10 +990,10 @@ export async function directStructureLifecycleGate(alice: Page, bob: Page, proof
 }
 
 async function ownWatchTransitions(page: Page, otherPages: Page[], strandId: string) {
-  let previous: Record<string, unknown> | null | undefined;
+  let previous: string | null = null;
   let last: IngressEvent | undefined;
   let acceptedCut: CommitStreamHead | undefined;
-  const writes: Array<{ event_id: string | undefined; level: string | null; expected_value: unknown }> = [];
+  const writes: Array<{ event_id: string | undefined; level: string | null; expected_commit_id: string | null; commit_id: string }> = [];
   const labels = { all: "All activity", muted: "Muted", mentions_only: "Mentions only",
     participating: "Participating and @mentions", default: "Use default (mentions only)" };
   for (const level of ["all", "muted", "mentions_only", "participating", "default", "all"] as const) {
@@ -1013,21 +1021,21 @@ async function ownWatchTransitions(page: Page, otherPages: Page[], strandId: str
     expect(payload.strand_id).toBe(strandId);
     expect(payload).not.toHaveProperty("watcher_actor_id");
     expect(payload.level).toBe(level === "default" ? null : level);
-    if (writes.length) expect(payload.expected_value, "CAS is the entire previous cell, including a written null").toEqual(previous);
+    // The new Strand starts unwritten. Clearing it preserves a revision.
+    expect(payload).not.toHaveProperty("expected_value");
+    expect(payload.expected_commit_id, "watch CAS must cite the last accepted write, including a clear").toBe(previous);
     const label = { all: "All", muted: "Muted", mentions_only: "Mentions", participating: "Participating", default: "Default" }[level]!;
     await expect(page.locator(".watch-level-toggle")).toContainText(label, { timeout: 90_000 });
-    previous = level === "default" ? null : {
-      level,
-      ...(Object.hasOwn(payload, "level_public") ? { level_public: payload.level_public } : {}),
-    };
-    writes.push({ event_id: event.event_id, level: payload.level as string | null, expected_value: payload.expected_value });
+    writes.push({ event_id: event.event_id, level: payload.level as string | null,
+      expected_commit_id: previous, commit_id: acceptedCut.commit_id });
+    previous = acceptedCut.commit_id;
   }
   await page.reload();
   await expect(page.locator(".watch-level-toggle")).toContainText("All", { timeout: 90_000 });
   for (const other of otherPages) {
     await expect(other.locator(".watch-level-toggle"), "another participant's private watch never changes this participant's cell").toContainText("Default", { timeout: 90_000 });
   }
-  await test.info().attach("watch-whole-value-transitions", {
+  await test.info().attach("watch-revision-transitions", {
     body: Buffer.from(JSON.stringify({ strand_id: strandId, writes, private_other_cells_unchanged: true, cold_level: "all" })),
     contentType: "application/json",
   });
@@ -1695,11 +1703,13 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   const rejectSigned = (name: string, template: IngressEvent, kind: string, payload: Record<string, unknown>, reason?: string) =>
     rejectDirectStructureEvent(proof!, template, name, kind, payload, reason);
   await rejectSigned("stale-full-chat-cas", classified, "ak.strand.update", classified.payload!);
-  await rejectSigned("own-watch-stale-whole-value", classified, "ak.strand.watch.set", {
-    strand_id: chatId, level: "muted", expected_value: { level: "all" },
-  });
+  // Bob's last successful write superseded his clear. Re-sign against
+  // that exact older revision as Bob, keeping the actor and cell unchanged.
+  await rejectDirectStructureEvent(proof!, bobWatch, "own-watch-stale-revision", "ak.strand.watch.set", {
+    strand_id: chatId, level: "muted", expected_commit_id: bobWatch.payload!.expected_commit_id,
+  }, "commit_revision_mismatch", proof!.peer);
   await rejectSigned("other-participant-watch", classified, "ak.strand.watch.set", {
-    strand_id: chatId, watcher_actor_id: bobWatch.actor_id, level: "muted", expected_value: { level: "all" },
+    strand_id: chatId, watcher_actor_id: bobWatch.actor_id, level: "muted", expected_commit_id: null,
   }, "schema_violation");
   const dmEntries = (await snapshot()) as Array<{
     selector: { kind: string; strand_id?: string };
@@ -1737,7 +1747,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   for (const secret of [chatId, topicId, chatName, topicName]) expect(JSON.stringify(hiddenBody)).not.toContain(secret);
   await rejectSigned("cross-realm-chat-write", classified, "ak.strand.archive", { strand_id: boundary.realmStrand, expected_commit_id: mainCommit }, "direct_conversation_participant_authority_denied");
   await rejectSigned("cross-realm-watch", classified, "ak.strand.watch.set", {
-    strand_id: boundary.realmStrand, level: "muted",
+    strand_id: boundary.realmStrand, level: "muted", expected_commit_id: null,
   }, "direct_conversation_participant_authority_denied");
   // Both paths are invalid for every ak.strand.update. Payload validation
   // precedes Direct authorization; separate valid shapes exercise that denial.
@@ -1756,9 +1766,11 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   await rejectSigned("unknown-topic-kind", topic, "ak.space.create", {
     object: { ...object, kind: "unknown_topic_kind" },
   }, "direct_conversation_space_forbidden");
+  // A Space carrying both title and encrypted_metadata fails the closed
+  // payload schema before the Direct participant evaluator runs.
   await rejectSigned("topic-plaintext-mirror", topic, "ak.space.create", {
     object: { ...object, title: `forbidden-plaintext-${suffix}` },
-  }, "direct_conversation_participant_authority_denied");
+  }, "schema_violation");
   const visibleCurrent = await snapshot();
   expect(JSON.stringify(visibleCurrent)).toContain(chatId);
   expect(JSON.stringify(visibleCurrent)).toContain(topicId);
