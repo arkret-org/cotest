@@ -294,6 +294,7 @@ fn backup_body(
         )?,
         plaintext_commitment: None,
         signature_proof: KeyBackupSignatureProof {
+            extensions: Default::default(),
             agent_authorization_event_ref: None,
 
             device_id: Some(DeviceId::new(device_id.to_owned())?),

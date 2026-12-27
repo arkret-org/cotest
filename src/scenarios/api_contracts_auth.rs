@@ -330,7 +330,7 @@ pub(crate) async fn contact_command(
     path: &str,
     intent: serde_json::Value,
     kind: &str,
-) -> Result<arkret::contact_operations::ContactCommandResult> {
+) -> Result<arkret::contact_operations::ContactCommandOutcome> {
     use arkret::contact_operations::{
         ContactRejectRequestBody, ContactScopeUpdateRequestBody, ContactTombstoneRequestBody,
     };
@@ -383,7 +383,7 @@ async fn contact_row(
 }
 
 pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Result<()> {
-    use arkret::contact_operations::{ContactAcceptedProjection, ContactCommandResult};
+    use arkret::contact_operations::{ContactAcceptedProjection, ContactCommandOutcome};
     let station = spawn_with_standard_grant_authority("contact-successors", &[]).await?;
     let server = &station.server;
     let client = |label: &'static str, device: &'static str| {
@@ -425,7 +425,7 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
     .await?;
     assert!(matches!(
         rejected,
-        ContactCommandResult::Accepted {
+        ContactCommandOutcome::Accepted {
             outcome: ContactAcceptedProjection::Reject { .. }
         }
     ));
@@ -460,7 +460,7 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
         .await?;
         assert!(matches!(
             updated,
-            ContactCommandResult::Accepted {
+            ContactCommandOutcome::Accepted {
                 outcome: ContactAcceptedProjection::ScopeUpdate { .. }
             }
         ));
@@ -494,7 +494,7 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
     .await?;
     assert!(matches!(
         tombstoned,
-        ContactCommandResult::Accepted {
+        ContactCommandOutcome::Accepted {
             outcome: ContactAcceptedProjection::Tombstone { .. }
         }
     ));

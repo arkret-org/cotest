@@ -2428,7 +2428,7 @@ async fn run(
             ensure!(
                 matches!(
                     &tombstoned,
-                    arkret::contact_operations::ContactCommandResult::Accepted {
+                    arkret::contact_operations::ContactCommandOutcome::Accepted {
                         outcome: arkret::contact_operations::ContactAcceptedProjection::Tombstone { .. }
                     }
                 ),

@@ -557,7 +557,7 @@ impl ArkretServer {
         };
         Ok(match self._tls.as_ref() {
             Some(tls) => {
-                builder.tls_certs_only(reqwest::Certificate::from_pem_bundle(&tls.ca_pem)?)
+                builder.tls_certs_only(arkret_http_client::tls_certificates_from_pem(&tls.ca_pem)?)
             }
             None => builder.allow_insecure_localhost(),
         })

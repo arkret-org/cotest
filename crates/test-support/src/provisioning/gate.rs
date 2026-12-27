@@ -796,7 +796,7 @@ async fn verify_accepted_identity_material(
     fn scoped_builder(base: &str, ca_pem: &[u8]) -> Result<arkret_http_client::ClientBuilder> {
         let url = url::Url::parse(base)?;
         let mut builder = arkret_http_client::Client::builder(url.clone())
-            .tls_certs_only(reqwest::Certificate::from_pem_bundle(ca_pem)?);
+            .tls_certs_only(arkret_http_client::tls_certificates_from_pem(ca_pem)?);
         if let Some(host) = url.host_str() {
             for namespace in ["localhost", "127.0.0.1"] {
                 if host == namespace || host.ends_with(&format!(".{namespace}")) {
@@ -865,7 +865,7 @@ async fn verify_accepted_identity_material(
         // The run-scoped Station may close the previous discovery connection
         // between the log and witness reads. Never reuse a stale idle socket.
         .pool_max_idle_per_host(0)
-        .gzip(false)
+        .no_gzip()
         .build()?;
     async fn fetch_native_file(
         http: &reqwest::Client,

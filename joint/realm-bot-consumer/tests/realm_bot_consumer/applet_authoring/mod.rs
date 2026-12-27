@@ -2248,8 +2248,8 @@ mod realm_native_fixture {
         }
     }
 
-    pub(super) fn native_roots() -> Vec<reqwest::Certificate> {
-        reqwest::Certificate::from_pem_bundle(&native_tls_material().ca).unwrap()
+    pub(super) fn native_roots() -> Vec<arkret_http_client::TlsCertificate> {
+        arkret_http_client::tls_certificates_from_pem(&native_tls_material().ca).unwrap()
     }
 
     pub(super) fn native_http_client(timeout: std::time::Duration) -> reqwest::Client {

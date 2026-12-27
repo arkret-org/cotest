@@ -120,7 +120,7 @@ pub struct AgentRuntimeHandle {
     session_request: AgentSessionGrantSigningInput,
     holder: Arc<SigningKey>,
     runtime_key: SigningKey,
-    roots: Vec<reqwest::Certificate>,
+    roots: Vec<arkret_http_client::TlsCertificate>,
     station_base: String,
     grant_url: String,
     issuer_id: DidCoreId,
@@ -132,7 +132,11 @@ fn random_key() -> Result<SigningKey> {
     Ok(SigningKey::from_bytes(&seed))
 }
 
-fn sdk(roots: Vec<reqwest::Certificate>, base: &str, auth: Option<Auth>) -> Result<SdkClient> {
+fn sdk(
+    roots: Vec<arkret_http_client::TlsCertificate>,
+    base: &str,
+    auth: Option<Auth>,
+) -> Result<SdkClient> {
     sdk_with_retry(
         roots,
         base,
@@ -142,7 +146,7 @@ fn sdk(roots: Vec<reqwest::Certificate>, base: &str, auth: Option<Auth>) -> Resu
 }
 
 fn sdk_with_retry(
-    roots: Vec<reqwest::Certificate>,
+    roots: Vec<arkret_http_client::TlsCertificate>,
     base: &str,
     auth: Option<Auth>,
     retry: arkret_http_client::RetryConfig,
@@ -169,7 +173,7 @@ fn sdk_with_retry(
 }
 
 pub fn controller_transport(
-    roots: Vec<reqwest::Certificate>,
+    roots: Vec<arkret_http_client::TlsCertificate>,
     base: &str,
     grant: arkret_wire::SessionGrantSecret,
     holder: SigningKey,
@@ -200,7 +204,7 @@ impl AgentRuntimeHandle {
         reason = "The authorization fixture binds each accepted controller credential, service endpoint and durable device location explicitly."
     )]
     pub async fn pair(
-        roots: Vec<reqwest::Certificate>,
+        roots: Vec<arkret_http_client::TlsCertificate>,
         station_base: &str,
         coauth_base: &str,
         expected_issuer_id: &DidCoreId,

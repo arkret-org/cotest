@@ -170,6 +170,7 @@ impl DeviceAuthor {
             ciphertext_digest: Hash::new(arkret_canonical::sha256_digest(ciphertext))?,
             plaintext_commitment: None,
             signature_proof: KeyBackupSignatureProof {
+                extensions: Default::default(),
                 agent_authorization_event_ref: None,
 
                 device_id: Some(self.principal.device_id.clone()),

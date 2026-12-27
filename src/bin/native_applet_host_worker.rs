@@ -136,9 +136,9 @@ async fn run() -> Result<()> {
             station.host_str().context("Station host absent")?,
             station.port().context("Station port absent")?,
         )?
-        .tls_certs_only(reqwest::Certificate::from_pem_bundle(&std::fs::read(
-            &launch.ca_certificate,
-        )?)?)
+        .tls_certs_only(arkret_http_client::tls_certificates_from_pem(
+            &std::fs::read(&launch.ca_certificate)?,
+        )?)
         .timeout(std::time::Duration::from_secs(30))
         .build()?;
     let signer = arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(

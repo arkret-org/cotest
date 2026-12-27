@@ -97,7 +97,7 @@ pub(super) async fn discover_host_binding(
     // The harness independently selected this process origin and Station id.
     // This exercises public discovery shape/binding, not persistent UI admission.
     let roots = ca_pem
-        .map(reqwest::Certificate::from_pem_bundle)
+        .map(arkret_http_client::tls_certificates_from_pem)
         .transpose()?
         .unwrap_or_default();
     let description = arkret_http_client::station_connection::fetch_station_description_with_roots(

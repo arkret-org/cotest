@@ -27,7 +27,7 @@ pub async fn registered_device_client(
 ) -> Result<arkret_http_client::Client> {
     heap_step(|| principal.validate_restored(coauth, station, trust_domain, holder)).await?;
     let origin = url::Url::parse(station)?;
-    let roots = reqwest::Certificate::from_pem_bundle(ca_pem)?;
+    let roots = arkret_http_client::tls_certificates_from_pem(ca_pem)?;
     ensure!(!roots.is_empty(), "native content transport has no run CA");
     let description = heap_step(|| {
         arkret_http_client::station_connection::fetch_station_description_with_roots(

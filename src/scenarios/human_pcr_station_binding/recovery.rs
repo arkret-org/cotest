@@ -208,6 +208,7 @@ pub(crate) async fn prepare_native(
         .context("verified recovery proof absent")?;
     let method = verification_method(format!("{}#{}", custody.did, custody.device_id))?;
     let mut receipt = RecoveryReceipt {
+        extensions: Default::default(),
         schema: SchemaId::RECOVERY_RECEIPT_V1.to_owned(),
         receipt_id: unique("ak:receipt:").parse()?,
         transaction_id: unique("ak:transaction:").parse()?,

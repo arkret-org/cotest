@@ -187,6 +187,7 @@ fn signed_backup_envelope(
         ciphertext_digest: Hash::new(CIPHERTEXT_DIGEST)?,
         plaintext_commitment: None,
         signature_proof: KeyBackupSignatureProof {
+            extensions: Default::default(),
             agent_authorization_event_ref: None,
 
             device_id: Some(principal.device_id.clone()),
