@@ -235,7 +235,7 @@ impl RecorderService {
                         arkret_identifiers::new_prefixed_uuid7("ak:request:"),
                     )
                     .json(&body),
-                reqwest::StatusCode::CREATED,
+                reqwest::StatusCode::OK,
             )
             .await?,
         )?;

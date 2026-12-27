@@ -222,18 +222,22 @@ async fn require_content_refusal(
     }
     let problem: arkret_wire::Problem = response.json().await?;
     use arkret_wire::ErrorCode as Code;
-    let current = [
-        (StatusCode::UNAUTHORIZED, Code::UNAUTHENTICATED),
-        (StatusCode::UNAUTHORIZED, Code::AUTH_EXPIRED),
-        (StatusCode::FORBIDDEN, Code::CAPABILITY_DENIED),
-        (StatusCode::FORBIDDEN, Code::FAILED_PRECONDITION),
-        (StatusCode::NOT_FOUND, Code::NOT_FOUND),
-    ];
+    problem.validate()?;
+    let expected = if issuer {
+        status == StatusCode::FORBIDDEN
+            && problem.code() == Code::ACCOUNT_STATE_BLOCKED
+            && problem.diagnostic_code() == arkret_wire::ReasonCode::AGENT_PAUSED
+    } else {
+        [
+            (StatusCode::UNAUTHORIZED, Code::UNAUTHENTICATED),
+            (StatusCode::UNAUTHORIZED, Code::AUTH_EXPIRED),
+            (StatusCode::FORBIDDEN, Code::CAPABILITY_DENIED),
+            (StatusCode::NOT_FOUND, Code::NOT_FOUND),
+        ]
+        .contains(&(status, problem.code()))
+    };
     ensure!(
-        current.contains(&(status, problem.code()))
-            || (issuer
-                && status == StatusCode::SERVICE_UNAVAILABLE
-                && problem.diagnostic_code() == arkret_wire::ReasonCode::SERVICE_UNAVAILABLE),
+        problem.status == status.as_u16() && expected,
         "unexpected content refusal at {boundary}: {status} {}",
         problem.code()
     );

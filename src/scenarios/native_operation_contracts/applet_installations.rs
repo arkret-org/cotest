@@ -12,6 +12,7 @@ use arkret_wire::{
     AppletRevokeMode, CommittedEventFullView, EventAdmissionSubmission, EventKind, RealmId,
     ScopeRef,
 };
+use garth::applet_configuration::{AppletFailure, InstallDispatch, same_install_originals};
 
 use super::*;
 use crate::harness::{ArkretServer, expect_json};
@@ -171,6 +172,19 @@ async fn rejected(
             && conflict.get("reason_code").and_then(Value::as_str) == reason,
         "wrong Applet rejection: {conflict}"
     );
+    let problem: arkret_wire::Problem = serde_json::from_slice(&received.body)?;
+    problem.validate()?;
+    let expected = match code {
+        "failed_precondition" => AppletFailure::Conflict,
+        "capability_denied" => AppletFailure::Permission,
+        "duplicate_conflict" => AppletFailure::Other,
+        _ => anyhow::bail!("unexpected Applet rejection class {code}"),
+    };
+    ensure!(
+        AppletFailure::from_problem(status.as_u16(), &problem, arkret_wire::RetryHint::Absent)
+            == expected,
+        "Garth misclassified Applet rejection {code} / {reason:?}"
+    );
     Ok(json!({
         "method": sent.method().as_str(),
         "url": sent.url().as_str(),
@@ -260,7 +274,8 @@ async fn scenario() -> Result<Value> {
         after_preview == before,
         "install preview wrote business authority"
     );
-    let install_key = arkret_identifiers::new_prefixed_uuid7("ak:request:");
+    let original_bytes = serde_json::to_vec(&install_request)?;
+    let install_key = InstallDispatch::Confirm.idempotency_key(&install_request.plan_digest);
     let send_install = |key: &str, body: &arkret_models_applet::AppletInstallRequestBody| {
         member
             .client
@@ -336,11 +351,12 @@ async fn scenario() -> Result<Value> {
             && only(&installed_rows, "grants")?["status"] == "active",
         "real installation/Grant did not freeze its exact instance/source"
     );
-    let install_replay = expect_json(
-        send_install(&install_key, &install_request),
-        reqwest::StatusCode::OK,
-    )
-    .await?;
+    let retained: arkret_models_applet::AppletInstallRequestBody =
+        serde_json::from_slice(&original_bytes)?;
+    let retry_key = InstallDispatch::Confirm.idempotency_key(&retained.plan_digest);
+    ensure!(retry_key == install_key && same_install_originals(&install_request, &retained)?);
+    let install_replay =
+        expect_json(send_install(&retry_key, &retained), reqwest::StatusCode::OK).await?;
     let install_replay_rows = originals(database, &realm, &install.applet_id).await?;
     ensure!(
         install_replay == installed && install_replay_rows == installed_rows,
@@ -352,15 +368,17 @@ async fn scenario() -> Result<Value> {
     let mut wrong_plan = install_request.clone();
     wrong_plan.plan_digest =
         arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&"different plan")?)?;
+    ensure!(!same_install_originals(&retained, &wrong_plan)?);
     let install_conflict = rejected(
         send_install(&install_key, &wrong_plan),
         "duplicate_conflict",
         None,
     )
     .await?;
-    let recovery_key = arkret_identifiers::new_prefixed_uuid7("ak:request:");
+    let recovery_key = InstallDispatch::RecoverReceipt.idempotency_key(&retained.plan_digest);
+    ensure!(recovery_key != install_key);
     let recovered = expect_json(
-        send_install(&recovery_key, &install_request),
+        send_install(&recovery_key, &retained),
         reqwest::StatusCode::OK,
     )
     .await?;
@@ -411,6 +429,7 @@ async fn scenario() -> Result<Value> {
             "CAS probe reused accepted registration"
         );
         attempt.authoring_request_basis.registration_event = event;
+        ensure!(!same_install_originals(&retained, &attempt)?);
         revision_errors.push(
             rejected(
                 send_install(
@@ -621,8 +640,8 @@ async fn scenario() -> Result<Value> {
     let revoke_conflict = rejected(changed_request, "duplicate_conflict", None).await?;
     let after_fence = rejected(
         send_install(
-            &arkret_identifiers::new_prefixed_uuid7("ak:request:"),
-            &install_request,
+            &InstallDispatch::RecoverReceipt.idempotency_key(&retained.plan_digest),
+            &retained,
         ),
         "failed_precondition",
         Some("commit_revision_mismatch"),

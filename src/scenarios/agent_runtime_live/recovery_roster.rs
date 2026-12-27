@@ -158,7 +158,9 @@ impl Realm {
             )
             .await;
         if let Some(output) = std::env::var_os("COTEST_ROSTER_POSITION_RECEIPT") {
-            let status = std::process::Command::new("python3")
+            let python = std::env::var_os("COTEST_PYTHON_BIN").unwrap_or_else(|| "python".into());
+            let status = std::process::Command::new(python)
+                .arg("-B")
                 .arg(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/scripts/roster_position_receipt.py"

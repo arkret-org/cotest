@@ -1698,7 +1698,9 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             && problem.problem_type == code.type_uri()
             && problem.title == code.title()
             && problem.detail == "KeyPackage claim failed"
-            && problem.extensions.is_empty(),
+            && problem.extensions.len() == 1
+            && problem.diagnostic_code() == arkret_wire::ReasonCode::CLAIM_FAILED
+            && problem.validate().is_ok(),
         "unjoined-Realm claim returned a noncanonical refusal: {rejected_status} {rejected_body}",
     );
     let after_unjoined_claim =

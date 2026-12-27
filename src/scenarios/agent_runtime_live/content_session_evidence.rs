@@ -682,8 +682,8 @@ pub async fn run_agent_session_content_production()
         &issued,
         &agent.runtime_key,
         None,
-        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
-        None,
+        arkret_wire::ErrorCode::DUPLICATE_CONFLICT,
+        Some(arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL),
     )
     .await?;
     controller

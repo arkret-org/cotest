@@ -638,10 +638,29 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         ..selection.clone()
     };
     controller.set_agent_participation(&restored).await?;
-    let before_sidecar = acceptance_rows_with_agent_stores(database, true).await?;
-    let illegal_sidecar = runtime
+    // Sidecar creation needs a real Human device and its MLS leaf. Submit
+    // another controller's intact, independently signed unit under this session.
+    let foreign = crate::harness::deployment::additional_controller(
+        &deployment,
+        "foreign-sidecar",
+        &format!("ak:device:{}", unique_uuid7()),
+    )
+    .await?;
+    let illegal_sidecar = foreign
         .sidecar_unit(&realm, &unique_uuid7().to_string())
         .await?;
+    let author = &illegal_sidecar
+        .body
+        .create_event
+        .as_ref()
+        .context("foreign Sidecar genesis")?
+        .actor_id;
+    ensure!(
+        author
+            .as_account_id()
+            .is_some_and(|id| id != &deployment.account)
+    );
+    let before_sidecar = acceptance_rows_with_agent_stores(database, true).await?;
     let path = arkret_wire::ServiceOperationId::SelfSidecarCommandEnsureV1
         .descriptor()
         .http_path;
@@ -654,9 +673,11 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
     let status = refused.status();
     let problem: arkret_wire::Problem = refused.json().await?;
     ensure!(
-        status == StatusCode::FORBIDDEN
-            && problem.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED
-            && serde_json::to_value(&problem)?["reason_code"] == "sidecar_create_denied",
+        status == StatusCode::CONFLICT
+            && problem.status == status.as_u16()
+            && problem.code() == arkret_wire::ErrorCode::FAILED_PRECONDITION
+            && problem.diagnostic_code() == arkret_wire::ReasonCode::SIDECAR_CREATE_DENIED
+            && problem.extensions.len() == 1,
         "foreign-controller Sidecar creation returned {status} {problem:?}"
     );
     ensure!(before_sidecar == acceptance_rows_with_agent_stores(database, true).await?);

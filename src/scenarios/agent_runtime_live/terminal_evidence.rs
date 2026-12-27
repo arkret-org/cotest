@@ -347,10 +347,6 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
     let response = material
         .controller
         .post("/_arkret/self/keys/keypackages/claim")
-        .header(
-            "idempotency-key",
-            terminal_claim.claim_request_token.as_str(),
-        )
         .header("Content-Type", "application/json")
         .header(
             "Idempotency-Key",
@@ -368,7 +364,9 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
     ensure!(
         problem.diagnostic_code() == arkret_wire::ReasonCode::CLAIM_FAILED
             && problem.status == arkret_wire::ErrorCode::InvalidRequest.http_status()
-            && problem.extensions.is_empty(),
+            && problem.code() == arkret_wire::ErrorCode::INVALID_REQUEST
+            && problem.extensions.len() == 1
+            && problem.validate().is_ok(),
         "terminal claim disclosed its private target failure: {problem:?}"
     );
     ensure!(
