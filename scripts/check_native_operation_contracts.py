@@ -3190,6 +3190,20 @@ def verify_managed_applet_host_product(product, producer, inputs, execution_sour
             "managed Applet host executable differs from the exact native Cargo artifact")
 
 
+def check_typed_response(binding, exchange):
+    body = exchange["response_body"]
+    require(decoded_json(exchange["decoded_response_bytes_base64url"]) == body,
+            "native response original changed")
+    # Both Consent request routes deliberately conceal admission. Their
+    # quarantine, replay and delivery evidence is checked by the case proof.
+    if binding["response_schema_ref"] == "schemas/consent-operations.schema.json#/$defs/consent_request_response_body":
+        require(exchange["response_status"] == 200 and body == {},
+                "Consent request must return the constant anti-enumeration response")
+    else:
+        require(isinstance(body, dict) and bool(body),
+                "empty typed response is not a native authority proof")
+
+
 def evidence_coverage(document, directory: Path, execution: Path):
     result = read(execution)
     require(result["exit_code"] == 0 and result["sources_unchanged"] is True,
@@ -3411,10 +3425,7 @@ def evidence_coverage(document, directory: Path, execution: Path):
                 require(binding["response_schema_ref"] is None and exchange["response_body"] is None and
                         exchange["decoded_response_bytes_base64url"] == "", "registered empty response carried invented JSON")
             else:
-                require(decoded_json(exchange["decoded_response_bytes_base64url"]) == exchange["response_body"],
-                        "native response original changed")
-                require(isinstance(exchange["response_body"], dict) and bool(exchange["response_body"]),
-                        "empty typed response is not a native authority proof")
+                check_typed_response(binding, exchange)
             require(f"native operation contract passed: {operation}" in log, "domain proof did not complete")
             seen.add(operation)
         require(seen == scope and identifier in PROOFS, "native operation domain proof absent")

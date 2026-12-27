@@ -123,6 +123,26 @@ class NativeContactAndWatchBindings(unittest.TestCase):
 
 
 class NativeOperationContractGates(unittest.TestCase):
+    def test_consent_opaque_acknowledgement_is_bound_to_schema_status_and_original(self):
+        rows = {row["operation_id"]: row for row in gate.declarations()["operations"]}
+
+        def exchange(body, status=200):
+            raw = json.dumps(body).encode()
+            return {"response_body": body, "response_status": status,
+                    "decoded_response_bytes_base64url": base64.urlsafe_b64encode(raw).decode().rstrip("=")}
+
+        for route in ("self", "peer"):
+            binding = rows[f"ak.{route}.consent.command.request.v1"]
+            gate.check_typed_response(binding, exchange({}))
+            for invalid in (exchange(None), exchange([]), exchange({"accepted": True}),
+                            exchange({}, 201), {**exchange({"hidden": True}), "response_body": {}}):
+                with self.assertRaises(ValueError):
+                    gate.check_typed_response(binding, invalid)
+
+        # MIMI consent has its own typed response and cannot use this shape.
+        with self.assertRaisesRegex(ValueError, "empty typed response"):
+            gate.check_typed_response(rows["ak.peer.mimi.consent.command.request.v1"], exchange({}))
+
     @classmethod
     def setUpClass(cls):
         # Compute the actual recursive closure once. Individual gate mutations
