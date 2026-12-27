@@ -178,10 +178,7 @@ impl AccountSubscribeTransport for HealingRail {
 fn metadata(binding: &SidecarEventExchangeBinding) -> Result<Vec<u8>> {
     binding.validate_shape()?;
     let mut value = arkret::MessageMetadata::default();
-    value.extra.insert(
-        "sidecar_exchange_binding".into(),
-        serde_json::to_value(binding)?,
-    );
+    value.sidecar_exchange_binding = Some(binding.clone());
     Ok(arkret_canonical::canonical_json_bytes(&value)?)
 }
 
