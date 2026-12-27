@@ -154,3 +154,9 @@ async fn agent_authorization_expiry_precedes_replay_and_predecessor_expiry() -> 
 async fn same_key_renewal_fences_original_session_and_unconsumed_claim() -> anyhow::Result<()> {
     cotest::scenarios::agent_runtime_live::run_agent_same_key_claim_isolation().await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unavailable_agent_authority_preserves_issue_challenges_and_refresh_chains()
+-> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_authority_outage().await
+}

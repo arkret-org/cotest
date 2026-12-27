@@ -112,7 +112,18 @@ pub(crate) async fn import_private_database(source: &str, destination: &str) -> 
         drop(own);
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("private-handoff.dump");
-        let dump=std::process::Command::new(std::env::var_os("COTEST_PG_DUMP").unwrap_or_else(|| "pg_dump".into())).args(["--clean","--if-exists","--no-owner","--no-privileges","--file"]).arg(&path).arg(&source).output()?;
+        // The incoming Station retains its own Tus volume and marker across
+        // Realm handoff. Never replace the binding with the outgoing mount.
+        let dump = std::process::Command::new(
+            std::env::var_os("COTEST_PG_DUMP").unwrap_or_else(|| "pg_dump".into()),
+        )
+        .args([
+            "--clean", "--if-exists", "--no-owner", "--no-privileges",
+            "--exclude-table=public.tus_staging_volume", "--file",
+        ])
+        .arg(&path)
+        .arg(&source)
+        .output()?;
         ensure!(dump.status.success(),"private pg_dump: {}",String::from_utf8_lossy(&dump.stderr));
         let restore=std::process::Command::new(std::env::var_os("COTEST_PSQL").unwrap_or_else(|| "psql".into())).args(["--single-transaction","--set=ON_ERROR_STOP=1","--file"]).arg(&path).arg(&destination).output()?;
         temp.close()?;

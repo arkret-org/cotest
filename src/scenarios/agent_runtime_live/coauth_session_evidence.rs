@@ -137,7 +137,10 @@ async fn verify_private_runtime_key(
     wrong_authority.account_authority_id = foreign.clone();
     let mut wrong_station = target.clone();
     wrong_station.agent_account_id.station_id = foreign;
-    for other in [wrong_authority, wrong_station] {
+    let mut not_an_agent = target.clone();
+    not_an_agent.agent_account_id = agent.controller_account.clone();
+    let mut hidden = None;
+    for other in [not_an_agent, wrong_authority, wrong_station] {
         let response = read(&other)?
             .bearer_auth(REAL_INTERNAL_SECRET)
             .send()
@@ -152,6 +155,15 @@ async fn verify_private_runtime_key(
                 && body.get("evaluated_authorization").is_none()
                 && body.get("verified_birth").is_none(),
             "cross-station response disclosed Agent evidence"
+        );
+        let mut problem: arkret_wire::Problem = serde_json::from_value(body)?;
+        problem.validate()?;
+        ensure!(problem.status == 404);
+        // Only the per-request identifier may differ from an absent Agent.
+        problem.instance = None;
+        ensure!(
+            hidden.get_or_insert_with(|| problem.clone()) == &problem,
+            "private Agent refusal distinguishes authority, Station or missing Agent"
         );
     }
     let snapshot: AgentRuntimeKeySnapshot = read(&target)?
@@ -994,9 +1006,10 @@ pub(super) async fn expect_unavailable_content_issue(
     key: &ed25519_dalek::SigningKey,
 ) -> Result<()> {
     let before = issuer_state(database_url).await?;
-    let code = arkret_wire::ReasonCode::SERVICE_UNAVAILABLE;
-    let problem = send_refused_issue(station, url, body, key, None, code, None).await?;
-    ensure!(problem.status == 503);
+    let code = arkret_wire::ErrorCode::TEMPORARILY_UNAVAILABLE;
+    let reason = Some(arkret_wire::ReasonCode::SERVICE_UNAVAILABLE);
+    let problem = send_refused_issue(station, url, body, key, None, code, reason).await?;
+    super::issuer_outage::require_unavailable(&problem)?;
     let mut after = issuer_state(database_url).await?;
     let identity =
         arkret_canonical::sha256_digest(arkret_canonical::canonical_json_bytes(&json!({
@@ -1032,7 +1045,7 @@ pub(super) async fn expect_unavailable_content_issue(
         before == after,
         "unavailable authority changed issuer state beyond the exact reservation"
     );
-    expect_issue_refusal(station, database_url, url, body, key, None, code, None).await
+    expect_issue_refusal(station, database_url, url, body, key, None, code, reason).await
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -32,69 +32,64 @@ async fn unavailable_policy_source(
         .context("owned Station database")?
         .to_owned();
     let before = acceptance_rows_with_agent_stores(&database, true).await?;
-    let lock_database = database.clone();
-    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = std::sync::mpsc::channel();
-    let blocker = tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut connection = postgres::Client::connect(&lock_database, postgres::NoTls)?;
-        let backend: i32 = connection.query_one("SELECT pg_backend_pid()", &[])?.get(0);
-        let mut transaction = connection.transaction()?;
-        transaction.batch_execute("SET LOCAL lock_timeout='5s'; LOCK TABLE policy_current_states IN ACCESS EXCLUSIVE MODE")?;
-        let _ = ready_tx.send(backend);
-        let _ = release_rx.recv_timeout(Duration::from_secs(30));
-        transaction.rollback()?;
-        Ok(())
-    });
-    let blocker_pid = ready_rx
-        .await
-        .context("Policy source lock was not established")?;
-    let observe_database = database.clone();
-    let observed = tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut connection = postgres::Client::connect(&observe_database, postgres::NoTls)?;
-        let deadline = std::time::Instant::now() + Duration::from_secs(8);
-        loop {
-            let waiting: bool = connection.query_one(
-                "SELECT EXISTS(SELECT 1 FROM pg_locks l WHERE NOT l.granted AND l.relation='policy_current_states'::regclass AND $1=ANY(pg_blocking_pids(l.pid)))",
-                &[&blocker_pid],
-            )?.get(0);
-            if waiting {
-                return Ok(());
-            }
-            if std::time::Instant::now() >= deadline {
-                let diagnostic: serde_json::Value = connection.query_one(
-                    "SELECT COALESCE(jsonb_agg(jsonb_build_object('pid',l.pid,'mode',l.mode,'granted',l.granted,'relation',COALESCE(c.relname,''),'blockers',pg_blocking_pids(l.pid),'query',a.query)),'[]'::jsonb) FROM pg_locks l LEFT JOIN pg_class c ON c.oid=l.relation LEFT JOIN pg_stat_activity a ON a.pid=l.pid WHERE l.database=(SELECT oid FROM pg_database WHERE datname=current_database())",
-                    &[],
-                )?.get(0);
-                if let Some(directory) = std::env::var_os("COTEST_SERVICE_LOG_DIR") {
-                    std::fs::write(
-                        std::path::PathBuf::from(directory)
-                            .join("policy-lock-private-diagnostic.json"),
-                        serde_json::to_vec_pretty(&diagnostic)?,
-                    )?;
-                }
-                bail!("real issuer did not attempt the unavailable current Policy read");
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-    });
-    let refusal = refused_issue(
-        scene,
+    let request = coauth_session_evidence::build_runtime_session_request(
+        &scene.deployment.station,
+        scene.deployment.coauth.base_url(),
+        &scene.agent.agent_account.principal_id,
+        &scene.agent.key_authorization,
+        &scene.agent.verification_method,
+        &scene.agent.runtime_key,
         operations,
         scene.selectors(),
-        arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
+    )?;
+    let url = format!(
+        "{}/_arkret/gate/account/session-grants",
+        scene.deployment.coauth.base_url()
     );
-    let (refused, observed) = tokio::join!(refusal, observed);
-    let _ = release_tx.send(());
-    let released = blocker.await.context("Policy blocker task")?;
-    refused?;
-    observed.context("Policy read observation task")??;
-    released?;
+    let station = &scene.deployment.station;
+    let key = &scene.agent.runtime_key;
+    let retry = || issuer_outage::issue_request(station, &url, key, &request);
+    for operation in ["policy_issue", "policy_issue_retry"] {
+        issuer_outage::blocked(
+            &scene.deployment,
+            issuer_outage::Source::Policy,
+            retry()?,
+            operation,
+        )
+        .await?;
+    }
     ensure!(
         acceptance_rows_with_agent_stores(&database, true).await? == before,
         "unavailable Policy issue altered accepted/current/Agent/delivery state"
     );
     scene.read_exact(runtime).await?;
-    let (restored, claims) = scene.issue_for(operations, scene.selectors()).await?;
+    // Keep the signed challenge and intent. Only the transport DPoP changes.
+    let issued = issuer_outage::accepted(retry()?).await?;
+    ensure!(
+        issuer_outage::accepted(retry()?).await? == issued,
+        "Policy recovery changed receipt on replay"
+    );
+    let outcome: arkret_models_kernel::session_grants::SessionGrantResponseBody =
+        serde_json::from_slice(&issued)?;
+    let claims = content_session_evidence::observed_issued_metadata(
+        &scene.deployment.coauth.pg.connect_url,
+        outcome.session_grant.as_str(),
+    )
+    .await?;
+    ensure!(
+        claims.id == outcome.session_grant_id,
+        "Policy recovery receipt differs from issuer record"
+    );
+    let restored = station
+        .client_with_issued_agent_session(
+            scene.agent.agent_did.as_str(),
+            "restored-policy",
+            key.clone(),
+            scene.deployment.coauth.base_url(),
+            request,
+            outcome,
+        )
+        .await?;
     ensure!(
         claims
             .scope_details
@@ -105,7 +100,7 @@ async fn unavailable_policy_source(
     );
     scene.read_exact(&restored).await?;
     println!(
-        "[agent-policy-unknown] real_current_policy_read_observed_waiting=1 only_policy_table_temporarily_locked=1 no_business_data_mutated=1 actual_issue_503_service_unavailable=1 complete_issuer_noop=1 complete_station_business_noop=1 original_read_retained_after_release=1 fresh_issue_with_complete_absence_restored=1"
+        "[agent-policy-unknown] real_current_policy_read_observed_waiting=1 only_policy_table_temporarily_locked=1 no_business_data_mutated=1 actual_issue_503_service_unavailable=1 complete_issuer_noop=1 exact_retry_noop=1 complete_station_business_noop=1 original_read_retained_after_release=1 original_challenge_accepted_after_release=1 exact_receipt_replayed=1"
     );
     Ok(())
 }

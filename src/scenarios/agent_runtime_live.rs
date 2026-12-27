@@ -75,6 +75,7 @@ mod direct_evidence;
 mod direct_mls_evidence;
 mod grant_ceiling_evidence;
 mod human_approval_evidence;
+mod issuer_outage;
 mod lifecycle_conjunction;
 mod lifecycle_evidence;
 mod longevity_conjunction;
@@ -150,6 +151,7 @@ pub use cross_station_agent_join::{
 };
 pub use grant_ceiling_evidence::run_agent_key_grant_ceiling_boundary;
 pub use human_approval_evidence::run_agent_human_approval_production;
+pub use issuer_outage::run_agent_authority_outage;
 pub use key_replacement_evidence::run_agent_key_replacement_production;
 pub use lifecycle_conjunction::run_agent_controller_lifecycle_production;
 pub use lifecycle_evidence::run_agent_controller_lifecycle_boundary;
