@@ -566,7 +566,12 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     await page.bringToFront();
     const restore = page.getByRole("dialog", { name: "Restore encryption keys", exact: true });
     const recoveryKey = recoveryKeys.get(page) ?? session.recoveryKey;
-    if (await restore.waitFor({ state: "visible", timeout: 2_000 }).then(() => true).catch(() => false)) {
+    if (mode === "normal" && page === alice) {
+      // The second controller needs Alice's durable account secret. Never let
+      // the passive composer helper dismiss her backup prompt before upload.
+      if (!recoveryKey) throw new Error("Direct pairing requires Alice's accepted Recovery Key");
+      await user.completeMlsAccountRecoveryIfPrompted(recoveryKey);
+    } else if (await restore.waitFor({ state: "visible", timeout: 2_000 }).then(() => true).catch(() => false)) {
       if (!recoveryKey) throw new Error("Direct readiness requires this holder's actual accepted Recovery Key");
       await user.unlockMlsAccountSecret(recoveryKey);
     }
@@ -804,13 +809,27 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
   }
   if (mode === "normal") {
     const mainMessages = await captureDirectMainMessages(alice, [...messages, afterReload]);
+    const actualRecoveryKey = recoveryKeys.get(alice) ?? aliceSession.recoveryKey;
+    if (!actualRecoveryKey) throw new Error("the paired holder requires Alice's accepted Recovery Key");
+    const backups = new URL("/_arkret/self/keys/backups?backup_kind=secret_storage", colandBaseUrl()).href;
+    await expect.poll(async () => {
+      const response = await request.get(backups, {
+        headers: selfPathHeadersForDpopSession(aliceSession, "GET", backups),
+      });
+      if (!response.ok()) return false;
+      const { active_series, backups: entries } = await response.json();
+      const active = active_series?.secret_storage;
+      return active?.state === "active" && entries.some((entry: Record<string, unknown>) =>
+        entry.backup_kind === "secret_storage" && entry.series_id === active.active_series_id);
+    }, { timeout: 90_000, intervals: [500, 1_000, 2_000],
+      message: "Alice must have a durable active backup before her second device can restore it",
+    }).toBe(true);
     const paired = await openAndPairSecondController(browser, request, jointUsers);
     try {
       await alice.goto(path, { waitUntil: "domcontentloaded" });
+      await paired.page.gotoHome();
+      await paired.page.unlockMlsAccountSecret(actualRecoveryKey);
       await paired.page.page.goto(path, { waitUntil: "domcontentloaded" });
-      const actualRecoveryKey = recoveryKeys.get(alice) ?? jointUsers.aliceSession.recoveryKey;
-      expect(Boolean(actualRecoveryKey), "the paired holder retains its actual accepted recovery material").toBe(true);
-      await paired.page.unlockMlsAccountSecret(actualRecoveryKey!);
       const pairedDraft = paired.page.page.locator(".chat-input");
       await paired.page.fillWithPassivePromptRetry(pairedDraft, "paired device readiness probe");
       await expect(pairedDraft).toHaveValue("paired device readiness probe");

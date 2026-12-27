@@ -464,12 +464,17 @@ export async function registerCoauthPasswordAccount(
     }),
     "canonical identity-creation register",
   );
+  // Validate the original response before projecting it into browser state.
+  // Filtering malformed entries could turn a four-slot response into three.
+  const verified = cotestWire<boolean>("identity-creation-register-outcome", {
+    request: registerBody,
+    outcome: registered,
+  });
+  if (verified !== true) {
+    throw new Error("registration outcome was not verified");
+  }
   const receipt = objectRecord(registered.binding_receipt);
-  const pcrGenesisCommits = Array.isArray(registered.pcr_genesis_commits)
-    ? registered.pcr_genesis_commits.filter(
-        (commit): commit is Record<string, unknown> => objectRecord(commit) !== undefined,
-      )
-    : [];
+  const pcrGenesisCommits = registered.pcr_genesis_commits as Array<Record<string, unknown>>;
   const sessionOutcome = objectRecord(registered.issued_session);
   const grantId = stringValue(sessionOutcome?.session_grant_id);
   const issuerId = stringValue(sessionOutcome?.issuer_id);

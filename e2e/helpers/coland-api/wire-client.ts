@@ -50,6 +50,7 @@ type CotestWireCommand =
   | "account-handoff-request"
   | "principal-registration-fixture"
   | "identity-creation-register-request"
+  | "identity-creation-register-outcome"
   | "device-pairing-target-proof"
   | "device-pairing-approval"
   | "human-session-grant-request";

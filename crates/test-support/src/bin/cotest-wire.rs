@@ -60,6 +60,9 @@ fn main() -> Result<()> {
         "account-handoff-request" => wire::account_handoff_request(input)?,
         "principal-registration-fixture" => wire::principal_registration_fixture(input)?,
         "identity-creation-register-request" => wire::identity_creation_register_request(input)?,
+        "identity-creation-register-outcome" => {
+            wire::validate_identity_creation_register_outcome(input)?
+        }
         "device-pairing-target-proof" => wire::device_pairing_target_proof(input)?,
         "device-pairing-approval" => wire::device_pairing_approval(input)?,
         "human-session-grant-request" => wire::human_session_grant_request(input)?,

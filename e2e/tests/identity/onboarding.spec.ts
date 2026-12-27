@@ -55,6 +55,10 @@ test.describe("first registration PCR genesis @fully-implemented", () => {
     ]);
     expect(account.pcrGenesisCommits.map(commit => commit.event_id)).toEqual(events.map(event => event.event_id));
     expect(account.pcrGenesisCommits.map(commit => commit.stream_position)).toEqual([0, 1, 2]);
+    const [genesis, device] = account.pcrGenesisCommits;
+    expect(account.pcrGenesisCommits.map(commit => commit.previous_commit_id)).toEqual([
+      null, genesis.commit_id, device.commit_id,
+    ]);
     expect(account.initialGrant.eventSigningKey?.publicJwk.x).toBeTruthy();
   });
 

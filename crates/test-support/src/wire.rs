@@ -1678,6 +1678,23 @@ pub fn account_handoff_response_body(input: Value) -> Result<Value> {
     serde_json::to_value(outcome).context("serialize validated account-handoff outcome")
 }
 
+/// Check the same frozen request and all three PCR commits as native onboarding.
+/// Only return a verdict to avoid echoing the initial session grant.
+pub fn validate_identity_creation_register_outcome(input: Value) -> Result<Value> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Exchange {
+        request: arkret_models_kernel::account_operations::AccountRegisterRequestBody,
+        outcome: arkret_models_kernel::account_operations::AccountRegisterResponseBody,
+    }
+
+    let exchange: Exchange =
+        serde_json::from_value(input).context("parse identity-creation exchange")?;
+    garth::validate_identity_creation_outcome(&exchange.outcome, &exchange.request)
+        .context("bind registration receipt and PCR commits to the frozen request")?;
+    Ok(Value::Bool(true))
+}
+
 pub fn identity_creation_register_request(input: Value) -> Result<Value> {
     let input: IdentityCreationRegisterFixtureInput =
         serde_json::from_value(input).context("parse identity-creation register input")?;

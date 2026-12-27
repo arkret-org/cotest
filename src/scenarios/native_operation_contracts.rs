@@ -832,6 +832,41 @@ async fn replay_original(
     )
 }
 
+fn check_registration_oracle(request: &Value, outcome: &Value) -> Result<()> {
+    use cotest_test_support::wire::validate_identity_creation_register_outcome as validate;
+    let exchange = json!({"request": request, "outcome": outcome});
+    ensure!(
+        validate(exchange.clone())? == true,
+        "registration oracle refused the accepted exchange"
+    );
+
+    let mut extra = exchange.clone();
+    extra["outcome"]["pcr_genesis_commits"]
+        .as_array_mut()
+        .context("PCR commits")?
+        .push(Value::Null);
+    ensure!(
+        validate(extra).is_err(),
+        "registration oracle filtered an extra PCR slot"
+    );
+
+    // Recompute the content address so only the chain link is wrong at the SDK boundary.
+    let mut detached = exchange;
+    let commits = &mut detached["outcome"]["pcr_genesis_commits"];
+    let mut policy: arkret_wire::StreamCommit = serde_json::from_value(commits[2].clone())?;
+    policy.previous_commit_ref = Some(serde_json::from_value(commits[0]["commit_id"].clone())?);
+    policy.commit_id = arkret_identifiers::StreamCommitId::from_digest(
+        arkret_canonical::canonical::sha256_bytes(policy.canonical_id_bytes()?),
+    );
+    policy.validate_content_address()?;
+    commits[2] = json!(policy);
+    ensure!(
+        validate(detached).is_err(),
+        "registration oracle accepted a policy that skipped device authorization"
+    );
+    Ok(())
+}
+
 pub async fn account_identity_creation() -> Result<()> {
     validate_registered_schema_bindings()?;
     let (deployment, mut observations) = observe(
@@ -927,6 +962,7 @@ pub async fn account_identity_creation() -> Result<()> {
         accepted.issued_session.account_id == deployment.account,
         "issuer returned another account"
     );
+    check_registration_oracle(&registration.request_body, &registration.response_body)?;
     let retry = observations
         .exchanges
         .iter()
