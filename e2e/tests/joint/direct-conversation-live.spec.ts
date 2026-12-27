@@ -1,3 +1,4 @@
+import { publicMlsRuntimeDiagnostic } from "../../helpers/mls-runtime-diagnostics";
 import { withDiscussionUsersPanel } from "../../helpers/product-locators";
 import { uint64Decimal, uint64Value } from "../../helpers/uint64-decimal";
 import { submitOrdinaryComposerDraft } from "../../helpers/composer-handoff";
@@ -273,7 +274,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     // Render the actual pending projection before Bob accepts. The same open
     // page must consume the background Contact refresh without a document reload.
     await alice.reload();
-    await alice.getByRole("link", { name: "Contacts", exact: true }).click();
+    await alicePage.clickWithPassivePromptRetry(alice.getByRole("link", { name: "Contacts", exact: true }));
     const pending = await selectContact(alice, bobSession.accountId);
     await expect(pending.locator(".contact-pending-outgoing")).toBeVisible();
     await expect(pending.locator(".contact-message")).toHaveCount(0);
@@ -301,7 +302,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     }
     phase(page === alice ? "alice_direct_open_start" : "bob_direct_open_start");
     if (!remoteBob || page !== alice) {
-      await page.getByRole("link", { name: "Contacts", exact: true }).click();
+      await (page === alice ? alicePage : bobPage).clickWithPassivePromptRetry(page.getByRole("link", { name: "Contacts", exact: true }));
     }
     const row = await contactMessage(page, accountActorId(peer, peer === bobSession.user.id && remoteBob ? "server2" : "default").account_id);
     if (remoteBob && page === alice) {
@@ -311,7 +312,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         contentType: "application/json",
       });
     }
-    await row.click();
+    await (page === alice ? alicePage : bobPage).clickWithPassivePromptRetry(row);
     phase(page === alice ? "alice_direct_open_finished" : "bob_direct_open_finished");
   }
   if (remoteBob) {
@@ -359,7 +360,11 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         side: acceptedPage === bob ? "bob" : "alice", remoteBob, mode,
         elapsed_ms: Date.now() - acceptedAt, held_resolves: pendingResolveRoutes.size,
         creator_record_readable: records !== undefined, creator_record_present: Boolean(record),
-        accepted_genesis: Boolean(record?.accepted_genesis),
+        creator_ready: record?.state === "ready",
+        accepted_genesis: Boolean(record?.receipt?.accepted_genesis_event_id)
+          && record?.receipt?.accepted_genesis_event_id === unit[unit.length - 1].event_id,
+        restore_visible: await acceptedPage.getByRole("dialog", { name: "Restore encryption keys", exact: true }).isVisible(),
+        backup_visible: await acceptedPage.getByRole("dialog", { name: "Back up encrypted history", exact: true }).isVisible(),
         session_visible: await visible(".shell.app"), auth_visible: await visible(".auth-panel"),
         contact_visible: await visible(".contact-message"), chat_visible: await visible(".chat-panel"),
         feedback_visible: await visible(".contact-row-status"), direct_path: new URL(acceptedPage.url()).pathname.startsWith("/direct/"),
@@ -649,87 +654,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     await expect(page.locator(".send-chat-button")).toBeDisabled();
     await expect(preparedInput).toHaveClass(/\bis-draft-saved\b/, { timeout: 90_000 });
   }
-  if (mode === "offline") {
-    // Verify the joined public state, then prove both local private snapshots
-    // by accepting and decrypting real ordinary encrypted messages at that epoch.
-    const directRealm = decodeURIComponent(path.split("/")[2]);
-    await expect.poll(async () => {
-      const currents = await Promise.all([
-        readScopeMlsGroupCurrentApi(request, await currentAliceToken(), directRealm),
-        readScopeMlsGroupCurrentApi(request, await currentBobToken(), directRealm, undefined,
-          remoteBob ? "server2" : "default"),
-      ]);
-      const epochs = currents.map(current => uint64Value(current?.epoch ?? "0"));
-      return epochs[0] > 0n && epochs[0] === epochs[1];
-    }, { timeout: 180_000 }).toBe(true);
-    const privateEpochs: bigint[] = [];
-    for (const [sender, recipient, name] of [[alice, bob, "alice"], [bob, alice, "bob"]] as const) {
-      const probe = `direct-joined-readiness-${name}-${Date.now()}`;
-      await sender.locator(".chat-input").fill(probe);
-      const [response] = await Promise.all([
-        sender.waitForResponse(response => response.request().method() === "POST"
-          && new URL(response.url()).pathname === "/_arkret/self/events"
-          && ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
-            .some(event => event.kind === "ak.message.create"), { timeout: 90_000 }),
-        submitOrdinaryComposerDraft(sender, probe),
-      ]);
-      expect(response.ok(), "the ordinary readiness probe must reach authority admission").toBe(true);
-      const original = ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
-        .find(event => event.kind === "ak.message.create")!;
-      const outcome = await response.json() as Record<string, unknown>;
-      expect(outcome.status).toBe("committed");
-      assertAuthoritySubmitOutcome(outcome, original, "joined Direct private-state readiness");
-      expect(original.scope_ref).toEqual({ kind: "realm", realm_id: directRealm });
-      const envelope = original.payload?.encrypted_content as { encryption_context?: { epoch?: string } } | undefined;
-      const epoch = uint64Value(envelope?.encryption_context?.epoch);
-      expect(epoch).toBeGreaterThan(0n);
-      privateEpochs.push(epoch);
-      await expect(recipient.locator(".chat-message").filter({ hasText: probe })).toBeVisible({ timeout: 90_000 });
-      messages.push(probe);
-    }
-    expect(privateEpochs[0]).toBe(privateEpochs[1]);
-    await alice.context().setOffline(true);
-    const offlineMessage = `direct-offline-after-join-${Date.now()}`;
-    await bob.locator(".chat-input").fill(offlineMessage);
-    const offlineSubmission = bob.waitForResponse(response =>
-      response.request().method() === "POST"
-      && new URL(response.url()).pathname === "/_arkret/self/events"
-      && ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
-        .some(event => event.kind === "ak.message.create"), { timeout: 90_000 });
-    await submitOrdinaryComposerDraft(bob, offlineMessage);
-    const offlineResponse = await offlineSubmission;
-    expect(offlineResponse.ok(), await offlineResponse.text()).toBeTruthy();
-    const offlineEvent = ingressEvents(decodeEventIngressBody(offlineResponse.request().postDataJSON()))
-      .find(event => event.kind === "ak.message.create");
-    const offlineOutcome = await offlineResponse.json() as Record<string, unknown>;
-    expect(offlineEvent, "the offline submission carries its message").toBeTruthy();
-    expect(offlineOutcome.status, `post-join outcome reason: ${String(offlineOutcome.reason_code ?? "none")}`).toBe("committed");
-    assertAuthoritySubmitOutcome(offlineOutcome, offlineEvent!, "post-join offline Direct message");
-    const offlineEnvelope = offlineEvent?.payload?.encrypted_content as { encryption_context?: { epoch?: string } } | undefined;
-    expect(uint64Value(offlineEnvelope?.encryption_context?.epoch)).toBeGreaterThan(0n);
-    await expect(bob.locator(".chat-message").filter({ hasText: offlineMessage })).toBeVisible();
-    await alice.context().setOffline(false);
-    await alice.reload();
-    await expect(alice.locator(".chat-message").filter({ hasText: offlineMessage })).toBeVisible({ timeout: 90_000 });
-    messages.push(offlineMessage);
-  }
-
-  const exchangeRealm = decodeURIComponent(path.split("/")[2]);
   const exchangeStrand = decodeURIComponent(path.split("/")[3]);
-  if (remoteBob) {
-    await expect(async () => {
-      const [aliceGroup, bobGroup] = await Promise.all([
-        readScopeMlsGroupCurrentApi(request, await currentAliceToken(), exchangeRealm),
-        readScopeMlsGroupCurrentApi(request, await currentBobToken(), exchangeRealm, undefined, "server2"),
-      ]);
-      const joinedCut = Boolean(aliceGroup && bobGroup
-        && uint64Value(aliceGroup.epoch) > 0n && aliceGroup.epoch === bobGroup.epoch
-        && aliceGroup.current_mls_commit_event_id === bobGroup.current_mls_commit_event_id
-        && aliceGroup.current_key_access_revision === aliceGroup.covered_key_access_revision
-        && bobGroup.current_key_access_revision === bobGroup.covered_key_access_revision);
-      expect(joinedCut, "the two Stations must expose the same covered MLS cut before exchanging messages").toBe(true);
-    }).toPass({ timeout: 120_000 });
-  }
   // Direct can restore an earlier composer during navigation and account
   // sync. Admit input only on this exact chat, then observe its saved draft.
   const enterMessage = async (page: Page, message: string) => {
@@ -755,6 +680,86 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       click: () => user.clickWithPassivePromptRetry(page.locator(".send-chat-button")),
     });
   };
+  if (mode === "offline") {
+    // Verify the joined public state, then prove both local private snapshots
+    // by accepting and decrypting real ordinary encrypted messages at that epoch.
+    const directRealm = decodeURIComponent(path.split("/")[2]);
+    await expect.poll(async () => {
+      const currents = await Promise.all([
+        readScopeMlsGroupCurrentApi(request, await currentAliceToken(), directRealm),
+        readScopeMlsGroupCurrentApi(request, await currentBobToken(), directRealm, undefined,
+          remoteBob ? "server2" : "default"),
+      ]);
+      const epochs = currents.map(current => uint64Value(current?.epoch ?? "0"));
+      return epochs[0] > 0n && epochs[0] === epochs[1];
+    }, { timeout: 180_000 }).toBe(true);
+    const privateEpochs: bigint[] = [];
+    for (const [sender, recipient, name] of [[alice, bob, "alice"], [bob, alice, "bob"]] as const) {
+      const probe = `direct-joined-readiness-${name}-${Date.now()}`;
+      await enterMessage(sender, probe);
+      const [response] = await Promise.all([
+        sender.waitForResponse(response => response.request().method() === "POST"
+          && new URL(response.url()).pathname === "/_arkret/self/events"
+          && ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
+            .some(event => event.kind === "ak.message.create"), { timeout: 90_000 }),
+        sendMessage(sender, probe),
+      ]);
+      expect(response.ok(), "the ordinary readiness probe must reach authority admission").toBe(true);
+      const original = ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
+        .find(event => event.kind === "ak.message.create")!;
+      const outcome = await response.json() as Record<string, unknown>;
+      expect(outcome.status).toBe("committed");
+      assertAuthoritySubmitOutcome(outcome, original, "joined Direct private-state readiness");
+      expect(original.scope_ref).toEqual({ kind: "realm", realm_id: directRealm });
+      const envelope = original.payload?.encrypted_content as { encryption_context?: { epoch?: string } } | undefined;
+      const epoch = uint64Value(envelope?.encryption_context?.epoch);
+      expect(epoch).toBeGreaterThan(0n);
+      privateEpochs.push(epoch);
+      await expect(recipient.locator(".chat-message").filter({ hasText: probe })).toBeVisible({ timeout: 90_000 });
+      messages.push(probe);
+    }
+    expect(privateEpochs[0]).toBe(privateEpochs[1]);
+    await alice.context().setOffline(true);
+    const offlineMessage = `direct-offline-after-join-${Date.now()}`;
+    await enterMessage(bob, offlineMessage);
+    const offlineSubmission = bob.waitForResponse(response =>
+      response.request().method() === "POST"
+      && new URL(response.url()).pathname === "/_arkret/self/events"
+      && ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
+        .some(event => event.kind === "ak.message.create"), { timeout: 90_000 });
+    await sendMessage(bob, offlineMessage);
+    const offlineResponse = await offlineSubmission;
+    expect(offlineResponse.ok(), await offlineResponse.text()).toBeTruthy();
+    const offlineEvent = ingressEvents(decodeEventIngressBody(offlineResponse.request().postDataJSON()))
+      .find(event => event.kind === "ak.message.create");
+    const offlineOutcome = await offlineResponse.json() as Record<string, unknown>;
+    expect(offlineEvent, "the offline submission carries its message").toBeTruthy();
+    expect(offlineOutcome.status, `post-join outcome reason: ${String(offlineOutcome.reason_code ?? "none")}`).toBe("committed");
+    assertAuthoritySubmitOutcome(offlineOutcome, offlineEvent!, "post-join offline Direct message");
+    const offlineEnvelope = offlineEvent?.payload?.encrypted_content as { encryption_context?: { epoch?: string } } | undefined;
+    expect(uint64Value(offlineEnvelope?.encryption_context?.epoch)).toBeGreaterThan(0n);
+    await expect(bob.locator(".chat-message").filter({ hasText: offlineMessage })).toBeVisible();
+    await alice.context().setOffline(false);
+    await alice.reload();
+    await expect(alice.locator(".chat-message").filter({ hasText: offlineMessage })).toBeVisible({ timeout: 90_000 });
+    messages.push(offlineMessage);
+  }
+
+  const exchangeRealm = decodeURIComponent(path.split("/")[2]);
+  if (remoteBob) {
+    await expect(async () => {
+      const [aliceGroup, bobGroup] = await Promise.all([
+        readScopeMlsGroupCurrentApi(request, await currentAliceToken(), exchangeRealm),
+        readScopeMlsGroupCurrentApi(request, await currentBobToken(), exchangeRealm, undefined, "server2"),
+      ]);
+      const joinedCut = Boolean(aliceGroup && bobGroup
+        && uint64Value(aliceGroup.epoch) > 0n && aliceGroup.epoch === bobGroup.epoch
+        && aliceGroup.current_mls_commit_event_id === bobGroup.current_mls_commit_event_id
+        && aliceGroup.current_key_access_revision === aliceGroup.covered_key_access_revision
+        && bobGroup.current_key_access_revision === bobGroup.covered_key_access_revision);
+      expect(joinedCut, "the two Stations must expose the same covered MLS cut before exchanging messages").toBe(true);
+    }).toPass({ timeout: 120_000 });
+  }
   const exchange = [`direct-alice-${Date.now()}`, `direct-bob-${Date.now()}`];
   messages.push(...exchange);
   for (const [sender, recipient, message] of [[alice, bob, exchange[0]], [bob, alice, exchange[1]]] as const) {
@@ -828,6 +833,11 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
   await sendMessage(bob, afterReload);
   await expect(alice.locator(".chat-message").filter({ hasText: afterReload })).toBeVisible({ timeout: 90_000 });
   if (mode === "withdrawal" || mode === "leave") {
+    for (const [client, session] of [[alicePage, aliceSession], [bobPage, bobSession]] as const) {
+      const key = recoveryKeys.get(client.page) ?? session.recoveryKey;
+      if (key) await client.completeMlsAccountRecoveryIfPrompted(key);
+      await client.dismissPassiveBlockingPrompts();
+    }
     await directStructureLifecycleGate(alice, bob, { request, token: await currentAliceToken(),
       peer: { token: await currentBobToken(), server: "default", currentToken: currentBobToken } }, mode, async author => {
       if (mode === "withdrawal") {
@@ -863,12 +873,34 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     }, { timeout: 90_000, intervals: [500, 1_000, 2_000],
       message: "Alice must have a durable active backup before her second device can restore it",
     }).toBe(true);
-    const paired = await openAndPairSecondController(browser, request, jointUsers);
+    // Observe the change of MLS epoch itself. flatTopicChats only starts
+    // observing once the new device is unlocked and its composer is ready.
+    const pairingSignals = new Map<string, number>();
+    const observePairing = (page: Page, participant: number) => {
+      const listener = (message: { text(): string }) => {
+        const sample = publicMlsRuntimeDiagnostic(message.text());
+        if (!sample || !/historical|history key|material boundary|stream follow/.test(sample.code)) return;
+        const key = JSON.stringify({ participant, ...sample });
+        if (pairingSignals.size < 128 || pairingSignals.has(key)) {
+          pairingSignals.set(key, (pairingSignals.get(key) ?? 0) + 1);
+        }
+      };
+      page.on("console", listener);
+      return () => page.off("console", listener);
+    };
+    const stop = [observePairing(alice, 0), observePairing(bob, 1)];
+    const paired = await openAndPairSecondController(browser, request, jointUsers).catch(error => {
+      stop.forEach(detach => detach());
+      throw error;
+    });
+    stop.push(observePairing(paired.page.page, 2));
     try {
-      await alice.goto(path, { waitUntil: "domcontentloaded" });
-      await paired.page.gotoHome();
-      await paired.page.unlockMlsAccountSecret(actualRecoveryKey);
+      // Pairing navigates the authorizing device home. Return via its live
+      // router and restore each holder's keys before reading the timeline.
+      await alicePage.navigateWithinApp(path);
+      await alicePage.completeMlsAccountRecoveryIfPrompted(actualRecoveryKey);
       await paired.page.page.goto(path, { waitUntil: "domcontentloaded" });
+      await paired.page.unlockMlsAccountSecret(actualRecoveryKey);
       const pairedDraft = paired.page.page.locator(".chat-input");
       await paired.page.fillWithPassivePromptRetry(pairedDraft, "paired device readiness probe");
       await expect(pairedDraft).toHaveValue("paired device readiness probe");
@@ -881,13 +913,20 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       const control = paired.page.page;
       const third = await createDpopUserSession(request, "direct-outsider", {});
       expect(third, "negative author must be a real registered principal/device").toBeDefined();
-      await control.goto(path, { waitUntil: "domcontentloaded" });
+      // Keep the paired device's unlocked session while authoring the
+      // boundary probes. A second cold navigation would require a new unlock.
+      await expect(control).toHaveURL(url => url.pathname === new URL(alice.url()).pathname);
       await flatTopicChats(alice, bob, mainMessages, [paired.page.page], { request, token: await currentAliceToken(),
         peer: { token: await currentBobToken(), server: remoteBob ? "server2" : "default" }, boundaryTargets: {
           realmStrand: outsideStrand, thirdActor: accountActorId(third!.user.id), thirdToken: third!.grantJwt,
         } });
     } finally {
+      stop.forEach(detach => detach());
       await paired.page.close();
+      await test.info().attach("direct-pairing-public-diagnostics", {
+        contentType: "application/json",
+        body: JSON.stringify(Array.from(pairingSignals, ([key, count]) => ({ ...JSON.parse(key), count }))),
+      });
     }
   }
   for (const [page, peer] of [[alice, bobSession.user.id], [bob, aliceSession.user.id]] as const) {
@@ -895,7 +934,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     await withDiscussionUsersPanel(page, async panel => {
       const presence = panel.locator(".presence-row").filter({ has: page.getByLabel(identity, { exact: true }) });
       await expect.soft(presence).toHaveClass(/\bpresence-row-online\b/, { timeout: 90_000 });
-    });
+    }, control => (page === alice ? alicePage : bobPage).clickWithPassivePromptRetry(control));
   }
   if (mode === "lost") {
     expect(unchangedUnit, "all founding submissions after restart preserve the original signed bytes").toBe(true);

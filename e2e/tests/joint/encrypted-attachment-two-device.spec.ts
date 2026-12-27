@@ -466,7 +466,9 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
       expect(object?.descriptor?.encryption_profile).toBe("ak.blob.stream_aead.v1");
       expect(object?.descriptor?.content_key_salt).toBe(object?.salt);
       const ciphertext = Buffer.from(object!.ciphertext);
-      expect(sha(ciphertext)).toBe(outcome.blob_ref.split(":").at(-1));
+      const digest = createHash("sha256").update(ciphertext).digest();
+      const token = Buffer.concat([Buffer.from([0x01]), digest]).toString("base64url");
+      expect(outcome.blob_ref).toBe("ak:blob:" + token);
       expect(ciphertext.equals(png)).toBe(false);
       const body = route.request().postDataBuffer()!.toString("latin1");
       expect(body).not.toContain("private-image.png");

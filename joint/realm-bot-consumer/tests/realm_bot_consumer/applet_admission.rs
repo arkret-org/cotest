@@ -38,6 +38,12 @@ async fn ghost_creation_quota_rolls_back_with_the_unit_and_counts_exact_retry_on
 }
 
 #[tokio::test]
+async fn applet_signal_managed_device_original_replay_and_forgery() {
+    let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
+    Box::pin(applet_authoring::applet_signal(database.pool())).await;
+}
+
+#[tokio::test]
 async fn realm_device_mls_remote_account_claim_welcome_and_consume_keep_originals() {
     let database = coland_storage_postgres::test_database::TestDatabase::lease().await;
     Box::pin(applet_authoring::realm_native_mls(database.pool())).await;

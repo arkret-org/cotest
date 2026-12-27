@@ -160,11 +160,11 @@ test.describe("contact confirmed display name", () => {
           alicePage.completeRecoveryKeySetupIfPrompted(30_000),
           bobPage.completeRecoveryKeySetupIfPrompted(30_000),
         ]);
-        await bobPage.page.getByRole("link", { name: "Contacts", exact: true }).click();
+        await bobPage.clickWithPassivePromptRetry(bobPage.page.getByRole("link", { name: "Contacts", exact: true }));
         const aliceRow = await contactMessage(bobPage.page, accountActorId(alice.id).account_id);
         await expect(async () => {
           if (!new URL(bobPage.page.url()).pathname.startsWith("/direct/")) {
-            await aliceRow.click();
+            await bobPage.clickWithPassivePromptRetry(aliceRow);
           }
           await expect(bobPage.page).toHaveURL(/\/direct\/ak:realm:.*\/ak:strand:/, {
             timeout: 5_000,
@@ -173,9 +173,9 @@ test.describe("contact confirmed display name", () => {
         const [, , encodedRealmId, encodedStrandId] = new URL(bobPage.page.url()).pathname.split("/");
         // The recipient opens the same conversation to demand its verified
         // scope current before installing and acknowledging the Welcome.
-        await alicePage.page.getByRole("link", { name: "Contacts", exact: true }).click();
+        await alicePage.clickWithPassivePromptRetry(alicePage.page.getByRole("link", { name: "Contacts", exact: true }));
         const bobRow = await contactMessage(alicePage.page, accountActorId(bob.id).account_id);
-        await bobRow.click();
+        await alicePage.clickWithPassivePromptRetry(bobRow);
         await expect(alicePage.page).toHaveURL(/\/direct\/ak:realm:.*\/ak:strand:/, { timeout: 180_000 });
         expect(new URL(alicePage.page.url()).pathname).toBe(new URL(bobPage.page.url()).pathname);
         expect(aliceSession.session.recoveryKey).toBeTruthy();

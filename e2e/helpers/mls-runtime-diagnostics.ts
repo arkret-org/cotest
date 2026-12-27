@@ -8,6 +8,7 @@ const runtimeCodes = [
   "MLS reconciliation current result does not match local checkpoint",
   "MLS application payload remains decryption-pending",
   "public original content material boundary",
+  "history key exchange remains pending",
   "public historical attribution remains pending",
   "live historical attribution remains pending",
   "retained historical attribution remains pending",
@@ -48,6 +49,14 @@ export function publicMlsRuntimeDiagnostic(raw: string) {
   if (gate && ["retained_root", "public_epoch", "installed_epoch"].includes(gate)) fields.gate = gate;
   const categories = ["unavailable", "fork", "session", "ratchet", "epoch", "roster", "reference", "secret", "base"].filter(word => raw.toLowerCase().includes(word));
   const reasons = [
+    "historical scope has no accepted MLS current",
+    "disputed historical roster is suspended",
+    "historical content differs from the authorized current group",
+    "historical material does not use the verified roster cut",
+    "historical roster differs from the exact original root context",
+    "roster differs from current MLS cut",
+    "historical roster omits its original Genesis authority",
+    "history current Realm differs",
     "current cut regresses or forks the durable stream",
     "live current route ended",
     "live current account changed",

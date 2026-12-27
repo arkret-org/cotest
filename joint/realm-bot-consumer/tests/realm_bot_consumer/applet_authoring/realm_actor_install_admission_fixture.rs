@@ -638,7 +638,7 @@ async fn install_admission_reproof_and_missing_creation(factory: &AppletAuthorin
     .await;
     assert_eq!(
         status,
-        StatusCode::CREATED,
+        StatusCode::OK,
         "actual partial installation without Bot creation: {installed}"
     );
     let wrong_source = &body.authoring_request_basis.capability_grant_events[0];

@@ -1,6 +1,6 @@
 import { expect, type APIRequestContext, type APIResponse } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
-import { authHeaders, canonicalJson, createRealmApi, prepareSignedEventBatchSubmissionsApi, signedEventEnvelope, sha256CanonicalJson } from "../../helpers/coland-api";
+import { authHeaders, canonicalJson, createRealmApi, prepareSignedEventBatchSubmissionsApi, queryRealmEventsApi, signedEventEnvelope, sha256CanonicalJson } from "../../helpers/coland-api";
 import type { AppletRevokePlan, AppletRevokeResponseBody } from "../../helpers/generated/spec-wire-objects";
 
 
@@ -22,6 +22,7 @@ export async function revokeAppletRuntime(
   realmId: string,
   idempotencyKey: string,
   onCommit?: () => Promise<APIResponse>,
+  confirmedPlanDigest?: string,
 ): Promise<Record<string, unknown>> {
   const effectiveScope = { kind: "realm" as const, realm_id: realmId };
   const reasonCode = "requested_by_admin";
@@ -57,6 +58,9 @@ export async function revokeAppletRuntime(
   expect(plan.revoke_plan.planned_fence_refs).toEqual(fences);
   expect(plan).not.toHaveProperty("revoke_plan_digest");
   const revokePlanDigest = `sha256:${sha256CanonicalJson(plan.revoke_plan)}`;
+  // A concurrent business delivery may move the stream head, but must
+  // never silently expand the revocation that the administrator approved.
+  if (confirmedPlanDigest !== undefined) expect(revokePlanDigest).toBe(confirmedPlanDigest);
   // The Realm controller's own authority comes from the committed genesis
   // projection, so the revoke cites no authorization source.
   const revokeEvents = plan.revoke_plan.capability_revocations.map((intent) =>
@@ -106,7 +110,7 @@ export async function revokeAppletRuntime(
     capability_revoke_events: capabilityRevokeEvents,
     membership_state_events: membershipStateEvents,
   });
-  const submit = async (): Promise<Record<string, unknown>> => {
+  const submit = async (race?: Promise<APIResponse>): Promise<Record<string, unknown> | null> => {
     const response = await request.post(base, {
       headers: {
         ...authHeaders(token, "POST", base),
@@ -116,6 +120,22 @@ export async function revokeAppletRuntime(
       data: body,
     });
     const responseText = await response.text();
+    if (race && response.status() === 409) {
+      expect(JSON.parse(responseText)).toMatchObject({
+        type: "https://arkret.org/problems/failed_precondition", status: 409,
+      });
+      const winner = await race;
+      expect(winner.status(), await winner.text()).toBe(200);
+      expect(await winner.json()).toMatchObject({ status: "accepted" });
+      // §4b requires zero writes on stale CAS. Confirm the original plan
+      // again and sign fresh originals once, without replaying the delivery.
+      const history = await queryRealmEventsApi(request, token, realmId);
+      const committed = new Set((history.events as Array<{ event_id: string }>).map(event => event.event_id));
+      for (const event of [...revokeEvents, ...membershipEvents]) {
+        expect(committed.has(event.event_id)).toBe(false);
+      }
+      return null;
+    }
     expect(response.status(), responseText).toBe(200);
     const outcome = JSON.parse(responseText) as AppletRevokeResponseBody;
     expect(outcome.revoke_plan_digest).toBe(revokePlanDigest);
@@ -140,8 +160,13 @@ export async function revokeAppletRuntime(
     return outcome;
   };
   const concurrentDelivery = onCommit?.();
-  const outcome = await submit();
+  const outcome = await submit(concurrentDelivery);
   await concurrentDelivery;
+  if (outcome === null) {
+    console.info("Concurrent delivery won the Realm head CAS. Reconfirming the revoke plan.");
+    return revokeAppletRuntime(request, token, actorId, appletId, serviceId, realmId,
+      `${idempotencyKey}-repreview`, undefined, revokePlanDigest);
+  }
   expect(await submit()).toEqual(outcome);
   return outcome;
 }

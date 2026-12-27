@@ -192,6 +192,18 @@ pub(super) const BUSINESS_ACTIONS: [&str; 8] = [
     "ak.strand.create",
 ];
 
+pub(super) fn business_actions(package: &AppletPackage) -> Vec<&'static str> {
+    let mut actions = BUSINESS_ACTIONS.to_vec();
+    if package
+        .requested_scopes
+        .iter()
+        .any(|a| a == "ak.typing.broadcast")
+    {
+        actions.push("ak.typing.broadcast");
+    }
+    actions
+}
+
 async fn business_authority(
     fixture: &Fixture,
     package: &AppletPackage,
@@ -231,7 +243,7 @@ async fn business_authority(
                     .actions
                     .iter()
                     .map(String::as_str)
-                    .eq(BUSINESS_ACTIONS)
+                    .eq(business_actions(package))
                 && grant.constraints.iter().any(|c| {
                     c.applet_id.as_ref() == Some(&package.applet_id)
                         && c.registration_epoch.as_ref() == Some(&package.registration_epoch)
@@ -864,7 +876,7 @@ pub(super) async fn run(
     );
 }
 
-async fn genesis(
+pub(super) async fn genesis(
     fixture: &Fixture,
     package: &AppletPackage,
     candidate: &crate::applet_authoring::realm_native_fixture::BoundBot,

@@ -122,7 +122,7 @@ impl Fixture {
                 Some(&key),
             )
             .await;
-        assert_eq!(status, StatusCode::CREATED, "install commit: {outcome}");
+        assert_eq!(status, StatusCode::OK, "install commit: {outcome}");
         let outcome: AppletInstallResponseBody = serde_json::from_value(outcome).unwrap();
         WidgetInstalled {
             _native: native,

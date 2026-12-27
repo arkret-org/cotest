@@ -231,95 +231,8 @@ pub(super) async fn run_active_revoke(
     assert_ne!(fresh.event_id, accepted_event.event_id);
     let historical_before = boxed_step(|| native_business_footprint(fixture)).await;
 
-    let mode = arkret_wire::AppletRevokeMode::RevokeRuntimeOnly;
-    let reason = arkret_wire::ReasonCode::from_wire("applet_revoked");
-    let preview_request = AppletRevokePreviewRequestBody {
-        service_id: package.service_id.clone(),
-        effective_scope: candidate.creation_scope.clone(),
-        reason_code: reason.clone(),
-        revoke_mode: mode,
-    };
-    let (status, preview) = fixture
-        .admin_post(
-            &format!("/_arkret/self/applets/{}/revoke/preview", package.applet_id),
-            arkret_wire::ServiceOperationId::SELF_APPLET_REVOKE_READ_PREVIEW_V1,
-            &json!(preview_request),
-            None,
-        )
-        .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "active runtime revoke preview: {preview}"
-    );
-    let preview: AppletRevokePreviewResponseBody = serde_json::from_value(preview).unwrap();
-    assert_eq!(
-        preview.revoke_plan.effective_scope,
-        candidate.creation_scope
-    );
-    assert_eq!(preview.revoke_plan.revoke_mode, mode);
-    assert!(
-        preview
-            .revoke_plan
-            .membership_removals
-            .iter()
-            .any(|item| item.member_id == candidate.actor_id),
-        "the preview must observe the actual joined RealmActor"
-    );
-    let capability_revoke_events = preview
-        .revoke_plan
-        .capability_revocations
-        .iter()
-        .map(|intent| {
-            arkret_wire::EventAdmissionSubmission::new(fixture.admin_event(
-                EventKind::CapabilityRevoke,
-                candidate.creation_scope.clone(),
-                json!(
-                    arkret_models_kernel::events_payloads::capability::CapabilityRevokePayload {
-                        grant_id: intent.grant_id.clone(),
-                        expected_commit_id: intent.expected_commit_id.clone(),
-                        reason: Some(intent.reason_code.as_str().to_owned()),
-                    }
-                ),
-            ))
-        })
-        .collect();
-    let membership_state_events = preview.revoke_plan.membership_removals.iter().map(|intent| {
-        arkret_wire::EventAdmissionSubmission::new(fixture.admin_event(
-            EventKind::MemberState, candidate.creation_scope.clone(),
-            json!({"member_actor_id":intent.member_id,"membership":intent.membership,"reason":intent.reason_code}),
-        ))
-    }).collect();
-    let request = AppletRevokeRequestBody {
-        service_id: package.service_id.clone(),
-        revoke_plan_digest: Hash::new(
-            arkret_canonical::canonical_sha256(&preview.revoke_plan).unwrap(),
-        )
-        .unwrap(),
-        effective_scope: candidate.creation_scope.clone(),
-        reason_code: reason,
-        revoke_mode: mode,
-        capability_revoke_events,
-        membership_state_events,
-    };
-    let path = format!("/_arkret/self/applets/{}/revoke", package.applet_id);
-    let key = format!("active-native-revoke-{}", uuid::Uuid::now_v7());
-    let (status, response) = fixture
-        .admin_post(
-            &path,
-            arkret_wire::ServiceOperationId::SELF_APPLET_COMMAND_REVOKE_V1,
-            &json!(request),
-            Some(&key),
-        )
-        .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "actual active runtime revoke: {response}"
-    );
-    let outcome: AppletRevokeResponseBody = serde_json::from_value(response).unwrap();
-    assert!(!outcome.applied_fence_refs.is_empty());
-    assert!(outcome.revoked_widget_token_ids.is_empty());
+    let (path, request, key, outcome) =
+        boxed_step(|| revoke_joined_bot(fixture, package, candidate)).await;
     let fenced = store
         .get(
             package.applet_id.as_str(),
@@ -454,4 +367,106 @@ pub(super) async fn run_active_revoke(
             .unwrap(),
         accepted
     );
+}
+
+async fn revoke_joined_bot(
+    fixture: &Fixture,
+    package: &AppletPackage,
+    candidate: &BoundBot,
+) -> (
+    String,
+    AppletRevokeRequestBody,
+    String,
+    AppletRevokeResponseBody,
+) {
+    let mode = arkret_wire::AppletRevokeMode::RevokeRuntimeOnly;
+    let reason = arkret_wire::ReasonCode::from_wire("applet_revoked");
+    let preview_request = AppletRevokePreviewRequestBody {
+        service_id: package.service_id.clone(),
+        effective_scope: candidate.creation_scope.clone(),
+        reason_code: reason.clone(),
+        revoke_mode: mode,
+    };
+    let (status, preview) = fixture
+        .admin_post(
+            &format!("/_arkret/self/applets/{}/revoke/preview", package.applet_id),
+            arkret_wire::ServiceOperationId::SELF_APPLET_REVOKE_READ_PREVIEW_V1,
+            &json!(preview_request),
+            None,
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "active runtime revoke preview: {preview}"
+    );
+    let preview: AppletRevokePreviewResponseBody = serde_json::from_value(preview).unwrap();
+    assert_eq!(
+        preview.revoke_plan.effective_scope,
+        candidate.creation_scope
+    );
+    assert_eq!(preview.revoke_plan.revoke_mode, mode);
+    assert!(
+        preview
+            .revoke_plan
+            .membership_removals
+            .iter()
+            .any(|item| item.member_id == candidate.actor_id),
+        "the preview must observe the actual joined RealmActor"
+    );
+    let capability_revoke_events = preview
+        .revoke_plan
+        .capability_revocations
+        .iter()
+        .map(|intent| {
+            arkret_wire::EventAdmissionSubmission::new(fixture.admin_event(
+                EventKind::CapabilityRevoke,
+                candidate.creation_scope.clone(),
+                json!(
+                    arkret_models_kernel::events_payloads::capability::CapabilityRevokePayload {
+                        grant_id: intent.grant_id.clone(),
+                        expected_commit_id: intent.expected_commit_id.clone(),
+                        reason: Some(intent.reason_code.as_str().to_owned()),
+                    }
+                ),
+            ))
+        })
+        .collect();
+    let membership_state_events = preview.revoke_plan.membership_removals.iter().map(|intent| {
+        arkret_wire::EventAdmissionSubmission::new(fixture.admin_event(
+            EventKind::MemberState, candidate.creation_scope.clone(),
+            json!({"member_actor_id":intent.member_id,"membership":intent.membership,"reason":intent.reason_code}),
+        ))
+    }).collect();
+    let request = AppletRevokeRequestBody {
+        service_id: package.service_id.clone(),
+        revoke_plan_digest: Hash::new(
+            arkret_canonical::canonical_sha256(&preview.revoke_plan).unwrap(),
+        )
+        .unwrap(),
+        effective_scope: candidate.creation_scope.clone(),
+        reason_code: reason,
+        revoke_mode: mode,
+        capability_revoke_events,
+        membership_state_events,
+    };
+    let path = format!("/_arkret/self/applets/{}/revoke", package.applet_id);
+    let key = format!("active-native-revoke-{}", uuid::Uuid::now_v7());
+    let (status, response) = fixture
+        .admin_post(
+            &path,
+            arkret_wire::ServiceOperationId::SELF_APPLET_COMMAND_REVOKE_V1,
+            &json!(request),
+            Some(&key),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "actual active runtime revoke: {response}"
+    );
+    let outcome: AppletRevokeResponseBody = serde_json::from_value(response).unwrap();
+    assert!(!outcome.applied_fence_refs.is_empty());
+    assert!(outcome.revoked_widget_token_ids.is_empty());
+    (path, request, key, outcome)
 }

@@ -1,4 +1,5 @@
 import { expect, type APIRequestContext, type Page } from "../../helpers/arkret-test";
+import { mlsCommitEpochs } from "../../helpers/coland-api/mls";
 import { scanRealmStreamApi } from "../../helpers/coland-api";
 
 export type E2eeStorageEvidence = {
@@ -25,7 +26,7 @@ export async function waitForMlsCommit(
           limit: 500, afterPosition, waitForJoinedCut: true,
         });
         if (page.events.some(event => event.kind === "ak.mls.commit"
-            && Number((event.payload as { next_epoch?: number })?.next_epoch) >= minimumEpoch)) return true;
+            && mlsCommitEpochs(event).next >= BigInt(minimumEpoch))) return true;
         const end = page.commits.at(-1);
         if (!end) return false;
         const next = Number(end.stream_position);

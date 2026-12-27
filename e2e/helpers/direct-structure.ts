@@ -393,6 +393,7 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
   expect(positive.accepted, "same-group positive Typing must reach the actual Station").toBe(true);
   // A sender receipt proves admission only. Check delivery by the exact
   // envelope digest on the receiving device, including the negative probe.
+  expect(positive).not.toHaveProperty("dispatched_recipient_count");
   let receiverEvidence: Array<Record<string, any>> = [];
   await expect.poll(async () => {
     const evidence = await realSignalReceiver(bob);
@@ -449,6 +450,7 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
   const negative = await realTyping(alice, realm, target!, true);
   expect(negative.accepted, "wrong plaintext target must still have a legal encrypted outer Signal").toBe(true);
   expect(negative.envelope_digest).not.toBe(positive.envelope_digest);
+  expect(negative).not.toHaveProperty("dispatched_recipient_count");
   expect(negative.group_id === positive.group_id && negative.epoch === positive.epoch,
     "positive and negative use the same genuine MLS group/epoch").toBe(true);
   let rows: Array<Record<string, any>> = [];
@@ -596,6 +598,13 @@ export async function structureWrite(page: Page, action: string, kind: string, t
         await expect(page.locator(".chat-panel .chat-input")).toBeVisible();
       } else {
         await expect(panel.locator(".direct-structure-status")).toHaveText("Saved", { timeout: Math.max(1, deadline - Date.now()) });
+      }
+      if (kind === "ak.strand.update") {
+        // A forwarded receipt can precede the local projection. The next
+        // edit must derive its expected_commit_id from the installed revision.
+        const commit = outcome.commit as CommitStreamHead;
+        expect(commit.stream_ref).toEqual(event.scope_ref);
+        await waitForDurableCurrentCut(page, commit);
       }
       if (boundaryProof && boundaryBefore) await assertStructureBoundary(boundaryProof, boundaryRealm, boundaryBefore, event);
       return event;
@@ -1024,6 +1033,7 @@ async function ownWatchTransitions(page: Page, otherPages: Page[], strandId: str
     // The new Strand starts unwritten. Clearing it preserves a revision.
     expect(payload).not.toHaveProperty("expected_value");
     expect(payload.expected_commit_id, "watch CAS must cite the last accepted write, including a clear").toBe(previous);
+    if (level === "default") expect(payload).not.toHaveProperty("level_public");
     const label = { all: "All", muted: "Muted", mentions_only: "Mentions", participating: "Participating", default: "Default" }[level]!;
     await expect(page.locator(".watch-level-toggle")).toContainText(label, { timeout: 90_000 });
     writes.push({ event_id: event.event_id, level: payload.level as string | null,

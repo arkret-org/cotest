@@ -1723,7 +1723,7 @@ fn finalized(
             operation: input.operation.clone(),
             idempotency_key: input.idempotency_key.clone(),
             request_hash: input.canonical_request_hash.to_string(),
-            response_status: 201,
+            response_status: 200,
             response_body: response_body.clone(),
             created_at: input.accepted_at,
             expires_at: input.accepted_at + jiff::SignedDuration::from_hours((1) * 24),
@@ -1838,12 +1838,12 @@ impl AppletFormalCommitFactory for AppletAuthoringFactory {
         // Durable capabilities are the canonical set projection of the
         // accepted grants, as in the production install finalizer.
         actions.sort_unstable();
-        let business = realm_actor_mls_fixture::BUSINESS_ACTIONS;
+        let business = realm_actor_mls_fixture::business_actions(&package);
         let delegate = business
             .iter()
             .all(|action| package.requested_scopes.iter().any(|s| s == action));
         if delegate {
-            actions.extend(business);
+            actions.extend(business.iter().copied());
             actions.sort_unstable();
             actions.dedup();
         }
@@ -2204,6 +2204,7 @@ mod realm_native_fixture {
     include!("realm_actor_authority_admission_fixture.rs");
     include!("realm_actor_source_tuple_fixture.rs");
     include!("realm_actor_epoch_revoke_fixture.rs");
+    include!("managed_signal.rs");
     include!("realm_actor_bridge_epoch_recovery_fixture.rs");
     include!("realm_actor_revoke_boundary_fixture.rs");
     include!("realm_actor_review_fixture.rs");
@@ -4167,7 +4168,7 @@ let entries={
         .await;
         assert_eq!(
             status,
-            StatusCode::CREATED,
+            StatusCode::OK,
             "actual scope installation: {outcome}"
         );
         serde_json::from_value(outcome).unwrap()
@@ -5641,6 +5642,7 @@ let entries={
         GhostIdentity,
         Mls,
         MlsAdmission,
+        Signal,
         InstalledQuota,
         MlsBoundary(realm_actor_mls_fixture::BoundaryCase),
     }
@@ -5679,6 +5681,12 @@ let entries={
         let id = AppletId::new(format!("ak:applet:{}", uuid::Uuid::now_v7())).unwrap();
         let mut native = NativeService::new(&id, &factory.fixture.state.service_core_id());
         let quota = matches!(suite, NativeSuite::InstalledQuota);
+        if matches!(suite, NativeSuite::Signal) {
+            native
+                .package
+                .requested_scopes
+                .push("ak.typing.broadcast".into());
+        }
         if mls || quota {
             realm_actor_mls_fixture::enable(&mut native.package);
         }
@@ -5728,9 +5736,11 @@ let entries={
             .await;
             assert_eq!(
                 status,
-                StatusCode::CREATED,
+                StatusCode::OK,
                 "finite original installation: {value}"
             );
+        } else if matches!(suite, NativeSuite::Signal) {
+            boxed_step(|| commit_install_http(&factory.fixture, &install)).await;
         } else {
             install.commit(&applets).await.unwrap();
         }
@@ -5880,6 +5890,9 @@ let entries={
                 "ak.mls.commit",
                 "ak.mls.genesis",
             ];
+            if matches!(suite, NativeSuite::Signal) {
+                actions.push("ak.typing.broadcast");
+            }
             if matches!(
                 suite,
                 NativeSuite::MlsBoundary(
@@ -5933,6 +5946,10 @@ let entries={
                         )
                     })
                     .await
+                }
+                NativeSuite::Signal => {
+                    boxed_step(|| managed_signal(&factory.fixture, &package, &candidate, &device))
+                        .await
                 }
                 NativeSuite::MlsAdmission => {
                     boxed_step(|| {
@@ -5989,6 +6006,10 @@ pub async fn project_head_recovery(pool: PgPool) {
 }
 pub async fn realm_native_creation(pool: PgPool) {
     realm_native_fixture::run(pool, false).await;
+}
+
+pub async fn applet_signal(pool: PgPool) {
+    realm_native_fixture::run_suite(pool, realm_native_fixture::NativeSuite::Signal).await;
 }
 
 pub async fn realm_native_mls(pool: PgPool) {

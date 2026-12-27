@@ -40,15 +40,16 @@ export function agentMemberRow(scope: Page | Locator, account: AccountId): Locat
 export async function withDiscussionUsersPanel(
   page: Page,
   inspect: (panel: Locator) => Promise<void>,
+  click: (control: Locator) => Promise<void> = control => control.click(),
 ): Promise<void> {
   const panel = page.locator(".discussion-users-panel");
   const toggle = page.locator(".discussion-users-toggle");
   const wasOpen = await panel.isVisible();
-  if (!wasOpen) await toggle.click();
+  if (!wasOpen) await click(toggle);
   await panel.waitFor({ state: "visible" });
   try {
     await inspect(panel);
   } finally {
-    if (!wasOpen && await panel.isVisible()) await toggle.click();
+    if (!wasOpen && await panel.isVisible()) await click(toggle);
   }
 }

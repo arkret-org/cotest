@@ -250,9 +250,6 @@ test.describe("notifications", () => {
         request,
         `s23-dnd-bob-${stamp}-device-a`,
         bobAccount,
-        {
-          prepareMlsDevice: false,
-        },
       ),
     ]);
     if (!aliceSession || !bobDeviceASession) {
@@ -269,7 +266,17 @@ test.describe("notifications", () => {
     let resumedMsg = "";
 
     try {
-      await bobDeviceA.gotoHome();
+      // Private preferences require a backed core key even in a plaintext
+      // Realm. Complete the holder's real enrollment before writing DND.
+      const recoveryKey = bobDeviceASession.session.recoveryKey;
+      if (!recoveryKey) throw new Error("DND setup requires Bob's accepted recovery key");
+      if (!await bobDeviceA.completeMlsAccountBackupIfPrompted(recoveryKey, 3_000)) {
+        await bobDeviceA.createRealm({
+          title: `DND recovery ${stamp}`, joinRule: "invite", discoverability: "listed",
+          historyAccess: "since_join", mlsActivated: true,
+        });
+        await bobDeviceA.completeMlsAccountRecoveryIfPrompted(recoveryKey);
+      }
 
       const realmId = await alicePage.createRealm({
         title: `S23 DND ${stamp}`,

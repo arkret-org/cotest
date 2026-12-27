@@ -34,6 +34,18 @@ import {
   uuidV7,
 } from "../coland-api";
 
+// event-payload.schema.json#/$defs/mls_commit_payload. Read only the
+// governance binding of the accepted Commit, with lossless wire integers.
+export function mlsCommitEpochs(event: Record<string, unknown>) {
+  if (event.kind !== "ak.mls.commit") throw new Error("Expected an MLS Commit");
+  const payload = event.payload as Record<string, unknown>;
+  const binding = payload.governance_binding as Record<string, unknown>;
+  const previous = uint64Value(binding.previous_epoch);
+  const next = uint64Value(binding.next_epoch);
+  expect(next, "an accepted MLS Commit advances exactly one epoch").toBe(previous + 1n);
+  return { previous, next };
+}
+
 /// One human device endpoint the harness holds a session and device key for.
 export type MlsDevice = {
   id: string;

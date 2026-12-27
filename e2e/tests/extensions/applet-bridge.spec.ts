@@ -88,7 +88,12 @@ test.describe("applet bridge", () => {
       const installResponse = await installRecovered;
       expect(installResponse.request().postDataJSON()).toEqual(installOriginal);
       expect(installResponse.request().postData()).toBe(installOriginalBytes);
-      expect(installResponse.request().headers()["idempotency-key"]).toBe(installKey);
+      // The receipt was lost across a browser restart. Recovery binds a fresh
+      // slot to the same signed originals, distinct from a transport retry.
+      expect(installKey).toBe((installOriginal as { plan_digest: string }).plan_digest);
+      const recoveredKey = installResponse.request().headers()["idempotency-key"];
+      expect(recoveredKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(recoveredKey).not.toBe(installKey);
       expect(installResponse.status(), await installResponse.text()).toBe(200);
       const installed = await installResponse.json();
       expect(installed).toEqual(acceptedInstallOriginal);
@@ -102,7 +107,7 @@ test.describe("applet bridge", () => {
       await expect(panel.locator(".applet-audit-record")).toContainText("ak.applet.bot.provision");
       await expect(panel.locator(".applet-audit-record")).toContainText("installed");
       await expect(panel.locator(".applet-audit-record")).toContainText("active", { timeout: 60_000 });
-      await expect(panel.locator(".applet-audit-line").filter({ hasText: /Bot \/ Ghost manager binding|Bot／Ghost 管理绑定/ })).toContainText(/Unconfirmed|不可确认/);
+      await expect(panel.locator(".applet-audit-line").filter({ hasText: /Verified Bot service and registration|已验证的 Bot 服务及注册记录/ })).toContainText(/Unconfirmed|不可确认/);
       await client.gotoTimelineRealm(otherRealm);
       await client.gotoAppPanel("/applets", ".applets-panel");
       await expect(panel.locator(".applet-audit-record")).toHaveCount(0);
@@ -159,13 +164,13 @@ test.describe("applet bridge", () => {
       await client.gotoAppPanel("/applets", ".applets-panel");
       const actorRecord = panel.locator(".applet-audit-record").filter({ hasText: actorRegistration.applet_id });
       await expect(actorRecord).toHaveCount(1, { timeout: 60_000 });
-      await actorRecord.locator(".applet-audit-refresh").click();
-      await expect(actorRecord.locator(".applet-audit-line").filter({ hasText: /Bot \/ Ghost manager binding|Bot／Ghost 管理绑定/ })).toContainText(/Unconfirmed|不可确认/);
+      await client.clickWithPassivePromptRetry(actorRecord.locator(".applet-audit-refresh"));
+      await expect(actorRecord.locator(".applet-audit-line").filter({ hasText: /Verified Bot service and registration|已验证的 Bot 服务及注册记录/ })).toContainText(/Unconfirmed|不可确认/);
       const probePrivateMaterial = async (expectedStatus: number) => {
         const url = `${colandBaseUrl()}/_arkret/self/realm-actors/material/resolve`;
         const body = { material_kind: "current" as const, actor_id: actorRegistration.bot_actor_id,
           request_nonce: randomBytes(32).toString("base64url"),
-          selectors: [{ kind: "realm_actor_state", actor_id: actorRegistration.bot_actor_id }] };
+          selector: { kind: "realm_actor_state", actor_id: actorRegistration.bot_actor_id } };
         const response = await request.post(url, { headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" }, data: canonicalJson(body) });
         expect(response.status(), await response.text()).toBe(expectedStatus);
         const outcome = await response.json();
@@ -174,6 +179,14 @@ test.describe("applet bridge", () => {
           expect(outcome.request_nonce).toBe(body.request_nonce);
           expect(outcome.requester_actor_id).toEqual(accountActorId(user.id));
           expect(outcome.actor_id).toEqual(actorRegistration.bot_actor_id);
+          expect(outcome.material.entry).toMatchObject({
+            status: "present",
+            current_state: { selector: body.selector, value: {
+              applet_id: actorRegistration.applet_id, service_id: actorSigned.applet_package.service_id,
+              profile: { display_name: expect.any(String) }, control_generation: expect.stringMatching(/^\d+$/),
+            } },
+          });
+          return outcome.material.entry.current_state.value;
         } else expect(outcome).not.toHaveProperty("material");
       };
       await probePrivateMaterial(404);
@@ -193,18 +206,20 @@ test.describe("applet bridge", () => {
       const auditGrantOutcome = await submitSignedEventApi(request, token, auditGrantEvent);
       const auditGrantCommit = auditGrantOutcome.commit as Record<string, unknown>;
       expect(typeof auditGrantCommit.commit_id).toBe("string");
-      await probePrivateMaterial(200);
+      const currentBot = await probePrivateMaterial(200);
       const botPrincipal = actorRegistration.bot_actor_id.realm_actor_id.bot_id;
       await expect.poll(async () => {
         const text = await actorRecord.innerText();
         if (text.includes(botPrincipal) && text.includes(actorRegistration.registration_event_id)) return true;
         const refresh = actorRecord.locator(".applet-audit-refresh");
-        if (await refresh.isEnabled()) await refresh.click();
+        if (await refresh.isEnabled()) await client.clickWithPassivePromptRetry(refresh);
         return false;
       }, { timeout: 90_000, intervals: [1_000, 2_000] }).toBe(true);
-      const roles = actorRecord.locator(".applet-audit-line").filter({ hasText: /Actor registration basis|主体注册依据/ });
+      const roles = actorRecord.locator(".applet-audit-line").filter({ hasText: /Bot name and control generation|Bot 名称和控制代数/ });
       await expect(roles).toHaveCount(1);
-      await expect(roles.filter({ hasText: / · bot · / })).toHaveCount(1);
+      await expect(roles).toContainText([canonicalJson(actorRegistration.bot_actor_id), currentBot.profile.display_name, currentBot.control_generation].join(" · "));
+      const service = actorRecord.locator(".applet-audit-line").filter({ hasText: /Verified Bot service and registration|已验证的 Bot 服务及注册记录/ });
+      await expect(service).toContainText([canonicalJson(actorRegistration.bot_actor_id), currentBot.service_id, currentBot.registration_ref].join(" · "));
       const gates = actorRecord.locator(".applet-audit-line").filter({ hasText: /Actor status gate|主体状态门/ });
       await expect(gates).toHaveCount(2);
       await expect(gates).toContainText(["active", "active"]);
@@ -218,12 +233,12 @@ test.describe("applet bridge", () => {
           expected_commit_id: auditGrantCommit.commit_id, reason: "requested_by_admin" } }));
       await probePrivateMaterial(404);
       await expect(actorRecord.locator(".applet-audit-refresh")).toBeEnabled();
-      await actorRecord.locator(".applet-audit-refresh").click();
+      await client.clickWithPassivePromptRetry(actorRecord.locator(".applet-audit-refresh"));
       await expect(actorRecord.locator(".applet-audit-refresh")).toBeEnabled();
       await expect(roles).toHaveCount(0, { timeout: 60_000 });
       await expect(gates).toHaveCount(0);
       await expect(actorRecord.locator(".applet-audit-line")
-        .filter({ hasText: /Bot \/ Ghost manager binding|Bot／Ghost 管理绑定|Current state and originals|当前状态与原件/ })
+        .filter({ hasText: /Verified Bot service and registration|已验证的 Bot 服务及注册记录|Current state and originals|当前状态与原件/ })
         .filter({ hasText: /Unconfirmed|不可确认/ })).toHaveCount(1);
       await client.page.screenshot({ path: testInfo.outputPath("applet-audit-actors-revoked.png"), fullPage: true });
     } finally { await client.close(); }
@@ -331,7 +346,7 @@ test.describe("applet bridge", () => {
     const selector = { kind: "realm_ghost_status", realm_ghost_id: ghostId };
     const materialUrl = `${colandBaseUrl()}/_arkret/self/realm-actors/material/resolve`;
     const readMaterial = async (
-      fields: { material_kind: "current"; selectors: [typeof selector] } | { material_kind: "event"; target: typeof target },
+      fields: { material_kind: "current"; selector: typeof selector } | { material_kind: "event"; target: typeof target },
       status = 200,
     ) => {
       const body = { request_nonce: randomBytes(32).toString("base64url"), realm_ghost_id: ghostId, ...fields };
@@ -351,14 +366,14 @@ test.describe("applet bridge", () => {
     };
     await readMaterial({ material_kind: "event", target }, 404);
     const auditGrant = await createGrant("ak.realm.ghost.audit", { kind: "realm_ghost", realm_ghost_id: ghostId });
-    const current = await readMaterial({ material_kind: "current", selectors: [selector] });
-    expect(current.material.entries).toEqual([{
+    const current = await readMaterial({ material_kind: "current", selector });
+    expect(current.material.entry).toEqual({
       status: "present", source_ref: target, current_state: expect.objectContaining({
         selector,
         revision: { commit_id: target.commit_id, stream_position: target.stream_position },
         value: expect.objectContaining({ realm_ghost_id: ghostId, status: "active", external_ref: original.payload.external_ref }),
       }),
-    }]);
+    });
     const readBack = await readMaterial({ material_kind: "event", target });
     expect(readBack.material.event).toEqual(body.events[0]);
     expect(readBack.material.commit).toMatchObject({ commit_id: target.commit_id, stream_ref: streamRef });
@@ -369,7 +384,7 @@ test.describe("applet bridge", () => {
         payload: { grant_id: grant.grantId, expected_commit_id: grant.commit.commit_id, reason: "requested_by_admin" },
       }));
     await revokeGrant(auditGrant);
-    await readMaterial({ material_kind: "current", selectors: [selector] }, 404);
+    await readMaterial({ material_kind: "current", selector }, 404);
     await readMaterial({ material_kind: "event", target }, 404);
 
     await revokeGrant(adminGrant);
@@ -793,7 +808,7 @@ test.describe("applet bridge", () => {
     expect((history.events as Array<Record<string,unknown>>).some(event=>event.kind==="ak.realm.actor.create")).toBe(false);
   });
 
-  test("E4.3 idempotency: same applet package + same Idempotency-Key returns original registration; different key conflicts", async ({
+  test("E4.3 idempotency: active signed originals recover across keys, stale new signatures require rebase", async ({
     request,
   }) => {
     const registryBase = requireMockAppletRegistry();
@@ -839,38 +854,58 @@ test.describe("applet bridge", () => {
     expect(second.applet_id).toBe(first.applet_id);
     expect(second).not.toHaveProperty("bot_actor_id");
 
-    const { response: conflict } = await rawInstallApplet(
-      request,
-      aliceToken,
-      signed,
-      realmId,
-      `idem-other-${stamp}`,
-      firstResult.prepared,
+    expect(second).toEqual(first);
+    const otherKey = `idem-other-${stamp}`;
+    const recovered = await rawInstallApplet(
+      request, aliceToken, signed, realmId, otherKey, firstResult.prepared,
     );
-    // A fresh key requires a fresh plan. The original preview asserted an
-    // absent registration, which no longer holds after the first commit.
-    expect(conflict.status()).toBe(409);
-    const stale = await conflict.json();
-    expect(stale).toMatchObject({
-      type: "https://arkret.org/problems/failed_precondition", status: 409,
-    });
-    expect(stale).not.toHaveProperty("current");
-    expect(stale).not.toHaveProperty("current_state");
-    // An old registration CAS fails before plan recomputation. The original
-    // key and receipt must survive this refusal without any replacement.
+    expect(recovered.response.status(), await recovered.response.text()).toBe(200);
+    expect(await recovered.response.json()).toEqual(first);
+
+    // New signed events still assert never_written. The Station must reject
+    // this revision before considering the old plan digest.
+    const renewed = await prepareAppletInstallAuthoringBasis(
+      request, aliceToken, signed, realmId, { kind: "realm", realm_id: realmId },
+    );
+    const fresh = {
+      commitBody: { ...firstResult.prepared!.commitBody, authoring_request_basis: renewed.sign() },
+      grantActionsById: renewed.grantActionsById,
+    };
+    expect(fresh.commitBody.authoring_request_basis).not.toEqual(
+      firstResult.prepared!.commitBody.authoring_request_basis,
+    );
+    const assertStale = async (result: Awaited<ReturnType<typeof rawInstallApplet>>) => {
+      expect(result.response.status(), await result.response.text()).toBe(409);
+      const stale = await result.response.json();
+      expect(stale).toMatchObject({
+        type: "https://arkret.org/problems/failed_precondition", status: 409,
+        reason_code: "commit_revision_mismatch", recovery_class: "resync_state_and_rebase",
+      });
+      expect(stale).not.toHaveProperty("current");
+      expect(stale).not.toHaveProperty("current_state");
+    };
+    await assertStale(await rawInstallApplet(
+      request, aliceToken, signed, realmId, `idem-stale-${stamp}`, fresh,
+    ));
     const replay = await rawInstallApplet(
-      request, aliceToken, signed, realmId, `idem-${stamp}`, firstResult.prepared,
+      request, aliceToken, signed, realmId, otherKey, firstResult.prepared,
     );
     expect(replay.response.status()).toBe(200);
     expect(await replay.response.json()).toEqual(first);
 
-    // In contrast, the original key is bound to the exact canonical body.
-    const altered = structuredClone(firstResult.prepared!);
-    const digest = String(altered.commitBody.plan_digest);
-    altered.commitBody.plan_digest = digest.slice(0, -1) + (digest.endsWith("0") ? "1" : "0");
-    const changed = await rawInstallApplet(request, aliceToken, signed, realmId, `idem-${stamp}`, altered);
-    expect(changed.response.status()).toBe(409);
-    expect(wireErrCode(await changed.response.json())).toBe("duplicate_conflict");
+    // Both retained slots must reject changed input before CAS.
+    for (const key of [`idem-${stamp}`, otherKey]) {
+      const changed = await rawInstallApplet(request, aliceToken, signed, realmId, key, fresh);
+      expect(changed.response.status()).toBe(409);
+      expect(wireErrCode(await changed.response.json())).toBe("duplicate_conflict");
+    }
+    await revokeAppletRuntime(
+      request, aliceToken, alice.id, first.applet_id, signed.applet_package.service_id,
+      realmId, `revoke-idem-${stamp}`,
+    );
+    await assertStale(await rawInstallApplet(
+      request, aliceToken, signed, realmId, `idem-revoked-${stamp}`, firstResult.prepared,
+    ));
   });
 
   // COTEST-SEC-02: production-mode controller-signed package signature negative
@@ -1177,11 +1212,13 @@ test.describe("applet bridge", () => {
       realmId,
       `tamper-proof-${stamp}`,
     );
-    expect(denied.status()).toBe(400);
-    // `proof_invalid` is a registered reason code, not a top-level one.
-    const deniedBody = (await denied.json()) as { reason_code?: unknown };
-    expect(wireErrCode(deniedBody)).toBe("param_invalid");
-    expect(deniedBody.reason_code).toBe("proof_invalid");
+    expect(denied.status()).toBe(401);
+    const deniedBody = await denied.json();
+    expect(wireErrCode(deniedBody)).toBe("signature_invalid");
+    expect(deniedBody).toMatchObject({
+      reason_code: "proof_invalid",
+      recovery_class: "fail_terminal_no_retry",
+    });
   });
 
   test("E4.7 an exact successful install replay remains byte-stable", async ({
@@ -1313,7 +1350,7 @@ test.describe("applet inbound transaction push — per-delivery source signature
     return issueUserSession(request, alice);
   }
 
-  test("AC signed Signal-only ingress preserves independent producer proof and has no durable Event refs", async ({ request }, testInfo) => {
+  test("AC signed Signal-only ingress rejects Account forwarding without consuming the original self Signal", async ({ request }, testInfo) => {
     test.setTimeout(300_000);
     const stamp = Date.now();
     const alice = uniqueUser(`ac-signal-alice-${stamp}`), bob = uniqueUser(`ac-signal-bob-${stamp}`);
@@ -1328,7 +1365,7 @@ test.describe("applet inbound transaction push — per-delivery source signature
     const signed = await signPackage(request, requireMockAppletRegistry(), { package_handle: `package:ac-signal:${stamp}`, namespace: `ac.signal.${stamp}`, capabilities: ["ak.applet.bridge_error"] });
     const installed = await rawInstallApplet(request, token, signed, realm, `ac-signal-install-${stamp}`, undefined, { exerciseAuthoringKats: false });
     expect(installed.response.status(), await installed.response.text()).toBe(200);
-    const { buildSignalEnvelope, prepareSignalEnvelope, captureSignalEnvelopes } = await import("../../helpers/webrtc");
+    const { buildSignalEnvelope, prepareSignalEnvelope, captureSignalEnvelopes, postPreparedSignalEnvelopeRaw } = await import("../../helpers/webrtc");
     const strand = await resolveDefaultStrandId(request, token, realm);
     const envelope = buildSignalEnvelope({ actorId: alice.id, deviceId: alice.deviceId, realmId: realm, plaintext: { kind: "ak.typing", target_ref: { kind: "strand", strand_id: strand }, typing: true, payload_sequence: Date.now().toString(), ttl_ms: 15_000 } });
     await prepareSignalEnvelope(request, token, envelope);
@@ -1339,32 +1376,33 @@ test.describe("applet inbound transaction push — per-delivery source signature
       headers: signedAppletTransactionHeaders({ body: payload, targetUri, sourceServiceId: body.source_id, destinationServiceId: colandServiceId(), idempotencyKey: key, keyId, signingKey: signed.service_signing_private_key }), data: canonicalJson(payload),
     });
     const before = await queryRealmEventsApi(request, token, realm);
-    const captured = await captureSignalEnvelopes(bobToken, realm, () => delivery(body, `ac-signal-${stamp}`));
-    expect(captured.result.status(), await captured.result.text()).toBe(200);
-    expect(await captured.result.json()).toMatchObject({ status: "accepted", committed_event_refs: [] });
-    expect(captured.envelopes).toHaveLength(1);
-    expect(captured.envelopes[0]).toEqual(envelope);
-    const replay = await captureSignalEnvelopes(bobToken, realm, () => delivery(body, `ac-signal-${stamp}`));
-    expect(await replay.result.json()).toMatchObject({ status: "accepted", committed_event_refs: [] });
-    expect(replay.envelopes).toHaveLength(0);
-    expect(await queryRealmEventsApi(request, token, realm)).toEqual(before);
-    const forged = JSON.parse(canonicalJson(body));
-    const forgedSignature = Buffer.from(forged.signals[0].proof.signature, "base64url");
-    expect(forgedSignature).toHaveLength(64);
-    forgedSignature[0] = forgedSignature[0]! ^ 1;
-    forged.signals[0].proof.signature = forgedSignature.toString("base64url");
-    const denied = await delivery(forged, `ac-signal-forged-${stamp}`);
-    expect(denied.status(), await denied.text()).toBe(200);
-    expect(await denied.json()).toMatchObject({ status: "rejected", rejections: [{ reason_code: "proof_invalid" }] });
-    const retired = await delivery({ ...body, committed_events: [] }, `ac-signal-retired-${stamp}`);
-    expect(retired.ok()).toBe(false);
-    await revokeAppletRuntime(request, token, alice.id, body.applet_id, body.source_id, realm, `ac-signal-revoke-${stamp}`);
-    const fenced = await delivery(body, `ac-signal-fenced-${stamp}`);
-    expect(fenced.ok(), await fenced.text()).toBe(false);
-    expect(await fenced.json()).toMatchObject({
-      type: "https://arkret.org/problems/capability_denied", reason_code: "applet_revoked",
+    // Managed Device acceptance, proof tampering and revocation run against the
+    // native Bot in applet_signal_managed_device_original_replay_and_forgery.
+    const rejected = await captureSignalEnvelopes(bobToken, realm, async () => {
+      const key = `ac-signal-${stamp}`;
+      const results = [];
+      for (const payload of [body, body, { ...body, signals: [envelope, envelope] }, { ...body, committed_events: [] }]) {
+        const denied = await delivery(payload, key);
+        expect(denied.status(), await denied.text()).toBe(422);
+        expect(denied.headers()["content-type"]).toContain("application/problem+json");
+        const problem = await denied.json();
+        expect(problem.type).toBe("https://arkret.org/problems/schema_violation");
+        results.push(denied.status());
+      }
+      return results;
     });
-    await testInfo.attach("signal-only-live-observation", { body: JSON.stringify({ applet_id: body.applet_id, service_id: body.source_id, realm_id: realm, receiver_actor: accountActorId(bob.id), received_envelopes: captured.envelopes.length, replay_received_envelopes: replay.envelopes.length, accepted: await captured.result.json(), forged: await denied.json(), revoked: await fenced.json() }, null, 2), contentType: "application/json" });
+    expect(rejected.envelopes).toHaveLength(0);
+    // The Applet cannot consume the Account's Signal replay identity.
+    const captured = await captureSignalEnvelopes(bobToken, realm, () => postPreparedSignalEnvelopeRaw(request, token, envelope));
+    expect(captured.result.status(), await captured.result.text()).toBe(200);
+    expect(captured.envelopes).toEqual([envelope]);
+    expect(await queryRealmEventsApi(request, token, realm)).toEqual(before);
+    await testInfo.attach("signal-only-live-observation", {
+      body: JSON.stringify({ applet_id: body.applet_id, service_id: body.source_id, realm_id: realm,
+        receiver_actor: accountActorId(bob.id), applet_statuses: rejected.result,
+        applet_deliveries: rejected.envelopes.length, self_deliveries: captured.envelopes.length }, null, 2),
+      contentType: "application/json",
+    });
   });
 
   test("valid applet service signature inbound transaction push → 200 accepted", async ({

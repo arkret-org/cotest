@@ -300,7 +300,7 @@ pub(super) async fn service_epoch_revoke_and_original_recovery(pool: PgPool) {
             .await
     })
     .await;
-    assert_eq!(status, StatusCode::CREATED, "real A install: {value}");
+    assert_eq!(status, StatusCode::OK, "real A install: {value}");
     let a_install: AppletInstallResponseBody = serde_json::from_value(value).unwrap();
     let provision = a_body
         .authoring_request_basis
@@ -516,7 +516,7 @@ pub(super) async fn service_epoch_revoke_and_original_recovery(pool: PgPool) {
     .await;
     assert_eq!(
         status,
-        StatusCode::CREATED,
+        StatusCode::OK,
         "actual B registration/installation: {value}"
     );
     let b_install: AppletInstallResponseBody = serde_json::from_value(value).unwrap();

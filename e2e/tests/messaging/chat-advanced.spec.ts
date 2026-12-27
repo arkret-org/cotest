@@ -41,6 +41,7 @@ import { addRealmMlsMemberApi } from "../../helpers/coland-api/mls";
 import {
   assertJointStackNotRequired,
   ensureRegistered,
+  issueInviteLocatorToken,
   issueUserSession,
   openDpopUserPage,
   uniqueUser,
@@ -1028,7 +1029,7 @@ test.describe("chat advanced", () => {
           && new URL(response.url()).pathname === "/_arkret/self/events"
           && decodeIngressEvents(response.request().postData()).some(event => event.kind === "ak.poll.close"),
           { timeout: 60_000 }),
-        poll.locator(".poll-close-button").click(),
+        alicePage.clickWithPassivePromptRetry(poll.locator(".poll-close-button")),
       ]);
       expect(closedPoll.ok(), await closedPoll.text()).toBe(true);
       const closure = decodeIngressEvents(closedPoll.request().postData())
@@ -1103,9 +1104,10 @@ test.describe("chat advanced", () => {
         joinRule: "invite",
         historyAccess: "since_join",
         mlsActivated: true,
-        seedMembers: [bobFlow.user.id],
       });
       await alice.completeMlsAccountRecoveryIfPrompted(aliceFlow.session.recoveryKey!);
+      const token = await issueInviteLocatorToken(request, await bob.currentSessionGrant());
+      await alice.inviteFromAdmin(realm, bobFlow.user.id, bobFlow.user.id, { token });
       await acceptPrivateRealmInvitation(alice, bob, realm);
       await bob.completeMlsAccountRecoveryIfPrompted(bobFlow.session.recoveryKey!);
       const aliceToken = await issueUserSession(request, aliceFlow.user);
@@ -1162,7 +1164,7 @@ test.describe("chat advanced", () => {
       await expect(votesFor(alice, no)).toHaveText("1", { timeout: 90_000 });
 
       const { event: close, outcome, payload: closePayload } = await captureAccepted(alice, "ak.poll.close", () =>
-        card(alice).locator(".poll-close-button").click());
+        alice.clickWithPassivePromptRetry(card(alice).locator(".poll-close-button")));
       expect(close.scope_ref).toEqual(poll.scope_ref);
       expect(closePayload.strand_id).toBe(pollPayload.strand_id);
       expect(closePayload.encrypted_content).toMatchObject({
@@ -1260,20 +1262,17 @@ test.describe("chat advanced", () => {
         });
       }
       const aliceTypingIndicator = bobPage.page.locator(".typing-indicator");
-      const submittedSignals = new Map<string, { recipients?: number }>();
+      const submittedSignals = new Set<string>();
       const captureSignal = async (response: import("@playwright/test").Response) => {
         if (response.request().method() !== "POST" || response.status() !== 200
           || new URL(response.url()).pathname !== "/_arkret/self/signals") return;
         const batch = await response.json().catch(() => null);
-        if (!Array.isArray(batch?.results)) return;
-        for (const receipt of batch.results) {
+        if (!Array.isArray(batch?.outcomes)) return;
+        for (const receipt of batch.outcomes) {
           if (receipt?.accepted === true && receipt.scope_ref?.kind === "realm" && receipt.scope_ref.realm_id === realmId
             && /^sha256:[0-9a-f]{64}$/.test(receipt.envelope_digest)
             && submittedSignals.size < 20) {
-            submittedSignals.set(receipt.envelope_digest, {
-              recipients: typeof receipt.dispatched_recipient_count === "number"
-                ? receipt.dispatched_recipient_count : undefined,
-            });
+            submittedSignals.add(receipt.envelope_digest);
           }
         }
       };
@@ -1310,8 +1309,7 @@ test.describe("chat advanced", () => {
           contentType: "application/json",
         });
         await testInfo.attach("typing-station-receipts.json", {
-          body: JSON.stringify([...submittedSignals].map(([envelope_digest, receipt]) =>
-            ({ envelope_digest, dispatched_recipient_count: receipt.recipients }))),
+          body: JSON.stringify([...submittedSignals].map(envelope_digest => ({ envelope_digest }))),
           contentType: "application/json",
         });
       }

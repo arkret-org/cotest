@@ -1,3 +1,5 @@
+import { revealTimelineEvent } from "../../helpers/timeline-visibility";
+import { expectPlaintextMessage } from "../../helpers/message-evidence";
 import { writeFile } from "node:fs/promises";
 import { createBoardWithCard, createCardStrandApi } from "../../helpers/kanban-card";
 import { openNewBoard, addBoardList, fillCardNarrative, openArchivedBoardItems, acceptBoardLifecycle } from "../../helpers/kanban-product-ui";
@@ -1015,6 +1017,7 @@ test.describe("kanban end-to-end", () => {
         historyAccess: "since_join",
         mlsActivated: true,
       });
+      await alicePage.completeMlsAccountRecoveryIfPrompted(aliceFlow.session.recoveryKey!);
       await buildEncryptedBoardAndCard(alicePage.page, realmId, stamp, cardTitle);
 
       await alicePage.page
@@ -1053,7 +1056,9 @@ test.describe("kanban end-to-end", () => {
         const diagnostic = await readOrdinaryHistoryDiagnostic(alicePage.page, realmId, original.event_id);
         return diagnostic.exact_committed_count;
       }, { timeout: 120_000, message: "install the verified commit for the submitted message" }).toBe(1);
-      await expect(discussion.locator(".chat-message").filter({ hasText: comment })).toBeVisible();
+      const row = discussion.locator(".chat-message").filter({ hasText: comment });
+      await revealTimelineEvent(alicePage.page, row, 30_000, discussion.locator(".message-list"));
+      await expectPlaintextMessage(row);
       expect(await originalDocument.evaluate(original => original === document)).toBe(true);
       expect(floorViolations, floorViolations.join("\n")).toEqual([]);
       await stepShot(alicePage.page, testInfo, "encrypted-discussion-comment");
