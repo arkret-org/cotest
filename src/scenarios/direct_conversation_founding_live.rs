@@ -316,7 +316,9 @@ async fn reject_direct_station_change(
         let snapshot =
             crate::scenarios::strand_watch_live::signed_snapshot(&alice.client, realm).await?;
         let current = binding_row(&snapshot)?;
-        ensure!(current["value"]["binding_event_id"] == binding.event_id.as_str());
+        let facts: arkret_models_collaboration::events_payloads::direct_conversation::DirectConversationBindingFacts =
+            serde_json::from_value(current["value"].clone())?;
+        ensure!(facts.initial_exact_pair_group_state_ref == binding.event_id);
         Some(current)
     } else {
         None
@@ -564,6 +566,11 @@ async fn accepted_round(
         row.state == arkret::ContactState::Accepted,
         "the pair's Contact round is not accepted: {:?}",
         row.state
+    );
+    ensure!(
+        row.bidirectional_scopes
+            .contains(&arkret::contact_operations::ContactScope::DirectMessage),
+        "accepted Contact has no bidirectional Direct grant"
     );
     let heads = [
         row.request_event_ref
@@ -939,7 +946,7 @@ async fn founding_genesis(
             "governance_binding": genesis_binding,
         }),
         Vec::new(),
-        Cites::Nothing,
+        Cites::Bootstrap(&scope.require_realm_id()?.event_id()),
         at,
     )?;
     let mut submission = EventAdmissionSubmission::new(mls_genesis);
@@ -1470,8 +1477,8 @@ pub async fn cross_station_two_authorized_devices_race_founding() -> Result<()> 
     Ok(())
 }
 
-/// A priority round has two request heads and no normal response Event. Its
-/// selected founder must still admit the same five-Event founding unit.
+/// Concurrent requests select one winner. Both Stations must retain its
+/// request and the responder's acceptance before the five-Event founding unit.
 pub async fn cross_station_priority_founds_direct_conversation() -> Result<()> {
     let Some(founder_database) = database("direct-conversation-priority-founding")? else {
         return Ok(());
@@ -1546,17 +1553,24 @@ pub async fn cross_station_priority_founds_direct_conversation() -> Result<()> {
     responder.client.accept_contact(&winner.client).await?;
     wait_contact_state(&first, &second.account, arkret::ContactState::Accepted).await?;
     wait_contact_state(&second, &first.account, arkret::ContactState::Accepted).await?;
-    assert_peer_endpoint(winner, responder, None).await?;
-    assert_peer_endpoint(
-        responder,
-        winner,
-        Some(if first_wins {
-            &first_request.event_id
-        } else {
-            &second_request.event_id
-        }),
-    )
-    .await?;
+    let (round, heads) = accepted_round(winner, &responder.account).await?;
+    let (peer_round, peer_heads) = accepted_round(responder, &winner.account).await?;
+    ensure!(
+        round == peer_round && heads == peer_heads,
+        "Stations disagree on accepted Contact originals"
+    );
+    let winning_request = if first_wins {
+        &first_request.event_id
+    } else {
+        &second_request.event_id
+    };
+    ensure!(&heads[0] == winning_request);
+    ensure!(
+        heads[1] != first_request.event_id && heads[1] != second_request.event_id,
+        "accepted Contact retained a request as its response"
+    );
+    assert_peer_endpoint(winner, responder, Some(&heads[1])).await?;
+    assert_peer_endpoint(responder, winner, Some(winning_request)).await?;
     let first_resolution = resolve_after_contact(
         &first.client,
         arkret::contact_operations::ContactPeer::Human {
@@ -1610,11 +1624,12 @@ pub async fn cross_station_priority_founds_direct_conversation() -> Result<()> {
     else {
         bail!("priority founder did not receive Contact authority evidence");
     };
-    let round = contact_round_evidence.contact_round_digest.clone();
+    let response = &contact_round_evidence.normal_response_receipt;
     ensure!(
-        accepted_round_id(founder, &peer.account).await? == round
-            && accepted_round_id(peer, &founder.account).await? == round,
-        "priority founding input differs from accepted Contact round"
+        contact_round_evidence.contact_round_digest == round
+            && response.request_receipt.core.request_event_ref == heads[0]
+            && response.response_event_ref == heads[1],
+        "priority founding input differs from accepted Contact originals"
     );
     let (realm_id, unit, _group) = founding_unit_for(
         founder,
@@ -1674,23 +1689,6 @@ pub async fn cross_station_priority_founds_direct_conversation() -> Result<()> {
         wait_for_peer_founding_commits(url, &realm_id, &founded.commits).await?;
     }
     Ok(())
-}
-
-async fn accepted_round_id(holder: &Member, peer: &AccountId) -> Result<arkret_wire::Hash> {
-    let row = holder
-        .client
-        .sdk()
-        .contacts_list()
-        .await?
-        .contacts
-        .into_iter()
-        .find(|row| row.peer.contact_actor_id() == ActorId::account(peer.clone()))
-        .context("priority Contact row is listed")?;
-    ensure!(row.state == arkret::ContactState::Accepted);
-    Ok(row
-        .next_prepare_input
-        .context("accepted priority round has no prepare input")?
-        .contact_round_digest)
 }
 
 async fn run(
@@ -2069,6 +2067,64 @@ async fn run(
         jiff::SignedDuration::from_mins(4),
     )?;
     let claimed = wait_for_direct_claim(&alice, &claim_request).await?;
+    // The first accepted Add establishes the pair binding. Check the
+    // pending claim while both Stations still have only the founding unit.
+    if cross_station {
+        let peer_database = &peer_database
+            .as_ref()
+            .context("pending cross-Station claim needs the peer database")?
+            .connect_url;
+        Box::pin(reject_direct_station_change(
+            &alice,
+            &bob,
+            &alice,
+            &realm_id,
+            &governance_database.connect_url,
+            Some(peer_database),
+            &claim_request,
+            None,
+        ))
+        .await?;
+
+        // The peer's self ingress must refuse before staging a queued Event
+        // or an authority forwarding intent to the original governance Station.
+        Box::pin(reject_direct_station_change(
+            &alice,
+            &bob,
+            &bob,
+            &realm_id,
+            &governance_database.connect_url,
+            Some(peer_database),
+            &claim_request,
+            None,
+        ))
+        .await?;
+
+        // A local immutable-Genesis refusal must not require a peer refresh.
+        // Restart the same durable peer even if the assertion fails, then let
+        // the existing consume, binding and two-way MLS flow continue.
+        group.server_mut(1).stop_external_process().await?;
+        let refused = tokio::time::timeout(
+            Duration::from_secs(30),
+            Box::pin(reject_direct_station_change(
+                &alice,
+                &bob,
+                &alice,
+                &realm_id,
+                &governance_database.connect_url,
+                Some(peer_database),
+                &claim_request,
+                None,
+            )),
+        )
+        .await;
+        group
+            .server_mut(1)
+            .start_external_process()
+            .await
+            .context("restart the original peer after pending Direct governance refusal")?;
+        refused.context("offline peer delayed the local Direct governance refusal")??;
+    }
     let claim = claimed
         .claims
         .first()
@@ -2190,62 +2246,6 @@ async fn run(
         matches!(admission, DirectConversationResolveResponseBody::Found { coordinates, .. } if coordinates.binding_event_ref.as_ref() == Some(&add_ref)),
         "accepted pair did not bind at the Add Commit"
     );
-    if cross_station {
-        let peer_database = &peer_database
-            .as_ref()
-            .context("pending cross-Station claim needs the peer database")?
-            .connect_url;
-        Box::pin(reject_direct_station_change(
-            &alice,
-            &bob,
-            &alice,
-            &realm_id,
-            &governance_database.connect_url,
-            Some(peer_database),
-            &claim_request,
-            None,
-        ))
-        .await?;
-
-        // The peer's self ingress must refuse before staging a queued Event
-        // or an authority forwarding intent to the original governance Station.
-        Box::pin(reject_direct_station_change(
-            &alice,
-            &bob,
-            &bob,
-            &realm_id,
-            &governance_database.connect_url,
-            Some(peer_database),
-            &claim_request,
-            None,
-        ))
-        .await?;
-
-        // A local immutable-Genesis refusal must not require a peer refresh.
-        // Restart the same durable peer even if the assertion fails, then let
-        // the existing consume, binding and two-way MLS flow continue.
-        group.server_mut(1).stop_external_process().await?;
-        let refused = tokio::time::timeout(
-            Duration::from_secs(30),
-            Box::pin(reject_direct_station_change(
-                &alice,
-                &bob,
-                &alice,
-                &realm_id,
-                &governance_database.connect_url,
-                Some(peer_database),
-                &claim_request,
-                None,
-            )),
-        )
-        .await;
-        group
-            .server_mut(1)
-            .start_external_process()
-            .await
-            .context("restart the original peer after pending Direct governance refusal")?;
-        refused.context("offline peer delayed the local Direct governance refusal")??;
-    }
     let server = group.server(0);
 
     consume_member_welcome(
