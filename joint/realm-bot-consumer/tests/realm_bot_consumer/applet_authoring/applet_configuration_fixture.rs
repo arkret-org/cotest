@@ -760,14 +760,8 @@ async fn deliver_configuration_completion(
     match &outcome {
         arkret_models_applet::AppletTransactionResponseBody::Accepted {
             committed_event_refs,
-            rejections,
             retry_after_ms,
-        } if committed_event_refs.is_empty()
-            && rejections.is_empty()
-            && retry_after_ms.is_none() =>
-        {
-            Ok(outcome)
-        }
+        } if committed_event_refs.is_empty() && retry_after_ms.is_none() => Ok(outcome),
         _ => Err(format!("historical completion did not finish: {outcome:?}")),
     }
 }

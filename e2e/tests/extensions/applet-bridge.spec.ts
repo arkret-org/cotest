@@ -1378,10 +1378,36 @@ test.describe("applet inbound transaction push — per-delivery source signature
     const before = await queryRealmEventsApi(request, token, realm);
     // Managed Device acceptance, proof tampering and revocation run against the
     // native Bot in applet_signal_managed_device_original_replay_and_forgery.
+    const serviceEnvelope = { ...envelope, sender_actor_id: { kind: "service", service_id: body.source_id } };
+    const agentRuntimeEnvelope = {
+      ...envelope,
+      sender_endpoint: {
+        kind: "agent_runtime",
+        verification_method: "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK#runtime-1",
+      },
+    };
+    const oversizedManagedLike = Array.from({ length: 65 }, () => ({
+      ...envelope,
+      sender_actor_id: {
+        kind: "realm",
+        realm_actor_id: {
+          realm_id: realm,
+          bot_id: "ak:bot:AWtGn0YZ0jaVJfj6d5os50OlpvNe8GIjZnyw04m4N4kS",
+        },
+      },
+    }));
     const rejected = await captureSignalEnvelopes(bobToken, realm, async () => {
       const key = `ac-signal-${stamp}`;
       const results = [];
-      for (const payload of [body, body, { ...body, signals: [envelope, envelope] }, { ...body, committed_events: [] }]) {
+      for (const payload of [
+        body,
+        body,
+        { ...body, signals: [envelope, envelope] },
+        { ...body, signals: [serviceEnvelope] },
+        { ...body, signals: [agentRuntimeEnvelope] },
+        { ...body, signals: oversizedManagedLike },
+        { ...body, committed_events: [] },
+      ]) {
         const denied = await delivery(payload, key);
         expect(denied.status(), await denied.text()).toBe(422);
         expect(denied.headers()["content-type"]).toContain("application/problem+json");

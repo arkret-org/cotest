@@ -206,6 +206,23 @@ pub(super) async fn exercise(
         snapshot: assembly.finish()?,
     };
     if let Some(entry) = answer.validate_genesis_endpoint_evidence(&[])? {
+        if let Some(
+            arkret_models_kernel::authority_commit::HistoricalProducerSignerFact::AccountDevice(
+                fact,
+            ),
+        ) = answer.producer_signer_fact.as_ref()
+        {
+            ensure!(
+                fact.accepted_at <= answer.authority_bundle.genesis_commit.committed_at,
+                "same-station Collaboration Genesis device authorization must precede or match Genesis Commit"
+            );
+            arkret_identity::account_device_signer_evidence::verify_historical_account_device_user_chain_dual_cut(
+                fact,
+                entry,
+                answer.authority_bundle.genesis_commit.committed_at,
+                &arkret_wire::EndpointAuthPins::default(),
+            )?;
+        }
         let mut cached_request = bootstrap_request.clone();
         cached_request.request_id =
             arkret_wire::RequestId::new(arkret_identifiers::new_prefixed_uuid7("ak:request:"))?;

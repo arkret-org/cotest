@@ -140,7 +140,6 @@ async fn actual_completion_receiver<F>(
     let expected = json!(
         arkret_models_applet::AppletTransactionResponseBody::Accepted {
             committed_event_refs: vec![],
-            rejections: vec![],
             retry_after_ms: None,
         }
     );

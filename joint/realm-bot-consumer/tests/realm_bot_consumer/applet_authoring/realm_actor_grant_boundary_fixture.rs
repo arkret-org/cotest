@@ -39,11 +39,11 @@ async fn grant_boundary_assert_rejected(
     assert_eq!(
         outcome,
         AppletTransactionResponseBody::Rejected {
-            rejections: vec![arkret_models_applet::AppletEventRejection {
-                event_id: Some(event.event_id.clone()),
+            rejections: vec![arkret_models_applet::AppletEventRejection::for_event(
+                event.event_id.clone(),
                 reason_code,
-                retry_after_ms: None,
-            }],
+                None,
+            )],
             retry_after_ms: None,
         },
     );
@@ -156,7 +156,6 @@ pub(super) async fn grant_boundary_assert_accepted(
                 stream_ref: original.commit.stream_ref,
                 stream_position: original.commit.stream_position,
             }],
-            rejections: Vec::new(),
             retry_after_ms: None,
         },
         "acceptance must disclose exactly the original Event and covering Commit"

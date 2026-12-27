@@ -114,7 +114,7 @@ async fn durable_completion_retries_real_signed_delivery_before_ack() {
         if attempt==0 {
             (StatusCode::SERVICE_UNAVAILABLE,serde_json::json!({"type":"https://arkret.org/problems/temporarily_unavailable","title":"Service unavailable","status":503}))
         } else {
-            (StatusCode::OK,serde_json::to_value(AppletTransactionResponseBody::Accepted {committed_event_refs:vec![],rejections:vec![],retry_after_ms:None}).unwrap())
+            (StatusCode::OK,serde_json::to_value(AppletTransactionResponseBody::Accepted {committed_event_refs:vec![],retry_after_ms:None}).unwrap())
         }
     }));
     assert_eq!(
@@ -365,7 +365,7 @@ async fn failing_completion_prefix_does_not_starve_a_later_accepted_creation() {
         assert_eq!(event.kind,arkret_wire::EventKind::RealmActorCreate);
         *delivered.lock().unwrap().entry(event.event_id.to_string()).or_default()+=1;
         if event.event_id==healthy_event {
-            (StatusCode::OK,serde_json::to_value(AppletTransactionResponseBody::Accepted {committed_event_refs:vec![],rejections:vec![],retry_after_ms:None}).unwrap())
+            (StatusCode::OK,serde_json::to_value(AppletTransactionResponseBody::Accepted {committed_event_refs:vec![],retry_after_ms:None}).unwrap())
         } else {
             (StatusCode::SERVICE_UNAVAILABLE,serde_json::json!({"type":"https://arkret.org/problems/temporarily_unavailable","title":"Service unavailable","status":503}))
         }

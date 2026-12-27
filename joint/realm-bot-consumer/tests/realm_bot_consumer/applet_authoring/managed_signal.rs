@@ -171,12 +171,67 @@ async fn managed_signal(
         arkret_canonical::base64url_decode(forged.proof.signature.as_ref().unwrap()).unwrap();
     signature[0] ^= 1;
     forged.proof.signature = Some(arkret_canonical::base64url_encode(signature));
+    let forged_digest = forged.envelope_digest().unwrap();
     let (status, rejected) =
-        epoch_transaction(fixture, package, &transaction(forged), "managed-forged").await;
+        epoch_transaction(fixture, package, &transaction(forged.clone()), "managed-forged").await;
     assert_eq!(status, StatusCode::OK, "{rejected}");
     assert_eq!(rejected["status"], "rejected");
+    assert_eq!(rejected["rejections"][0]["envelope_digest"], json!(forged_digest));
+    assert!(rejected["rejections"][0].get("event_id").is_none());
     assert_eq!(rejected["rejections"][0]["reason_code"], "proof_invalid");
     assert!(rejected.get("committed_event_refs").is_none());
+
+    // Step 2 (proof_invalid) dominates Step 3 (signal_ttl_out_of_range), while
+    // Step 1 (unknown/inactive managed actor -> signal_class_denied) dominates Step 2.
+    let mut forged_and_overlong = forged.clone();
+    forged_and_overlong.expires_at = sent + jiff::SignedDuration::from_secs(600);
+    let (_, step2_wins) = epoch_transaction(
+        fixture,
+        package,
+        &transaction(forged_and_overlong.clone()),
+        "managed-step2-before-step3",
+    )
+    .await;
+    assert_eq!(step2_wins["rejections"][0]["reason_code"], "proof_invalid");
+    assert_eq!(
+        step2_wins["rejections"][0]["envelope_digest"],
+        json!(forged_and_overlong.envelope_digest().unwrap())
+    );
+
+    let mut unknown_bot = forged_and_overlong;
+    unknown_bot.sender_actor_id = ActorId::realm(arkret_wire::RealmActorId::from_creation(
+        realm.clone(),
+        &arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [251; 32]),
+    ));
+    let (_, step1_wins) = epoch_transaction(
+        fixture,
+        package,
+        &transaction(unknown_bot.clone()),
+        "managed-step1-before-step2",
+    )
+    .await;
+    assert_eq!(
+        step1_wins["rejections"][0]["reason_code"],
+        "signal_class_denied"
+    );
+    assert_eq!(
+        step1_wins["rejections"][0]["envelope_digest"],
+        json!(unknown_bot.envelope_digest().unwrap())
+    );
+
+    // Oversized >64 inbound signals batch is rejected at Layer I with 422 schema_violation.
+    let oversized = json!({
+        "applet_id": package.applet_id,
+        "source_id": package.service_id,
+        "signals": vec![envelope.clone(); 65],
+    });
+    let (over_status, over_problem) =
+        epoch_transaction(fixture, package, &oversized, "managed-oversized-65").await;
+    assert_eq!(over_status, StatusCode::UNPROCESSABLE_ENTITY, "{over_problem}");
+    assert_eq!(
+        over_problem["type"],
+        "https://arkret.org/problems/schema_violation"
+    );
     bytes.extend_from_slice(&response.bytes().await.unwrap());
     let mut delivered = 0;
     for line in bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {

@@ -983,6 +983,14 @@ def verify_bootstrap_pages(request, response, exchanges):
                 and "known_endpoint_bundle_refs" not in request,
                 "cold bootstrap must send the genesis bundle before a separate cached lookup")
         ref = response["producer_signer_fact"]["endpoint_bundle_ref"]
+        fact = response["producer_signer_fact"]
+        if "device_id" in fact:
+            instant = lambda value: datetime.fromisoformat(value.replace("Z", "+00:00"))
+            require(instant(fact["accepted_at"]) <= instant(response["authority_bundle"]["genesis_commit"]["committed_at"]),
+                    "Human Genesis device authorization cut exceeds same-station Genesis Commit cut")
+        elif fact.get("kind") == "agent_runtime":
+            require(fact["accepted_at"] == response["authority_bundle"]["genesis_commit"]["committed_at"],
+                    "Agent Genesis fact accepted_at differs from Genesis Commit cut")
         require(bundles[0]["endpoint_bundle_ref"] == ref == endpoint_bundle_address(bundles[0]["bundle"]),
                 "bootstrap genesis does not bind its original endpoint bundle")
         cached = rows.pop()
