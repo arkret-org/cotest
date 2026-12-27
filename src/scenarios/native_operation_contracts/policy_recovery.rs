@@ -134,6 +134,50 @@ pub(super) async fn run() -> Result<()> {
     Ok(())
 }
 
+/// The fixture has one PCR writer. Read the latest original and its device
+/// generation in one independent PostgreSQL statement after each live GET.
+async fn recovery_checkpoint(
+    deployment: &crate::harness::deployment::ActualAgentDeployment,
+    pcr: &arkret_wire::RealmId,
+    view: &arkret_models_crypto::RecoveryPolicyStatusView,
+) -> Result<arkret_wire::StreamCommit> {
+    view.validate_for_pcr(&deployment.account, pcr)?;
+    let head = view
+        .authority_stream_head
+        .as_ref()
+        .context("missing recovery checkpoint")?;
+    let database = deployment
+        .station
+        .configured_database_url()
+        .context("owned Station database absent")?
+        .to_owned();
+    let realm = pcr.to_string();
+    let (commit, generation) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
+        let row = db.query_one(
+            "SELECT c.commit_json, (g.value->>'current_device_generation')::bigint
+             FROM stream_commits c
+             JOIN pcr_device_generation_current_states g USING (realm_id)
+             WHERE c.realm_id=$1 AND c.stream_ref->>'kind'='realm'
+             ORDER BY c.stream_position DESC LIMIT 1",
+            &[&realm],
+        )?;
+        let commit: arkret_wire::StreamCommit =
+            serde_json::from_value(row.try_get::<_, Value>(0)?)?;
+        Ok((commit, u64::try_from(row.try_get::<_, i64>(1)?)?))
+    })
+    .await??;
+    commit.validate_shape()?;
+    ensure!(
+        head.stream_ref == commit.stream_ref
+            && head.stream_position == commit.stream_position
+            && head.commit_id == commit.commit_id
+            && view.current_device_generation == Some(generation),
+        "recovery checkpoint and generation differ from the current PCR cut"
+    );
+    Ok(commit)
+}
+
 /// Same-generation revocation and republication through the real Account
 /// Authority and PCR. The recovery key and device produce different proofs.
 pub(super) async fn successor_republication() -> Result<()> {
@@ -161,7 +205,27 @@ pub(super) async fn successor_republication() -> Result<()> {
     let method = arkret_wire::DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
     let status: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
-    status.validate_shape()?;
+    let pcr = &principal.pcr_realm_id;
+    let original_head = recovery_checkpoint(&deployment, pcr, &status).await?;
+    // A different valid Realm is not this account's PCR. The status cannot
+    // establish its own stream identity, even with a well-formed checkpoint.
+    let other = arkret_wire::RealmId::from_event_id(&principal.founding_authorize_event_id);
+    ensure!(&other != pcr && status.validate_for_pcr(account, &other).is_err());
+    let mut wire = serde_json::to_value(&status)?;
+    let mut malformed = wire["authority_stream_head"].clone();
+    malformed["evaluated_at"] = wire["evaluated_at"].clone();
+    for invalid in [json!({}), malformed] {
+        wire["authority_stream_head"] = invalid;
+        ensure!(serde_json::from_value::<RecoveryPolicyStatusView>(wire.clone()).is_err());
+    }
+    wire.as_object_mut()
+        .context("recovery policy view")?
+        .remove("authority_stream_head");
+    ensure!(
+        serde_json::from_value::<RecoveryPolicyStatusView>(wire)?
+            .validate_shape()
+            .is_err()
+    );
     let evidence = status
         .current_endpoint_auth_bundle
         .as_ref()
@@ -174,7 +238,10 @@ pub(super) async fn successor_republication() -> Result<()> {
             .is_some_and(Vec::is_empty),
         "founding anchor must disclose no device directory or delegations"
     );
-    let initial = status.active_policy.context("initial accepted policy")?;
+    let initial = status
+        .active_policy
+        .as_ref()
+        .context("initial accepted policy")?;
     let original = &initial.policy;
     let material = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
         &deployment.controller_recovery_words,
@@ -339,6 +406,10 @@ pub(super) async fn successor_republication() -> Result<()> {
     );
     let unchanged: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
     ensure!(
+        recovery_checkpoint(&deployment, pcr, &unchanged).await? == original_head,
+        "missing certificate advanced the PCR"
+    );
+    ensure!(
         unchanged
             .active_policy
             .as_ref()
@@ -352,7 +423,29 @@ pub(super) async fn successor_republication() -> Result<()> {
     let revoke_commit = http.submit_recovery_policy(&revoke).await?;
     let revoked_status: RecoveryPolicyStatusView =
         http.get("/_arkret/self/recovery-policy").await?;
-    revoked_status.validate_shape()?;
+    let revoked_head = recovery_checkpoint(&deployment, pcr, &revoked_status).await?;
+    ensure!(
+        revoked_head == revoke_commit,
+        "revocation checkpoint differs from the accepted Commit"
+    );
+    revoked_head.validate_successor_of(&original_head)?;
+    status.check_successor(
+        revoked_status
+            .authority_stream_head
+            .as_ref()
+            .context("revoked checkpoint")?,
+    )?;
+    ensure!(
+        revoked_status
+            .check_successor(
+                status
+                    .authority_stream_head
+                    .as_ref()
+                    .context("initial checkpoint")?
+            )
+            .is_err(),
+        "old checkpoint accepted after revocation"
+    );
     ensure!(
         revoked_status.publication_authority_context.is_none()
             && revoked_status
@@ -389,6 +482,10 @@ pub(super) async fn successor_republication() -> Result<()> {
     );
     let after_refusal: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
     ensure!(
+        recovery_checkpoint(&deployment, pcr, &after_refusal).await? == revoked_head,
+        "missing device approval advanced the PCR"
+    );
+    ensure!(
         after_refusal
             .active_policy
             .as_ref()
@@ -405,7 +502,23 @@ pub(super) async fn successor_republication() -> Result<()> {
         "exact retry changed accepted Commit"
     );
     let after: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
-    after.validate_shape()?;
+    let restored_head = recovery_checkpoint(&deployment, pcr, &after).await?;
+    ensure!(
+        restored_head == accepted,
+        "republication or exact retry changed the checkpoint"
+    );
+    restored_head.validate_successor_of(&revoked_head)?;
+    let head = after
+        .authority_stream_head
+        .as_ref()
+        .context("restored checkpoint")?;
+    revoked_status.check_successor(head)?;
+    let mut fork = head.clone();
+    fork.commit_id = revoke_commit.commit_id.clone();
+    ensure!(
+        after.check_successor(&fork).is_err(),
+        "same-position fork accepted"
+    );
     ensure!(after.active_policy.as_ref().map(|p| &p.policy) == Some(&restored));
     let verified = author
         .verified_mls_device(

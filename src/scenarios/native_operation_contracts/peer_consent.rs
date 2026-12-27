@@ -317,7 +317,10 @@ fn verify_domains(observations: &NativeOperationObservations, evidence: &Value) 
         .context("two actual Organization sources")?
     {
         let holder = &case["self_request"]["holder_account_id"];
-        let realm = &case["bundle"]["realm_id"];
+        let bundle: arkret_wire::RealmAuthorityBundle =
+            serde_json::from_value(case["bundle"].clone())?;
+        bundle.validate_shape()?;
+        let realm = &serde_json::to_value(&bundle.current_assertion.realm_id)?;
         for current in case["currents"]
             .as_array()
             .context("actual CLI current originals")?

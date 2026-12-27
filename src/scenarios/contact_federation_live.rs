@@ -125,14 +125,12 @@ async fn issued_locator_with_ttl(
     let token = issued["locator_token"]
         .as_str()
         .context("locator issue omitted locator_token")?;
-    let resolved = expect_json(
-        holder
-            .post("/_arkret/open/invite-locators/resolve")
-            .json(&InviteLocatorResolveRequestBody::new(token)),
-        StatusCode::OK,
-    )
-    .await?;
-    Ok(serde_json::from_value(resolved)?)
+    // Only issue uses the holder session. Resolution authenticates the body token.
+    holder
+        .sdk()
+        .resolve_invite_locator(&InviteLocatorResolveRequestBody::new(token))
+        .await
+        .context("resolve the issued Contact locator")
 }
 
 pub(crate) async fn wait_contact(

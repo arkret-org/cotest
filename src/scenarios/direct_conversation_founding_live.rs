@@ -625,15 +625,12 @@ async fn issued_locator(member: &Member) -> Result<PrincipalLocator> {
     let token = issued["locator_token"]
         .as_str()
         .context("locator issue omitted locator_token")?;
-    let resolved = expect_json(
-        member
-            .client
-            .post("/_arkret/open/invite-locators/resolve")
-            .json(&InviteLocatorResolveRequestBody::new(token)),
-        StatusCode::OK,
-    )
-    .await?;
-    Ok(serde_json::from_value(resolved)?)
+    member
+        .client
+        .sdk()
+        .resolve_invite_locator(&InviteLocatorResolveRequestBody::new(token))
+        .await
+        .context("resolve the issued Direct locator")
 }
 
 /// One MLS ciphertext Message sealed by `group` at its current epoch over
