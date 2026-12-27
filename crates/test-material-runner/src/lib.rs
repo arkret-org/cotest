@@ -449,7 +449,7 @@ fn coauth_rejects_before_binding_state(public_key: &[u8]) -> Result<()> {
     let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).context("fixed instant")?;
     let resolution = DidResolution {
         document: runtime_did_document(did, "runtime-1", public_key)?,
-        source: DidResolutionSource::DelegatedResolver,
+        source: DidResolutionSource::DidWeb,
         verified_local_binding: false,
         key_log_head: Some(Hash::new(format!("sha256:{}", "a".repeat(64)))?),
         method_evidence: serde_json::json!({"method": "did:web"}),
@@ -563,7 +563,7 @@ fn coauth_identifier_admission(
     let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).context("fixed instant")?;
     let resolution = DidResolution {
         document: runtime_did_document(did, fragment, public_key)?,
-        source: DidResolutionSource::DelegatedResolver,
+        source: DidResolutionSource::DidWeb,
         verified_local_binding: false,
         key_log_head: Some(Hash::new(format!("sha256:{}", "a".repeat(64)))?),
         method_evidence: serde_json::json!({"method": "did:web"}),

@@ -975,7 +975,7 @@ pub(super) async fn provision_bound_agent(
         e.key = key.clone();
         e.prepare_zero_writes(prepare_before.context("missing pre-provision snapshot")?)
             .await?;
-        e.prepared(server, controller, &commit_body, genesis)
+        e.prepared(controller, &commit_body, genesis)
             .await?;
         e.reject_wrong_station(controller, &commit_body).await?;
         e.reject_proof_substitutes(server, controller, &commit_body)

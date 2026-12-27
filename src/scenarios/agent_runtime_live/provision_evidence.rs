@@ -394,7 +394,6 @@ impl ProvisionEvidence {
 
     pub(super) async fn prepared(
         &mut self,
-        server: &ArkretServer,
         controller: &TestActorClient,
         prepared: &AgentProvisionRequestBody,
         genesis: &Event,

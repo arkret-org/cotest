@@ -129,7 +129,10 @@ async fn exercise() -> Result<Value> {
     source.controller = source.station.rebind_actor_client(&source.controller)?;
     source
         .coauth
-        .bind_station(&source.station, "cotest-real-agent-session")
+        .bind_station(
+            &source.station,
+            crate::harness::deployment::REAL_INTERNAL_SECRET,
+        )
         .await?;
     source
         .coauth

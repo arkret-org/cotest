@@ -32,14 +32,14 @@ use super::cross_station_agent_join::{agent_join_event, controller_join, indepen
 use super::{
     AgentRuntimeSession, AgentSessionIssuer, RUNTIME_FRAGMENT, requested_scope, runtime_operations,
 };
-use crate::harness::deployment::{ActualAgentDeployment, additional_controller};
+use crate::harness::deployment::{
+    ActualAgentDeployment, REAL_INTERNAL_SECRET, additional_controller,
+};
 use crate::harness::{CanonicalJsonBody, TestActorClient};
 use crate::scenarios::_helpers::mock_http::{MockServer, spawn_mock};
 use crate::scenarios::human_device_producer_live::{
     ensure_commit_signed_by, ensure_same_commit, submit_and_expect_commit, wait_for_committed,
 };
-
-const REAL_INTERNAL_SECRET: &str = "cotest-real-agent-session";
 
 struct CrossStationAgentFixture {
     home: ActualAgentDeployment,

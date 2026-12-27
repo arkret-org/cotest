@@ -14,6 +14,7 @@ use crate::scenarios::_helpers::coauth_bootstrap::{
     JOINT_TRUST_DOMAIN, prepare_coauth_with_db_required,
 };
 
+pub(crate) const REAL_INTERNAL_SECRET: &str = "cotest-real-agent-session";
 pub(crate) const CONTROLLER_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002301";
 
 pub struct ActualAgentDeployment {
@@ -86,7 +87,7 @@ pub(crate) async fn actual_agent_deployment_at(
     let prepared = prepare_coauth_with_db_required()?.with_run_scoped_tls();
     let pending_station = reserve_port()?;
     let pending_endpoint = format!("https://127.0.0.1:{}", pending_station.port());
-    let secret = "cotest-real-agent-session";
+    let secret = REAL_INTERNAL_SECRET;
     let mut coauth = prepared
         .spawn_for_station(&pending_endpoint, secret, None)
         .await?;

@@ -5,8 +5,7 @@ use anyhow::{Context as _, Result, ensure};
 use serde_json::json;
 
 use crate::harness::ArkretServer;
-use crate::harness::deployment::actual_agent_deployment;
-use crate::scenarios::_helpers::coauth_bootstrap::JOINT_TRUST_DOMAIN;
+use crate::harness::deployment::{REAL_INTERNAL_SECRET, actual_agent_deployment};
 
 pub async fn run_agent_session_grant_replay_production()
 -> Result<crate::conformance::SuiteExecutionResult> {
@@ -57,27 +56,7 @@ async fn run_agent_issuer_boundary(
             problem.detail
         );
     }
-    for partial_signature in [false, true] {
-        let mut request = station
-            .http()
-            .get(station.url(&format!(
-                "/_arkret/self/agents/{}",
-                agent.agent_account.principal_id
-            )))
-            .header("Source-Service-ID", station.service_id().as_str())
-            .header("Destination-Service-ID", station.service_id().as_str())
-            .header("Source-Trust-Domain", JOINT_TRUST_DOMAIN)
-            .header("Destination-Trust-Domain", JOINT_TRUST_DOMAIN);
-        if partial_signature {
-            request = request.header("Signature-Input", "sig1=()");
-        }
-        let response = request.send().await?;
-        ensure!(
-            response.status() == reqwest::StatusCode::UNAUTHORIZED,
-            "unexpected unsigned or partial service projection refusal: {}",
-            response.status()
-        );
-    }
+    verify_private_runtime_key(station, &coauth.pg.connect_url, &agent).await?;
     if longevity {
         super::longevity_evidence::renew_with_real_issuer(station, coauth, controller, &mut agent)
             .await?;
@@ -120,6 +99,89 @@ async fn run_agent_issuer_boundary(
             assertions: 4,
         }],
     })
+}
+
+async fn verify_private_runtime_key(
+    station: &ArkretServer,
+    database_url: &str,
+    agent: &super::AgentRuntimeSession,
+) -> Result<()> {
+    use arkret_deployment_contracts::agent_runtime_key::{
+        AGENT_RUNTIME_KEY_PATH, AgentRuntimeKeyRequest, AgentRuntimeKeySnapshot, RuntimeKeyStatus,
+    };
+    let before = issuer_state(database_url).await?;
+    let target = AgentRuntimeKeyRequest {
+        agent_account_id: agent.agent_account.clone(),
+        account_authority_id: station.service_id().clone(),
+        authorization_event_id: Some(agent.key_authorization.clone()),
+    };
+    let read = |request: &AgentRuntimeKeyRequest| {
+        station
+            .http()
+            .post(station.url(AGENT_RUNTIME_KEY_PATH))
+            .json(request)
+    };
+    for request in [
+        read(&target),
+        read(&target).bearer_auth("wrong-station-channel"),
+    ] {
+        ensure!(
+            request.send().await?.status() == reqwest::StatusCode::UNAUTHORIZED,
+            "private Agent authorization accepted an unauthenticated caller"
+        );
+    }
+    let foreign = "ak:did_core:web:other.example".parse::<arkret_wire::DidCoreId>()?;
+    let mut wrong_authority = target.clone();
+    wrong_authority.account_authority_id = foreign.clone();
+    let mut wrong_station = target.clone();
+    wrong_station.agent_account_id.station_id = foreign;
+    for other in [wrong_authority, wrong_station] {
+        let response = read(&other)
+            .bearer_auth(REAL_INTERNAL_SECRET)
+            .send()
+            .await?;
+        ensure!(
+            response.status() == reqwest::StatusCode::NOT_FOUND,
+            "cross-station runtime authorization did not hide the account"
+        );
+        let body: serde_json::Value = response.json().await?;
+        ensure!(
+            body.get("current_key_authorization").is_none()
+                && body.get("evaluated_authorization").is_none()
+                && body.get("verified_birth").is_none(),
+            "cross-station response disclosed Agent evidence"
+        );
+    }
+    let snapshot: AgentRuntimeKeySnapshot = read(&target)
+        .bearer_auth(REAL_INTERNAL_SECRET)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    snapshot.validate_for_request(target.authorization_event_id.as_ref())?;
+    let evaluated = snapshot
+        .evaluated_authorization
+        .context("missing Agent authorization")?;
+    ensure!(
+        snapshot.agent_account_id == agent.agent_account
+            && snapshot.controller_account_id == agent.controller_account
+            && snapshot.principal_control_realm_id == agent.agent_pcr
+            && evaluated.status == RuntimeKeyStatus::Current
+            && evaluated.verification_method.as_ref() == Some(&agent.verification_method)
+            && evaluated
+                .public_key
+                .context("runtime key absent")?
+                .key
+                .as_str()
+                == arkret_canonical::base64url_encode(agent.runtime_key.verifying_key().as_bytes()),
+        "private runtime evidence differs from the actual issued Agent session"
+    );
+    ensure!(
+        issuer_state(database_url).await? == before,
+        "reading private Agent evidence changed the issuance ledger"
+    );
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

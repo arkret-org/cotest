@@ -6,7 +6,6 @@ use cotest_test_support::provisioning::{self, AccountHandoff, FoundingDeviceKey}
 
 use super::*;
 use crate::harness::deployment::ActualAgentDeployment;
-use crate::harness::expect_json;
 
 // Registration is a verified prerequisite. account_identity_creation owns
 // the operation's coverage and registry entry.

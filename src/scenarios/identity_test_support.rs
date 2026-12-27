@@ -1005,8 +1005,7 @@ async fn bootstrap_test_device_authorization(
         control_key_digest: validated_anchor.control_key_digest,
         principal_registration_anchor,
         registration_did_evidence,
-        identity_creation_control_proof: Some(control_proof),
-        account_registration_control_proof: None,
+        identity_creation_control_proof: control_proof,
         genesis_unit: unit,
     };
     request.validate()?;
