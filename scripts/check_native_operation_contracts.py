@@ -1511,6 +1511,41 @@ def holder_erasure_pages(exchanges, application):
     return pages[0], {"manifest": manifest, "peers": peers}
 
 
+def delayed_erasure_reads(exchanges, application, token, feedback, source, receiver):
+    pages = [row for row in exchanges if row["operation_id"] == "ak.gate.account.erasure_request.resource.get.v1"]
+    ends = [i + 1 for i, row in enumerate(pages) if row["response_body"]["has_more"] is False]
+    require(len(ends) == 2 and ends[-1] == len(pages), "expected two complete erasure reads")
+    proofs = set()
+    for row in pages:
+        headers = row["explicit_request_headers"]
+        require(row["method"] == "GET" and row["response_status"] == 200 and
+                headers["authorization"] == "DPoP " + token and headers["dpop"] and headers["dpop"] not in proofs and
+                urlsplit(row["url"])._replace(query="") == urlsplit(pages[0]["url"]),
+                "holder read changed endpoint or capability or reused a proof")
+        proofs.add(headers["dpop"])
+    first, second = pages[:ends[0]], pages[ends[0]:]
+    status, seal = holder_erasure_pages(first, application)
+    final, recovered = holder_erasure_pages(second, application)
+    require(seal == recovered and status["response_body"]["erasure_state"] == "erasure_pending" and
+            final["response_body"]["erasure_state"] == "completed", "delayed feedback changed seal or state")
+    def instant(value):
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    require(feedback["window_ms"] == 100 and
+            instant(seal["manifest"]["issued_at"]) + timedelta(milliseconds=feedback["window_ms"])
+            <= instant(feedback["read_started_at"]) <= instant(status["observed_at"]) <= instant(final["observed_at"]),
+            "missing feedback was not observed after the configured deadline")
+    delivered = feedback["delivered"]
+    require(delivered["issuer_id"] == receiver != source["issuer_id"] and
+            feedback["idempotency_key"] == "ak:outbox:erasure-receipt:" + delivered["receipt_id"] and
+            all(delivered[k] == source[k] for k in ("trigger", "subject", "scope", "applicable_storage_boundaries", "outcome")) and
+            delivered["outcome"] == "completed" and delivered["proofs"] and
+            [r for row in first for r in row["response_body"]["receipts"]] == feedback["before"] == [source] and
+            [r for row in second for r in row["response_body"]["receipts"]] == feedback["after"] ==
+            sorted([source, delivered], key=lambda r: r["issuer_id"]),
+            "holder did not recover the exact delayed receipt and retain the original winner")
+    return status, seal
+
+
 def verify_erasure_login(originals, exchanges, create, accepted):
     """Check only the browser authentication bound to the actual erasure credential."""
     binding = originals["authentication_source"]
@@ -1557,7 +1592,9 @@ def account_erasure_status(evidence):
         require(len(rows) == 1, "missing or repeated erasure operation")
         return rows[0]
     recovery = erasure_exchange("command.recover")
-    status, seal = holder_erasure_pages(exchanges, accepted)
+    status, seal = delayed_erasure_reads(
+        exchanges, accepted, recovery["response_body"]["read_grant"]["erasure_status_token"],
+        evidence["delayed_feedback"], evidence["receipt_evidence"]["package"], evidence["receipt_evidence"]["receiver_id"])
     require(seal == evidence["originals"]["home_seal"] == evidence["receipt_evidence"]["completion"]["after"]["home_seal"] and
             evidence["receipt_evidence"]["receiver_id"] in {peer["service_id"] for peer in seal["peers"]},
             "holder pages do not match both durable seals or omitted the actual receiver")

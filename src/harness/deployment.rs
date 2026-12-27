@@ -169,6 +169,7 @@ pub(crate) async fn actual_agent_deployment_at(
             "actual Coauth Arkret policy configuration is missing"
         );
         config["arkret"]["erasure_request_max_auth_age"] = json!(300);
+        config["arkret"]["erasure_propagation_window_ms"] = json!(100);
     }
     config["clients"] = serde_json::to_value(json!([{
         "client_id": client_id,

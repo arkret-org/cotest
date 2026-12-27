@@ -1,5 +1,6 @@
 //! Actual AA acceptance, native publication/resolve and physical receipt custody.
 mod active_gateway;
+mod feedback;
 mod originals;
 mod private_seed;
 mod receipts;
@@ -236,6 +237,7 @@ async fn exercise() -> Result<Value> {
             arkret_canonical::Timestamp::now(),
         )
     };
+    feedback::defer_delivery(&target).await?;
     live_gateway.hold_revoke(&source).await?;
     let first = expect_response(signed_request()?, reqwest::StatusCode::ACCEPTED).await?;
     let accepted: Value = serde_json::from_slice(&first.body)?;
@@ -432,40 +434,88 @@ async fn exercise() -> Result<Value> {
     use arkret_models_kernel::governance::erasure::{
         AccountErasureEvidenceAssembler, AccountErasureStatusResponseBody, ErasureReceiptPackage,
     };
-    let mut assembler = AccountErasureEvidenceAssembler::default();
-    let mut cursor: Option<arkret_wire::Cursor> = None;
-    loop {
-        let mut url = reqwest::Url::parse(&status_url)?;
-        if let Some(previous) = cursor.take() {
-            url.query_pairs_mut()
-                .append_pair("cursor", previous.as_str());
+    let read_cut = || async {
+        let mut assembler = AccountErasureEvidenceAssembler::default();
+        let mut cursor: Option<arkret_wire::Cursor> = None;
+        loop {
+            let mut url = reqwest::Url::parse(&status_url)?;
+            if let Some(previous) = cursor.take() {
+                url.query_pairs_mut()
+                    .append_pair("cursor", previous.as_str());
+            }
+            let proof = arkret_signatures::dpop::build_dpop_proof(
+                &arkret_signatures::dpop::DpopProofRequest::new("GET", &status_url)
+                    .access_token(token),
+                signing_key,
+            )?;
+            let value = send_json_exchange(
+                arkret_wire::ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_RESOURCE_GET_V1,
+                source
+                    .http
+                    .get(url)
+                    .header("Authorization", format!("DPoP {token}"))
+                    .header("DPoP", proof.proof_jwt),
+            )
+            .await?;
+            let page: AccountErasureStatusResponseBody = serde_json::from_value(value)?;
+            ensure!(
+                page.application == accepted_typed.application,
+                "holder read another erasure request"
+            );
+            cursor = page.next_cursor.clone();
+            assembler.push(page)?;
+            if cursor.is_none() {
+                break;
+            }
         }
-        let proof = arkret_signatures::dpop::build_dpop_proof(
-            &arkret_signatures::dpop::DpopProofRequest::new("GET", &status_url).access_token(token),
-            signing_key,
-        )?;
-        let value = send_json_exchange(
-            arkret_wire::ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_RESOURCE_GET_V1,
-            source
-                .http
-                .get(url)
-                .header("Authorization", format!("DPoP {token}"))
-                .header("DPoP", proof.proof_jwt),
-        )
-        .await?;
-        let page: AccountErasureStatusResponseBody = serde_json::from_value(value)?;
-        ensure!(
-            page.application == accepted_typed.application,
-            "holder read another erasure request"
-        );
-        cursor = page.next_cursor.clone();
-        assembler.push(page)?;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    let evidence = assembler.finish()?;
-    evidence.validate_coverage(&terminal_record.account_authority_id)?;
+        Ok::<_, anyhow::Error>(assembler.finish()?)
+    };
+    let held = feedback::wait_for_delivery(&target, &terminal_record, false).await?;
+    let read_started_at = arkret_canonical::Timestamp::now();
+    let partial = read_cut().await?;
+    let coverage = partial.validate_coverage(&terminal_record.account_authority_id)?;
+    let sealed_at = partial
+        .affected_peer_manifest
+        .as_ref()
+        .context("missing home seal")?
+        .issued_at;
+    let window = configuration["arkret"]["erasure_propagation_window_ms"]
+        .as_i64()
+        .context("feedback window")?;
+    ensure!(
+        window == 100 && read_started_at.as_millisecond() - sealed_at.as_millisecond() >= window
+    );
+    ensure!(
+        partial.erasure_state
+            == arkret_models_kernel::governance::erasure::ErasureState::ErasurePending
+            && !coverage.feedback_complete
+            && !coverage.erasure_complete
+            && partial.receipts == [package.receipt.clone()],
+        "a local completion or remote status acceptance closed a missing feedback slot"
+    );
+    feedback::resume_delivery(&target, &held).await?;
+    let delivered = feedback::wait_for_delivery(&target, &terminal_record, true).await?;
+    ensure!(
+        delivered == held,
+        "receipt or idempotency key changed during delayed delivery"
+    );
+    let evidence = read_cut().await?;
+    let recovered_coverage = evidence.validate_coverage(&terminal_record.account_authority_id)?;
+    ensure!(
+        evidence.erasure_state
+            == arkret_models_kernel::governance::erasure::ErasureState::Completed
+            && recovered_coverage.feedback_complete
+            && recovered_coverage.erasure_complete
+            && evidence.affected_peer_manifest == partial.affected_peer_manifest
+            && evidence.peers == partial.peers
+            && evidence.receipts.len() == 2
+            && evidence.receipts.contains(&held.package.receipt)
+            && evidence.receipts.contains(&package.receipt),
+        "late authenticated feedback did not complete the same sealed holder cut"
+    );
+    println!(
+        "[erasure-feedback] missing_after_deadline=1 late_exact_delivery=1 verified_winners=2 physical_completion=1"
+    );
     let manifest = evidence
         .affected_peer_manifest
         .as_ref()
@@ -670,7 +720,10 @@ async fn exercise() -> Result<Value> {
         "originals":originals,"originals_after_refusal":after_refusal,"canonical_outcome_before":original["canonical_outcome_base64"],
         "erasure_request_max_auth_age":max_auth_age,"deployment_policy":{"config_sha256":arkret_canonical::sha256_digest(&actual_configuration),"configured_erasure_request_max_auth_age":configuration["arkret"]["erasure_request_max_auth_age"]},"original_pcr":source.controller.principal.as_ref().unwrap().pcr_realm_id,
         "publications":publications,"replica":completion["replica"],"resolved":resolved,"resolve_request":resolve_request,
-        "receipt_evidence":receipt_evidence,"active_gateway":active_gateway,"issuer_continuity":continuity,"issuer_bindings":[source_binding,target_binding],
+        "receipt_evidence":receipt_evidence,"delayed_feedback":{"idempotency_key":held.key,
+            "window_ms":window,"read_started_at":read_started_at,"before":partial.receipts,
+            "after":evidence.receipts,"delivered":delivered.package},
+        "active_gateway":active_gateway,"issuer_continuity":continuity,"issuer_bindings":[source_binding,target_binding],
         "processes":[original_source_process,source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,target.coauth.server.native_process_identity()?,target.station.native_process_identity()?]}),
     )
 }

@@ -352,6 +352,55 @@ class NativeOperationContractGates(unittest.TestCase):
             with self.assertRaises(ValueError, msg=case):
                 gate.holder_erasure_pages(broken, application)
 
+    def test_delayed_erasure_requires_two_exact_authenticated_reads_after_deadline(self):
+        import copy
+        application = {"request_id": "r", "account_id": {"principal_id": "p", "station_id": "h"}}
+        peers = [{"service_id": "r", "mandatory_storage_boundaries": ["account_private_store"]}]
+        manifest = {"account_id": application["account_id"], "total_peer_count": 1,
+                    "issued_at": "2026-12-27T00:00:00.000Z", "peers_digest": "sha256:" + gate.canonical_digest(peers)}
+        home = {"issuer_id": "h", "receipt_id": "a", "outcome": "completed", "proofs": ["signed"],
+                "trigger": "t", "subject": "p", "scope": {"storage_boundary": "account_private_store"},
+                "applicable_storage_boundaries": ["account_private_store"]}
+        peer = dict(home, issuer_id="r", receipt_id="b")
+        def read(receipts, state, proof):
+            return {"method": "GET", "operation_id": "ak.gate.account.erasure_request.resource.get.v1",
+                    "url": "https://home.example/erasure-requests/r", "observed_at": "2026-12-27T00:00:01.000Z",
+                    "response_status": 200, "explicit_request_headers": {"authorization": "DPoP token", "dpop": proof},
+                    "response_body": {"application": application, "erasure_state": state, "has_more": False,
+                                      "affected_peer_manifest": manifest, "peers": peers, "receipts": receipts,
+                                      "total_receipt_count": len(receipts),
+                                      "receipts_digest": "sha256:" + gate.canonical_digest(receipts)}}
+        pages = [read([home], "erasure_pending", "first"), read([home, peer], "completed", "second")]
+        feedback = {"window_ms": 100, "read_started_at": "2026-12-27T00:00:00.100Z", "delivered": peer,
+                    "idempotency_key": "ak:outbox:erasure-receipt:b", "before": [home], "after": [home, peer]}
+        def verify(rows, delayed):
+            gate.delayed_erasure_reads(rows, application, "token", delayed, home, "r")
+        verify(pages, feedback)
+        for case in ("early", "dropped", "repeated", "premature", "seal", "key", "proof", "token", "winner", "issuer"):
+            rows, delayed = copy.deepcopy(pages), copy.deepcopy(feedback)
+            if case == "early":
+                delayed["read_started_at"] = "2026-12-27T00:00:00.099Z"
+            elif case == "dropped":
+                rows.pop()
+            elif case == "repeated":
+                rows.append(rows[-1])
+            elif case == "premature":
+                rows[0]["response_body"]["erasure_state"] = "completed"
+            elif case == "seal":
+                rows[1]["response_body"]["affected_peer_manifest"] = dict(manifest, issued_at="2026-12-26T00:00:00Z")
+            elif case == "key":
+                delayed["idempotency_key"] += "x"
+            elif case == "proof":
+                rows[1]["explicit_request_headers"]["dpop"] = "first"
+            elif case == "token":
+                rows[1]["explicit_request_headers"]["authorization"] = "DPoP different"
+            elif case == "winner":
+                rows[1] = read([peer], "completed", "second")
+            else:
+                delayed["delivered"]["issuer_id"] = "other"
+            with self.assertRaises(ValueError, msg=case):
+                verify(rows, delayed)
+
     def test_original_erasure_run_without_issuer_pin_cannot_be_reused(self):
         # An old successful acknowledgement cannot satisfy new original-pin gates.
         with self.assertRaises(KeyError):
