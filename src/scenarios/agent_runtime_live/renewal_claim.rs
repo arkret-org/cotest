@@ -317,6 +317,11 @@ async fn same_key_claim_isolation() -> Result<()> {
     let database = station
         .configured_database_url()
         .context("Station claim ledger")?;
+    // PostgreSQL renders bytea in to_jsonb with a hex prefix. Compare the
+    // entire typed ID, including its digest-suite byte.
+    let previous_bytes = coland_storage::ids::parse_event_id(previous.as_str())
+        .context("original Agent authorization ID")?;
+    let stored_authorization = format!(r"\x{}", hex::encode(previous_bytes));
     let before = upload_durable_cut(database).await?;
     ensure!(
         before["mls_key_packages"]
@@ -325,7 +330,8 @@ async fn same_key_claim_isolation() -> Result<()> {
             .iter()
             .any(
                 |row| row["keypackage_ref"].as_str() == Some(old.keypackage_ref.as_str())
-                    && row["agent_key_authorize_event_id"].as_str() == Some(previous.as_str())
+                    && row["agent_key_authorize_event_id"].as_str()
+                        == Some(stored_authorization.as_str())
                     && row.get("claimed_at").is_some_and(|at| !at.is_null())
                     && row
                         .get("consumed_at")

@@ -151,12 +151,7 @@ pub async fn run_agent_direct_content_session_boundary() -> Result<()> {
     agent
         .transition(controller, &deployment.account, AgentTransition::Pause)
         .await?;
-    require_content_refusal(
-        runtime.get(&path).send().await?,
-        "direct_paused_read",
-        false,
-    )
-    .await?;
+    require_content_refusal(runtime.get(&path).send().await?, "direct_paused_read", true).await?;
     let ledger = coauth_session_evidence::grant_ledger(&deployment.coauth.pg.connect_url).await?;
     let refresh = content_session_evidence::content_refresh_request(
         station,
@@ -204,12 +199,12 @@ pub async fn run_agent_direct_content_session_boundary() -> Result<()> {
 async fn require_content_refusal(
     response: reqwest::Response,
     boundary: &str,
-    issuer: bool,
+    paused: bool,
 ) -> Result<()> {
     let status = response.status();
     if status.is_success() {
-        let shape = if issuer {
-            "issuer_success"
+        let shape = if paused {
+            "paused_agent_success"
         } else {
             match response.json::<arkret_wire::CommittedEventView>().await? {
                 arkret_wire::CommittedEventView::Full(_) => "full_event",
@@ -223,7 +218,7 @@ async fn require_content_refusal(
     let problem: arkret_wire::Problem = response.json().await?;
     use arkret_wire::ErrorCode as Code;
     problem.validate()?;
-    let expected = if issuer {
+    let expected = if paused {
         status == StatusCode::FORBIDDEN
             && problem.code() == Code::ACCOUNT_STATE_BLOCKED
             && problem.diagnostic_code() == arkret_wire::ReasonCode::AGENT_PAUSED
