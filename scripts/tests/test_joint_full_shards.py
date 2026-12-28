@@ -9,7 +9,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from joint_full_shards import P0, SETUP, merge, allocate, select, plan
+from joint_full_shards import P0, SETUP, merge, allocate, select, plan, report_timing
 from native_api_evidence import selection, stem
 
 
@@ -257,13 +257,56 @@ class MergeTests(unittest.TestCase):
 
 
 class AllocationTests(unittest.TestCase):
+    def test_worker_history_and_slowest_shard_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            files = {str(i): ["case"] for i in range(4)}
+            xml = ET.Element("testsuites")
+            for file in files:
+                suite = ET.SubElement(xml, "testsuite", name=file, hostname="chrome")
+                ET.SubElement(suite, "testcase", name="case", time="10")
+            path = run / "junit.xml"
+            ET.ElementTree(xml).write(path)
+            summary = dict(run_profile="joint-full", joint_full_shard=None, status="success",
+                           exit_code=0, server_count=3, playwright_projects="chrome", network_shape="full-mesh",
+                           forbid_skipped_tests=True, native_api_prebuild=False,
+                           phase_seconds=dict(browser=24, prepare=5, topology=0, native_api=7, browser_prepare=0,
+                                              cleanup=0, audit=0, scan=0, freeze=0))
+
+            def sample(slots):
+                (run / "summary.json").write_text(json.dumps(dict(summary, chrome_worker_slots=slots)))
+                return allocate(files, [run])[1]
+
+            for estimate in (sample(None), sample(2), allocate(files, [path])[1]):
+                self.assertEqual(estimate["unit"], "worker_seconds")
+                self.assertEqual(estimate["predicted_loads"], [20, 20])
+                self.assertEqual(estimate["native_seconds"], 0)
+                self.assertEqual(estimate["overhead_seconds"], [0, 0])
+            with self.assertRaisesRegex(ValueError, "incompatible worker"):
+                allocate(files, [run, path])
+            with self.assertRaisesRegex(ValueError, "invalid Chrome"):
+                sample(True)
+            summary["phase_seconds"].update(browser=44)
+            serial = sample(1)
+            self.assertEqual(serial["unit"], "seconds")
+            self.assertEqual(serial["predicted_loads"], [36, 29])
+            with patch("builtins.print") as output:
+                report_timing(serial, {1: 32, 2: 38}, {1: 1, 2: 1})
+                output.assert_called_with("Slowest shard: predicted 36.00s, observed 38.00s, error +2.00s")
+                legacy = serial.copy()
+                del legacy["chrome_worker_slots"]
+                report_timing(legacy, {1: 32, 2: 38}, {1: 1, 2: 1})
+                self.assertIn("No comparable", output.call_args.args[0])
+                report_timing(serial, {1: 32, 2: 38}, {1: 1, 2: 2})
+                self.assertIn("No comparable", output.call_args.args[0])
+
     def test_history(self):
         with tempfile.TemporaryDirectory() as directory:
             run = Path(directory)
             summary = dict(run_profile="joint-full-shard", joint_full_shard=1, status="success",
                            exit_code=0, server_count=3, playwright_projects="chrome", network_shape="full-mesh",
                            forbid_skipped_tests=True, native_api_prebuild=False,
-                           phase_seconds=dict(browser=90, prepare=12, topology=0, native_api=20, browser_prepare=0,
+                           chrome_worker_slots=1, phase_seconds=dict(browser=90, prepare=12, topology=0, native_api=20, browser_prepare=0,
                                               cleanup=0, audit=0, scan=0, freeze=0))
             (run / "summary.json").write_text(json.dumps(summary))
             files = {str(i): ["case"] for i in range(12)}

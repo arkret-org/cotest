@@ -20,14 +20,21 @@ comma-separated keys to `--required-scenarios` and `-RequireScenario`. Match
 the settings before deployment and again during selection. Merge verifies
 each summary against the plan independently.
 
-Pass `--history PATH/TO/previous/junit.xml` repeatedly for comparable successful three-Station run
-directories. Each directory provides `phase_seconds` and the original
-`junit.xml`. The planner reserves preparation and native API time, then
-balances whole files using median passing durations. A standalone XML file
-only contributes browser timings. Regenerate plans after changes to the
-selection or runner. Compare `predicted_loads` with both machines' elapsed
-time and combined machine minutes. Without usable history,
-case counts determine the allocation. Copy the same plan to the second
+Repeat `--history PATH/TO/previous/run` for comparable successful three-Station
+run directories containing `summary.json` and `junit.xml`. The reporter records
+observed Chrome processes and parallel slots separately. Restarting a process
+in the same slot still counts as one slot. Use histories with the same slot
+count in each plan. The planner balances whole files by median passing durations.
+
+- With one slot, `predicted_loads` includes preparation and native API costs
+  in elapsed seconds. Merge compares the predicted and observed slowest times
+  when both shards also used one slot and reported elapsed time.
+- With multiple slots or unknown concurrency (including standalone
+  `--history PATH/TO/junit.xml`), `worker_seconds` measures test workload.
+  Overlapping durations cannot establish elapsed time or startup costs.
+- Without usable timings, the planner balances case counts.
+
+Regenerate plans after changes to the selection or runner. Copy the same plan to the second
 machine. On each machine run the usual three-Station joint-full command with
 all its normal service, topology and acceptance arguments. Add
 `-JointFullShardPlan artifacts/full-pair/plan.json -JointFullShard 1 -JointDir artifacts/full-pair/part1`

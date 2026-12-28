@@ -107,3 +107,30 @@ test("archive private fixture inputs cannot enter step titles or error diagnosti
     assert.equal(error.location, location);
   }
 });
+
+test("runner history separates Chrome concurrency from setup and replacement workers", async () => {
+  const outputFolder = mkdtempSync(path.join(os.tmpdir(), "cotest-worker-counts-"));
+  try {
+    const reporter = new PrivateCaptureReporter({ outputFolder });
+    const config = { rootDir: outputFolder, projects: [] } as unknown as FullConfig;
+    const record = (name: string, workerIndex: number, parallelIndex: number) =>
+      reporter.onTestEnd({ parent: { project: () => ({ name }) } } as unknown as TestCase,
+        { workerIndex, parallelIndex, errors: [], attachments: [] } as unknown as TestResult);
+    const counts = async () => {
+      await reporter.onEnd();
+      const data = JSON.parse(readFileSync(path.join(outputFolder, "private-capture-receipts.json"), "utf8"));
+      return [data.chrome_worker_processes, data.chrome_worker_slots];
+    };
+    reporter.onBegin(config);
+    record("inkson-build-id", 0, 0);
+    record("chrome", -1, -1);
+    record("chrome", 1, 0);
+    record("chrome", 1, 0);
+    record("chrome", 2, 0);
+    assert.deepEqual(await counts(), [2, 1]);
+    record("chrome", 3, 1);
+    assert.deepEqual(await counts(), [3, 2]);
+    reporter.onBegin(config);
+    assert.deepEqual(await counts(), [0, 0]);
+  } finally { rmSync(outputFolder, { recursive: true, force: true }); }
+});

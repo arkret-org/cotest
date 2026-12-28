@@ -81,7 +81,9 @@ def allocate(files, history):
     native = []
     ignored = 0
     shape = None
+    slot_counts = set()
     for path in history:
+        slots = None
         timing = None
         # A standalone XML supplies only browser timings. Completed runner
         # directories also supply non-overlapping per-machine overheads.
@@ -96,10 +98,15 @@ def allocate(files, history):
             shape = key
             index = summary["joint_full_shard"] or 1
             require(index in (1, 2), "invalid history shard")
-            timing = summary["phase_seconds"]
-            if index == 1:
-                native.append(seconds(timing["native_api"]))
+            slots = summary.get("chrome_worker_slots")
+            require(slots is None or (type(slots) is int and slots > 0), "invalid Chrome worker count")
+            if slots == 1:
+                timing = summary["phase_seconds"]
+                if index == 1:
+                    native.append(seconds(timing["native_api"]))
             path = path / "junit.xml"
+        slot_counts.add(slots)
+        require(len(slot_counts) == 1, "incompatible worker counts: separate serial, parallel and unknown histories")
         business_seconds = 0
         for project, file, name, case in junit(path):
             if project != "chrome":
@@ -143,7 +150,9 @@ def allocate(files, history):
             parts[i].append(file)
             loads[i] += weights[file]
             loads[1-i] -= weights[file]
-    return parts, dict(unit="seconds" if known else "cases", history_inputs=len(history),
+    slots = next(iter(slot_counts), None)
+    unit = "cases" if not known else "seconds" if slots == 1 else "worker_seconds"
+    return parts, dict(unit=unit, chrome_worker_slots=slots, history_inputs=len(history),
                        matched_cases=len(known), total_cases=sum(map(len, files.values())),
                        ignored_outcomes=ignored, overhead_seconds=fixed, native_seconds=native_seconds,
                        predicted_loads=loads)
@@ -259,10 +268,25 @@ def verify_xml_counts(node, cases):
             "JUnit counters disagree with cases")
 
 
+def report_timing(estimate, elapsed, slots):
+    if not estimate or len(elapsed) != 2:
+        return
+    actual = max(elapsed.values())
+    if (estimate.get("unit") == "seconds" and estimate.get("chrome_worker_slots") == 1
+            and all(slots[i] == 1 for i in (1, 2))):
+        predicted = max(estimate["predicted_loads"])
+        print(f"Slowest shard: predicted {predicted:.2f}s, observed {actual:.2f}s, "
+              f"error {actual - predicted:+.2f}s")
+    else:
+        print(f"Slowest shard: observed {actual:.2f}s. No comparable serial wall-time prediction.")
+
+
 def merge(args):
     data = read_plan(args.plan)
     digest = hashlib.sha256(args.plan.read_bytes()).hexdigest()
     sources = None
+    elapsed = {}
+    slots = {}
     seen = set()
     skipped = 0
     for run in args.runs:
@@ -278,6 +302,9 @@ def merge(args):
                 and summary["secret_scan_status"] == "passed" and summary["managed_service_failure_count"] == 0
                 and summary["selection_gate_failures"] == [], f"shard {index}: runner gates failed")
         check_controls(data, summary)
+        if summary.get("duration_seconds") is not None:
+            elapsed[index] = seconds(summary["duration_seconds"])
+            slots[index] = summary.get("chrome_worker_slots")
         freeze = load(run / "source-freeze.json")
         inputs = freeze["inputs"]
         require(freeze["source_stable"] is True and freeze["status"] == "passed"
@@ -330,6 +357,7 @@ def merge(args):
         else:
             require(summary["native_api_migrations_exit_code"] is None and not directory.exists(),
                     "unexpected duplicate native API run")
+    report_timing(data.get("estimate"), elapsed, slots)
     total = sum(map(len, data["files"].values()))
     print(f"Both shards passed runner gates. Business cases: {total - skipped} passed, {skipped} skipped (including fixme).")
 

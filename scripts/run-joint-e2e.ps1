@@ -6000,6 +6000,23 @@ $serviceTraceLines | Set-Content -Path $serviceTracesReport -Encoding UTF8
 # exempt a skipped case from runtime skip enforcement.
 $scenariosReport = Join-Path $jointDir "scenarios.md"
 $junitPath = Join-Path $jointDir "junit.xml"
+$chromeWorkerSlots = $null
+$chromeWorkerProcesses = $null
+$receiptPath = Join-Path $jointDir "diagnostics/playwright/private-capture-receipts.json"
+if (Test-Path -LiteralPath $receiptPath -PathType Leaf) {
+    try {
+        $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+        $slots = $receipt["chrome_worker_slots"]
+        $processes = $receipt["chrome_worker_processes"]
+        if (($slots -is [long] -or $slots -is [int]) -and ($processes -is [long] -or $processes -is [int]) -and
+            $slots -gt 0 -and $processes -ge $slots) {
+            $chromeWorkerSlots = $slots
+            $chromeWorkerProcesses = $processes
+        }
+    } catch {
+        Write-Warning "Chrome worker counts unavailable. Timing history will be workload only."
+    }
+}
 $gapTodosPath = Join-Path $repoRoot "_cotest_gap_todos.md"
 $fixmeChecklistPath = Join-Path $repoRoot "docs\fixme-promotion-checklist.md"
 
@@ -6629,6 +6646,8 @@ $summary = [pscustomobject]@{
     native_api_migrations_exit_code = $nativeApiMigrationExitCode
     native_api_prebuild = [bool]$PrebuildNativeApi
     phase_seconds = $phaseSeconds
+    chrome_worker_slots = $chromeWorkerSlots
+    chrome_worker_processes = $chromeWorkerProcesses
     coland_runtime = $startedColandRuntime
     coland_image = if ($startedColandRuntime -eq "docker") { $ColandImage } else { $null }
     server_count = $ServerCount

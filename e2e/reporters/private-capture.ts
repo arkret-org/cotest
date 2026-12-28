@@ -37,6 +37,8 @@ function protectTransportError(error: TestError | undefined) {
 export default class PrivateCaptureReporter implements Reporter {
   private roots: string[] = [];
   private failures = 0;
+  private readonly chromeWorkers = new Set<number>();
+  private readonly chromeSlots = new Set<number>();
   private sourceRoot: string | undefined;
   private failureSourcesPath: string | undefined;
   private readonly receipts: Array<{ test_id: string; bytes: number; sha256: string }> = [];
@@ -46,6 +48,8 @@ export default class PrivateCaptureReporter implements Reporter {
   onBegin(config: FullConfig) {
     this.roots = [...new Set(config.projects.map(project => path.resolve(project.outputDir)))];
     this.failures = 0;
+    this.chromeWorkers.clear();
+    this.chromeSlots.clear();
     this.receipts.length = 0;
     this.sourceRoot = realpathSync(config.configFile ? path.dirname(config.configFile) : config.rootDir);
     mkdirSync(this.options.outputFolder, { recursive: true });
@@ -71,6 +75,11 @@ export default class PrivateCaptureReporter implements Reporter {
     protectTransportError(error);
   }
   onTestEnd(test: TestCase, result: TestResult) {
+    // Replacement workers get a new workerIndex but reuse a parallelIndex.
+    if (result.workerIndex >= 0 && result.parallelIndex >= 0 && test.parent.project()?.name === "chrome") {
+      this.chromeWorkers.add(result.workerIndex);
+      this.chromeSlots.add(result.parallelIndex);
+    }
     for (const error of result.errors) protectTransportError(error);
     if (this.failureSourcesPath && ["failed", "timedOut", "interrupted"].includes(result.status)) {
       // Export only verified source locations and fixed counters immediately.
@@ -141,6 +150,8 @@ export default class PrivateCaptureReporter implements Reporter {
   async onEnd() {
     mkdirSync(this.options.outputFolder, { recursive: true });
     writeFileSync(path.join(this.options.outputFolder, "private-capture-receipts.json"), JSON.stringify({
+      chrome_worker_processes: this.chromeWorkers.size,
+      chrome_worker_slots: this.chromeSlots.size,
       disposed: this.receipts, rejected_attachments: this.failures,
       boundary: "Discard automatic page context and omit private step parameters, signed header values and secret JSON values before retained report export. Preserve assertion outcomes and source locations.",
     }, null, 2) + "\n");
