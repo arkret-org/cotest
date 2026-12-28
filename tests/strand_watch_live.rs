@@ -157,3 +157,9 @@ async fn sidecar_controller_add_refuses_a_changed_reader_set() -> Result<()> {
 async fn sidecar_controller_add_refuses_a_fenced_device_generation() -> Result<()> {
     cotest::scenarios::sidecar_authority_live::device_claims::run_generation_change().await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn sidecar_controller_add_refuses_a_target_revoked_after_claim() -> Result<()> {
+    cotest::scenarios::sidecar_authority_live::device_claims::run_target_revocation().await
+}

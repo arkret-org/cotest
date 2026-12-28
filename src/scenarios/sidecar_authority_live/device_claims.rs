@@ -96,6 +96,14 @@ async fn refused(
             problem.diagnostic_code()
         );
     }
+    if code == ErrorCode::CapabilityDenied {
+        ensure!(
+            problem.diagnostic_code() == "capability_denied"
+                && !problem.extensions.contains_key("reason_code"),
+            "{label}: unexpected target-device reason {}",
+            problem.diagnostic_code()
+        );
+    }
     let after = durable_state(url).await?;
     for (table, rows) in before.as_object().context("durable cut")? {
         ensure!(&after[table] == rows, "{label}: changed {table}");
@@ -115,6 +123,10 @@ pub async fn run_generation_change() -> Result<()> {
     crate::harness::heap_future(|| exercise(Change::Generation)).await
 }
 
+pub async fn run_target_revocation() -> Result<()> {
+    crate::harness::heap_future(|| exercise(Change::RevokeTarget)).await
+}
+
 pub async fn run_add_replay() -> Result<()> {
     crate::harness::heap_future(|| exercise(Change::LostAdd)).await
 }
@@ -124,6 +136,52 @@ enum Change {
     LostAdd,
     Reader,
     Generation,
+    RevokeTarget,
+}
+
+async fn revoke_target(
+    coauth: &MockCoauthIntrospectionServer,
+    controller: &Member,
+    target: &Member,
+    sidecar: &RealmId,
+) -> Result<()> {
+    use arkret_http_client::{Auth, Client, DpopAuth};
+
+    use crate::harness::ClientSession;
+    use crate::scenarios::device_revoke_live::{DeviceAuthor, create};
+
+    let ClientSession::Canonical { grant, signing_key } = controller.client.session() else {
+        bail!("device revocation requires the controller's bound grant");
+    };
+    // The Station client is pinned to a different port. DeviceAuthor checks
+    // this issuer against the Station description before requesting approval.
+    let origin: url::Url = coauth.origin().parse()?;
+    ensure!(origin.scheme() == "http" && origin.host_str() == Some("127.0.0.1"));
+    let port = origin.port().context("missing fixture authority port")?;
+    let key = signing_key.clone();
+    let authority = Client::builder(origin)
+        .allow_insecure_localhost()
+        .loopback_service_discovery("127.0.0.1", port)?
+        .auth(Auth::Dpop(DpopAuth::with_dpop_token(
+            grant.clone(),
+            move |request| {
+                garth::session::dpop::build_http_dpop_proof(request, &key)
+                    .map_err(|error| arkret_http_client::Error::Protocol(error.to_string()))
+            },
+        )))
+        .build()?;
+    let author = DeviceAuthor::from_client(&controller.client)?.with_approval_client(authority);
+    let revoke = author.revoke(target.device.as_str()).await?;
+    create(&controller.client, &revoke).await?;
+
+    // Only the target lost authority. The original sender still has its
+    // live leaf and the group has not advanced since the allocation.
+    let current = controller.client.sdk().sidecar_get(sidecar).await?;
+    ensure!(
+        current.mls_context.current_controller_device_ready && current.mls_context.epoch == 0,
+        "revoking the unjoined Device also changed the controller's Sidecar readiness"
+    );
+    Ok(())
 }
 
 async fn exercise(change: Change) -> Result<()> {
@@ -397,6 +455,11 @@ async fn exercise(change: Change) -> Result<()> {
                 "device generation change",
                 ErrorCode::EndpointRevokedOrFenced,
             )
+        }
+        Change::RevokeTarget => {
+            crate::harness::heap_future(|| revoke_target(&coauth, &controller, &target, &sidecar))
+                .await?;
+            ("target revoked after claim", ErrorCode::CapabilityDenied)
         }
     };
     let before = durable_state(url).await?;
