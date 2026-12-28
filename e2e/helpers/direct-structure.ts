@@ -326,19 +326,24 @@ async function realTyping(page: Page, realm: string, strand: string, typing: boo
       group_id: string; epoch: number; sender_actor_id: unknown; sender_device_id: string;
       error?: string; failure_stage?: string;
     } | undefined;
+  let freshnessRefusals = 0;
   try {
-  await expect.poll(async () => {
-    result = await page.evaluate(async ({ realm, strand, typing }) => JSON.parse(await
-      (window as any).__inkson_signal_sender_evidence(realm, strand, typing)), { realm, strand, typing });
-    // This gate runs before encryption or dispatch. Once send starts, retain
-    // its one actual result so an unknown outcome cannot create another Signal.
-    return !(result?.error === "real_signal_send_unavailable"
-      && result.failure_stage === "blocklist_freshness");
-  }, { timeout: 30_000 }).toBe(true);
-  if (!result) throw new Error("Signal producer did not return its actual result");
-  expect(result, "actual Signal producer must pass its local gates and complete the authenticated send")
-    .toMatchObject({ accepted: true });
-  return result;
+    // Account reconnect can wait 60 s plus jitter. As for Presence, allow
+    // one reconnect and catch-up before starting the separate delivery clock.
+    await expect.poll(async () => {
+      result = await page.evaluate(async ({ realm, strand, typing }) => JSON.parse(await
+        (window as any).__inkson_signal_sender_evidence(realm, strand, typing)), { realm, strand, typing });
+      // Only this refusal is known to precede encryption and dispatch.
+      // Do not retry any send attempt, even when its outcome is unknown.
+      if (result?.error !== "real_signal_send_unavailable"
+        || result.failure_stage !== "blocklist_freshness") return true;
+      freshnessRefusals++;
+      return false;
+    }, { timeout: 90_000 }).toBe(true);
+    if (!result) throw new Error("Signal producer did not return its actual result");
+    expect(result, "actual Signal producer must pass its local gates and complete the authenticated send")
+      .toMatchObject({ accepted: true });
+    return result;
   } finally {
     page.off("request", onRequest);
     page.off("response", onResponse);
@@ -349,6 +354,7 @@ async function realTyping(page: Page, realm: string, strand: string, typing: boo
     const failureStage = result?.failure_stage;
     await writeFile(file, JSON.stringify({ started_at: startedAt, finished_at: Date.now(),
       failure_stage: failureStage && stages.has(failureStage) ? failureStage : null,
+      blocklist_freshness_refusals: freshnessRefusals,
       actual_envelope_digest: result?.envelope_digest ?? null, transports }));
     await test.info().attach("signal-public-send-timing", { path: file, contentType: "application/json" });
   }
