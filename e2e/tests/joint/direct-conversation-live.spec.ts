@@ -18,12 +18,13 @@ import { colandBaseUrl } from "../../helpers/env";
 
 import { boundDirectComposer, captureDirectMainMessages, directStructureLifecycleGate, flatTopicChats } from "../../helpers/direct-structure";
 
-const crossStationDirectTimeout = 1_500_000;
+const fullDirectTimeout = 1_500_000;
 
 function directConversationCase(mode: "normal" | "interrupted" | "offline" | "lost" | "logout" | "account" | "withdrawal" | "leave", remoteBob = false) {
 return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture; request: APIRequestContext; browser: Browser }) => {
-  // Cross-Station checks additionally prove each accepted cut at the peer.
-  test.setTimeout(remoteBob ? crossStationDirectTimeout : mode === "normal" ? 1_200_000 : 480_000);
+  // Both full flows include device pairing, cold reloads and the final
+  // return to the main Chat on each page. Keep each step's own deadline.
+  test.setTimeout(remoteBob || mode === "normal" ? fullDirectTimeout : 480_000);
   // A Contact pair must establish its own Direct Conversation without any
   // pre-existing shared Realm. Exercise only the two account prerequisites.
   const { alicePage, bobPage, aliceSession, bobSession } = jointUsers;
