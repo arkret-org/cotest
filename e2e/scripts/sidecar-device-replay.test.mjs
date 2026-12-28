@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import { deviceClaimEvidence, verifyDeviceClaimReplay } from "../helpers/sidecar-device-replay.ts";
+
+// Exercise only the observer's comparisons. The live case obtains both signed
+// outcomes from the real Station and leaves signature verification to Inkson.
+const marker = "private-fixture-must-not-appear";
+const owner = { principal_id: "controller", station_id: "home" };
+const actor = { kind: "account", account_id: owner };
+const endpoint = { kind: "device", device_id: "second" };
+const view = {
+  sidecar: { id: "sidecar", controller_account_id: owner },
+  mls_context: { genesis_event_id: "genesis", epoch: "1", mls_group_id: "group" },
+};
+const scope = { kind: "realm", realm_id: view.sidecar.id };
+const receipt = { claim_request_token: marker, claim_id: "claim", keypackage_ref: "package", authorization_event_id: "target" };
+const consume = (changes = {}) => ({ postDataBuffer: () => Buffer.from(JSON.stringify({ ...receipt, ...changes })) });
+function exchange(dpop, { changedBody, changedReply, leak, wrongKey } = {}) {
+  const body = Buffer.from(JSON.stringify({
+    claim_request_token: marker, target_account_id: owner, requester_account_id: owner,
+    claim_kind: "realm_membership", intended_scope: scope, mls_group_id: "group",
+    service_binding: { source_id: "home", destination_id: "home" }, target_device_ids: ["second"],
+    requester_authorization: { kind: "device", requester_device_id: "first", device_authorize_event_id: "first-key",
+      signature: { signature: changedBody ? "resigned" : marker } },
+    sidecar_device_allocation: { device_generation: 1, device_authorize_event_id: "target",
+      genesis_event_id: "genesis", epoch: "1", base_group_state_event_id: "base" },
+  }));
+  const request_digest = "sha256:" + createHash("sha256").update(body).digest("hex");
+  const binding = { claim_id: "claim", keypackage_ref: "package", authorization_event_id: "target", actor_id: actor, endpoint };
+  const result = Buffer.from(JSON.stringify({
+    claims: [{ ...binding, keypackage: marker, claim_attestation: {
+      ...binding, intended_scope: scope, mls_group_id: "group", request_digest, signature: marker,
+      claim_request_token: marker, ...(leak ? { permission_commit_id: marker } : {}),
+    } }],
+    claim_receipt: { request_digest, claim_request_token: marker, claims_digest: "batch",
+      source_id: "home", destination_id: "home", signature: changedReply ? "resigned" : marker },
+  }));
+  return deviceClaimEvidence({ postDataBuffer: () => body,
+    headers: () => ({ dpop, "idempotency-key": wrongKey ? "different" : marker }) }, result, view, "first", "second");
+}
+
+test("exact original, receipt and recipient consumption require fresh transport proof", () => {
+  const first = exchange("one");
+  const replay = exchange("two");
+  verifyDeviceClaimReplay(first, replay, consume());
+  assert.ok(!JSON.stringify(first).includes(marker));
+  assert.throws(() => verifyDeviceClaimReplay(first, first, consume()), /fresh DPoP/);
+  for (const change of [{ changedBody: true }, { changedReply: true }]) {
+    assert.throws(() => verifyDeviceClaimReplay(first, exchange("two", change), consume()), /frozen bytes/);
+  }
+  for (const field of Object.keys(receipt)) {
+    assert.throws(() => verifyDeviceClaimReplay(first, replay, consume({ [field]: "other" })), /consumption/);
+  }
+});
+
+test("wrong idempotency or exposed allocation fields fail without logging originals", () => {
+  for (const change of [{ wrongKey: true }, { leak: true }]) {
+    assert.throws(() => exchange("one", change), error =>
+      error.message.startsWith("Sidecar device claim mismatch") && !error.message.includes(marker));
+  }
+});

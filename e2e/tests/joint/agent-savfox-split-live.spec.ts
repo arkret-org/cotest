@@ -1,6 +1,7 @@
 import { prepareAccountStreamOutage, cutAccountStream } from "../../helpers/account-stream-outage";
 import { saveSavfoxChannel, verifySavfoxListener } from "../../helpers/agent-sidecar-product-ui";
 import { accountRow, withDiscussionUsersPanel } from "../../helpers/product-locators";
+import { deviceAllocationCounts, deviceClaimEvidence, verifyDeviceClaimReplay } from "../../helpers/sidecar-device-replay";
 import { publicScreenshot } from "../../helpers/screenshots";
 import { expectPlaintextMessage, renderedMessageId } from "../../helpers/message-evidence";
 import { openCardMembers } from "../../helpers/kanban-product-ui";
@@ -735,19 +736,26 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
 
         // Only the already effective device can approve a new reader. A
         // cancelled preview cannot allocate a package or change the epoch.
-        const claims: Request[] = [];
+        let claimCount = 0;
+        const target = secondControllerFlow.deviceId;
+        const station = new URL(colandBaseUrl()).origin;
+        const isLocalClaim = (url: URL) => url.origin === station && url.pathname === KEYPACKAGES_CLAIM_PATH;
+        const isDeviceClaim = (req: Request) => req.method() === "POST" && isLocalClaim(new URL(req.url()))
+          && req.postDataJSON()?.intended_scope?.realm_id === sidecarId
+          && req.postDataJSON()?.target_device_ids?.[0] === target;
         const observeClaim = (req: Request) => {
           if (req.method() === "POST" &&
-              new URL(req.url()).pathname === "/_arkret/self/keys/keypackages/claim" &&
+              new URL(req.url()).pathname === KEYPACKAGES_CLAIM_PATH &&
               req.postDataJSON()?.intended_scope?.realm_id === sidecarId) {
-            claims.push(req);
+            claimCount++;
           }
         };
         inkson.on("request", observeClaim);
         try {
-          const target = secondControllerFlow.deviceId;
           const before = await readSidecarCurrent(request, jointRealm, sidecarId);
           expect(before.mls_context.current_controller_device_ready).toBe(true);
+          const inspect = (req: Request, bytes: Buffer) =>
+            deviceClaimEvidence(req, bytes, before, jointRealm.alice.deviceId, target);
           await withDiscussionUsersPanel(inkson, async panel => {
             const review = async () => {
               await panel.locator(".sidecar-devices-open").click();
@@ -763,11 +771,53 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             await review();
             await panel.locator(".sidecar-device-cancel").click();
             await review();
-            expect(claims).toHaveLength(0);
+            expect(claimCount).toBe(0);
             expect((await readSidecarCurrent(request, jointRealm, sidecarId)).mls_context).toEqual(before.mls_context);
-            const [consumed] = await Promise.all([
+            const cancelled = await deviceAllocationCounts(station, before, target);
+            expect(cancelled).toEqual({ allocated: 0, consumed: 0, matching: 0 });
+
+            // Let H commit the allocation. Discard its successful answer before
+            // the browser can start Add. The second attempt must come from the
+            // owner's normal review UI and reach H without route interception.
+            const lost: ReturnType<typeof inspect>[] = [];
+            const dropReceipt = async (route: Route) => {
+              const req = route.request();
+              if (!isDeviceClaim(req) || lost.length) return route.fallback();
+              const upstream = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
+                .catch(() => { throw new Error("Owner device claim did not reach H"); });
+              try {
+                expect(upstream.status()).toBe(200);
+                lost.push(inspect(req, await upstream.body()));
+              } finally {
+                await route.abort("failed");
+                await upstream.dispose();
+              }
+            };
+            await inkson.route(isLocalClaim, dropReceipt);
+            try {
+              await Promise.all([
+                inkson.waitForEvent("requestfailed", { predicate: isDeviceClaim, timeout: 90_000 }),
+                panel.locator(".sidecar-device-confirm").click(),
+              ]);
+              await expect(panel.locator(".sidecar-device-status"))
+                .toHaveText("Could not confirm the addition. Check devices and readers again.", { timeout: 90_000 });
+            } finally {
+              await inkson.unroute(isLocalClaim, dropReceipt);
+            }
+            expect(lost.length).toBe(1);
+            expect(claimCount).toBe(1);
+            const first = lost[0];
+            const reserved = await deviceAllocationCounts(station, before, target, first.packageRef);
+            expect(reserved).toEqual({ allocated: 1, consumed: 0, matching: 1 });
+            expect((await readSidecarCurrent(request, jointRealm, sidecarId)).mls_context).toEqual(before.mls_context);
+            await expect(secondCard.page().locator(".sidecar-security-state")).toHaveText("Reconciling access");
+            await review();
+            expect(claimCount).toBe(1);
+            const [replayed, consumed] = await Promise.all([
+              inkson.waitForResponse(response => isDeviceClaim(response.request()), { timeout: 180_000 }),
               secondCard.page().waitForResponse(response => {
-                if (new URL(response.url()).pathname !== "/_arkret/self/keys/keypackages/consume" ||
+                const url = new URL(response.url());
+                if (url.origin !== station || url.pathname !== "/_arkret/self/keys/keypackages/consume" ||
                     response.request().method() !== "POST" || !response.ok()) return false;
                 const receipt = response.request().postDataJSON();
                 return receipt?.effective_scope?.realm_id === sidecarId &&
@@ -775,25 +825,27 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
               }, { timeout: 180_000 }),
               panel.locator(".sidecar-device-confirm").click(),
             ]);
-            expect(claims).toHaveLength(1);
-            const original = claims[0]!.postDataJSON();
-            expect(original.target_device_ids).toEqual([target]);
-            expect(original.target_account_id).toEqual(jointRealm.aliceSession.accountId);
-            expect(original.target_agent_account_id).toBeUndefined();
-            expect(original.leaf_allocation).toBeUndefined();
-            expect(original.target_membership_commit_id).toBeUndefined();
-            const allocation = original.sidecar_device_allocation;
-            expect(allocation.genesis_event_id).toBe(before.mls_context.genesis_event_id);
-            expect(allocation.epoch).toBe(before.mls_context.epoch);
-            expect(allocation.device_generation).toBeGreaterThan(0);
+            expect(replayed.status()).toBe(200);
+            const retry = inspect(replayed.request(), await replayed.body());
+            verifyDeviceClaimReplay(first, retry, consumed.request());
+            const installed = await deviceAllocationCounts(station, before, target, first.packageRef);
+            expect(installed).toEqual({ allocated: 1, consumed: 1, matching: 1 });
             const receipt = consumed.request().postDataJSON();
-            expect(receipt.claim_request_token).toBe(original.claim_request_token);
-            expect(receipt.authorization_event_id).toBe(allocation.device_authorize_event_id);
             expect(BigInt(uint64Decimal(receipt.mls_epoch))).toBe(BigInt(uint64Decimal(before.mls_context.epoch)) + 1n);
             const after = await readSidecarCurrent(request, jointRealm, sidecarId);
             expect(after.mls_context.epoch).toBe(receipt.mls_epoch);
             expect(after.current_permissions).toEqual(before.current_permissions);
             expect(after.effective_endpoints).toEqual(before.effective_endpoints);
+            expect(claimCount).toBe(2);
+            await testInfo.attach("sidecar-device-claim-replay", {
+              body: JSON.stringify({
+                claimCount, cancelled, reserved, installed, dropped: lost.length,
+                sameRequest: first.command === retry.command,
+                sameResponse: first.outcome === retry.outcome,
+                freshTransportProof: first.transport !== retry.transport,
+              }),
+              contentType: "application/json",
+            });
           });
         } finally {
           inkson.off("request", observeClaim);
