@@ -200,6 +200,161 @@ async fn worker(dir: &Path, phase: &str) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn check_session(
+    claims: &arkret_models_identity::SessionGrantMetadata,
+    agent: &AgentRuntimeSession,
+    source: &RealmId,
+    writable: bool,
+) -> Result<()> {
+    let scope = claims
+        .scope_details
+        .as_ref()
+        .context("Agent content ceiling")?;
+    let project = std::slice::from_ref(source);
+    ensure!(
+        claims.account_id == agent.agent_account
+            && scope.controller_principal_id == agent.controller_account.principal_id
+            && scope.agent_key_authorization_ref == agent.key_authorization
+            && scope.realm_ids.as_slice() == project
+            && scope.resources.realm_ids.as_slice() == project
+            && scope.strand_ids.is_empty()
+            && scope.resources.strand_ids.is_empty()
+            && scope.constraints.allowed_strand_ids.is_none()
+            && scope.capability_grant_refs.is_empty(),
+        "private session lacks the exact owner, key or source project binding"
+    );
+    let includes = |action: &str| claims.scopes.iter().any(|scope| scope == action);
+    ensure!(
+        !includes("ak.message.create")
+            && includes(arkret_wire::CapabilityActionId::SIDECAR_WRITE) == writable,
+        "private write ceiling does not match current Sidecar admission"
+    );
+    for required in [
+        "ak.event.read",
+        ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
+        ServiceOperationId::SELF_KEYS_BACKUP_READ_LIST_V1,
+        ServiceOperationId::SELF_KEYS_BACKUP_RESOURCE_REPLACE_V1,
+    ] {
+        ensure!(includes(required), "Agent session lacks {required}");
+    }
+    Ok(())
+}
+
+fn require_root_denial<T>(
+    response: Result<T, arkret_http_client::Error>,
+    phase: &str,
+) -> Result<()> {
+    match response {
+        Err(arkret_http_client::Error::Api { status, error, .. }) => {
+            ensure!(
+                status == 403
+                    && error.error_code() == Some(arkret_wire::ErrorCode::CapabilityDenied)
+                    && error.diagnostic_code() == "capability_denied",
+                "{phase}: unexpected root refusal {status} {}",
+                error.diagnostic_code()
+            );
+            Ok(())
+        }
+        Err(_) => bail!("{phase}: missing authenticated root refusal"),
+        Ok(_) => bail!("{phase}: read-only session received private root inputs"),
+    }
+}
+
+struct PendingFirstWriter<'a> {
+    context_path: &'a Path,
+    deployment: &'a crate::harness::deployment::ActualAgentDeployment,
+    enrollment: &'a Event,
+    actions: &'a [&'a str],
+}
+
+#[async_trait::async_trait(?Send)]
+impl JoinObserver for PendingFirstWriter<'_> {
+    async fn before_consume(
+        &self,
+        controller: &Member,
+        agent: &AgentRuntimeSession,
+        _controller_group: &mut arkret::ArkretMlsGroup,
+        agent_group: &mut arkret::ArkretMlsGroup,
+        accepted: &arkret_wire::CommittedEventFullView,
+        durable_state_path: &Path,
+    ) -> Result<()> {
+        let sidecar = accepted.event.require_realm_id()?;
+        let source = self.enrollment.require_realm_id()?;
+        let view = controller.client.sdk().sidecar_get(&sidecar).await?;
+        ensure!(
+            sidecar != source
+                && view.sidecar.id == sidecar
+                && view.sidecar.source_realm_id == source
+                && view.sidecar.controller_account_id == controller.account,
+            "private Add does not match the owner and source project"
+        );
+        let [permission] = view
+            .current_permissions
+            .as_deref()
+            .context("missing owner permissions")?
+        else {
+            bail!("expected one selected Agent before consume")
+        };
+        ensure!(
+            permission.agent_account_id == agent.agent_account
+                && permission.agent_join_event_id == self.enrollment.event_id
+                && permission.permission_commit_id.is_some()
+                && permission.reply_allowed,
+            "missing current private reply permission for the enrolled Agent"
+        );
+        // Sidecar §6.1 permits the owner to send once Welcome is durably queued.
+        // The recipient still has no business write authority before consume.
+        ensure!(
+            durable_state_path.is_file(),
+            "Welcome not persisted before consume"
+        );
+        let [recipient] = view.effective_endpoints.as_slice() else {
+            bail!("expected exactly one queued recipient for the owner")
+        };
+        ensure!(
+            recipient.agent_account_id == agent.agent_account
+                && recipient.admission_generation == permission.admission_generation
+                && recipient.authorization_event_ref == agent.key_authorization
+                && recipient.endpoint
+                    == (arkret_wire::EndpointId::AgentRuntime {
+                        verification_method: agent.verification_method.clone(),
+                    })
+                && recipient.history_floor == accepted.commit.stream_position,
+            "owner send target does not match the accepted Add and current Agent key"
+        );
+        // The joining endpoint can read the signed creation during the
+        // handshake. Retain only the verified public coordinates here. After
+        // consume its history floor may hide position zero again.
+        let context = heap_future(|| {
+            crate::harness::content::root_context(
+                &agent.runtime,
+                agent_group,
+                &accepted.event.event_id,
+            )
+        })
+        .await
+        .context("verify Sidecar creation and roster before consume")?;
+        persist(self.context_path, &context)?;
+        // Request exactly the later writer's actions while the same Add still
+        // lacks its consume. Service operations alone cannot expose a root.
+        let (pending, claims) = heap_future(|| {
+            content_direct_evidence::issue(self.deployment, agent, self.actions, &source)
+        })
+        .await?;
+        check_session(&claims, agent, &source, false)?;
+        let own = pending
+            .sdk()
+            .own_station_result_client()?
+            .context("pending Agent issuer")?;
+        let query = SidecarBackupPrepareQuery { realm_id: sidecar };
+        require_root_denial(
+            heap_future(|| own.prepare_sidecar_backup(&query)).await,
+            "before Welcome consume",
+        )?;
+        Ok(())
+    }
+}
+
 pub(super) async fn join_and_publish(
     deployment: crate::harness::deployment::ActualAgentDeployment,
     controller: Member,
@@ -223,41 +378,43 @@ pub(super) async fn join_and_publish(
     let query = SidecarBackupPrepareQuery {
         realm_id: sidecar_id.clone(),
     };
-    ensure!(
-        matches!(
-            heap_future(|| own.prepare_sidecar_backup(&query)).await,
-            Err(arkret_http_client::Error::Api { status: 403, .. })
-        ),
-        "pending Agent received the root inputs"
-    );
+    require_root_denial(
+        heap_future(|| own.prepare_sidecar_backup(&query)).await,
+        "before Add",
+    )?;
+    let journal = tempfile::tempdir()?;
+    let context_path = journal.path().join("accepted-root-context");
+    let pending = PendingFirstWriter {
+        context_path: &context_path,
+        deployment: &deployment,
+        enrollment: &enrollment,
+        actions: &actions,
+    };
     let (state, receiver) = heap_future(|| {
         private_reply::join_agent_and_consume(
             &controller,
             &agent,
             &mut group,
             &genesis,
-            None,
+            Some(&pending),
             true,
             true,
         )
     })
     .await?;
     let source_realm = enrollment.require_realm_id()?;
+    ensure!(state.event.scope_ref == genesis.scope_ref && sidecar_id != &source_realm);
+    require_root_denial(
+        heap_future(|| own.prepare_sidecar_backup(&query)).await,
+        "after consume with original session",
+    )?;
     let (write, claims) = heap_future(|| {
         content_direct_evidence::issue(&deployment, &agent, &actions, &source_realm)
     })
     .await?;
-    for required in [
-        "ak.message.create",
-        ServiceOperationId::SELF_KEYS_BACKUP_READ_LIST_V1,
-        ServiceOperationId::SELF_KEYS_BACKUP_RESOURCE_REPLACE_V1,
-    ] {
-        ensure!(
-            claims.scopes.iter().any(|scope| scope == required),
-            "effective Agent session lacks {required}"
-        );
-    }
+    check_session(&claims, &agent, &source_realm, true)?;
     agent.runtime = write;
+    let basis: ContentRootContext = read(&context_path)?;
     heap_future(move || {
         run(
             deployment,
@@ -265,7 +422,7 @@ pub(super) async fn join_and_publish(
             agent,
             receiver,
             state,
-            (enrollment, strand),
+            (enrollment, strand, basis),
         )
     })
     .await
@@ -328,7 +485,8 @@ async fn reject_other_root_inputs(
             "H did not refuse wrong {label}"
         );
     }
-    let mut mixed = serde_json::to_value(accepted_shape)?;
+    let mut mixed =
+        serde_json::to_value(accepted_shape.upload_for_path(&accepted_shape.backup_id)?)?;
     let items = mixed["contents"]
         .as_array_mut()
         .context("signed root index")?;
@@ -367,13 +525,57 @@ async fn reject_other_root_inputs(
     Ok(())
 }
 
+// Freeze the fixture's independent expectation at publication. The new
+// device only gets a verification key from the owner's unlock response.
+async fn publication_signer(
+    station: &ArkretServer,
+    controller: &Member,
+    agent: &AgentRuntimeSession,
+    packet: &KeyBackup,
+) -> Result<arkret_models_applet::DepositSignerKey> {
+    let original = controller
+        .client
+        .sdk()
+        .committed_event_get(&agent.key_authorization)
+        .await?;
+    let arkret_wire::CommittedEventView::Full(full) = &original else {
+        bail!("missing accepted Agent key authorization at publication")
+    };
+    super::super::pcr_originals::verify_control(full, agent, &controller.key.verifying_key())?;
+    crate::scenarios::human_device_producer_live::ensure_commit_signed_by(&full.commit, station)?;
+    let payload = AgentKeyAuthorizePayload::try_from(&full.event)?;
+    ensure!(
+        full.event.event_id == agent.key_authorization
+            && payload.agent_id == agent.agent_account.principal_id
+            && payload.accountable_principal_id == controller.account.principal_id
+            && payload.public_key.verification_method == agent.verification_method
+            && payload.public_key.key.as_str()
+                == arkret_canonical::base64url_encode(agent.runtime_key.verifying_key().as_bytes())
+            && packet
+                .signature_proof
+                .agent_authorization_event_ref
+                .as_ref()
+                == Some(&full.event.event_id)
+            && packet.signature_proof.verification_method == payload.public_key.verification_method,
+        "deposit signer differs from the original Agent authorization"
+    );
+    Ok(arkret_models_applet::DepositSignerKey {
+        backup_id: packet.backup_id.clone(),
+        agent_account_id: agent.agent_account.clone(),
+        agent_authorization_event_ref: full.event.event_id.clone(),
+        agent_authorization_commit_id: full.commit.commit_id.clone(),
+        verification_method: payload.public_key.verification_method,
+        public_key_base64url: payload.public_key.key,
+    })
+}
+
 async fn run(
     mut deployment: crate::harness::deployment::ActualAgentDeployment,
     controller: Member,
     agent: AgentRuntimeSession,
     receiver: arkret::ArkretMlsGroup,
     state: arkret_wire::CommittedEventFullView,
-    (enrollment, strand): (Event, arkret_wire::StrandId),
+    (enrollment, strand, basis): (Event, arkret_wire::StrandId, ContentRootContext),
 ) -> Result<()> {
     let scope = state.event.scope_ref.clone();
     let ScopeRef::Realm { realm_id: sidecar } = &scope else {
@@ -387,10 +589,16 @@ async fn run(
     let query = SidecarBackupPrepareQuery {
         realm_id: sidecar.clone(),
     };
-    let basis = heap_future(|| {
-        crate::harness::content::root_context(runtime, &receiver, &state.event.event_id)
-    })
-    .await?;
+    receiver.verify_installed_historical_base(&state, &state.event.event_id)?;
+    basis.validate()?;
+    ensure!(
+        basis.group_state_ref == state.event.event_id
+            && basis.effective_scope == scope
+            && basis.epoch == receiver.epoch()
+            && basis.cipher_suite == receiver.group_ciphersuite_canonical_id()?
+            && basis.backup_strategy_ref == sidecar.event_id(),
+        "retained handshake context differs from the installed private group"
+    );
     let prepared = heap_future(|| own.prepare_sidecar_backup(&query))
         .await
         .context("effective Agent first root preparation")?;
@@ -423,6 +631,9 @@ async fn run(
         .await?;
     ensure!(packet.actor_id == ActorId::account(controller.account.clone()));
     packet.validate_deposit_author(&agent.agent_account)?;
+    let signer =
+        heap_future(|| publication_signer(&deployment.station, &controller, &agent, &packet))
+            .await?;
     let dir = tempfile::tempdir()?;
     let dirpath = dir.path();
     persist(&dirpath.join("root-packet"), &packet)?;
@@ -432,15 +643,16 @@ async fn run(
         .map_err(|e| anyhow::anyhow!("runtime test keystore entropy: {e}"))?;
     persist(&dirpath.join("vault-master"), &*master)?;
     persist(&dirpath.join("signing-seed"), &agent.runtime_key.to_bytes())?;
-    let idempotency = format!(
-        "arkret-key-backup-{}",
-        arkret_canonical::canonical_sha256(&packet)?.trim_start_matches("sha256:")
-    );
+    // Match KeyBackupClient's complete PUT unit. Only the protected path
+    // carries the backup ID, and this deposit never activates a new series.
+    let upload = packet.upload_for_path(&packet.backup_id)?;
+    let digest = arkret_canonical::canonical_sha256(&(&packet, None::<Event>))?;
+    let idempotency = format!("arkret-key-backup-{}", digest.trim_start_matches("sha256:"));
     crate::harness::withhold_station_receipt(
         runtime
             .put(&format!("/_arkret/self/keys/backups/{}", packet.backup_id))
             .header("idempotency-key", idempotency)
-            .canonical_json(&packet)?,
+            .canonical_json(&upload)?,
     )
     .await?;
     let frozen_packet: KeyBackup = read(&dirpath.join("root-packet"))?;
@@ -533,7 +745,7 @@ async fn run(
         &arkret_signatures::EventProofBuilder::new().envelope_bytes(&first)?,
         &producer.actor_id,
         &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-            bytes: agent.runtime_key.verifying_key().to_bytes().to_vec(),
+            bytes: arkret_canonical::base64url_decode(signer.public_key_base64url.as_str())?,
         },
         suite,
     )?;
@@ -621,6 +833,7 @@ async fn run(
         .to_owned();
     let stream = serde_json::to_value(arkret_wire::StreamRef::from_scope(&scope, None)?)?;
     let subject = ActorId::account(agent.controller_account.clone()).to_string();
+    let recovery_database = database.clone();
     let counts = tokio::task::spawn_blocking(move || -> Result<(i64, i64)> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         let row = db.query_one(
@@ -640,9 +853,7 @@ async fn run(
         "[agent-first] after cold H and client restart original body recovered; replay returned original {}; revoked send {status}; messages={}, backups={}",
         commit.commit_id, counts.0, counts.1
     );
-    let principal = controller.client.principal.as_ref().context("controller")?;
-    let mnemonic =
-        arkret::identity_root::format_bip39_identity_recovery_mnemonic(&principal.root_key_seed)?;
+    let mnemonic = deployment.controller_recovery_words;
     let fixture = crate::scenarios::_helpers::canonical_api::CanonicalApiFixture::from_owned(
         deployment.station,
         deployment.controller,
@@ -652,17 +863,47 @@ async fn run(
     );
     let sibling = heap_future(|| fixture.pair_sibling()).await?;
     ensure!(sibling.device_id != controller.client.device_id);
-    let verifier = agent.runtime_key.verifying_key();
-    let opened = heap_future(|| {
-        recover_on_new_device(&sibling, &recovered, &mnemonic, producer, None, &verifier)
+    for read in [DepositRead::ById, DepositRead::ByOriginal] {
+        let opened = heap_future(|| {
+            recover_on_new_device(
+                &sibling,
+                &recovered,
+                &mnemonic,
+                producer.clone(),
+                None,
+                BackupOrigin::AgentDeposit {
+                    packet: &frozen_packet,
+                    signer: &signer,
+                    read,
+                },
+            )
+        })
+        .await?;
+        ensure!(
+            opened.as_slice() == std::slice::from_ref(&plaintext),
+            "authorized new device could not recover first Agent message"
+        );
+    }
+    let backup_id = frozen_packet.backup_id.to_string();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&recovery_database, postgres::NoTls)?;
+        let row = db.query_one(
+            "SELECT count(*), count(*) FILTER (WHERE a.challenge ? 'content_history'),
+                    count(*) FILTER (WHERE a.remaining_bytes=0 AND e.charge>0
+                       AND e.consumed_at IS NOT NULL AND e.request_digest IS NOT NULL AND e.holder IS NOT NULL)
+             FROM key_backup_unlock_authorities a JOIN key_backup_unlock_entries e USING(authority_id)
+             WHERE e.backup_id=$1 AND a.kind='current_device'",
+            &[&backup_id],
+        )?;
+        ensure!(
+            (row.get::<_, i64>(0), row.get::<_, i64>(1), row.get::<_, i64>(2)) == (2, 1, 2),
+            "expected exactly one consumed challenge per authorized pickup path"
+        );
+        Ok(())
     })
-    .await?;
-    ensure!(
-        opened == vec![plaintext],
-        "authorized new device could not recover first Agent message"
-    );
+    .await??;
     println!(
-        "[agent-first] authorized new device unlocked Agent-signed packet and recovered the exact original plaintext"
+        "[agent-first] authorized new device verified the original Agent deposit and frozen signing authority, then recovered the exact original plaintext"
     );
     Ok(())
 }

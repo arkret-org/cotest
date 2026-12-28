@@ -9,6 +9,7 @@ use crate::scenarios::sidecar_authority_live::private_reply::{self, JoinObserver
 
 mod first_publication;
 mod history_window;
+mod offline_home;
 pub use first_publication::agent_first_crypto_worker;
 
 pub const REVIEWED_SIDECAR_CONTENT_CASES: [&str; 18] = [
@@ -662,6 +663,17 @@ pub(super) async fn open_message(
 ) -> Result<Vec<u8>> {
     let envelope: arkret::EncryptedEnvelope =
         serde_json::from_value(event.payload["encrypted_content"].clone())?;
+    let material =
+        crate::harness::content::original_material(client, group, event, &envelope).await?;
+    open_with_material(group, event, &envelope, material)
+}
+
+fn open_with_material(
+    group: &mut arkret::ArkretMlsGroup,
+    event: &Event,
+    envelope: &arkret::EncryptedEnvelope,
+    material: arkret_models_crypto::EventContentMaterial,
+) -> Result<Vec<u8>> {
     let domain = arkret::mls_basic_credential_identity(event.actual_signer())?;
     let header = envelope.reconstruct_pre_encryption_header(
         arkret::EncryptedPayloadScheme::EpochContentAead,
@@ -669,10 +681,10 @@ pub(super) async fn open_message(
         event.kind.as_str(),
         std::str::from_utf8(&domain)?,
         None,
-        crate::harness::content::original_material(client, group, event, &envelope).await?,
+        material,
     )?;
     let payload =
-        arkret::mls::encrypted_envelope_to_payload_with_verified_header(&envelope, header)?;
+        arkret::mls::encrypted_envelope_to_payload_with_verified_header(envelope, header)?;
     Ok(group.decrypt_payload(&payload)?)
 }
 
@@ -1434,7 +1446,22 @@ async fn verify_private_federation_absent(
     }).await?
 }
 
-pub(super) async fn recover_on_new_device(
+#[derive(Clone, Copy)]
+enum DepositRead {
+    ById,
+    ByOriginal,
+}
+
+enum BackupOrigin<'a> {
+    Device(&'a ed25519_dalek::VerifyingKey),
+    AgentDeposit {
+        packet: &'a arkret_models_crypto::KeyBackup,
+        signer: &'a arkret_models_applet::DepositSignerKey,
+        read: DepositRead,
+    },
+}
+
+async fn recover_on_new_device(
     device: &TestActorClient,
     expected: &arkret_wire::CommittedEventView,
     recovery_mnemonic: &str,
@@ -1443,8 +1470,9 @@ pub(super) async fn recover_on_new_device(
         &arkret_wire::CommittedEventView,
         arkret_models_crypto::ContentEndpoint,
     )>,
-    backup_verifier: &ed25519_dalek::VerifyingKey,
+    origin: BackupOrigin<'_>,
 ) -> Result<Vec<Vec<u8>>> {
+    use arkret_models_applet::KeysBackupsUnlockResponseBody;
     use arkret_models_crypto::*;
     use ed25519_dalek::Signer as _;
     let sdk = device.sdk();
@@ -1467,28 +1495,54 @@ pub(super) async fn recover_on_new_device(
         ..Default::default()
     };
     let mut seen = std::collections::BTreeSet::new();
-    let id = loop {
+    let summary = loop {
         let page = sdk.list_key_backups(&query).await?;
         if let Some(row) = page.backups.iter().find(|row| {
-            row.contents.iter().any(|item| {
-                item.root_ref
-                    .as_ref()
-                    .is_some_and(|r| r.as_str() == root_ref.as_str())
-                    && item
-                        .root_context
+            let selected = match &origin {
+                BackupOrigin::Device(_) => row.backup_kind == BackupKind::ContentEpochRootDeposit,
+                BackupOrigin::AgentDeposit { packet, .. } => row.backup_id == packet.backup_id,
+            };
+            selected
+                && row.contents.iter().any(|item| {
+                    item.root_ref
                         .as_ref()
-                        .is_some_and(|context| context.effective_scope == event.scope_ref)
-            })
+                        .is_some_and(|r| r.as_str() == root_ref.as_str())
+                        && item
+                            .root_context
+                            .as_ref()
+                            .is_some_and(|context| context.effective_scope == event.scope_ref)
+                })
         }) {
-            break row.backup_id.clone();
+            if matches!(&origin, BackupOrigin::AgentDeposit { .. }) {
+                ensure!(
+                    row.backup_kind == BackupKind::SecretStorage
+                        && row.device_id.is_none()
+                        && row.replaced_by_backup_id.is_none()
+                        && page.active_series.secret_storage.series_id() != Some(&row.series_id),
+                    "expected the independent original Agent deposit"
+                );
+            }
+            break row.clone();
         }
         ensure!(page.has_more, "owner vault has no matching epoch root");
         let cursor = page.next_cursor.context("missing inventory cursor")?;
         ensure!(seen.insert(cursor.to_string()));
         query.cursor = Some(cursor);
     };
-    let backup_id = &id;
-    let access = ContentHistoryBackupAccess {
+    let principal = device.principal.as_ref().context("new authorized device")?;
+    let owner = AccountId::new(principal.core_id.clone(), device.service_id().parse()?);
+    ensure!(summary.actor_id.as_account_id() == Some(&owner));
+    let backup_id = &summary.backup_id;
+    // A private deposit supports direct pickup and exact history selection.
+    // The same owner, original package and signer must survive either path.
+    let direct = matches!(
+        &origin,
+        BackupOrigin::AgentDeposit {
+            read: DepositRead::ById,
+            ..
+        }
+    );
+    let access = (!direct).then(|| ContentHistoryBackupAccess {
         source: arkret_wire::CommittedEventRef {
             event_id: commit.event_ref.clone(),
             commit_id: commit.commit_id.clone(),
@@ -1496,86 +1550,116 @@ pub(super) async fn recover_on_new_device(
             stream_position: commit.stream_position,
         },
         root_refs: vec![root_ref.clone()],
-    };
-    let encoded = |bytes: &[u8]| {
-        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(bytes))
-            .map_err(anyhow::Error::msg)
+    });
+    if matches!(
+        &origin,
+        BackupOrigin::AgentDeposit {
+            read: DepositRead::ByOriginal,
+            ..
+        }
+    ) {
+        let mut stale = access.clone().context("missing history selector")?;
+        stale.source.stream_position += 1;
+        let wrong = KeysBackupsIssueUnlockChallengeRequestBody {
+            request_id: arkret_wire::RequestId::new_v7_at(
+                arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64,
+            ),
+            content_history: Some(stale),
+        };
+        ensure!(
+            matches!(
+                sdk.issue_key_backup_unlock_challenge(backup_id, &wrong).await,
+                Err(arkret_http_client::Error::Api { status: 404, error, .. })
+                    if error.error_code() == Some(arkret_wire::ErrorCode::NotFound)
+            ),
+            "a mismatched history position must not fall back to direct pickup"
+        );
+    }
+    let request = KeysBackupsIssueUnlockChallengeRequestBody {
+        request_id: arkret_wire::RequestId::new_v7_at(
+            arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64,
+        ),
+        content_history: access.clone(),
     };
     let challenge = sdk
-        .issue_key_backup_unlock_challenge(
-            backup_id,
-            &KeysBackupsIssueUnlockChallengeRequestBody {
-                request_id: arkret_wire::RequestId::new_v7_at(
-                    arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64,
-                ),
-                content_history: Some(access.clone()),
-            },
-        )
-        .await?;
+        .issue_key_backup_unlock_challenge(backup_id, &request)
+        .await
+        .context("issue new device backup challenge")?;
+    if matches!(&origin, BackupOrigin::AgentDeposit { .. }) {
+        let replay = sdk
+            .issue_key_backup_unlock_challenge(backup_id, &request)
+            .await
+            .context("replay the exact private challenge request")?;
+        ensure!(
+            arkret_canonical::canonical_json_string(&challenge)?
+                == arkret_canonical::canonical_json_string(&replay)?,
+            "replay changed the issued challenge"
+        );
+    }
     challenge.validate_at(arkret_canonical::Timestamp::now())?;
-    let principal = device.principal.as_ref().context("new authorized device")?;
     ensure!(
-        challenge.requesting_device_id == principal.device_id
-            && challenge.content_history.as_ref() == Some(&access)
+        challenge.account_id == owner
+            && challenge.requesting_device_id == principal.device_id
+            && challenge.series_id == summary.series_id
+            && challenge.ciphertext_digest == summary.ciphertext_digest
+            && challenge.content_history == access
     );
-    let mut proof = AccountKeyBackupUnlockProof {
-        schema: AccountKeyBackupUnlockProof::SCHEMA.into(),
-        authority: KeyBackupUnlockAuthority::CurrentDevice {
-            challenge_token: challenge.challenge_token.clone(),
-        },
-        account_id: challenge.account_id.clone(),
-        requesting_device_id: principal.device_id.clone(),
-        backup_id: backup_id.clone(),
-        backup_kind: match &producer.endpoint {
-            arkret_wire::EndpointId::Device { .. } => BackupKind::ContentEpochRootDeposit,
-            arkret_wire::EndpointId::AgentRuntime { .. } => BackupKind::SecretStorage,
-        },
-        series_id: challenge.series_id.clone(),
-        ciphertext_digest: challenge.ciphertext_digest.clone(),
-        challenge: challenge.challenge.clone(),
-        service_id: challenge.service_id.clone(),
-        audience: challenge.audience.clone(),
-        issued_at: challenge.issued_at,
-        expires_at: challenge.expires_at,
-        content_history: Some(access),
-        signature_proof: KeyBackupUnlockSignatureProof {
-            verification_method: DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
-                .map_err(anyhow::Error::msg)?,
-            signature_algorithm: KeyBackupSignatureAlgorithm::Ed25519,
-            signature: encoded(&[0; 64])?,
-        },
-    };
-    proof.signature_proof.signature = encoded(
-        &principal
-            .device_signing_key
-            .sign(&proof.signing_payload_bytes()?)
-            .to_bytes(),
+    let proof = challenge.sign_unlock_proof_at(
+        summary.backup_kind,
+        DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
+            .map_err(anyhow::Error::msg)?,
+        arkret_canonical::Timestamp::now(),
+        |bytes| Ok(principal.device_signing_key.sign(bytes).to_bytes().to_vec()),
     )?;
     proof.validate_for_challenge(&challenge)?;
-    let backup = sdk
-        .unlock_key_backup(backup_id, &KeysBackupsUnlockRequestBody::account(proof))
-        .await?;
-    match &producer.endpoint {
-        arkret_wire::EndpointId::Device { .. } => {
+    let response = sdk
+        .unlock_key_backup_response(backup_id, &KeysBackupsUnlockRequestBody::account(proof))
+        .await
+        .context("unlock new device backup")?;
+    let (backup, backup_verifier) = match (origin, &producer.endpoint, response) {
+        (
+            BackupOrigin::Device(key),
+            arkret_wire::EndpointId::Device { .. },
+            KeysBackupsUnlockResponseBody::Account(backup),
+        ) => {
             ensure!(
                 backup.signature_proof.device_authorize_event_id.as_ref()
                     == Some(&producer.authorization_event_ref)
             );
+            (backup, *key)
         }
-        arkret_wire::EndpointId::AgentRuntime {
-            verification_method,
-        } => {
+        (
+            BackupOrigin::AgentDeposit { packet, signer, .. },
+            arkret_wire::EndpointId::AgentRuntime {
+                verification_method,
+            },
+            KeysBackupsUnlockResponseBody::Sidecar(receipt),
+        ) => {
+            arkret_http_client::verify_sidecar_deposit(&receipt)?;
             ensure!(
-                backup.actor_id == ActorId::account(challenge.account_id.clone())
-                    && backup.signature_proof.verification_method == *verification_method
-                    && backup
-                        .signature_proof
-                        .agent_authorization_event_ref
-                        .as_ref()
-                        == Some(&producer.authorization_event_ref)
+                &receipt.backup == packet
+                    && &receipt.deposit_signer_key == signer
+                    && producer.actor_id.as_account_id() == Some(&signer.agent_account_id)
+                    && &signer.verification_method == verification_method
+                    && signer.agent_authorization_event_ref == producer.authorization_event_ref,
+                "Agent deposit or its original signing authority changed across restart"
             );
+            let bytes = arkret_canonical::base64url_decode(
+                receipt.deposit_signer_key.public_key_base64url.as_str(),
+            )?;
+            let key = ed25519_dalek::VerifyingKey::from_bytes(bytes.as_slice().try_into()?)?;
+            (receipt.backup, key)
         }
-    }
+        _ => bail!("wrong backup source for the original producer"),
+    };
+    ensure!(
+        backup.actor_id == summary.actor_id
+            && backup.device_id == summary.device_id
+            && backup.backup_kind == summary.backup_kind
+            && backup.series_sequence == summary.series_sequence
+            && backup.contents == summary.contents,
+        "unlocked backup differs from the listed packet"
+    );
     let recovery = arkret::identity_root::derive_identity_recovery_key_material_from_bip39(
         recovery_mnemonic,
         "",
@@ -2016,8 +2100,8 @@ async fn exercise_sidecar(
             )
             .await?;
     }
+    let mut project_view = tokio::task::JoinSet::new();
     if matches!(case, SidecarCase::OfflineHome) {
-        let remote = governor.as_mut().context("independent project Station")?;
         let known =
             crate::scenarios::human_device_producer_live::wait_for_member_snapshot(client, &realm)
                 .await
@@ -2030,8 +2114,11 @@ async fn exercise_sidecar(
             )),
             "the owner's G snapshot must actually identify the ordinary project Strand"
         );
-        remote.station.stop_external_process().await?;
-        remote.coauth.kill_immediately()?;
+        // This is an ordinary project subscription. It stays active through
+        // membership replication, private enrollment and both online sends.
+        let project = realm.clone();
+        let owner = client.clone();
+        project_view.spawn(async move { keep_project_view_active(&owner, &project).await });
     }
     let mut requested = vec![
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
@@ -2052,8 +2139,15 @@ async fn exercise_sidecar(
         ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
         "ak.event.read",
         "ak.object.read",
-        "ak.message.create",
+        if matches!(case, SidecarCase::AgentFirst | SidecarCase::OfflineHome) {
+            arkret_wire::CapabilityActionId::SIDECAR_WRITE
+        } else {
+            "ak.message.create"
+        },
     ];
+    if matches!(case, SidecarCase::OfflineHome) {
+        requested.push(ServiceOperationId::SELF_SIGNER_KEYS_READ_RESOLVE_V1);
+    }
     if matches!(case, SidecarCase::HistoryWindow | SidecarCase::Readmission) {
         requested.extend([
             ServiceOperationId::SELF_ACCOUNT_STREAM_SUBSCRIBE_V1,
@@ -2062,6 +2156,7 @@ async fn exercise_sidecar(
     }
     if matches!(case, SidecarCase::AgentFirst) {
         requested.extend([
+            ServiceOperationId::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
             ServiceOperationId::SELF_KEYS_BACKUP_READ_LIST_V1,
             ServiceOperationId::SELF_KEYS_BACKUP_RESOURCE_REPLACE_V1,
         ]);
@@ -2069,12 +2164,13 @@ async fn exercise_sidecar(
     let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope(requested)?;
     let actions = operations.iter().map(String::as_str).collect::<Vec<_>>();
     let mut provision_scope = requested_scope(&actions)?;
-    if !matches!(case, SidecarCase::OfflineHome) {
-        provision_scope.resources.push(serde_json::from_value(
-            json!({"kind":"realm","realm_id":realm}),
-        )?);
-    }
-    if !matches!(case, SidecarCase::ProjectHistory) {
+    provision_scope.resources.push(serde_json::from_value(
+        json!({"kind":"realm","realm_id":realm}),
+    )?);
+    if !matches!(
+        case,
+        SidecarCase::ProjectHistory | SidecarCase::AgentFirst | SidecarCase::OfflineHome
+    ) {
         provision_scope.resources.push(serde_json::from_value(
             json!({"kind":"realm","realm_id":principal.pcr_realm_id}),
         )?);
@@ -2284,11 +2380,23 @@ async fn exercise_sidecar(
         &enroll,
     )
     .await?;
-    crate::scenarios::human_device_producer_live::ensure_commit_signed_by(
-        &enrolled,
-        &deployment.station,
-    )?;
-    let view = client.sdk().sidecar_get(&sidecar).await?;
+    let view = if let Some(remote) = &governor {
+        offline_home::replicated_enrollment(
+            &controller,
+            remote,
+            &sidecar,
+            &enrolled,
+            &enroll,
+            &generation,
+        )
+        .await?
+    } else {
+        crate::scenarios::human_device_producer_live::ensure_commit_signed_by(
+            &enrolled,
+            &deployment.station,
+        )?;
+        client.sdk().sidecar_get(&sidecar).await?
+    };
     ensure!(
         view.current_permissions
             .as_deref()
@@ -2303,7 +2411,12 @@ async fn exercise_sidecar(
     let read_actions = actions
         .iter()
         .copied()
-        .filter(|v| *v != "ak.message.create")
+        .filter(|v| {
+            !matches!(
+                *v,
+                "ak.message.create" | arkret_wire::CapabilityActionId::SIDECAR_WRITE
+            )
+        })
         .collect::<Vec<_>>();
     let (read, claims) =
         content_direct_evidence::issue(&deployment, &agent, &read_actions, &realm).await?;
@@ -2331,6 +2444,7 @@ async fn exercise_sidecar(
         .event
         .clone();
     if matches!(case, SidecarCase::AgentFirst) {
+        first_publication::check_session(&claims, &agent, &source_realm, false)?;
         return crate::harness::heap_future(move || {
             first_publication::join_and_publish(
                 deployment,
@@ -2345,19 +2459,19 @@ async fn exercise_sidecar(
         .await;
     }
     if let Some(remote) = &mut governor {
+        offline_home::check_scope(&claims, &agent, &realm, false)?;
+        let pending = offline_home::PendingRoot::default();
         let (state, mut receiver) = Box::pin(private_reply::join_agent_and_consume(
             &controller,
             &agent,
             &mut group,
             &genesis,
-            None,
+            Some(&pending),
             true,
             true,
         ))
         .await?;
-        println!(
-            "[home-sidecar] first create, KeyPackage claim, Add, Welcome and consume accepted with G offline"
-        );
+        let basis = pending.into_context(&state)?;
         let (message, plaintext) =
             controller_message(&controller, &mut group, &state, &main).await?;
         let from_home = agent
@@ -2366,38 +2480,24 @@ async fn exercise_sidecar(
             .committed_event_get(&message.event_id)
             .await?;
         ensure!(from_home.reducer_input() == Some(&message));
-        ensure!(
-            open_message(
-                &agent.runtime,
-                &mut receiver,
-                from_home
-                    .reducer_input()
-                    .context("private question from H")?
-            )
-            .await?
-                == plaintext
-        );
+        let question = from_home
+            .reducer_input()
+            .context("private question from H")?;
+        let envelope: arkret::EncryptedEnvelope =
+            serde_json::from_value(question.payload["encrypted_content"].clone())?;
+        let material = arkret_models_crypto::EventContentMaterial::from_original(
+            question,
+            &envelope,
+            basis.clone(),
+            receiver.original_content_endpoint(question)?,
+        )?;
+        ensure!(open_with_material(&mut receiver, question, &envelope, material)? == plaintext);
         let (write, claims) =
             content_direct_evidence::issue(&deployment, &agent, &actions, &realm).await?;
-        ensure!(
-            claims
-                .scopes
-                .iter()
-                .any(|scope| scope == "ak.message.create")
-        );
+        offline_home::check_scope(&claims, &agent, &realm, true)?;
         agent.runtime = write;
-        let basis =
-            crate::harness::content::root_context(&agent.runtime, &receiver, &state.event.event_id)
-                .await?;
-        let (response, response_bytes) = agent_message(
-            &agent,
-            &mut receiver,
-            &state,
-            &main,
-            from_home.reducer_input().context("private question")?,
-            basis,
-        )
-        .await?;
+        let (response, response_bytes) =
+            agent_message(&agent, &mut receiver, &state, &main, question, basis).await?;
         let accepted: AuthoritySubmitResponseBody = serde_json::from_value(
             expect_json(
                 agent.runtime.post("/_arkret/self/events").canonical_json(
@@ -2413,20 +2513,39 @@ async fn exercise_sidecar(
         );
         let original_reply = client.sdk().committed_event_get(&response.event_id).await?;
         ensure!(original_reply.reducer_input() == Some(&response));
+        crate::scenarios::human_device_producer_live::ensure_commit_signed_by(
+            original_reply.commit(),
+            &deployment.station,
+        )?;
         ensure!(open_message(client, &mut group, &response).await? == response_bytes);
         let expected = client.sdk().committed_event_get(&message.event_id).await?;
         crate::scenarios::human_device_producer_live::ensure_commit_signed_by(
             expected.commit(),
             &deployment.station,
         )?;
-        let recovery_mnemonic = arkret::identity_root::format_bip39_identity_recovery_mnemonic(
-            &principal.root_key_seed,
-        )?;
         let producer = group.original_content_endpoint(&message)?;
         let reply_producer = group.original_content_endpoint(&response)?;
         let verifier = principal.device_signing_key.verifying_key();
         drop(group);
         drop(receiver);
+        println!(
+            "[home-sidecar] G membership replicated at H; private creation, consume and encrypted round trip accepted at H"
+        );
+        project_view.abort_all();
+        match project_view
+            .join_next()
+            .await
+            .context("missing project subscription")?
+        {
+            Err(error) if error.is_cancelled() => {}
+            Err(error) => return Err(error.into()),
+            Ok(result) => {
+                result?;
+                bail!("project subscription closed before the reply")
+            }
+        }
+        offline_home::expire_and_refuse_attach(remote, &deployment, &sidecar, &strand, &attachment)
+            .await?;
         let fixture = crate::scenarios::_helpers::canonical_api::CanonicalApiFixture::from_owned(
             deployment.station,
             deployment.controller,
@@ -2440,10 +2559,12 @@ async fn exercise_sidecar(
             recover_on_new_device(
                 &second,
                 &expected,
-                &recovery_mnemonic,
+                // The backup HPKE key and DID root are independent outputs
+                // of the owner's registration recovery secret.
+                &deployment.controller_recovery_words,
                 producer,
                 Some((&original_reply, reply_producer)),
-                &verifier
+                BackupOrigin::Device(&verifier)
             )
             .await?
                 == vec![plaintext, response_bytes],
@@ -2452,6 +2573,7 @@ async fn exercise_sidecar(
         let restored = second.sdk().sidecar_get(&sidecar).await?;
         ensure!(restored.sidecar == view.sidecar);
         ensure!(restored.main_strand_id == main);
+        offline_home::assert_suspended_collaboration(&restored)?;
         let held_attach = second
             .sdk()
             .committed_event_get(&attachment.event_id)
