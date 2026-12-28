@@ -866,12 +866,16 @@ def validate_coverage_baseline(report: dict[str, Any], path: Path) -> None:
             or allowed != sorted(set(allowed))):
         raise ValueError(f"invalid operation coverage baseline: {path}")
     uncovered = set(coverage_baseline(report)[field])
-    regressions = sorted(uncovered - set(allowed))
+    approved = set(allowed)
+    regressions = sorted(uncovered - approved)
+    stale = sorted(approved - uncovered)
+    errors = []
     if regressions:
-        raise ValueError(f"operations lost coverage or lack an approved gap: {', '.join(regressions)}")
-    stale = sorted(set(allowed) - uncovered)
+        errors.append(f"operations lost coverage or lack an approved gap: {', '.join(regressions)}")
     if stale:
-        raise ValueError(f"coverage exemptions without a current gap: {', '.join(stale)}")
+        errors.append(f"coverage exemptions without a current gap: {', '.join(stale)}")
+    if errors:
+        raise ValueError("\n".join(errors))
 
 
 def main(argv: list[str] | None = None) -> int:

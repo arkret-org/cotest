@@ -305,6 +305,20 @@ class OperationTestCoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "lost coverage"):
             inventory.validate_coverage_baseline(report, output)
 
+    def test_baseline_reports_both_differences_without_rewriting_exemptions(self) -> None:
+        output = self.root / "inventory.json"
+        baseline = inventory.serialized({"allowed_uncovered_operation_ids": [OP_TWO]})
+        output.write_bytes(baseline.encode("utf-8"))
+        for gaps, expected in [
+            ([], [f"coverage exemptions without a current gap: {OP_TWO}"]),
+            ([OP_ONE], [f"operations lost coverage or lack an approved gap: {OP_ONE}",
+                        f"coverage exemptions without a current gap: {OP_TWO}"]),
+        ]:
+            with self.subTest(gaps=gaps), self.assertRaises(ValueError) as caught:
+                inventory.validate_coverage_baseline({"closure": {"uncovered_operation_ids": gaps}}, output)
+            self.assertEqual(str(caught.exception).splitlines(), expected)
+            self.assertEqual(output.read_bytes(), baseline.encode("utf-8"))
+
     def test_sdk_associated_constants_retain_real_operation_evidence_and_source_lines(self) -> None:
         path = "coland/crates/server/tests/http_api/constants.rs"
         self.write(path, """#[tokio::test]
