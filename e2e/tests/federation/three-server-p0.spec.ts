@@ -404,7 +404,10 @@ test.describe("three-server federation P0 @three-server-p0", () => {
     }
   });
 
-  test("P0.2 a member leaving server2 stops its fanout without breaking server1/server3 or a sentinel Realm", async ({ request }) => {
+  test("P0.2 a member leaving server2 stops its fanout without breaking server1/server3 or a sentinel Realm", async ({ request }, testInfo) => {
+    // Both Realms need independent signed joins, grants and snapshot cuts.
+    // Budget one normal case per Realm, keeping each convergence deadline.
+    test.setTimeout(2 * testInfo.timeout);
     // federation.md §4.1.1: targets are the routing services of effective
     // joined members; when bob (server2's only member) leaves, server2 stops
     // receiving later Commits while server3 keeps converging.
