@@ -344,14 +344,92 @@ async fn other_controller_content(
     let fresh = client
         .sidecar_unit(&source_realm, &format!("departed-{}", unique_uuid7()))
         .await?;
-    let result = client
+    // A second creation for this exact owner and project is a losing
+    // proposal, even after departure. It cannot replace the existing group.
+    let losing_id = fresh.target()?;
+    ensure!(losing_id != sidecar);
+    let existing = client
         .sdk()
-        .sidecar_ensure(&client.verify_publication(fresh)?)
-        .await;
+        .sidecar_ensure(&client.verify_publication(fresh.clone())?)
+        .await?;
+    existing.validate_for_request(&fresh)?;
+    let SidecarEnsureResponseBody::Existing {
+        sidecar_view,
+        claimed_agent_keypackages,
+    } = existing
+    else {
+        bail!("departed controller replaced an existing Sidecar")
+    };
     ensure!(
-        result.is_err(),
-        "departed controller could ensure a new context"
+        sidecar_view.sidecar.id == sidecar
+            && sidecar_view.sidecar.controller_account_id == account
+            && sidecar_view.mls_context.genesis_event_ref == genesis.event_id
+            && claimed_agent_keypackages.is_empty()
     );
+    crate::harness::expect_api_error(
+        client.get(&format!(
+            "/_arkret/self/committed-events/{}",
+            losing_id.event_id()
+        )),
+        StatusCode::NOT_FOUND,
+        arkret_wire::ErrorCode::NOT_FOUND,
+    )
+    .await?;
+    // Probe first creation separately. There must be no existing S for this
+    // owner in the second project when the real membership is withdrawn.
+    let second = deployment
+        .controller
+        .create_realm_with(json!({
+            "title":"Departure before private creation", "public":false, "join_rule":"public",
+            "plaintext_visible_services":[deployment.station.service_id()]
+        }))
+        .await?;
+    let project = RealmId::new(second["realm_id"].as_str().context("second project")?)?;
+    ensure!(&project != source_realm);
+    let enrollment = MembershipPayload::join(
+        project.clone(),
+        controller.actor.clone(),
+        "Check private creation on departure",
+    );
+    for payload in [enrollment.to_value()?, leave.to_value()?] {
+        let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
+            client
+                .submit_event(project.as_str(), "ak.member.state", payload)
+                .await?,
+        )?;
+        ensure!(matches!(
+            outcome,
+            AuthoritySubmitResponseBody::Accepted {
+                status: AuthorityCommitStatus::Committed,
+                ..
+            }
+        ));
+    }
+    let fresh = client
+        .sidecar_unit(&project, &format!("departed-{}", unique_uuid7()))
+        .await?;
+    let request = client.verify_publication(fresh.clone())?;
+    let refused = client.sdk().sidecar_ensure(&request).await;
+    let Err(arkret_http_client::Error::Api {
+        status: 409, error, ..
+    }) = refused
+    else {
+        bail!("departed controller did not receive a first-creation refusal")
+    };
+    error.validate()?;
+    ensure!(
+        error.code() == arkret_wire::ErrorCode::FAILED_PRECONDITION
+            && error.diagnostic_code() == arkret_wire::ReasonCode::SIDECAR_CREATE_DENIED
+    );
+    crate::harness::expect_api_error(
+        client.get(&format!(
+            "/_arkret/self/committed-events/{}",
+            fresh.target()?.event_id()
+        )),
+        StatusCode::NOT_FOUND,
+        arkret_wire::ErrorCode::NOT_FOUND,
+    )
+    .await?;
     ensure!(
         read.sdk()
             .committed_event_get(&own_message.event_id)
@@ -688,14 +766,125 @@ fn open_with_material(
     Ok(group.decrypt_payload(&payload)?)
 }
 
+// The Agent must retain the authenticated position-zero anchor across consume.
+// The next Epoch requires a new roster, never a new grant to read position zero.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PendingHandshake {
+    creation: arkret_wire::CommittedEventFullView,
+    add: arkret_wire::CommittedEventFullView,
+    welcome: arkret_wire::MlsWelcomeDelivery,
+    root: arkret_models_crypto::ContentRootContext,
+}
+
+struct PendingOriginal {
+    handshake: PendingHandshake,
+    message: arkret_wire::CommittedEventView,
+    plaintext: Vec<u8>,
+}
+
+async fn private_epoch_context(
+    reader: &TestActorClient,
+    group: &arkret::ArkretMlsGroup,
+    accepted: &arkret_wire::CommittedEventFullView,
+    creation: &Event,
+) -> Result<arkret_models_crypto::ContentRootContext> {
+    group.verify_installed_historical_base(accepted, &accepted.event.event_id)?;
+    let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
+        effective_scope: accepted.event.scope_ref.clone(),
+        target_commit_event_ref: accepted.event.event_id.clone(),
+        target_epoch: group.epoch(),
+        caller_actor_id: group.local_content_endpoint()?.actor_id,
+        cursor: None,
+    };
+    let page = reader.sdk().self_mls_roster_authority(&request).await?;
+    ensure!(page.roster.next_cursor.is_none() && page.roster.records.len() == 2);
+    Ok(arkret::verified_sidecar_root_context(
+        &[page],
+        &request,
+        group.group_ciphersuite_canonical_id()?,
+        creation,
+    )?)
+}
+
+fn open_private_message(
+    group: &mut arkret::ArkretMlsGroup,
+    event: &Event,
+    context: &arkret_models_crypto::ContentRootContext,
+) -> Result<Vec<u8>> {
+    let envelope: arkret::EncryptedEnvelope =
+        serde_json::from_value(event.payload["encrypted_content"].clone())?;
+    let material = arkret_models_crypto::EventContentMaterial::from_original(
+        event,
+        &envelope,
+        context.clone(),
+        group.original_content_endpoint(event)?,
+    )?;
+    open_with_material(group, event, &envelope, material)
+}
+
+fn private_write_only<'a>(actions: &[&'a str]) -> Vec<&'a str> {
+    actions
+        .iter()
+        .copied()
+        .filter(|action| !matches!(*action, "ak.event.read" | "ak.object.read"))
+        .collect()
+}
+
 struct PendingPayload<'a> {
+    service: &'a TestActorClient,
+    enrollment: &'a Event,
+    creation: &'a Event,
     read: &'a TestActorClient,
     strand: &'a arkret_wire::StrandId,
     deployment: &'a crate::harness::deployment::ActualAgentDeployment,
     actions: &'a [&'a str],
     genesis: &'a Event,
     read_positive_only: bool,
-    pending_message: std::sync::Mutex<Option<arkret_wire::CommittedEventView>>,
+    pending_message: std::cell::OnceCell<PendingOriginal>,
+}
+
+impl PendingPayload<'_> {
+    async fn verify_pending(
+        &self,
+        agent: &AgentRuntimeSession,
+        group: &arkret::ArkretMlsGroup,
+        accepted: &arkret_wire::CommittedEventFullView,
+        welcome: &arkret_wire::MlsWelcomeDelivery,
+    ) -> Result<PendingHandshake> {
+        let own = self
+            .read
+            .sdk()
+            .own_station_result_client()?
+            .context("Agent own Station")?;
+        let original = own.committed_event_get(&welcome.commit_event_ref).await?;
+        let arkret_wire::CommittedEventView::Full(add) =
+            garth::own_station_results::consume_welcome_original(&own, welcome, original)
+                .await?
+                .into_value()?
+        else {
+            bail!("pending Agent lost the winning Add")
+        };
+        ensure!(&add == accepted);
+        let source = self.enrollment.require_realm_id()?;
+        let origin = garth::own_station_results::read_sidecar_welcome_genesis(
+            &own,
+            welcome,
+            &agent.controller_account,
+            &source,
+        )
+        .await?;
+        let creation = origin.full()?.clone();
+        ensure!(&creation.event == self.creation);
+        let root = private_epoch_context(self.read, group, &add, &creation.event).await?;
+        ensure!(root.genesis_event_ref == self.genesis.event_id && root.epoch == 1);
+        own.check_session()?;
+        Ok(PendingHandshake {
+            creation,
+            add,
+            welcome: welcome.clone(),
+            root,
+        })
+    }
 }
 
 #[async_trait::async_trait(?Send)]
@@ -858,76 +1047,102 @@ impl JoinObserver for PendingPayload<'_> {
             bail!("Sidecar required")
         };
         let view = controller.client.sdk().sidecar_get(sidecar_id).await?;
+        let project = self.enrollment.require_realm_id()?;
         ensure!(
-            view.current_permissions
-                .as_deref()
-                .into_iter()
-                .flatten()
-                .map(|entry| &entry.agent_account_id)
-                .collect::<Vec<_>>()
-                == vec![&agent.agent_account]
-                && view.effective_endpoints.is_empty()
+            durable_state_path.is_file()
+                && controller.account == agent.controller_account
+                && view.sidecar.controller_account_id == controller.account
+                && &view.sidecar.id == sidecar_id
+                && view.sidecar.source_realm_id == project
+                && sidecar_id != &project
+                && &view.main_strand_id == self.strand
+                && view.mls_context.epoch == 1
+                && view.mls_context.genesis_event_ref == self.genesis.event_id
+                && view.mls_context.current_controller_device_ready
         );
-        let (event, _) = controller_message(controller, group, accepted, self.strand).await?;
-        crate::harness::expect_api_error(
-            self.read.get(&format!(
-                "/_arkret/self/committed-events/{}",
-                event.event_id
-            )),
-            StatusCode::FORBIDDEN,
-            arkret_wire::ErrorCode::CAPABILITY_DENIED,
-        )
-        .await?;
-        let scan = arkret_wire::StreamScanRequestBody {
-            stream_ref: accepted.commit.stream_ref.clone(),
-            direction: arkret_wire::StreamScanDirection::Before(None),
-            limit: 1,
+        let [permission] = view
+            .current_permissions
+            .as_deref()
+            .context("owner permissions")?
+        else {
+            bail!("expected one selected Agent before consume")
         };
-        crate::harness::expect_api_error(
-            self.read
-                .post("/_arkret/self/streams/scan")
-                .canonical_json(&scan)?,
-            StatusCode::NOT_FOUND,
-            arkret_wire::ErrorCode::NOT_FOUND,
-        )
-        .await?;
-        let original = controller
+        ensure!(
+            permission.agent_account_id == agent.agent_account
+                && permission.agent_join_event_id == self.enrollment.event_id
+                && permission.permission_commit_id.is_some()
+                && permission.reply_allowed
+        );
+        // Sidecar §6.1: this is the owner's send target, not proof that
+        // the recipient has consumed the Welcome or may read the payload.
+        let [recipient] = view.effective_endpoints.as_slice() else {
+            bail!("expected exactly one queued Agent recipient")
+        };
+        ensure!(
+            recipient.agent_account_id == agent.agent_account
+                && recipient.admission_generation == permission.admission_generation
+                && recipient.authorization_event_ref == agent.key_authorization
+                && recipient.endpoint
+                    == (arkret_wire::EndpointId::AgentRuntime {
+                        verification_method: agent.verification_method.clone(),
+                    })
+                && recipient.history_floor == accepted.commit.stream_position
+        );
+        let (event, plaintext) =
+            controller_message(controller, group, accepted, self.strand).await?;
+        let message = controller
             .client
             .sdk()
             .committed_event_get(&event.event_id)
             .await?;
-        *self.pending_message.lock().unwrap() = Some(original);
-        println!(
-            "[sidecar-pending] actual_accepted_add=1 actual_delivered_welcome=1 durable_local_state=1 consume_not_yet_sent=1 desired_not_effective=1 payload_refused=1"
+        ensure!(
+            message.reducer_input() == Some(&event)
+                && event.payload.contains_key("encrypted_content")
+                && !event.payload.contains_key("content")
+                && message.commit().stream_ref == accepted.commit.stream_ref
+                && message.commit().stream_position == accepted.commit.stream_position + 1
+                && message.commit().previous_commit_ref.as_ref()
+                    == Some(&accepted.commit.commit_id)
         );
-        let write_only = self
-            .actions
-            .iter()
-            .copied()
-            .filter(|action| !matches!(*action, "ak.event.read" | "ak.object.read"))
-            .collect::<Vec<_>>();
-        let (write, claims) = content_direct_evidence::issue(
-            self.deployment,
-            agent,
-            &write_only,
-            &view.sidecar.source_realm_id,
+        crate::harness::expect_api_error(
+            self.read
+                .get(&format!(
+                    "/_arkret/self/committed-events/{}",
+                    event.event_id
+                ))
+                .query(&[
+                    ("include_payload", true),
+                    ("include_authority_signatures", true),
+                ]),
+            StatusCode::NOT_FOUND,
+            arkret_wire::ErrorCode::NOT_FOUND,
         )
         .await?;
-        ensure!(
-            claims
-                .scopes
-                .iter()
-                .any(|action| action == "ak.message.create")
-                && !claims.scopes.iter().any(|action| action == "ak.event.read")
-        );
-        ensure!(
-            claims
-                .scope_details
-                .as_ref()
-                .context("pending explicit write ceiling")?
-                .capability_grant_refs
-                .is_empty()
-        );
+        for direction in [
+            arkret_wire::StreamScanDirection::After(None),
+            arkret_wire::StreamScanDirection::Before(None),
+        ] {
+            let scan = arkret_wire::StreamScanRequestBody {
+                stream_ref: accepted.commit.stream_ref.clone(),
+                direction,
+                limit: 1,
+            };
+            crate::harness::expect_api_error(
+                self.read
+                    .post("/_arkret/self/streams/scan")
+                    .canonical_json(&scan)?,
+                StatusCode::NOT_FOUND,
+                arkret_wire::ErrorCode::NOT_FOUND,
+            )
+            .await?;
+        }
+        // A write-only request has no remaining content authority before
+        // consume. The issuer must refuse it without allocating a grant.
+        let write_only = private_write_only(self.actions);
+        content_direct_evidence::refuse(self.deployment, agent, &write_only, &project).await?;
+        let (pending, combined) =
+            content_direct_evidence::issue(self.deployment, agent, self.actions, &project).await?;
+        offline_home::check_scope(&combined, agent, &project, false)?;
         let material = arkret_models_kernel::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody {
              effective_scope:accepted.event.scope_ref.clone(),
              epoch:Default::default(),
@@ -962,7 +1177,7 @@ impl JoinObserver for PendingPayload<'_> {
                 && available[0].commit_event_ref == accepted.event.event_id
         );
         crate::harness::expect_api_error(
-            write.get("/_arkret/self/device-messages"),
+            self.service.get("/_arkret/self/device-messages"),
             StatusCode::FORBIDDEN,
             arkret_wire::ErrorCode::CAPABILITY_DENIED,
         )
@@ -974,42 +1189,20 @@ impl JoinObserver for PendingPayload<'_> {
             retained == available,
             "denied Welcome read acknowledged or removed the queued original"
         );
+        let handshake = crate::harness::heap_future(|| {
+            self.verify_pending(agent, agent_group, accepted, &available[0])
+        })
+        .await?;
         if !self.read_positive_only {
-            let (write_with_read, combined) = content_direct_evidence::issue(
-                self.deployment,
-                agent,
-                self.actions,
-                &view.sidecar.source_realm_id,
-            )
-            .await?;
-            ensure!(
-                combined
-                    .scopes
-                    .iter()
-                    .any(|action| action == "ak.event.read")
-                    && combined
-                        .scopes
-                        .iter()
-                        .any(|action| action == "ak.message.create")
-            );
-            ensure!(
-                combined
-                    .scope_details
-                    .as_ref()
-                    .context("pending full content ceiling")?
-                    .capability_grant_refs
-                    .is_empty()
-            );
-            let basis = crate::harness::content::root_context(
-                &controller.client,
-                group,
-                &accepted.event.event_id,
-            )
-            .await?;
+            let basis = handshake.root.clone();
             let (pending_write, _) =
                 agent_message(agent, agent_group, accepted, self.strand, &event, basis).await?;
+            ensure!(
+                pending_write.payload.contains_key("encrypted_content")
+                    && !pending_write.payload.contains_key("content")
+            );
             {
-                use std::io::Write;
+                use std::io::Write as _;
                 let mut file = std::fs::File::create(durable_state_path)?;
                 file.write_all(&serde_json::to_vec(&agent_group.export_state_record()?)?)?;
                 file.sync_all()?;
@@ -1017,15 +1210,12 @@ impl JoinObserver for PendingPayload<'_> {
             let durable: arkret::MlsGroupStateRecord =
                 serde_json::from_slice(&std::fs::read(durable_state_path)?)?;
             *agent_group = arkret::ArkretMlsGroup::restore_from_state_record(&durable)?;
-            ensure!(arkret_wire::ErrorCode::FailedPrecondition.http_status() == 409);
             let refusal = crate::harness::expect_api_error(
-                write_with_read
-                    .post("/_arkret/self/events")
-                    .canonical_json(&arkret_wire::EventAdmissionSubmission::new(
-                        pending_write.clone(),
-                    ))?,
-                StatusCode::CONFLICT,
-                arkret_wire::ErrorCode::FAILED_PRECONDITION,
+                pending.post("/_arkret/self/events").canonical_json(
+                    &arkret_wire::EventAdmissionSubmission::new(pending_write.clone()),
+                )?,
+                StatusCode::FORBIDDEN,
+                arkret_wire::ErrorCode::CAPABILITY_DENIED,
             )
             .await?;
             refusal.validate()?;
@@ -1041,23 +1231,51 @@ impl JoinObserver for PendingPayload<'_> {
         }
         let still_pending = controller.client.sdk().sidecar_get(sidecar_id).await?;
         ensure!(
-            still_pending
-                .current_permissions
-                .as_deref()
-                .into_iter()
-                .flatten()
-                .map(|entry| &entry.agent_account_id)
-                .collect::<Vec<_>>()
-                == vec![&agent.agent_account]
-                && still_pending.effective_endpoints.is_empty()
+            still_pending.current_permissions == view.current_permissions
+                && still_pending.effective_endpoints == view.effective_endpoints
+                && still_pending.mls_context == view.mls_context
         );
-        if self.read_positive_only {
+        // Commit the exact verified creation, Add, Welcome, policy and restored
+        // private group as one record before the caller submits consume.
+        let mut journal = tempfile::NamedTempFile::new_in(
+            durable_state_path
+                .parent()
+                .context("Agent journal directory")?,
+        )?;
+        serde_json::to_writer(
+            &mut journal,
+            &(agent_group.export_state_record()?, &handshake),
+        )?;
+        journal.as_file().sync_all()?;
+        let path = durable_state_path.with_file_name("verified-handshake.json");
+        journal.persist(&path)?;
+        let (saved, verified): (arkret::MlsGroupStateRecord, PendingHandshake) =
+            serde_json::from_reader(std::fs::File::open(&path)?)?;
+        ensure!(
+            verified.add == handshake.add
+                && verified.creation == handshake.creation
+                && verified.welcome == handshake.welcome
+                && verified.root == handshake.root
+        );
+        *agent_group = arkret::ArkretMlsGroup::restore_from_state_record(&saved)?;
+        agent_group
+            .verify_installed_historical_base(&verified.add, &verified.root.group_state_ref)?;
+        ensure!(
+            self.pending_message
+                .set(PendingOriginal {
+                    handshake: verified,
+                    message,
+                    plaintext,
+                })
+                .is_ok(),
+            "repeated pending Welcome"
+        );
+        println!(
+            "[sidecar-pending] actual_accepted_add=1 owner_send_target=1 verified_add_and_creation=1 durable_local_state=1 consume_not_yet_sent=1 payload_refused=1 write_only_issue_refused=1 mixed_read_only=1 service_only_welcome_refused=1"
+        );
+        if !self.read_positive_only {
             println!(
-                "[sidecar-pending-read] actual_read_only_material=1 original_genesis_target_refused=1 exact_add_target_allowed=1 write_only_welcome_read_refused=1 queued_original_retained=1 native_private_reply_authority=1 business_write_fixture_not_executed=1"
-            );
-        } else {
-            println!(
-                "[sidecar-pending-grant] actual_write_only_ceiling=1 same_queued_welcome_read_positive=1 write_does_not_read_welcome=1 queued_original_retained=1 read_and_write_ceiling_for_payload=1 valid_agent_ciphertext_durable_before_attempt=1 effective_missing_write_refused=1 effective_conflict_409=1 no_committed_original=1 pending_endpoint_still_ineffective=1"
+                "[sidecar-pending-grant] valid_agent_ciphertext_durable_before_attempt=1 pending_write_capability_denied_403=1 no_committed_original=1"
             );
         }
         Ok(())
@@ -2047,6 +2265,7 @@ async fn exercise_sidecar(
     observer: Option<tokio::net::TcpListener>,
 ) -> Result<()> {
     let read_positive_only = matches!(case, SidecarCase::LocalRead);
+    let local_payload = matches!(case, SidecarCase::LocalRead | SidecarCase::Content);
     let client = &deployment.controller;
     let principal = client.principal.as_ref().context("actual controller")?;
     let controller = Member {
@@ -2139,13 +2358,13 @@ async fn exercise_sidecar(
         ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
         "ak.event.read",
         "ak.object.read",
-        if matches!(case, SidecarCase::AgentFirst | SidecarCase::OfflineHome) {
+        if local_payload || matches!(case, SidecarCase::AgentFirst | SidecarCase::OfflineHome) {
             arkret_wire::CapabilityActionId::SIDECAR_WRITE
         } else {
             "ak.message.create"
         },
     ];
-    if matches!(case, SidecarCase::OfflineHome) {
+    if local_payload || matches!(case, SidecarCase::OfflineHome) {
         requested.push(ServiceOperationId::SELF_SIGNER_KEYS_READ_RESOLVE_V1);
     }
     if matches!(case, SidecarCase::HistoryWindow | SidecarCase::Readmission) {
@@ -2167,10 +2386,12 @@ async fn exercise_sidecar(
     provision_scope.resources.push(serde_json::from_value(
         json!({"kind":"realm","realm_id":realm}),
     )?);
-    if !matches!(
-        case,
-        SidecarCase::ProjectHistory | SidecarCase::AgentFirst | SidecarCase::OfflineHome
-    ) {
+    if !local_payload
+        && !matches!(
+            case,
+            SidecarCase::ProjectHistory | SidecarCase::AgentFirst | SidecarCase::OfflineHome
+        )
+    {
         provision_scope.resources.push(serde_json::from_value(
             json!({"kind":"realm","realm_id":principal.pcr_realm_id}),
         )?);
@@ -2432,10 +2653,10 @@ async fn exercise_sidecar(
         claims.scopes.iter().any(|v| v == "ak.event.read")
             && !claims.scopes.iter().any(|v| v == "ak.message.create")
     );
-    agent.runtime = read.clone();
-    let scope = ScopeRef::Realm {
-        realm_id: sidecar.clone(),
-    };
+    if local_payload {
+        offline_home::check_scope(&claims, &agent, &source_realm, false)?;
+    }
+    let service = std::mem::replace(&mut agent.runtime, read.clone());
     let genesis = request
         .body
         .mls_genesis_submission
@@ -2616,6 +2837,9 @@ async fn exercise_sidecar(
         return Ok(());
     }
     let observer = PendingPayload {
+        service: &service,
+        enrollment: &enroll,
+        creation: &create,
         read: &read,
         strand: &main,
         deployment: &deployment,
@@ -2710,43 +2934,112 @@ async fn exercise_sidecar(
         .await?;
         return Ok(());
     }
+    offline_home::check_scope(&narrowed, &agent, &source_realm, false)?;
+    offline_home::check_scope(&fresh_claims, &agent, &source_realm, false)?;
+    let PendingOriginal {
+        handshake,
+        message: expected,
+        plaintext,
+    } = observer
+        .pending_message
+        .into_inner()
+        .context("pending controller business original was not retained")?;
+    ensure!(handshake.add == state && handshake.creation.event == create);
+    let query = arkret_wire::StreamScanRequestBody {
+        stream_ref: state.commit.stream_ref.clone(),
+        direction: arkret_wire::StreamScanDirection::After(None),
+        limit: 100,
+    };
+    let page = fresh_read.sdk().scan_commit_stream(&query).await?;
+    page.validate_for_request(&query)?;
+    ensure!(
+        !page.truncated
+            && page.committed_events.first().is_some_and(|row| {
+                row.commit() == &state.commit && row.reducer_input() == Some(&state.event)
+            })
+            && page.committed_events.get(1) == Some(&expected),
+        "effective history must start at the winning Add and its exact encrypted successor"
+    );
+    let own = fresh_read
+        .sdk()
+        .own_station_result_client()?
+        .context("effective Agent reader")?;
+    let exact = crate::harness::heap_future(|| {
+        garth::own_station_results::read_window_dependency_by_event_id(
+            &own,
+            &expected.commit().event_ref,
+        )
+    })
+    .await?;
+    let first = exact.full()?;
+    ensure!(
+        expected.reducer_input() == Some(&first.event) && expected.commit() == &first.commit,
+        "effective Agent exact GET changed the scanned original"
+    );
+    ensure!(open_private_message(&mut agent_group, &first.event, &handshake.root)? == plaintext);
+    own.check_session()?;
+    // Only after consume can a write-only session exist. The same Welcome
+    // must still be queued and inaccessible without event.read.
+    let write_only = private_write_only(&actions);
+    let (sender, ceiling) =
+        content_direct_evidence::issue(&deployment, &agent, &write_only, &source_realm).await?;
+    let selected = ceiling
+        .scope_details
+        .as_ref()
+        .context("write-only binding")?;
+    let granted = |name: &str| ceiling.scopes.iter().any(|action| action == name);
+    ensure!(
+        ceiling.account_id == agent.agent_account
+            && selected.controller_principal_id == controller.account.principal_id
+            && selected.agent_key_authorization_ref == agent.key_authorization
+            && selected.realm_ids.as_slice() == std::slice::from_ref(&source_realm)
+            && selected.resources.realm_ids.as_slice() == std::slice::from_ref(&source_realm)
+            && selected.strand_ids.is_empty()
+            && selected.resources.strand_ids.is_empty()
+            && selected.constraints.allowed_strand_ids.is_none()
+            && selected.capability_grant_refs.is_empty()
+            && granted(arkret_wire::CapabilityActionId::SIDECAR_WRITE)
+            && granted(ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1)
+            && !granted("ak.message.create")
+            && !granted("ak.event.read")
+            && !granted("ak.object.read")
+    );
+    let (queued, _) = crate::scenarios::mls_lifecycle_live::recipient_welcomes(&fresh_read).await?;
+    ensure!(queued.as_slice() == std::slice::from_ref(&handshake.welcome));
+    crate::harness::expect_api_error(
+        sender.get("/_arkret/self/device-messages"),
+        StatusCode::FORBIDDEN,
+        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+    )
+    .await?;
+    let http = fresh_read.sdk();
+    let retained = http.receive_device_messages(None, None).await?;
+    use arkret_models_kernel::device_messages::{
+        DeviceMessagesAcknowledgementRequestBody, RecipientDelivery,
+    };
+    ensure!(
+        !retained.has_more
+            && retained.lost != Some(true)
+            && matches!(retained.deliveries.as_slice(), [RecipientDelivery::MlsWelcome { mls_welcome }]
+                if mls_welcome == &handshake.welcome),
+        "write-only attempt removed the original Welcome"
+    );
     if read_positive_only {
-        let expected = observer
-            .pending_message
-            .lock()
-            .unwrap()
-            .clone()
-            .context("pending controller business original was not retained")?;
-        let query = arkret_wire::StreamScanRequestBody {
-            stream_ref: state.commit.stream_ref.clone(),
-            direction: arkret_wire::StreamScanDirection::After(None),
-            limit: 100,
+        let ack = DeviceMessagesAcknowledgementRequestBody {
+            acknowledgement_token: retained
+                .acknowledgement_token
+                .context("missing queue ACK")?,
+            acknowledged_indices: vec![0],
         };
-        let page = fresh_read.sdk().scan_commit_stream(&query).await?;
-        page.validate_for_request(&query)?;
+        ensure!(http.ack_device_messages(&ack).await?.pruned_count == 1);
         ensure!(
-            !page.truncated,
-            "effective Sidecar history was unexpectedly truncated"
-        );
-        let original = page
-            .committed_events
-            .iter()
-            .find(|row| row.commit().event_ref == expected.commit().event_ref)
-            .context("effective Agent history omitted the formerly withheld original")?;
-        ensure!(
-            original.reducer_input().is_some() && original == &expected,
-            "effective Agent history changed the accepted Event or covering Commit"
-        );
-        let exact = fresh_read
-            .sdk()
-            .committed_event_get(&original.commit().event_ref)
-            .await?;
-        ensure!(
-            exact == expected,
-            "effective Agent exact GET changed the scanned original"
+            http.receive_device_messages(None, None)
+                .await?
+                .deliveries
+                .is_empty()
         );
         println!(
-            "[sidecar-effective-read] actual_coauth=1 original_signed_claim=1 actual_add_and_welcome=1 durable_mls_state=1 signed_consume=1 effective_endpoint=1 fresh_read_only_session=1 no_literal_read_or_write_grant=1 pending_controller_original_refused=1 same_historical_event_and_commit_received_by_scan=1 exact_get_matches_scan=1 business_write_not_executed=1 decryption_not_claimed=1"
+            "[sidecar-effective-read] actual_coauth=1 original_signed_claim=1 actual_add_and_welcome=1 durable_mls_state=1 signed_consume=1 effective_endpoint=1 fresh_read_only_session=1 no_literal_read_or_write_grant=1 pending_controller_original_refused=1 same_historical_event_and_commit_received_by_scan=1 exact_get_matches_scan=1 business_write_not_executed=1 original_decrypted=1 ack_after_read=1 write_only_welcome_refused=1"
         );
         return Ok(());
     }
@@ -2756,50 +3049,16 @@ async fn exercise_sidecar(
         .committed_event_get(&message.event_id)
         .await?;
     ensure!(received.reducer_input() == Some(&message));
-    let envelope: arkret::EncryptedEnvelope =
-        serde_json::from_value(message.payload["encrypted_content"].clone())?;
-    let domain = arkret::mls_basic_credential_identity(message.actual_signer())?;
-    let header = envelope.reconstruct_pre_encryption_header(
-        arkret::EncryptedPayloadScheme::EpochContentAead,
-        scope.clone(),
-        message.kind.as_str(),
-        std::str::from_utf8(&domain)?,
-        None,
-        crate::harness::content::original_material(
-            &agent.runtime,
-            &agent_group,
-            &message,
-            &envelope,
-        )
-        .await?,
-    )?;
-    let payload =
-        arkret::mls::encrypted_envelope_to_payload_with_verified_header(&envelope, header)?;
-    ensure!(agent_group.decrypt_payload(&payload)? == plaintext);
+    ensure!(open_private_message(&mut agent_group, &message, &handshake.root)? == plaintext);
     println!(
-        "[sidecar-content] actual_coauth=1 no_literal_read_or_write_grant=1 issued_before_mls_ready=1 accepted_add_welcome_claim=1 durable_before_consume=1 pending_payload_refused=1 effective_payload_full_and_decrypted=1 mixed_request_read_only_ceiling=1"
+        "[sidecar-content] actual_coauth=1 no_literal_read_or_write_grant=1 issued_before_mls_ready=1 accepted_add_welcome_claim=1 durable_before_consume=1 pending_payload_refused=1 effective_payload_full_and_decrypted=1 mixed_request_read_only_ceiling=1 original_decrypted=1 write_only_welcome_refused=1"
     );
     let enrolled_original = client.sdk().committed_event_get(&enroll.event_id).await?;
     ensure!(enrolled_original.reducer_input() == Some(&enroll));
     let (write, write_claims) =
         content_direct_evidence::issue(&deployment, &agent, &actions, &realm).await?;
-    ensure!(
-        write_claims
-            .scopes
-            .iter()
-            .any(|action| action == "ak.message.create")
-    );
-    ensure!(
-        write_claims
-            .scope_details
-            .as_ref()
-            .context("explicit write ceiling")?
-            .capability_grant_refs
-            .is_empty()
-    );
-    let basis =
-        crate::harness::content::root_context(&fresh_read, &agent_group, &state.event.event_id)
-            .await?;
+    offline_home::check_scope(&write_claims, &agent, &source_realm, true)?;
+    let basis = handshake.root;
     let question = fresh_read
         .sdk()
         .committed_event_get(&message.event_id)
@@ -2827,7 +3086,7 @@ async fn exercise_sidecar(
     ensure!(
         matches!(&outcome, AuthoritySubmitResponseBody::Accepted {status:AuthorityCommitStatus::Committed,commit}
         if commit.event_ref == reply.event_id && commit.stream_ref == state.commit.stream_ref),
-        "Sidecar granted write did not commit: {outcome:?}"
+        "Sidecar granted write did not commit"
     );
     ensure!(
         client
@@ -2857,8 +3116,18 @@ async fn exercise_sidecar(
             .reducer_input()
             == Some(&future_message)
     );
+    let future_basis = private_epoch_context(
+        &fresh_read,
+        &agent_group,
+        &future_state,
+        &handshake.creation.event,
+    )
+    .await?;
     ensure!(
-        open_message(&agent.runtime, &mut agent_group, &future_message).await? == future_plaintext
+        future_basis.epoch == 2
+            && future_basis.genesis_event_ref == genesis.event_id
+            && open_private_message(&mut agent_group, &future_message, &future_basis)?
+                == future_plaintext
     );
     other_controller_content(
         &deployment,
@@ -2977,12 +3246,7 @@ async fn exercise_sidecar(
         retained.current_permissions,
         retained.effective_endpoints
     );
-    let basis = crate::harness::content::root_context(
-        &fresh_read,
-        &agent_group,
-        &future_state.event.event_id,
-    )
-    .await?;
+    let basis = future_basis;
     let question = fresh_read
         .sdk()
         .committed_event_get(&future_message.event_id)
@@ -2998,6 +3262,30 @@ async fn exercise_sidecar(
         basis,
     )
     .await?;
+    // Freeze a valid owner ciphertext before removing the Agent. An old
+    // tree retaining its leaf must not accept this message after withdrawal.
+    let queued_owner = crate::harness::event_envelope_with_signing_identity(
+        &controller.client.actor,
+        sidecar.as_str(),
+        "ak.message.create",
+        json!({"strand_id": main, "track_name":"discussion",
+               "content":arkret::ContentBlock::text("Pending owner ciphertext")}),
+        controller.key.to_bytes(),
+        &controller.method,
+        Some(&controller.account.station_id),
+    );
+    let (queued_owner, _) = crate::harness::content::seal_device_message(
+        client,
+        &mut group,
+        &future_state.event.event_id,
+        queued_owner,
+    )
+    .await?;
+    ensure!(
+        queued_owner.scope_ref == future_state.event.scope_ref
+            && queued_owner.payload.contains_key("encrypted_content")
+            && !queued_owner.payload.contains_key("content")
+    );
     let leave = client
         .author_event(
             source_realm.as_str(),
@@ -3022,56 +3310,64 @@ async fn exercise_sidecar(
             .is_none_or(<[_]>::is_empty)
             && revoked.effective_endpoints.is_empty()
     );
-    let submit = ServiceOperationId::from_wire(ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1)
-        .context("registered self events operation")?;
-    ensure!(
-        submit
-            .operation_specific_errors()
-            .iter()
-            .any(|entry| matches!(
-                entry,
-                arkret_wire::OperationSpecificError::Code(
-                    arkret_wire::ErrorCode::FailedPrecondition
-                )
-            ))
-    );
-    ensure!(arkret_wire::ErrorCode::FailedPrecondition.http_status() == 409);
-    ensure!(
-        arkret_wire::ReasonCode::from_wire(arkret_wire::ReasonCode::EPOCH_UPDATE_REQUIRED)
-            .descriptor()
-            .is_some()
-    );
-    let rejected = crate::harness::expect_api_error(
-        write
-            .post("/_arkret/self/events")
-            .canonical_json(&arkret_wire::EventAdmissionSubmission::new(denied.clone()))?,
-        StatusCode::CONFLICT,
-        arkret_wire::ErrorCode::FAILED_PRECONDITION,
-    )
-    .await?;
-    ensure!(
-        rejected
-            .extensions
-            .get("reason_code")
-            .and_then(serde_json::Value::as_str)
-            == Some(arkret_wire::ReasonCode::EPOCH_UPDATE_REQUIRED)
-    );
-    crate::harness::expect_api_error(
-        client.get(&format!(
-            "/_arkret/self/committed-events/{}",
-            denied.event_id
-        )),
-        StatusCode::NOT_FOUND,
-        arkret_wire::ErrorCode::NOT_FOUND,
-    )
-    .await?;
+    // The Agent fails the desired-membership check. Independently, the
+    // controller cannot send into a tree retaining the now-ineligible leaf.
+    for (sender, original) in [(&write, &denied), (client, &queued_owner)] {
+        let rejected = crate::harness::expect_api_error(
+            sender.post("/_arkret/self/events").canonical_json(
+                &arkret_wire::EventAdmissionSubmission::new(original.clone()),
+            )?,
+            StatusCode::FORBIDDEN,
+            arkret_wire::ErrorCode::CAPABILITY_DENIED,
+        )
+        .await?;
+        rejected.validate()?;
+        crate::harness::expect_api_error(
+            client.get(&format!(
+                "/_arkret/self/committed-events/{}",
+                original.event_id
+            )),
+            StatusCode::NOT_FOUND,
+            arkret_wire::ErrorCode::NOT_FOUND,
+        )
+        .await?;
+    }
     ensure!(client.sdk().committed_event_get(&enroll.event_id).await? == enrolled_original);
-    crate::harness::expect_api_error(
-        fresh_read.get("/_arkret/self/device-messages"),
-        StatusCode::FORBIDDEN,
-        arkret_wire::ErrorCode::CAPABILITY_DENIED,
-    )
-    .await?;
+    // The session can still poll its other queues. Revoking the membership
+    // invalidates this exact unacknowledged Welcome before the next read.
+    let database = deployment
+        .station
+        .owned_database_url()
+        .context("owner queue database")?
+        .to_owned();
+    let welcome = queued_before_loss[0].clone();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
+        let row = db.query_one(
+            "SELECT state = 'invalidated' AND delivered_at IS NULL
+                    AND keypackage_claim_ref=$2 AND delivery_json=$3
+             FROM mls_welcome_deliveries WHERE welcome_id=$1",
+            &[
+                &welcome.welcome_id.as_str(),
+                &welcome.keypackage_claim_ref.as_str(),
+                &serde_json::to_value(&welcome)?,
+            ],
+        )?;
+        ensure!(
+            row.get::<_, bool>(0),
+            "leave must invalidate the unacknowledged original"
+        );
+        Ok(())
+    })
+    .await??;
+    let after_leave = fresh_read.sdk().receive_device_messages(None, None).await?;
+    ensure!(
+        after_leave.deliveries.is_empty()
+            && after_leave.acknowledgement_token.is_none()
+            && !after_leave.has_more
+            && after_leave.lost != Some(true),
+        "withdrawn Welcome escaped the invalidation fence"
+    );
     crate::harness::expect_api_error(
         fresh_read.get(&format!(
             "/_arkret/self/committed-events/{}",
@@ -3096,7 +3392,7 @@ async fn exercise_sidecar(
         "[sidecar-revoked-welcome] actual_unacked_welcome_present_after_consume=1 exact_scope_and_add=1 accepted_membership_loss=1 old_read_ceiling_retained=1 queued_welcome_new_delivery_denied=1 no_retroactive_knowledge_claim=1"
     );
     println!(
-        "[sidecar-write] accepted_private_enrollment=1 fresh_real_coauth_write_ceiling=1 explicit_agent_message_committed=1 controller_decrypted=1 accepted_private_to_public=1 mode_preserves_roster=1 accepted_agent_leave=1 desired_and_effective_lost=1 old_write_credential_refused=1 required_rotation_checkpoint_denied=1 rejected_event_not_stored=1 enrollment_original_retained=1"
+        "[sidecar-write] accepted_private_enrollment=1 fresh_real_coauth_write_ceiling=1 explicit_agent_message_committed=1 controller_decrypted=1 accepted_private_to_public=1 mode_preserves_roster=1 accepted_agent_leave=1 desired_and_effective_lost=1 old_write_credential_capability_denied_403=1 owner_old_tree_ciphertext_refused_403=1 rejected_event_not_stored=1 enrollment_original_retained=1"
     );
     Ok(())
 }
