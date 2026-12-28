@@ -79,7 +79,6 @@ impl Pair<'_> {
                     'relations',(SELECT jsonb_agg(to_jsonb(r) ORDER BY r.domain_key) FROM relation_current_states r WHERE r.realm_id=$1),
                     'history',(SELECT jsonb_agg(to_jsonb(h) ORDER BY h.relation_id) FROM relation_replacement_history h WHERE h.realm_id=$1),
                     'redactions',(SELECT jsonb_agg(to_jsonb(o) ORDER BY o.target_ref) FROM object_redaction_current_states o WHERE o.realm_id=$1),
-                    'heads',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.selector_key) FROM current_state_heads s WHERE s.realm_id=$1),
                     'versions',(SELECT jsonb_agg(to_jsonb(v) ORDER BY v.selector_key,v.revision) FROM current_state_versions v WHERE v.realm_id=$1),
                     'fanout',(SELECT jsonb_agg(to_jsonb(b) ORDER BY b.event_pk,b.outbox_id) FROM event_federation_outbox b JOIN canonical_events e ON e.pk=b.event_pk WHERE e.realm_id=$1))",
                 &[&realm],

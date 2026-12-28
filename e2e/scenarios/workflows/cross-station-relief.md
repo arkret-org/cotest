@@ -28,4 +28,4 @@
 
 ## 执行
 
-正式 `run-joint-e2e.ps1`：`-ServerCount 3 -StartCoauth -StartMockEmail -StartMockWitness -DnsSuffix localhost -RunProfile joint-full -PlaywrightProject chromium -Grep '@cross-station-relief-gate|@three-server-p0' -RequireScenario workflows/cross-station-relief -ForbidSkippedTests`，另提供独占 PostgreSQL 管理连接与数据目录。单个项目与三站 P0 各自记账，不冒称无筛选 full。
+正式 `run-joint-e2e.ps1`：`-ServerCount 3 -StartCoauth -StartMockEmail -DnsSuffix localhost -RunProfile joint-full -PlaywrightProject chromium -Grep '@cross-station-relief-gate|@three-server-p0' -RequireScenario workflows/cross-station-relief -ForbidSkippedTests`，另提供独占 PostgreSQL 管理连接与数据目录。单个项目与三站 P0 各自记账，不冒称无筛选 full。

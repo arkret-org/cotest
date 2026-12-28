@@ -102,7 +102,6 @@ async fn accepted_realm_state(database: &str, realm: &RealmId) -> Result<serde_j
             "stream_commit_event_kinds",
             "realm_authorities",
             "member_state_current_states",
-            "current_state_heads",
             "current_state_versions",
             "replica_stream_anchors",
             "replica_authorization_cuts",

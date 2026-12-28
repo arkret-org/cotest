@@ -9,3 +9,9 @@ export function matchesRealmChatRoute(url: URL, realmId: string): boolean {
     return false;
   }
 }
+
+// Glory reads the current location on popstate. pushState alone emits no event.
+export function pushAppRoute(path: string): void {
+  window.history.pushState({}, "", path);
+  window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+}

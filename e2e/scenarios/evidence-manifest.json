@@ -183,7 +183,9 @@
         "coland",
         "inkson"
       ],
-      "mocks": [],
+      "mocks": [
+        "applet_registry"
+      ],
       "identity_establishment": [
         "session_injection"
       ],
@@ -377,9 +379,8 @@
         "coland"
       ],
       "mocks": [
-        "email",
-        "idp",
-        "witness"
+        "applet_registry",
+        "email"
       ],
       "identity_establishment": [
         "fixture_or_not_applicable"

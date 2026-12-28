@@ -31,7 +31,7 @@ async fn footprint(station: &ArkretServer, include_signal: bool) -> Result<Value
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         let mut value = serde_json::Map::new();
-        let mut tables = vec!["canonical_events", "stream_commits", "consent_current_states", "consent_result_versions", "current_state_heads", "current_state_versions", "capability_grant_current_states", "capability_quota_counters", "capability_quota_buckets", "capability_quota_consumptions", "call_state_current_states", "call_component_current_states", "call_participant_issuer_sources", "call_voluntary_join_nonces", "actor_private_events", "account_datas"];
+        let mut tables = vec!["canonical_events", "stream_commits", "consent_current_states", "consent_result_versions", "current_state_versions", "capability_grant_current_states", "capability_quota_counters", "capability_quota_buckets", "capability_quota_consumptions", "call_state_current_states", "call_component_current_states", "call_participant_issuer_sources", "call_voluntary_join_nonces", "actor_private_events", "account_datas"];
         if include_signal { tables.extend(["signal_relay", "signal_relay_position", "signal_relay_watermark"]); }
         for table in tables {
             let row = db.query_one(&format!("SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb) FROM {table} r"), &[])?;

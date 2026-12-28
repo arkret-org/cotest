@@ -792,7 +792,7 @@ function prepareSignedPackage(body) {
     safe,
     serviceId,
     serviceDid,
-    serviceGenesis: body.service_genesis_entry,
+    serviceGenesis: body.service_genesis_entry ?? null,
     serviceResolution: body.service_genesis_entry
       ? runCotestWire("applet-service-resolution", {
           document: serviceIdDocument,

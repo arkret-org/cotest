@@ -134,8 +134,8 @@ foreach ($file in Get-ChildItem -LiteralPath $testsRoot -Recurse -File -Filter "
     }
 
     $mocks = New-Object System.Collections.Generic.List[string]
-    foreach ($mock in @("idp", "email", "witness", "did_host", "push_gateway", "mimi_facade", "applet_registry", "savfox_model", "challenge_provider", "claim_issuer")) {
-        $pattern = 'mock[_-]?' + [regex]::Escape($mock)
+    foreach ($mock in @("email", "applet_registry", "savfox_model")) {
+        $pattern = 'mock[_-]?' + [regex]::Escape($mock).Replace('_', '[_-]?')
         if ($source -match $pattern) { $mocks.Add($mock) }
     }
     # Both registration helpers read the managed stack's mock email inbox.

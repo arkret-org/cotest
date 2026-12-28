@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createDecipheriv, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { request } from "@playwright/test";
-import { createEd25519KeyPair, encodeEd25519PubkeyMultibase, rawEd25519PublicKey } from "./keypairs.mjs";
-import { canonicalJson } from "./http.mjs";
 
 test("Service-only Applet package persists encrypted and reloads without a Bot", { timeout: 30_000 }, async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "cotest-applet-durability-"));
@@ -87,6 +85,7 @@ test("a lost durable sign-package response replays exactly after process restart
     assert.equal(reset, true, registry.logs);
     const state = readState();
     assert.equal(state.packages.length, 1);
+    assert.equal(state.packages[0][1].serviceGenesis, null);
     assert.equal(Object.hasOwn(state.packages[0][1], "botActorId"), false);
     assert.equal(state.signedPackageOutcomes.length, 1);
     const original = state.signedPackageOutcomes[0][1].response;

@@ -20,7 +20,7 @@
 
 - 1 × coland (Station,声明支持 MIMI 互通) — 假设监听 `http://127.0.0.1:<coland_port>`
 - 1 × coauth (private authentication process) — 假设监听 `http://127.0.0.1:<coauth_port>`
-- 1 × mimi_facade (cotest mock,模拟 MIMI Provider Facade) — 由 `run-joint-e2e.ps1 -StartMockMimiFacade` 或 `-StartMocks` 启动,并通过 `COTEST_MOCK_MIMI_FACADE_BASE_URL` 注入
+- 1 × MIMI Provider Facade，需独立提供。
 
 (coland 与 coauth 都是 cotest 现有 harness 直接提供的;mimi_facade 是新的可选外部组件,在 v1 core 不必需。)
 
@@ -38,7 +38,7 @@
 - alice 持有有效 dev session token (`POST /_coland/gate/auth/dev-login`)
 - alice 的 browser context 通过 `inkson.config.v1` localStorage 注入 server_url + account_did + device_id + session_credential
 - coland 配置中启用了 `extensions.mimi_interop = true` (extension profile);如果未启用,整个 spec 应该跳过而非失败
-- mimi_facade mock 在测试运行时可达,且预置了 bob_mimi 这一个 MIMI 身份;mock helper 已在 `helpers/mimi-facade.ts` 提供。真实 coland/inkson business chain 仍是设计 backlog,不再用空 `.fixme` 冒充可执行测试
+- 需提供预置 bob_mimi 的 MIMI Provider Facade，完整业务流尚未接线。
 
 ## Steps
 
@@ -119,9 +119,8 @@
 - MIMI Provider Facade 是 **extension profile**,v1 core 不要求实现。未落地的业务链保留在本 scenario 文档中,不进入 Playwright test discovery
 - pairwise DID 的生成规则参见 `arkret/spec/v1/zh/extensions/mimi-interop.md` §6;关键点是同一个 MIMI 身份在不同 Realm 得到不同 DID(unlinkability)
 - coland gap (当前):MIMI Provider Facade 绑定、`federation_profile = "mimi_interop"` Realm 字段、identity bridging 到 pairwise DID、outbound retry 仍未形成完整业务链路。已落地的服务端面包括 room binding、MIMI ingress 到 canonical timeline、E2EE boundary policy(未标记 E2EE 明文拒绝;transcript binding / explicit downgrade 可过)、unknown content kind quarantine。
-- `helpers/mimi-facade.ts` 提供 `createMimiFacadeClient()`;harness 自检 [`harness/mocks-selftest`](../harness/mocks-selftest.md) 负责锁住 facade mock 契约。
 - 与 `messaging/triad-collaboration` 的差别:这里的 "晚到成员" 不是 history_access 测试,而是跨 federation boundary 的 identity bridging 测试;消息双向不是 Arkret-Arkret 而是 Arkret-MIMI
 
 ## 总耗时预估
 
-facade mock 已实装;E5.2/E5.3 已是 live coland API 覆盖。主业务流与 E5.1 outbound fallback 等实现落地后再新增真实测试。当前 live 边界测试预计 < 10s;coland/inkson 侧 federation profile 落地后,单次完整业务 spec 预计约 90-120s(2 个 actor 但跨 federation,翻译延迟、approve 流程、多次双向消息)。
+E5.2/E5.3 已是 live coland API 覆盖。主业务流与 E5.1 outbound fallback 等实现落地后再新增真实测试。当前 live 边界测试预计 < 10s;coland/inkson 侧 federation profile 落地后,单次完整业务 spec 预计约 90-120s(2 个 actor 但跨 federation,翻译延迟、approve 流程、多次双向消息)。

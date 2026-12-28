@@ -1,9 +1,6 @@
-//! C34.3 smoke test for the new bootstrap helpers — `#[ignore]` by default
-//! so it only runs on demand (`cargo test --test _bootstrap_smoke -- --ignored`).
-//!
-//! Exists primarily so `coauth_bootstrap` / `floria_bootstrap` get a lightning
-//! bring-up + tear-down round-trip independent of the larger bridge matrix
-//! scenario, which is useful during local Docker debugging.
+//! Live service bootstrap checks. The services-live profile selects the
+//! PostgreSQL, Coauth and joint cases. Run the Floria case separately with
+//! `cargo test --test _bootstrap_smoke floria_can_be_spawned -- --ignored`.
 
 use anyhow::{Context as _, Result};
 use cotest::scenarios::_helpers::coauth_bootstrap::{
@@ -19,7 +16,7 @@ use cotest::scenarios::joint_service_smoke::joint_service_smoke_run;
 /// Issue: C34.3 (ephemeral Postgres helper smoke)
 /// Tier: live
 #[tokio::test(flavor = "multi_thread")]
-#[ignore]
+#[ignore = "requires Docker for ephemeral PostgreSQL"]
 async fn ephemeral_postgres_starts_and_stops() -> Result<()> {
     let pg = spawn_ephemeral_postgres()?;
     match pg {
@@ -43,7 +40,7 @@ async fn ephemeral_postgres_starts_and_stops() -> Result<()> {
 /// Issue: C34.3 (coauth bootstrap smoke)
 /// Tier: live
 #[tokio::test(flavor = "multi_thread")]
-#[ignore]
+#[ignore = "requires Docker and the Coauth executable"]
 async fn coauth_can_be_spawned_with_ephemeral_postgres() -> Result<()> {
     async fn public_jwks(client: &reqwest::Client, url: &str) -> Result<serde_json::Value> {
         let mut jwks: serde_json::Value = client
@@ -114,7 +111,7 @@ async fn coauth_can_be_spawned_with_ephemeral_postgres() -> Result<()> {
 /// Issue: C34.3 (floria bootstrap smoke)
 /// Tier: live
 #[tokio::test(flavor = "multi_thread")]
-#[ignore]
+#[ignore = "requires the Floria executable"]
 async fn floria_can_be_spawned_with_rendered_config() -> Result<()> {
     match spawn_floria_with_config().await? {
         Some(handle) => {
@@ -148,7 +145,7 @@ async fn floria_can_be_spawned_with_rendered_config() -> Result<()> {
 /// Issue: CT-6 (joint service bootstrap smoke)
 /// Tier: live
 #[tokio::test(flavor = "multi_thread")]
-#[ignore]
+#[ignore = "requires service binaries, Docker and a Flagon database"]
 async fn joint_service_smoke() -> Result<()> {
     joint_service_smoke_run().await
 }

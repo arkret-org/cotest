@@ -47,8 +47,7 @@ use arkret_signatures::{
 use arkret_wire::{
     AccountDeviceProducer, AccountDeviceRevocationAdmissionDecision, AccountId, ActorId,
     AuthoredEvent, DeviceId, Did, DidCoreId, DidKey, DidUrl, ErrorCode, Event,
-    EventAdmissionSubmission, EventId, EventKind, NonEmptyString, RealmId, ScopeRef,
-    SignerEvidenceRef,
+    EventAdmissionSubmission, EventId, EventKind, RealmId, ReasonCode, ScopeRef, SignerEvidenceRef,
 };
 use ed25519_dalek::SigningKey;
 use jiff::SignedDuration;
@@ -214,7 +213,7 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
         schema["additionalProperties"] == false
             && required
                 == BTreeSet::from(["endpoint_liveness_attestation", "event_authorization",]),
-        "account-device signer evidence is no longer the closed three-member root"
+        "account-device signer evidence is no longer the closed two-member root"
     );
     let operations = load_artifact_json("schemas/authority-commit-operations.schema.json")?;
     let request = &operations["$defs"]["peer_submit_request_body"];
@@ -287,10 +286,10 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
                     && device["properties"]["founding_unit_device_authorization"]["$ref"]
                         == "#/$defs/founding_unit_device_authorization"
                     && ids["type"] == "array"
-                    && ids["minItems"] == 4
-                    && ids["maxItems"] == 4
+                    && ids["minItems"] == 5
+                    && ids["maxItems"] == 5
                     && ids["uniqueItems"] == true,
-                "Direct forwarding requires one Device proof, the sole origin resolution and four ordered Event IDs"
+                "Direct forwarding requires one Device proof, the sole origin resolution and five ordered Event IDs"
             );
             direct = true;
             continue;
@@ -340,10 +339,11 @@ impl RejectedBy {
 
 /// A protocol rejection, as opposed to a broken model. Only this error type is
 /// rendered into an outcome; anything else fails the run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 struct Rejected {
     by: RejectedBy,
     code: ErrorCode,
+    reason: Option<ReasonCode>,
 }
 
 impl fmt::Display for Rejected {
@@ -360,7 +360,11 @@ impl fmt::Display for Rejected {
 impl std::error::Error for Rejected {}
 
 fn rejected(by: RejectedBy, code: ErrorCode) -> anyhow::Error {
-    anyhow::Error::new(Rejected { by, code })
+    anyhow::Error::new(Rejected {
+        by,
+        code,
+        reason: None,
+    })
 }
 
 /// Split a model step into its protocol decision and genuine model failures.
@@ -368,7 +372,18 @@ fn decide<T>(step: Result<T>) -> Result<std::result::Result<T, Rejected>> {
     match step {
         Ok(value) => Ok(Ok(value)),
         Err(error) => match error.downcast::<Rejected>() {
-            Ok(rejection) => Ok(Err(rejection)),
+            Ok(rejection) => {
+                if let Some(reason) = &rejection.reason {
+                    ensure!(
+                        arkret_wire::error_codes::problem_projection(reason.as_str())
+                            .is_some_and(|(code, ..)| code == rejection.code),
+                        "reason {} does not project to {}",
+                        reason.as_str(),
+                        rejection.code.as_str()
+                    );
+                }
+                Ok(Err(rejection))
+            }
             Err(error) => Err(error),
         },
     }
@@ -384,7 +399,8 @@ fn expect_rejection<T>(step: Result<T>) -> Result<Rejected> {
 fn render_rejection(rejection: Rejected, durable_writes: usize, forwarded: Option<bool>) -> Value {
     let mut rendered = json!({
         "decision": "reject",
-        "error_code": rejection.code.as_str(),
+        // The fixture uses the specific selector, before public problem projection.
+        "error_code": rejection.reason.as_ref().map_or(rejection.code.as_str(), ReasonCode::as_str),
         "rejected_by": rejection.by.as_str(),
         "durable_writes": durable_writes,
     });
@@ -487,20 +503,20 @@ impl LiveDeviceState {
 /// Gate one exact human-device producer against a Station's own device
 /// record at every instant the admission must cover.
 ///
-/// The decision is the model's; the protocol code it surfaces is the SDK's
-/// single mapping (`AccountDeviceRevocationAdmissionDecision::error_code`). A missing
+/// The model uses the SDK's public code and detailed admission reason. A missing
 /// or foreign record and an instant outside the authorization window are the
 /// "no complete current accepted authorization" decision. A Station that cannot
 /// read its own gate is `temporarily_unavailable`.
 fn device_gate(
+    by: RejectedBy,
     record: Option<&DeviceRecord>,
     producer: &AccountDeviceProducer,
     instants: &[Timestamp],
-) -> std::result::Result<(), ErrorCode> {
+) -> Result<()> {
     let decision = match record.filter(|record| record.is(producer)) {
         None => AccountDeviceRevocationAdmissionDecision::AuthorityMismatch,
         Some(record) => match record.state.admission_decision() {
-            None => return Err(ErrorCode::TemporarilyUnavailable),
+            None => return Err(rejected(by, ErrorCode::TemporarilyUnavailable)),
             Some(AccountDeviceRevocationAdmissionDecision::Allow)
                 if !instants.iter().all(|at| record.covers(*at)) =>
             {
@@ -509,7 +525,15 @@ fn device_gate(
             Some(decision) => decision,
         },
     };
-    decision.error_code().map_or(Ok(()), Err)
+    if let Some(code) = decision.error_code() {
+        return Err(Rejected {
+            by,
+            code,
+            reason: decision.reason_code().map(ReasonCode::from_wire),
+        }
+        .into());
+    }
+    Ok(())
 }
 
 /// The typed current device authorization of one exact device.
@@ -519,8 +543,6 @@ struct DeviceRecord {
     account_id: AccountId,
     device_id: DeviceId,
     signing_key_did: DidKey,
-    #[allow(dead_code)]
-    hpke_key: NonEmptyString,
     authorize_event_id: EventId,
     original: arkret_wire::CommittedEventFullView,
     generation: u64,
@@ -598,8 +620,12 @@ impl<'a> AccountStation<'a> {
         let Some(producer) = producer else {
             return Ok(None);
         };
-        device_gate(Some(&self.device), &producer, &[attempt_at])
-            .map_err(|code| rejected(RejectedBy::AccountStation, code))?;
+        device_gate(
+            RejectedBy::AccountStation,
+            Some(&self.device),
+            &producer,
+            &[attempt_at],
+        )?;
         let min_chain_cap = self
             .device
             .endpoint
@@ -790,8 +816,12 @@ impl GovernanceStation {
             return Ok(Admission::Original(index));
         }
         let record = self.local_pcr.iter().find(|record| record.is(&producer));
-        device_gate(record, &producer, &[event.created_at, now])
-            .map_err(|code| rejected(RejectedBy::GovernanceStation, code))?;
+        device_gate(
+            RejectedBy::GovernanceStation,
+            record,
+            &producer,
+            &[event.created_at, now],
+        )?;
         let record = record.context("an admitted producer has a local PCR record")?;
         verify_producer_proof(event, &record.signing_key_did)
             .map_err(|_| rejected(RejectedBy::GovernanceStation, ErrorCode::SignatureInvalid))?;
@@ -863,7 +893,12 @@ impl GovernanceStation {
                 let code = error
                     .error_code()
                     .ok_or_else(|| anyhow!("uncoded producer verification failure: {error}"))?;
-                return Err(rejected(RejectedBy::GovernanceStation, code));
+                return Err(Rejected {
+                    by: RejectedBy::GovernanceStation,
+                    code,
+                    reason: error.reason_code(),
+                }
+                .into());
             }
         }
         verify_user_anchor(evidence, bundles, now)
@@ -1080,10 +1115,6 @@ impl World {
                 arkret_canonical::ed25519_pubkey_to_did_key_multibase(&public)
             ))
             .map_err(|error| anyhow!("{error}"))?,
-            hpke_key: NonEmptyString::new(arkret_crypto::identity_root::x25519_public_multikey(
-                &arkret_crypto::hpke::x25519_public_key(&[0x55; 32])?,
-            ))
-            .map_err(anyhow::Error::msg)?,
             authorize_event_id: original.event.event_id.clone(),
             original,
             generation: 1,
@@ -1618,6 +1649,7 @@ fn exact_replay_after_expiry(world: &World, variant: &Value) -> Result<Value> {
         == Rejected {
             by: RejectedBy::GovernanceStation,
             code: ErrorCode::EndpointRevokedOrFenced,
+            reason: Some(ReasonCode::DeviceUnauthorized),
         }
         && unseen.durable_writes() == 0;
     Ok(json!({

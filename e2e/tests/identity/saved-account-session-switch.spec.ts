@@ -141,9 +141,6 @@ test("real saved sessions survive add-account, switch both ways and require Coau
   const page = await context.newPage();
   const browserErrors: string[] = [];
   page.on("pageerror", error => browserErrors.push(error.stack ?? error.message));
-  await page.addLocatorHandler(page.locator('#__dx-toast[aria-hidden="false"]'), async (notice) => {
-    await notice.click();
-  });
   try {
     await page.goto("/login");
     await expect(page.locator(".auth-panel")).toBeVisible();

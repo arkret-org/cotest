@@ -13,7 +13,6 @@ async fn non_event_grant_source_footprint(fixture: &Fixture) -> Value {
     for table in [
         "capability_grant_current_states",
         "applet_grant_registration_sources",
-        "current_state_heads",
         "event_federation_outbox",
         "federation_outbox",
         "event_approval_private_audit",
@@ -54,7 +53,8 @@ fn non_event_grant_original(
     let mut payload: CapabilityGrantPayload =
         serde_json::from_value(json!(original.payload)).unwrap();
     payload.grant.resources = resources;
-    payload.grant.issued_at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    payload.grant.issued_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     fixture.admin_event(
         EventKind::CapabilityGrant,
         installation.effective_scope.clone(),

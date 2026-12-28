@@ -105,7 +105,6 @@ test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reac
         if (match) seen.add(Number(match[1]));
       }
       if (seen.size === count) break;
-      // Allow the actual eval channel and Dioxus render to install each window.
       await page.waitForTimeout(75);
     }
     const traversal = testInfo.outputPath("real-wasm-history-traversal.json");

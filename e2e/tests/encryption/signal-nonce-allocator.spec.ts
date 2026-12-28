@@ -61,11 +61,27 @@ test("missing, rolled-back, corrupt and exhausted allocators fail closed", async
     const key = "inkson.signal_sequence.v1.fixture.nonce:lost";
     const reserve = (minimum: bigint) => window.reserveSignalCounter(key, 1n, minimum, false);
     const failures: string[] = [];
-    for (const [encoded, minimum] of [[null, 1n], ["1", 2n], ["-1", 0n], ["01", 0n], ["18446744073709551615", 0n]] as const) {
-      if (encoded === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, encoded);
-      try { await reserve(minimum); failures.push("accepted"); }
-      catch (error) { failures.push(String(error)); }
+    try { await reserve(1n); failures.push("accepted"); }
+    catch (error) { failures.push(String(error)); }
+    await window.reserveSignalCounter(key, 1n, 0n, true);
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open("inkson.signal_sequence.v1", 1);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      for (const [encoded, minimum] of [["1", 2n], ["-1", 0n], ["01", 0n], ["18446744073709551615", 0n], ["0", 0n]] as const) {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction("counters", "readwrite");
+          tx.oncomplete = () => resolve();
+          tx.onabort = () => reject(tx.error);
+          tx.objectStore("counters").put(encoded, key);
+        });
+        try { await reserve(minimum); failures.push("accepted"); }
+        catch (error) { failures.push(String(error)); }
+      }
+    } finally {
+      db.close();
     }
     return failures;
   });
@@ -74,6 +90,7 @@ test("missing, rolled-back, corrupt and exhausted allocators fail closed", async
   expect(outcomes[2]).toContain("corrupt");
   expect(outcomes[3]).toContain("corrupt");
   expect(outcomes[4]).toContain("exhausted");
+  expect(outcomes[5]).toContain("corrupt");
 });
 
 test("endpoint nonce domains remain independent of business sequence domains", async ({ page }) => {
@@ -99,7 +116,7 @@ test("the shared counter commits before use and cannot fall back after losing ei
     const reserve = () => window.reserveSignalCounter(key, 1n, 0n, true);
     const first = await reserve();
     const fence = localStorage.getItem(key);
-    if (!fence) throw new Error("counter migration fence is missing");
+    if (!fence) throw new Error("counter fence is missing");
     const failure = async (operation: () => Promise<string>) => {
       try { await operation(); return "accepted"; }
       catch (error) { return String(error); }
@@ -126,7 +143,7 @@ test("the shared counter commits before use and cannot fall back after losing ei
     localStorage.setItem(key, fence);
     const third = await reserve();
     await new Promise<void>((resolve, reject) => {
-      const deletion = indexedDB.deleteDatabase("inkson.signal_sequence.v2");
+      const deletion = indexedDB.deleteDatabase("inkson.signal_sequence.v1");
       deletion.onsuccess = () => resolve();
       deletion.onerror = () => reject(deletion.error);
       deletion.onblocked = () => reject(new Error("counter connection retained after commit"));
@@ -143,24 +160,23 @@ test("the shared counter commits before use and cannot fall back after losing ei
   expect(result.missingDatabase).toContain("missing");
 });
 
-test("unverified legacy nonce counters require recovery while business high-waters continue", async ({ page }) => {
+test("a damaged fence cannot authorize allocation or overwrite a committed counter", async ({ page }) => {
   await install(page);
   const result = await page.evaluate(async () => {
-    const prefix = "inkson.signal_sequence.v1.fixture.";
-    const nonce = prefix + "nonce:existing";
-    const sequence = prefix + "business";
-    localStorage.setItem(nonce, "41");
-    localStorage.setItem(sequence, "257");
+    const key = "inkson.signal_sequence.v1.fixture.nonce:fence";
+    const reserve = () => window.reserveSignalCounter(key, 1n, 0n, true);
+    await reserve();
+    const fence = localStorage.getItem(key);
+    if (fence !== "indexeddb:v1") throw new Error("missing v1 counter fence");
+    localStorage.setItem(key, "damaged");
     let refusal = "accepted";
-    try { await window.reserveSignalCounter(nonce, 1n, 41n, false); }
+    try { await reserve(); }
     catch (error) { refusal = String(error); }
-    return {
-      refusal,
-      retained: localStorage.getItem(nonce),
-      next: await window.reserveSignalCounter(sequence, 256n, 1n, true),
-    };
+    const retained = localStorage.getItem(key);
+    localStorage.setItem(key, fence);
+    return { refusal, retained, next: await reserve() };
   });
-  expect(result.refusal).toContain("recovery is required");
-  expect(result.retained).toBe("41");
-  expect(result.next).toBe("257");
+  expect(result.refusal).toContain("corrupt");
+  expect(result.retained).toBe("damaged");
+  expect(result.next).toBe("1");
 });

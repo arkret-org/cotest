@@ -162,26 +162,10 @@ param(
     [string]$NetworkShape = "full-mesh",
     [string]$ColandServer2StationSigningKey = "ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg=",
     [string]$ColandServer2KeyStoreMasterKey = "ZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmY=",
-    [switch]$StartMockIdp,
     [switch]$StartMockEmail,
-    [switch]$StartMockWitness,
-    [switch]$StartMockPushGateway,
-    [string]$MockPushGatewayIss,
     [switch]$StartMockAppletRegistry,
     [string]$MockAppletRegistryDid,
-    [switch]$StartMockMimiFacade,
-    [string]$MockMimiFacadeDid = "did:webvh:z6mkfixture:mimi-facade.joint-e2e.local",
-    [switch]$StartMockClaimIssuer,
-    [string]$MockClaimIssuerDid = "did:webvh:z6mkfixture:vc-issuer.joint-e2e.local",
-    [switch]$StartMockChallengeProvider,
-    [string]$MockChallengeProviderDid = "did:webvh:z6mkfixture:captcha.joint-e2e.local",
-    [switch]$StartMockDidHost,
-    [string]$MockDidHostAuthority = "did-host.joint-e2e.local",
-    [string]$MockDidHostScid = "z6mkfixture",
-    [string[]]$MockDidHostExtraDids = @(),
     [switch]$StartMocks,
-    [string]$MockWitnessDid = "did:webvh:z6mkfixture:witness.joint-e2e.local",
-    [string[]]$MockWitnessExtraDids = @(),
     [ValidateSet("joint-smoke", "joint-full", "joint-api")]
     [string]$RunProfile,
     [string]$PlaywrightProject = "chrome",
@@ -316,42 +300,12 @@ function Resolve-ManagedCoauthEmailMockRequirement {
 }
 
 if ($StartMocks) {
-    $StartMockIdp = $true
     $StartMockEmail = $true
-    $StartMockWitness = $true
-    $StartMockPushGateway = $true
     $StartMockAppletRegistry = $true
-    $StartMockMimiFacade = $true
-    $StartMockClaimIssuer = $true
-    $StartMockChallengeProvider = $true
-    $StartMockDidHost = $true
 }
 $StartMockEmail = Resolve-ManagedCoauthEmailMockRequirement `
     -StartCoauth ([bool]$StartCoauth) `
     -StartMockEmail ([bool]$StartMockEmail)
-
-$MockDidHostExtraDids = @(
-    $MockDidHostExtraDids |
-        ForEach-Object { $_ -split "," } |
-        ForEach-Object { $_.Trim() } |
-        Where-Object { $_ }
-)
-if ($MockDidHostExtraDids.Count -gt 0) {
-    $StartMockDidHost = $true
-}
-
-$MockWitnessExtraDids = @(
-    $MockWitnessExtraDids |
-        ForEach-Object { $_ -split "," } |
-        ForEach-Object { $_.Trim() } |
-        Where-Object { $_ }
-)
-if ($RunProfile -in @("joint-smoke", "joint-full") -and $StartMocks -and $MockWitnessExtraDids.Count -eq 0) {
-    $MockWitnessExtraDids = @("did:webvh:z6mkfixture:witness-quorum.joint-e2e.local")
-}
-if ($MockWitnessExtraDids.Count -gt 0) {
-    $StartMockWitness = $true
-}
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
@@ -2228,8 +2182,16 @@ function Wait-HttpReady {
     param(
         [Parameter(Mandatory = $true)][string]$Url,
         [Parameter(Mandatory = $true)][int]$TimeoutSeconds,
-        $ManagedService = $null
+        $ManagedService = $null,
+        [string]$ExpectedContentPath
     )
+
+    if ($ExpectedContentPath) {
+        $expected = [System.IO.File]::ReadAllText($ExpectedContentPath)
+        if ([string]::IsNullOrWhiteSpace($expected)) {
+            throw "Empty expected response file: $ExpectedContentPath"
+        }
+    }
 
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     $lastError = $null
@@ -2244,9 +2206,13 @@ function Wait-HttpReady {
             }
             $response = Invoke-WebRequest -Uri $Url -NoProxy:(Test-JointLoopbackUrl -Url $Url) -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop @requestOptions
             if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 300) {
-                return
+                if (-not $ExpectedContentPath -or [string]::Equals($response.Content, $expected, [System.StringComparison]::Ordinal)) {
+                    return
+                }
+                $lastError = "HTTP response does not match $ExpectedContentPath"
+            } else {
+                $lastError = "HTTP $($response.StatusCode)"
             }
-            $lastError = "HTTP $($response.StatusCode)"
         } catch {
             $lastError = $_.Exception.Message
         }
@@ -2286,27 +2252,6 @@ function Get-DescribedServiceId {
         Start-Sleep -Milliseconds 500
     }
     throw "Timed out waiting for $ServiceName describe at $url. Last error: $lastError"
-}
-
-function Test-DioxusBuildPlaceholder {
-    param([AllowNull()][string]$Content)
-
-    if (-not $Content) {
-        return $true
-    }
-
-    $markers = @(
-        "We're building your app now",
-        "One sec!",
-        "qrcode compiling",
-        "image compiling"
-    )
-    foreach ($marker in $markers) {
-        if ($Content.IndexOf($marker, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-            return $true
-        }
-    }
-    return $false
 }
 
 function Start-ManagedCommand {
@@ -3387,69 +3332,22 @@ if ($StartSavfox) {
     $savfoxUnaddressedToken = "$SavfoxToken-unaddressed"
 }
 
-$mockIdpPort = $null
-$mockIdpBaseUrl = $null
-if ($StartMockIdp) {
-    $mockIdpPort = Get-FreeTcpPort
-    $mockIdpBaseUrl = "http://127.0.0.1:$mockIdpPort"
-}
 $mockEmailPort = $null
 $mockEmailBaseUrl = $null
 if ($StartMockEmail) {
     $mockEmailPort = Get-FreeTcpPort
     $mockEmailBaseUrl = "http://127.0.0.1:$mockEmailPort"
 }
-$mockWitnessPort = $null
-$mockWitnessBaseUrl = $null
-$mockWitnessExtraInstances = New-Object System.Collections.Generic.List[object]
-$mockWitnessQuorumBaseUrls = @()
-$mockWitnessQuorumDids = @()
-if ($StartMockWitness) {
-    $mockWitnessPort = Get-FreeTcpPort
-    $mockWitnessBaseUrl = "http://127.0.0.1:$mockWitnessPort"
-    $mockWitnessQuorumBaseUrls += $mockWitnessBaseUrl
-    $mockWitnessQuorumDids += $MockWitnessDid
-    foreach ($extraDid in $MockWitnessExtraDids) {
-        if ($extraDid -eq $MockWitnessDid -or ($mockWitnessQuorumDids -contains $extraDid)) {
-            throw "Duplicate mock witness DID '$extraDid'"
-        }
-        $extraPort = Get-FreeTcpPort
-        $extraBaseUrl = "http://127.0.0.1:$extraPort"
-        $mockWitnessExtraInstances.Add([pscustomobject]@{
-                did      = $extraDid
-                port     = $extraPort
-                base_url = $extraBaseUrl
-            })
-        $mockWitnessQuorumBaseUrls += $extraBaseUrl
-        $mockWitnessQuorumDids += $extraDid
-    }
-}
 # DID-P1-C02 — Prometheus listeners for the two services that export the
 # DID-boundary counters (coland_/flagon_did_resolve_total{source="network"} and
 # *_signature_verify_total). Bound to known free ports here and exported to the
-# tests as COTEST_COLAND_METRICS_URL / COTEST_FLAGON_METRICS_URL, the same way
-# -StartMockDidHost exports COTEST_MOCK_DID_HOST_BASE_URL. coauth / inkson /
-# bridges expose no metrics endpoint, so they have no counterpart here.
+# tests as COTEST_COLAND_METRICS_URL / COTEST_FLAGON_METRICS_URL.
 $colandMetricsPort = $null
 $colandServer2MetricsPort = $null
 $flagonMetricsPort = $null
 $colandMetricsBaseUrl = $null
 $flagonMetricsBaseUrl = $null
 
-# DID-P1-C01 — counting DID document authority. Started after the witness so
-# it can be handed the witness base URL for POST /control/attest.
-$mockDidHostPort = $null
-$mockDidHostBaseUrl = $null
-if ($StartMockDidHost) {
-    $mockDidHostPort = Get-FreeTcpPort
-    $mockDidHostBaseUrl = "http://127.0.0.1:$mockDidHostPort"
-}
-$mockPushGatewayPort = $null
-$mockPushGatewayBaseUrl = $null
-if ($StartMockPushGateway) {
-    $mockPushGatewayPort = Get-FreeTcpPort
-    $mockPushGatewayBaseUrl = "http://127.0.0.1:$mockPushGatewayPort"
-}
 $mockAppletRegistryPort = $null
 $mockAppletRegistryBaseUrl = $null
 $mockAppletRegistryPublicHost = $null
@@ -3460,24 +3358,6 @@ if ($StartMockAppletRegistry) {
     $mockAppletRegistryPort = Get-FreeTcpPort
     $mockAppletRegistryPublicHost = "mock-applet-registry.$DnsSuffix"
     $mockAppletRegistryBaseUrl = "https://${mockAppletRegistryPublicHost}:$jointTlsPort"
-}
-$mockMimiFacadePort = $null
-$mockMimiFacadeBaseUrl = $null
-if ($StartMockMimiFacade) {
-    $mockMimiFacadePort = Get-FreeTcpPort
-    $mockMimiFacadeBaseUrl = "http://127.0.0.1:$mockMimiFacadePort"
-}
-$mockClaimIssuerPort = $null
-$mockClaimIssuerBaseUrl = $null
-if ($StartMockClaimIssuer) {
-    $mockClaimIssuerPort = Get-FreeTcpPort
-    $mockClaimIssuerBaseUrl = "http://127.0.0.1:$mockClaimIssuerPort"
-}
-$mockChallengeProviderPort = $null
-$mockChallengeProviderBaseUrl = $null
-if ($StartMockChallengeProvider) {
-    $mockChallengeProviderPort = Get-FreeTcpPort
-    $mockChallengeProviderBaseUrl = "http://127.0.0.1:$mockChallengeProviderPort"
 }
 
 $flagonIdentityDirectory = $null
@@ -3532,7 +3412,6 @@ function Complete-JointPhase([string]$Name) {
     $phaseWatch.Restart()
 }
 $generatedColandCommand = $false
-$generatedInksonCommand = $false
 $willStartDefaultColand = (-not $ColandCommand -and $null -ne $colandPort)
 $willStartDefaultInkson = ($requiresInkson -and -not $InksonCommand -and $null -ne $inksonPort)
 $willStartDockerColand = ($ColandRuntime -eq "docker" -and ($willStartDefaultColand -or ($multiServer -and $null -ne $colandServer2Port)))
@@ -4193,77 +4072,10 @@ try {
 
     # Start mock services first so coauth/coland configurations can reference them.
     $mocksRoot = Join-Path $repoRoot "e2e\mocks"
-    if ($StartMockIdp) {
-        $mockIdpCmd = "`$env:MOCK_IDP_PORT='$mockIdpPort'; node " + (Quote-PsLiteral (Join-Path $mocksRoot "mock-idp.mjs"))
-        $managedServices.Add((Start-ManagedCommand -Name "mock-idp" -Command $mockIdpCmd -WorkingDirectory $mocksRoot -LogDirectory $serviceLogDir))
-        Wait-HttpReady -Url "$mockIdpBaseUrl/.well-known/openid-configuration" -TimeoutSeconds 30
-    }
     if ($StartMockEmail) {
         $mockEmailCmd = "`$env:MOCK_EMAIL_PORT='$mockEmailPort'; node " + (Quote-PsLiteral (Join-Path $mocksRoot "mock-email.mjs"))
         $managedServices.Add((Start-ManagedCommand -Name "mock-email" -Command $mockEmailCmd -WorkingDirectory $mocksRoot -LogDirectory $serviceLogDir))
         Wait-HttpReady -Url "$mockEmailBaseUrl/inspect" -TimeoutSeconds 30
-    }
-    if ($StartMockWitness) {
-        $mockWitnessCmd = (
-            "`$env:MOCK_WITNESS_PORT='$mockWitnessPort'; `$env:MOCK_WITNESS_DID={0}; node {1}"
-        ) -f (Quote-PsLiteral $MockWitnessDid), (Quote-PsLiteral (Join-Path $mocksRoot "mock-witness.mjs"))
-        $managedServices.Add((Start-ManagedCommand -Name "mock-witness" -Command $mockWitnessCmd -WorkingDirectory $mocksRoot -LogDirectory $serviceLogDir))
-        Wait-HttpReady -Url "$mockWitnessBaseUrl/mock/witness/policy" -TimeoutSeconds 30
-        $witnessIndex = 2
-        foreach ($witness in $mockWitnessExtraInstances) {
-            $extraWitnessCmd = (
-                "`$env:MOCK_WITNESS_PORT='{0}'; `$env:MOCK_WITNESS_DID={1}; node {2}"
-            ) -f $witness.port, (Quote-PsLiteral $witness.did), (Quote-PsLiteral (Join-Path $mocksRoot "mock-witness.mjs"))
-            $managedServices.Add((Start-ManagedCommand -Name "mock-witness-$witnessIndex" -Command $extraWitnessCmd -WorkingDirectory $mocksRoot -LogDirectory $serviceLogDir))
-            Wait-HttpReady -Url "$($witness.base_url)/mock/witness/policy" -TimeoutSeconds 30
-            $witnessIndex++
-        }
-    }
-    if ($StartMockDidHost) {
-        $envExpr = (
-            "`$env:MOCK_DID_HOST_PORT='{0}'; `$env:MOCK_DID_HOST_AUTHORITY={1}; `$env:MOCK_DID_HOST_SCID={2}"
-        ) -f $mockDidHostPort, (Quote-PsLiteral $MockDidHostAuthority), (Quote-PsLiteral $MockDidHostScid)
-        if ($MockDidHostExtraDids.Count -gt 0) {
-            $envExpr = "$envExpr; `$env:MOCK_DID_HOST_EXTRA_DIDS=" + (Quote-PsLiteral ($MockDidHostExtraDids -join ","))
-        }
-        if ($mockWitnessBaseUrl) {
-            # Witness signing stays in mock-witness.mjs; the DID host only
-            # relays through it for POST /control/attest.
-            $envExpr = "$envExpr; `$env:MOCK_DID_HOST_WITNESS_URL=" + (Quote-PsLiteral $mockWitnessBaseUrl)
-        }
-        $mockDidHostCmd = "$envExpr; node " + (Quote-PsLiteral (Join-Path $mocksRoot "mock-did-host.mjs"))
-        $managedServices.Add((Start-ManagedCommand -Name "mock-did-host" -Command $mockDidHostCmd -WorkingDirectory $mocksRoot -LogDirectory $serviceLogDir))
-        Wait-HttpReady -Url "$mockDidHostBaseUrl/health" -TimeoutSeconds 30
-    }
-    if ($StartMockPushGateway) {
-        $envExpr = "`$env:MOCK_PUSH_GATEWAY_PORT='$mockPushGatewayPort'"
-        if ($MockPushGatewayIss) {
-            $envExpr = "$envExpr; `$env:MOCK_PUSH_GATEWAY_ISS=" + (Quote-PsLiteral $MockPushGatewayIss)
-        }
-        $mockPushGatewayCmd = "$envExpr; node " + (Quote-PsLiteral (Join-Path $mocksRoot "mock-push-gateway.mjs"))
-        $managedServices.Add((Start-ManagedCommand -Name "mock-push-gateway" -Command $mockPushGatewayCmd -WorkingDirectory $mocksRoot -LogDirectory $serviceLogDir))
-        Wait-HttpReady -Url "$mockPushGatewayBaseUrl/jwks" -TimeoutSeconds 30
-    }
-    if ($StartMockMimiFacade) {
-        $mockMimiFacadeCmd = (
-            "`$env:MOCK_MIMI_FACADE_PORT='$mockMimiFacadePort'; `$env:MOCK_MIMI_FACADE_DID={0}; node {1}"
-        ) -f (Quote-PsLiteral $MockMimiFacadeDid), (Quote-PsLiteral (Join-Path $mocksRoot "mock-mimi-facade.mjs"))
-        $managedServices.Add((Start-ManagedCommand -Name "mock-mimi-facade" -Command $mockMimiFacadeCmd -WorkingDirectory $mocksRoot -LogDirectory $serviceLogDir))
-        Wait-HttpReady -Url "$mockMimiFacadeBaseUrl/health" -TimeoutSeconds 30
-    }
-    if ($StartMockClaimIssuer) {
-        $mockClaimIssuerCmd = (
-            "`$env:MOCK_CLAIM_ISSUER_PORT='$mockClaimIssuerPort'; `$env:MOCK_CLAIM_ISSUER_DID={0}; node {1}"
-        ) -f (Quote-PsLiteral $MockClaimIssuerDid), (Quote-PsLiteral (Join-Path $mocksRoot "mock-claim-issuer.mjs"))
-        $managedServices.Add((Start-ManagedCommand -Name "mock-claim-issuer" -Command $mockClaimIssuerCmd -WorkingDirectory $mocksRoot -LogDirectory $serviceLogDir))
-        Wait-HttpReady -Url "$mockClaimIssuerBaseUrl/health" -TimeoutSeconds 30
-    }
-    if ($StartMockChallengeProvider) {
-        $mockChallengeProviderCmd = (
-            "`$env:MOCK_CHALLENGE_PROVIDER_PORT='$mockChallengeProviderPort'; `$env:MOCK_CHALLENGE_PROVIDER_DID={0}; node {1}"
-        ) -f (Quote-PsLiteral $MockChallengeProviderDid), (Quote-PsLiteral (Join-Path $mocksRoot "mock-challenge-provider.mjs"))
-        $managedServices.Add((Start-ManagedCommand -Name "mock-challenge-provider" -Command $mockChallengeProviderCmd -WorkingDirectory $mocksRoot -LogDirectory $serviceLogDir))
-        Wait-HttpReady -Url "$mockChallengeProviderBaseUrl/health" -TimeoutSeconds 30
     }
     if ($StartSavfox) {
         $savfoxAddressedProbe = New-ManagedSavfoxProbe `
@@ -5012,7 +4824,10 @@ try {
 
     $inksonService = $null
     $inksonServer2Service = $null
-    $generatedInksonServer2Command = $false
+    # The managed static server streams the verified Glory index unchanged.
+    # Attached or custom servers keep their own HTML and need only HTTP readiness.
+    $inksonExpectedIndex = $null
+    $inksonServer2ExpectedIndex = $null
     # Absolute path to the provisioning bridge, so callers exec it instead of
     # paying Cargo discovery and the build-directory lock. It is a long-lived
     # process — the TypeScript side spawns one per Playwright worker — which
@@ -5033,7 +4848,7 @@ try {
             (Quote-PsLiteral (Join-Path $e2eRoot "scripts\serve-static.mjs")),
             (Quote-PsLiteral $inksonStaticRoot),
             $inksonPort
-        $generatedInksonCommand = $true
+        $inksonExpectedIndex = Join-Path $inksonStaticRoot "index.html"
     }
     if ($requiresInkson -and $InksonCommand) {
         $inksonName = "inkson-server1"
@@ -5044,10 +4859,8 @@ try {
     # browserless run to point `-InksonBaseUrl` at a placeholder and then hang
     # on it for the whole startup timeout.
     if ($requiresInkson) {
-        Wait-HttpReady -Url $InksonBaseUrl -TimeoutSeconds $StartupTimeoutSeconds
-        if ($generatedInksonCommand) {
-            Wait-DioxusAppReady -Url $InksonBaseUrl -TimeoutSeconds $StartupTimeoutSeconds
-        }
+        Wait-HttpReady -Url $InksonBaseUrl -TimeoutSeconds $StartupTimeoutSeconds `
+            -ManagedService $inksonService -ExpectedContentPath $inksonExpectedIndex
     }
     if ($requiresInkson -and $multiServer -and $inksonServer2BaseUrl -and $inksonServer2BaseUrl -ne $InksonBaseUrl) {
         if (-not $InksonServer2Command -and $inksonServer2Port) {
@@ -5055,16 +4868,14 @@ try {
                 (Quote-PsLiteral (Join-Path $e2eRoot "scripts\serve-static.mjs")),
                 (Quote-PsLiteral $inksonStaticRoot),
                 $inksonServer2Port
-            $generatedInksonServer2Command = $true
+            $inksonServer2ExpectedIndex = Join-Path $inksonStaticRoot "index.html"
         }
         if ($InksonServer2Command) {
             $inksonServer2Service = Start-ManagedCommand -Name "inkson-server2" -Command $InksonServer2Command -WorkingDirectory $InksonRoot -LogDirectory $serviceLogDir
             $managedServices.Add($inksonServer2Service)
         }
-        Wait-HttpReady -Url $inksonServer2BaseUrl -TimeoutSeconds $StartupTimeoutSeconds
-        if ($generatedInksonServer2Command) {
-            Wait-DioxusAppReady -Url $inksonServer2BaseUrl -TimeoutSeconds $StartupTimeoutSeconds
-        }
+        Wait-HttpReady -Url $inksonServer2BaseUrl -TimeoutSeconds $StartupTimeoutSeconds `
+            -ManagedService $inksonServer2Service -ExpectedContentPath $inksonServer2ExpectedIndex
     }
 
     $env:COTEST_JOINT_RUN_DIR = $jointDir
@@ -5384,74 +5195,16 @@ try {
         Remove-Item Env:COTEST_SAVFOX_UNADDRESSED_MODEL_RECEIPTS -ErrorAction SilentlyContinue
         Remove-Item Env:COTEST_REQUIRE_SAVFOX -ErrorAction SilentlyContinue
     }
-    if ($mockIdpBaseUrl) {
-        $env:COTEST_MOCK_IDP_BASE_URL = $mockIdpBaseUrl
-    } else {
-        Remove-Item Env:COTEST_MOCK_IDP_BASE_URL -ErrorAction SilentlyContinue
-    }
     if ($mockEmailBaseUrl) {
         $env:COTEST_MOCK_EMAIL_BASE_URL = $mockEmailBaseUrl
     } else {
         Remove-Item Env:COTEST_MOCK_EMAIL_BASE_URL -ErrorAction SilentlyContinue
-    }
-    if ($mockWitnessBaseUrl) {
-        $env:COTEST_MOCK_WITNESS_BASE_URL = $mockWitnessBaseUrl
-        $env:COTEST_MOCK_WITNESS_DID = $MockWitnessDid
-        $env:COTEST_MOCK_WITNESS_QUORUM_BASE_URLS = ($mockWitnessQuorumBaseUrls -join ",")
-        $env:COTEST_MOCK_WITNESS_QUORUM_DIDS = ($mockWitnessQuorumDids -join ",")
-    } else {
-        Remove-Item Env:COTEST_MOCK_WITNESS_BASE_URL -ErrorAction SilentlyContinue
-        Remove-Item Env:COTEST_MOCK_WITNESS_DID -ErrorAction SilentlyContinue
-        Remove-Item Env:COTEST_MOCK_WITNESS_QUORUM_BASE_URLS -ErrorAction SilentlyContinue
-        Remove-Item Env:COTEST_MOCK_WITNESS_QUORUM_DIDS -ErrorAction SilentlyContinue
-    }
-    if ($mockPushGatewayBaseUrl) {
-        $env:COTEST_MOCK_PUSH_GATEWAY_BASE_URL = $mockPushGatewayBaseUrl
-    } else {
-        Remove-Item Env:COTEST_MOCK_PUSH_GATEWAY_BASE_URL -ErrorAction SilentlyContinue
     }
     if ($mockAppletRegistryBaseUrl) {
         $env:COTEST_MOCK_APPLET_REGISTRY_BASE_URL = $mockAppletRegistryBaseUrl
     } else {
         Remove-Item Env:COTEST_MOCK_APPLET_REGISTRY_BASE_URL -ErrorAction SilentlyContinue
     }
-    if ($mockMimiFacadeBaseUrl) {
-        $env:COTEST_MOCK_MIMI_FACADE_BASE_URL = $mockMimiFacadeBaseUrl
-        $env:COTEST_MOCK_MIMI_FACADE_DID = $MockMimiFacadeDid
-    } else {
-        Remove-Item Env:COTEST_MOCK_MIMI_FACADE_BASE_URL -ErrorAction SilentlyContinue
-        Remove-Item Env:COTEST_MOCK_MIMI_FACADE_DID -ErrorAction SilentlyContinue
-    }
-    if ($mockClaimIssuerBaseUrl) {
-        $env:COTEST_MOCK_CLAIM_ISSUER_BASE_URL = $mockClaimIssuerBaseUrl
-    } else {
-        Remove-Item Env:COTEST_MOCK_CLAIM_ISSUER_BASE_URL -ErrorAction SilentlyContinue
-    }
-    if ($mockChallengeProviderBaseUrl) {
-        $env:COTEST_MOCK_CHALLENGE_PROVIDER_BASE_URL = $mockChallengeProviderBaseUrl
-        $env:COTEST_MOCK_CHALLENGE_PROVIDER_DID = $MockChallengeProviderDid
-    } else {
-        Remove-Item Env:COTEST_MOCK_CHALLENGE_PROVIDER_BASE_URL -ErrorAction SilentlyContinue
-        Remove-Item Env:COTEST_MOCK_CHALLENGE_PROVIDER_DID -ErrorAction SilentlyContinue
-    }
-    # DID-P1-C01. NOTE: these are consumed by cotest's own harness
-    # (e2e/helpers/did-host.ts, src/scenarios/_helpers/did_host.rs) only. The
-    # services under test cannot currently be pointed at this host — coland /
-    # flagon / the SDK derive the DID-document URL from the DID string itself
-    # and judge egress per request against configured trust anchors (0530-C:
-    # joint services resolve through the TLS-fronted `<service>.localhost`
-    # names, not this mock), with no resolver-base-URL or host-override env.
-    # See the DID-P1-C01 report.
-    if ($mockDidHostBaseUrl) {
-        $env:COTEST_MOCK_DID_HOST_BASE_URL = $mockDidHostBaseUrl
-        $env:COTEST_MOCK_DID_HOST_AUTHORITY = $MockDidHostAuthority
-        $env:COTEST_MOCK_DID_HOST_SCID = $MockDidHostScid
-    } else {
-        Remove-Item Env:COTEST_MOCK_DID_HOST_BASE_URL -ErrorAction SilentlyContinue
-        Remove-Item Env:COTEST_MOCK_DID_HOST_AUTHORITY -ErrorAction SilentlyContinue
-        Remove-Item Env:COTEST_MOCK_DID_HOST_SCID -ErrorAction SilentlyContinue
-    }
-
     # The Rust provisioning module against the deployment this run owns.
     #
     # It has to run here and nowhere else: it needs a real Coauth and Coland,
@@ -6654,21 +6407,11 @@ $summary = [pscustomobject]@{
     network_shape = $NetworkShape
     topology_json = $topologyPath
     servers = if ($topology) { $topology.servers } else { @() }
-    mock_idp_base_url = $mockIdpBaseUrl
     mock_email_base_url = $mockEmailBaseUrl
-    mock_witness_base_url = $mockWitnessBaseUrl
-    mock_witness_did = if ($mockWitnessBaseUrl) { $MockWitnessDid } else { $null }
-    mock_witness_quorum_base_urls = if ($mockWitnessBaseUrl) { $mockWitnessQuorumBaseUrls } else { @() }
-    mock_witness_quorum_dids = if ($mockWitnessBaseUrl) { $mockWitnessQuorumDids } else { @() }
-    mock_did_host_base_url = $mockDidHostBaseUrl
-    mock_did_host_authority = if ($mockDidHostBaseUrl) { $MockDidHostAuthority } else { $null }
-    mock_did_host_scid = if ($mockDidHostBaseUrl) { $MockDidHostScid } else { $null }
     # DID-P1-C02 resolver call-count trace: the endpoints the run's
     # authority_network_call_count / signature_verify_count were read from.
     coland_server1_metrics_url = $colandMetricsBaseUrl
     flagon_metrics_url = $flagonMetricsBaseUrl
-    mock_mimi_facade_base_url = $mockMimiFacadeBaseUrl
-    mock_mimi_facade_did = if ($mockMimiFacadeBaseUrl) { $MockMimiFacadeDid } else { $null }
     inkson_server1_base_url = $InksonBaseUrl
     coauth_server1_base_url = if ($CoauthBaseUrl) { $CoauthBaseUrl } else { $null }
     coauth_secondary_base_url = $coauthSecondaryBaseUrl
@@ -6733,14 +6476,7 @@ $summary | ConvertTo-Json -Depth 6 | Set-Content -Path $summaryJson -Encoding UT
 - server_count: $($summary.server_count)
 - network_shape: $($summary.network_shape)
 - topology_json: $($summary.topology_json)
-- mock_idp_base_url: $($summary.mock_idp_base_url)
 - mock_email_base_url: $($summary.mock_email_base_url)
-- mock_witness_base_url: $($summary.mock_witness_base_url)
-- mock_witness_did: $($summary.mock_witness_did)
-- mock_witness_quorum_base_urls: $($mockWitnessQuorumBaseUrls -join ",")
-- mock_witness_quorum_dids: $($mockWitnessQuorumDids -join ",")
-- mock_mimi_facade_base_url: $($summary.mock_mimi_facade_base_url)
-- mock_mimi_facade_did: $($summary.mock_mimi_facade_did)
 - inkson_server1_base_url: $($summary.inkson_server1_base_url)
 - coauth_server1_base_url: $($summary.coauth_server1_base_url)
 - coauth_server1_service_id: $($summary.coauth_server1_service_id)
@@ -6797,29 +6533,14 @@ if ($summary.coland_image) {
     Write-Host "  coland image: $($summary.coland_image)"
 }
 foreach ($server in $runtimeServers) { Write-Host "  coland-$($server.Name): $($server.ColandBaseUrl)" }
-if ($mockIdpBaseUrl) {
-    Write-Host "  mock-idp    : $mockIdpBaseUrl"
-}
 if ($mockEmailBaseUrl) {
     Write-Host "  mock-email  : $mockEmailBaseUrl"
-}
-if ($mockWitnessBaseUrl) {
-    Write-Host "  mock-witness: $mockWitnessBaseUrl ($MockWitnessDid)"
-    if ($mockWitnessQuorumBaseUrls.Count -gt 1) {
-        Write-Host "  mock-witness-quorum: $($mockWitnessQuorumBaseUrls -join ', ')"
-    }
-}
-if ($mockDidHostBaseUrl) {
-    Write-Host "  mock-did-host: $mockDidHostBaseUrl ($MockDidHostAuthority, scid=$MockDidHostScid)"
 }
 if ($colandMetricsBaseUrl) {
     Write-Host "  coland-server1 metrics: $colandMetricsBaseUrl/metrics"
 }
 if ($flagonMetricsBaseUrl) {
     Write-Host "  flagon metrics: $flagonMetricsBaseUrl/metrics"
-}
-if ($mockMimiFacadeBaseUrl) {
-    Write-Host "  mock-mimi-facade: $mockMimiFacadeBaseUrl ($MockMimiFacadeDid)"
 }
 if ($InksonBaseUrl) {
     Write-Host "  inkson-server1 : $InksonBaseUrl"

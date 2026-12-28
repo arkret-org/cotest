@@ -27,7 +27,6 @@ pub mod extension_surface_gaps;
 pub mod fanout_route_miss_live;
 pub mod federation_readiness;
 pub mod flagon_resolve_realm;
-pub mod full_stack_e2e;
 pub mod handle_to_join_e2e;
 pub mod high_assurance_realm_policy;
 pub mod human_device_producer_live;

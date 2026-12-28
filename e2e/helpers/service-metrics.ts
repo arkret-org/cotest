@@ -2,12 +2,7 @@
 // (DID-P1-C01/C02) — the TypeScript twin of
 // src/scenarios/_helpers/service_metrics.rs.
 //
-// Why metrics rather than a resolver spy: cotest drives coland / flagon as
-// pre-built binaries over HTTP, so no in-process spy can be injected, and the
-// network-layer counting DID host (mock-did-host.mjs, e2e/helpers/did-host.ts)
-// cannot be wired to them because DID→URL derivation hard-codes `https` and the
-// SSRF gate rejects loopback hosts while the URL is still being built. coland
-// and flagon therefore export two counters each, and this module turns them
+// Coland and Flagon export two counters each. This module turns them
 // into the two numbers the joint contract is written in:
 //
 //   authority_network_call_count  → *_did_resolve_total{source="network"}
@@ -254,7 +249,7 @@ export function metricsUrlFor(service: MeteredService): string | undefined {
 }
 
 /// Build a client bound to `request`, or `undefined` when the service's metrics
-/// listener is not part of this run. Mirrors `createDidHostClient`.
+/// listener is not part of this run.
 export function createServiceMetricsClient(
   request: APIRequestContext,
   service: MeteredService,

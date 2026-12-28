@@ -218,30 +218,3 @@ function Wait-LogContains {
     }
     throw "Timed out waiting for any log pattern '$($Pattern -join "', '")' in $Path"
 }
-
-function Wait-DioxusAppReady {
-    param(
-        [Parameter(Mandatory = $true)][string]$Url,
-        [Parameter(Mandatory = $true)][int]$TimeoutSeconds
-    )
-
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-    $lastError = $null
-    while ((Get-Date) -lt $deadline) {
-        try {
-            $response = Invoke-WebRequest -Uri $Url -NoProxy:(Test-JointLoopbackUrl -Url $Url) -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
-            if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 300) {
-                if (-not (Test-DioxusBuildPlaceholder -Content $response.Content)) {
-                    return
-                }
-                $lastError = "Dioxus build placeholder still served"
-            } else {
-                $lastError = "HTTP $($response.StatusCode)"
-            }
-        } catch {
-            $lastError = $_.Exception.Message
-        }
-        Start-Sleep -Milliseconds 1000
-    }
-    throw "Timed out waiting for Dioxus app at $Url. Last error: $lastError"
-}

@@ -72,7 +72,7 @@ import {
   installRecoverySetupHandler,
   waitForRecoverySetupCompletion,
 } from "./recovery-setup";
-import { matchesRealmChatRoute } from "./navigation";
+import { matchesRealmChatRoute, pushAppRoute } from "./navigation";
 
 
 export type JointUser = {
@@ -459,10 +459,7 @@ export class JointUserPage {
       section === "members"
         ? `/realms/${encodeURIComponent(realmId)}/members`
         : `/realms/${encodeURIComponent(realmId)}/settings/${encodeURIComponent(section)}`;
-    // Realm administration is a supported deep link. A real same-origin
-    // navigation initializes the Dioxus router from that canonical route and
-    // avoids replaying unrelated browser-history entries left by OIDC flows.
-    await this.page.goto(destination, { waitUntil: "domcontentloaded" });
+    await this.navigateWithinApp(destination);
     await expect
       .poll(() => new URL(this.page.url()).pathname, { timeout: 120_000 })
       .toBe(destination);
@@ -480,7 +477,6 @@ export class JointUserPage {
     });
     await this.dismissDeviceAuthorizationPrompt();
     const sectionLabel: Record<string, string> = {
-      members: "Members",
       access: "Access",
       security: "Security & MLS",
       governance: "Governance",
@@ -498,27 +494,10 @@ export class JointUserPage {
   }
 
   async navigateWithinApp(path: string) {
-    if (this.page.url().startsWith("about:")) {
+    if (!(await this.page.locator("html[data-inkson-app-shell] .shell.app").isVisible())) {
       await this.gotoHome();
     }
-    // Dioxus consumes the browser's native history notification. Constructing
-    // a PopStateEvent in script updates the address bar but does not traverse
-    // the browser history source observed by the router, leaving the rendered
-    // surface on Home. Push the destination, then traverse back/forward so the
-    // browser emits the real event while the authenticated shell stays mounted.
-    await this.page.evaluate(async (nextPath) => {
-      const nextPop = () =>
-        new Promise<void>((resolve) =>
-          window.addEventListener("popstate", () => resolve(), { once: true }),
-        );
-      window.history.pushState({}, "", nextPath);
-      const back = nextPop();
-      window.history.back();
-      await back;
-      const forward = nextPop();
-      window.history.forward();
-      await forward;
-    }, path);
+    await this.page.evaluate(pushAppRoute, path);
   }
 
   async gotoAppPanel(path: string, panelSelector: string, panelLocator?: Locator) {
@@ -546,12 +525,8 @@ export class JointUserPage {
   async gotoTimelineRealm(realmId: string, opts: { completeRecoveryKeySetup?: boolean } = {}) {
     // Chat is a supported deep-link route but is no longer present in the
     // Realm context navigation (Board is the only top-level product surface).
-    // Use a real same-origin document navigation so Dioxus initializes from
-    // the canonical route while the browser keeps the durable account store.
     const destination = `/chat/${encodeURIComponent(realmId)}`;
-    await this.page.goto(destination, {
-      waitUntil: "domcontentloaded",
-    });
+    await this.navigateWithinApp(destination);
     await expect(this.page).toHaveURL(
       (url) => matchesRealmChatRoute(url, realmId),
       { timeout: 60_000 },
@@ -2767,31 +2742,16 @@ export async function openUser(
       throw error;
     }
   }
-  // Hide dioxus-cli's dev-mode rebuild toast (`#__dx-toast`). When dx serve's
-  // dev WS reconnects mid-test the overlay covers the page and blocks pointer
-  // events, even though the app underneath is interactive. We never want to
-  // observe it during e2e — kill it permanently via CSS injected on every
-  // navigation.
-  await context.addInitScript(
-    (init) => {
+  if (!opts.keepDeviceAuthorizationModal) {
+    await context.addInitScript(() => {
       const inject = () => {
         if (!document.head) return;
-        const id = "__cotest_hide_dx_toast";
+        const id = "__cotest_hide_device_prompt";
         if (document.getElementById(id)) return;
         const style = document.createElement("style");
         style.id = id;
         style.textContent =
-          "#__dx-toast,#__dx-toast-container{display:none!important;visibility:hidden!important;pointer-events:none!important}";
-        if (init.hideDeviceAuthorizationPrompt) {
-          // The device-authorization MODAL and the in-shell BANNER both overlay
-          // the app and intercept pointer events even when the app underneath is
-          // interactive. Tests that navigate with raw page.goto (bypassing the
-          // JointUserPage.goto* helpers that click device-authorization-dismiss)
-          // otherwise get their clicks swallowed by the banner. No test asserts
-          // this prompt is visible, so kill both permanently on every navigation.
-          style.textContent +=
-            "\n[data-testid='device-authorization-modal'],[data-testid='device-authorization-banner'],[data-testid='device-authorization-reopen'],[class*='dx-dialog-backdrop']:has([data-testid='device-authorization-modal']){display:none!important;visibility:hidden!important;pointer-events:none!important}";
-        }
+          "[data-testid='device-authorization-modal'],[data-testid='device-authorization-banner'],[data-testid='device-authorization-reopen']{display:none!important;visibility:hidden!important;pointer-events:none!important}";
         document.head.appendChild(style);
       };
       if (document.readyState === "loading") {
@@ -2799,11 +2759,8 @@ export async function openUser(
       } else {
         inject();
       }
-    },
-    {
-      hideDeviceAuthorizationPrompt: opts.keepDeviceAuthorizationModal !== true,
-    },
-  );
+    });
+  }
   const page = context.pages()[0] ?? await context.newPage();
   observeMessageReferences(page);
   await opts.beforeNavigate?.(page);

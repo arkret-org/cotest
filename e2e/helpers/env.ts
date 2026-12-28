@@ -193,66 +193,8 @@ export function realOidcLoginPassword(): string | undefined {
   return optionalEnv("COTEST_OIDC_LOGIN_PASSWORD");
 }
 
-export function mockIdpBaseUrl(): string | undefined {
-  return optionalEnv("COTEST_MOCK_IDP_BASE_URL")?.replace(/\/$/, "");
-}
-
 export function mockEmailBaseUrl(): string | undefined {
   return optionalEnv("COTEST_MOCK_EMAIL_BASE_URL")?.replace(/\/$/, "");
-}
-
-export function mockClaimIssuerBaseUrl(): string | undefined {
-  return optionalEnv("COTEST_MOCK_CLAIM_ISSUER_BASE_URL")?.replace(/\/$/, "");
-}
-
-export function mockChallengeProviderBaseUrl(): string | undefined {
-  return optionalEnv("COTEST_MOCK_CHALLENGE_PROVIDER_BASE_URL")?.replace(
-    /\/$/,
-    "",
-  );
-}
-
-export function mockChallengeProviderDid(): string {
-  return (
-    optionalEnv("COTEST_MOCK_CHALLENGE_PROVIDER_DID") ??
-    "did:webvh:z6mkfixture:captcha.joint-e2e.local"
-  );
-}
-
-export function mockWitnessBaseUrl(): string | undefined {
-  return optionalEnv("COTEST_MOCK_WITNESS_BASE_URL")?.replace(/\/$/, "");
-}
-
-export function mockWitnessDid(): string | undefined {
-  return optionalEnv("COTEST_MOCK_WITNESS_DID");
-}
-
-export function mockWitnessQuorumBaseUrls(): string[] {
-  const raw = optionalEnv("COTEST_MOCK_WITNESS_QUORUM_BASE_URLS");
-  if (!raw) {
-    const single = mockWitnessBaseUrl();
-    return single ? [single] : [];
-  }
-  return raw
-    .split(",")
-    .map((value) => value.trim().replace(/\/$/, ""))
-    .filter(Boolean);
-}
-
-export function mockWitnessQuorumDids(): string[] {
-  const raw = optionalEnv("COTEST_MOCK_WITNESS_QUORUM_DIDS");
-  if (!raw) {
-    const single = mockWitnessDid();
-    return single ? [single] : [];
-  }
-  return raw
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean);
-}
-
-export function mockPushGatewayBaseUrl(): string | undefined {
-  return optionalEnv("COTEST_MOCK_PUSH_GATEWAY_BASE_URL")?.replace(/\/$/, "");
 }
 
 export function mockAppletRegistryBaseUrl(): string | undefined {
@@ -260,31 +202,6 @@ export function mockAppletRegistryBaseUrl(): string | undefined {
     /\/$/,
     "",
   );
-}
-
-export function mockMimiFacadeBaseUrl(): string | undefined {
-  return optionalEnv("COTEST_MOCK_MIMI_FACADE_BASE_URL")?.replace(/\/$/, "");
-}
-
-export function mockMimiFacadeDid(): string | undefined {
-  return optionalEnv("COTEST_MOCK_MIMI_FACADE_DID");
-}
-
-// mock-did-host.mjs — the counting DID document authority (DID-P1-C01).
-// See e2e/helpers/did-host.ts for the counting/assertion API.
-export function mockDidHostBaseUrl(): string | undefined {
-  return optionalEnv("COTEST_MOCK_DID_HOST_BASE_URL")?.replace(/\/$/, "");
-}
-
-// The authority (host) the mock's generated did:webvh DIDs live under.
-export function mockDidHostAuthority(): string | undefined {
-  return optionalEnv("COTEST_MOCK_DID_HOST_AUTHORITY");
-}
-
-// The did:webvh SCID the mock mints its DIDs with (mirrors
-// src/harness/mod.rs FIXTURE_WEBVH_SCID).
-export function mockDidHostScid(): string | undefined {
-  return optionalEnv("COTEST_MOCK_DID_HOST_SCID");
 }
 
 // Prometheus `/metrics` listeners for the two services that export the

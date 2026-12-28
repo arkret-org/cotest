@@ -1,10 +1,9 @@
-#![allow(dead_code, unused_imports)]
 use arkret::signatures::{
     Ed25519DetachedJwsSigner, PublicKeyMaterial, SignEventOptions, sign_event,
 };
 use arkret::*;
 use ed25519_dalek::SigningKey;
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn now() -> arkret::canonical::Timestamp {
     arkret::canonical::Timestamp::from_utc_calendar(2026, 9, 19, 0, 0, 0).unwrap()

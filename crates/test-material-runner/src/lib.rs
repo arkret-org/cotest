@@ -452,9 +452,7 @@ fn coauth_rejects_before_binding_state(public_key: &[u8]) -> Result<()> {
         source: DidResolutionSource::DidWeb,
         verified_local_binding: false,
         key_log_head: Some(Hash::new(format!("sha256:{}", "a".repeat(64)))?),
-        method_evidence: serde_json::json!({"method": "did:web"}),
         closed_method_evidence: None,
-        identity_fact_rejection: None,
     };
     let error = binding_from_resolution(
         &resolution,
@@ -566,9 +564,7 @@ fn coauth_identifier_admission(
         source: DidResolutionSource::DidWeb,
         verified_local_binding: false,
         key_log_head: Some(Hash::new(format!("sha256:{}", "a".repeat(64)))?),
-        method_evidence: serde_json::json!({"method": "did:web"}),
         closed_method_evidence: None,
-        identity_fact_rejection: None,
     };
     let key = VerifiedDidBindingKey {
         did: Did::new(did.to_owned())?,

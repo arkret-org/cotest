@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium } from "@playwright/test";
-import { matchesRealmChatRoute } from "../helpers/navigation.ts";
+import { matchesRealmChatRoute, pushAppRoute } from "../helpers/navigation.ts";
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -42,5 +42,21 @@ test("real browser paths cannot substitute another Realm, route or path boundary
       await page.goto(`${origin}${path}`);
       assert.equal(matchesRealmChatRoute(new URL(page.url()), realmId), false, path);
     }
+  } finally { await page.close(); }
+});
+
+test("in-app routing notifies the mounted shell once without replaying previous paths", async () => {
+  const page = await navigationPage();
+  try {
+    await page.goto(`${origin}/home`);
+    await page.evaluate(() => {
+      window.routes = [];
+      window.addEventListener("popstate", () => window.routes.push(location.pathname + location.search));
+    });
+    const path = `/realms/${encodeURIComponent(realmId)}/members?tab=active`;
+    await page.evaluate(pushAppRoute, path);
+    assert.deepEqual(await page.evaluate(() => window.routes), [path]);
+    await page.goBack();
+    assert.deepEqual(await page.evaluate(() => window.routes), [path, "/home"]);
   } finally { await page.close(); }
 });

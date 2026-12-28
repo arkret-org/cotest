@@ -22,7 +22,7 @@ pub(super) async fn footprint(station: &ArkretServer, realm: &RealmId) -> Result
     tokio::task::spawn_blocking(move || ->Result<Value> {
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
         let mut result=serde_json::Map::new();
-        for table in ["canonical_events","stream_commits","projection_events","message_reactions_current_states","current_state_heads","realm_authorities","event_approval_private_audit"] {
+        for table in ["canonical_events","stream_commits","projection_events","message_reactions_current_states","realm_authorities","event_approval_private_audit"] {
             let sql=format!("SELECT jsonb_build_object('count',count(*),'rows_sha256',encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb)::text,'UTF8')),'hex')) FROM {table} t WHERE realm_id=$1");
             result.insert(table.into(),db.query_one(&sql,&[&realm])?.get(0));
         }

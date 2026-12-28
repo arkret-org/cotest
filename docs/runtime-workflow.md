@@ -273,10 +273,8 @@ comparison is limited to the selected profile's `required_coverage_profiles`, un
 ### Verified-profile promotion (manual)
 
 `e2e/scripts/write-verified-profiles.mjs` turns a finished run's `junit.xml`
-into the `verified-profiles.json` artifact that coland and coauth read at
-startup (`COLAND_VERIFIED_PROFILES_ARTIFACT` /
-`COAUTH_VERIFIED_PROFILES_ARTIFACT`, parsed by
-`arkret_models_discovery::parse_verified_profiles_artifact`).
+into the `verified-profiles.json` artifact that Coland reads at startup
+via `COLAND_VERIFIED_PROFILES_ARTIFACT`.
 
 It is a manual operator tool and is intentionally not called by any runner.
 `run-joint-e2e.ps1` starts the services with `*_DEVELOPMENT_MODE=true`, and

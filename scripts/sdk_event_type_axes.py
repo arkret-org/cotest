@@ -95,7 +95,6 @@ def run(args):
             let (wire, verified) = verified_commit();
             let input = canonical::canonical_json_bytes(&wire).unwrap();
             assert_eq!(canonical::canonical_json_bytes(&verified).unwrap(), input);
-            assert_eq!(canonical::canonical_json_bytes(&verified).unwrap(), input);
             let preimage = canonical::canonical_json_bytes(&canonical::unsigned_value(&wire, &["commit_id", "signature"]).unwrap()).unwrap();
             assert_eq!(verified.canonical_id_bytes().unwrap(), preimage);
             assert_eq!(wire.canonical_id_bytes().unwrap(), preimage);
@@ -178,7 +177,8 @@ def run(args):
     content_types = [node.get("properties", {}).get("content_type", {}).get("const") for node in alternatives]
     if sdk["mls_content_type"] not in content_types:
         raise ValueError("actual SDK protection type disagrees with the canonical protected slot")
-    protocol = axis["durable_payloads"][sdk["protocol_kind"]]
+    if sdk["protocol_kind"] not in axis["durable_payloads"]:
+        raise ValueError("SDK protocol kind has no durable payload binding")
     if "MlsCommitPayload" not in bindings[sdk["protocol_kind"]]:
         raise ValueError("actual concrete MLS protocol binding changed")
     for case in expected:

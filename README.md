@@ -552,28 +552,8 @@ and require every configured filter to match exactly one listed test.
 `scripts/run-hygiene.ps1` is run separately from scenario profiles so
 dependency policy, typo checks, and advisory scans can fail fast without
 starting services.
-`scripts/run-joint-e2e.ps1 -StartMockWitness -MockWitnessExtraDids "did:webvh:z6mkfixture:witness-b.local,did:webvh:z6mkfixture:witness-c.local"`
-starts a mock witness quorum and exports the list helpers consumed by E2E
-specs.
-`scripts/run-joint-e2e.ps1 -StartMockMimiFacade` starts the local MIMI facade
-mock and exports `COTEST_MOCK_MIMI_FACADE_BASE_URL` /
-`COTEST_MOCK_MIMI_FACADE_DID`; `-StartMocks` includes it with the other mocks.
-`scripts/run-joint-e2e.ps1 -StartMockDidHost` starts the counting DID document
-authority (`e2e/mocks/mock-did-host.mjs`) and exports
-`COTEST_MOCK_DID_HOST_BASE_URL` / `_AUTHORITY` / `_SCID`. It hosts
-`did.json` / `did.jsonl` / `did-witness.json` for preseeded DIDs and counts
-every fetch per DID and purpose, so a scenario can assert
-`authority_network_call_count` deltas — see `e2e/helpers/did-host.ts`
-(`expectNoAdditionalAuthorityCalls`) and
-`src/scenarios/_helpers/did_host.rs`. Witness *signing* stays in
-`mock-witness.mjs`; the DID host only relays to it via `POST /control/attest`.
-Note that the services under test cannot currently be pointed at this host by
-environment alone — coland/flagon/the SDK derive the DID-document URL from the
-DID string itself (hardcoded `https://` plus an SSRF guard that rejects
-loopback), with no resolver-base-URL override.
-
-Because of that, the joint call-count contract (DID-P1-C02) is read off the
-services' own Prometheus counters instead. `run-joint-e2e.ps1` binds
+The joint call-count contract (DID-P1-C02) is read from the
+services' own Prometheus counters. `run-joint-e2e.ps1` binds
 `COLAND_METRICS_BIND` / `FLAGON_METRICS_BIND` to ports it owns and exports
 `COTEST_COLAND_METRICS_URL` / `COTEST_FLAGON_METRICS_URL` (both also land in
 `summary.json` as the run's resolver call-count trace). Two counts are derived

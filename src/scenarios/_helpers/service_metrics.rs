@@ -1,19 +1,6 @@
 //! DID-boundary call counting over the services' Prometheus endpoints (DID-P1-C01/C02).
 //!
-//! # Why metrics rather than a resolver spy
-//!
-//! The task's original shape was an in-process `DidResolver` spy. cotest has no
-//! Cargo dependency on coland / flagon / coauth / floria — they are
-//! pre-built sibling binaries driven over HTTP ([`crate::harness::external_binary`]) —
-//! so a Rust trait spy cannot be injected. The network-layer alternative (the
-//! counting DID host in [`super::did_host`]) is implemented and self-tested but
-//! **cannot be wired to the services**: DID → URL derivation hard-codes
-//! `https`, and the SSRF gate rejects `localhost` / loopback *while building the
-//! URL*, so a DID that points at the mock cannot even be constructed. Opening a
-//! dev-only base-URL override in the SSRF defence would put a test requirement
-//! inside a production security boundary.
-//!
-//! coland and flagon therefore export two counters each, and this module turns
+//! Coland and Flagon export two counters each. This module turns
 //! them into the two numbers the joint contract is written in:
 //!
 //! | number | series |
@@ -289,10 +276,6 @@ impl MeteredService {
 }
 
 /// Reads one service's `/metrics` endpoint.
-///
-/// Naming and the `from_env` / `expect_no_additional_authority_calls` shape
-/// deliberately mirror [`super::did_host::DidHostClient`], so the two
-/// observation mechanisms are interchangeable at the call site.
 pub struct ServiceMetricsClient {
     service: MeteredService,
     base_url: String,
@@ -395,9 +378,6 @@ impl ServiceMetricsClient {
     /// Assert `body` caused zero additional authority network calls, and return
     /// the `signature_verify_count` alongside the value so the scenario can
     /// record both numbers as DID-P1-C02 requires.
-    ///
-    /// This is the metrics-backed twin of
-    /// [`super::did_host::DidHostClient::expect_no_additional_authority_calls`].
     pub async fn expect_no_additional_authority_calls<F, Fut, T>(
         &self,
         method: Option<&str>,

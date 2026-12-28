@@ -64,7 +64,7 @@ fn business_evidence(database_url: &str) -> Result<String> {
             .read_only(true)
             .start()?;
         let core: String = transaction.query_one(BUSINESS, &[])?.get(0);
-        let tables=transaction.query("SELECT tablename FROM pg_tables WHERE schemaname='public' AND (tablename LIKE '%\\_current_states' ESCAPE '\\' OR tablename IN ('current_state_heads','current_selector_origins','governance_current_ready','realm_authorities','replica_stream_anchors','replica_authorization_cuts','replica_authorization_rows','account_datas','account_data_changes')) ORDER BY tablename",&[])?;
+        let tables=transaction.query("SELECT tablename FROM pg_tables WHERE schemaname='public' AND (tablename LIKE '%\\_current_states' ESCAPE '\\' OR tablename IN ('current_selector_origins','realm_authorities','replica_stream_anchors','replica_authorization_cuts','replica_authorization_rows','account_datas','account_data_changes')) ORDER BY tablename",&[])?;
         let mut currents = std::collections::BTreeMap::new();
         for row in tables {
             let table: String = row.get(0);
