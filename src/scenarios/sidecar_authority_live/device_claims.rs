@@ -248,7 +248,15 @@ pub async fn run() -> Result<()> {
         &before,
     )
     .await?;
-    let (status, bytes) = post_claim(client, &claim).await?;
+    let (status, bytes) = super::lost_response::interrupt(
+        client
+            .post("/_arkret/self/keys/keypackages/claim")
+            .header("idempotency-key", key)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(arkret_canonical::canonical_json_bytes(&claim)?),
+    )
+    .await
+    .context("lose the owner's single-use allocation response")?;
     ensure!(status == StatusCode::OK, "owner claim: {status}");
     let accepted: KeyPackagesClaimResponseBody = serde_json::from_slice(&bytes)?;
     accepted

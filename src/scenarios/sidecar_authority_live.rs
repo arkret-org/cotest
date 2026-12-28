@@ -17,6 +17,7 @@ use crate::scenarios::mls_lifecycle_live::{Member, canonical};
 const GROUP: &str = "sidecar-authority-live";
 
 pub mod device_claims;
+mod lost_response;
 pub(crate) mod private_reply;
 
 pub async fn run() -> Result<()> {
