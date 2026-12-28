@@ -55,6 +55,15 @@ fn pairing_gate_builder(
     Ok(builder)
 }
 
+impl CanonicalApiFixture {
+    /// Keep the issuer's transport scope separate from the Station's.
+    pub(crate) fn issuer_for_device(&self, client: &TestActorClient) -> Result<Client> {
+        Ok(pairing_gate_builder(self)?
+            .auth(session_auth(client.session())?)
+            .build()?)
+    }
+}
+
 pub(super) fn handoff_client(
     fixture: &CanonicalApiFixture,
     handoff: &provisioning::AccountHandoff,
@@ -220,9 +229,7 @@ pub(super) async fn prepare_pairing_request(
     arkret_identity::VerifiedSubmission<AccountDevicePairRequestBody>,
 )> {
     let prepared = prepare_pairing(fixture).await?;
-    let gate = pairing_gate_builder(fixture)?
-        .auth(session_auth(fixture.client.session())?)
-        .build()?;
+    let gate = fixture.issuer_for_device(&fixture.client)?;
     let approval = fixture.client.verify_publication(prepared.approval)?;
     Ok((gate, approval))
 }
@@ -244,9 +251,7 @@ pub async fn pair(fixture: &CanonicalApiFixture) -> Result<TestActorClient> {
         .as_ref()
         .context("founding principal")?;
     let event_id = approval.authorize_event.event.event_id.clone();
-    let gate = pairing_gate_builder(fixture)?
-        .auth(session_auth(fixture.client.session())?)
-        .build()?;
+    let gate = fixture.issuer_for_device(&fixture.client)?;
     let verified = fixture.client.verify_publication(approval.clone())?;
     let paired = gate.account_device_pair(&verified).await?;
     let retry = gate.account_device_pair(&verified).await?;
@@ -450,9 +455,7 @@ pub(super) async fn refresh_for_device(
         original.device_id.clone(),
         proof,
     )?;
-    let gate = pairing_gate_builder(fixture)?
-        .auth(session_auth(client.session())?)
-        .build()?;
+    let gate = fixture.issuer_for_device(client)?;
     source.check_session()?;
     let outcome = gate.auth_refresh_session_grant(&request).await?;
     source.check_session()?;

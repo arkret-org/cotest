@@ -90,6 +90,11 @@ impl DeviceAuthor {
             seed,
         })
     }
+    pub(crate) fn with_approval_client(mut self, issuer: arkret_http_client::Client) -> Self {
+        self.fixture_approval_http = Some(issuer);
+        self
+    }
+
     async fn approval_client(&self) -> Result<arkret_http_client::Client> {
         let description = self
             .http

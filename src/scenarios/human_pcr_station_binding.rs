@@ -186,8 +186,21 @@ pub async fn run_station_binding_live() -> Result<()> {
 /// Uses owned Coauth and HTTPS Coland processes and normal OIDC registration.
 /// No mock issuer ledger or SQL device-state mutation participates in this flow.
 pub async fn run_coauth_device_boundary_live() -> Result<()> {
-    let deployment =
-        crate::harness::deployment::actual_agent_deployment("human-fixed-station-coauth").await?;
+    // The temporal grant below requires authenticated issuer time even before
+    // revocation. Use the same co-located sampling bounds as session_budget_live.
+    let bounds = [
+        ("COLAND_ISSUER_RATE_ERROR_PPM".to_owned(), "100".to_owned()),
+        ("COLAND_ISSUER_SAMPLE_ERROR_MS".to_owned(), "2".to_owned()),
+    ];
+    let deployment = crate::harness::heap_future(|| {
+        crate::harness::deployment::actual_agent_deployment_configured(
+            "human-fixed-station-coauth",
+            false,
+            None,
+            &bounds,
+        )
+    })
+    .await?;
     let coauth_url = deployment.coauth.base_url().to_owned();
     let (room_owner, _) =
         super::_helpers::native_account::NativeAccountProvisioner::new(&deployment)
@@ -326,9 +339,15 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         .principal
         .as_ref()
         .context("accepted paired custody")?;
-    let author = super::device_revoke_live::DeviceAuthor::from_client(&anchor)?;
-    let request = author.revoke(principal.device_id.as_str()).await?;
-    super::device_revoke_live::create(&anchor, &request).await?;
+    let author = super::device_revoke_live::DeviceAuthor::from_client(&anchor)?
+        .with_approval_client(fixture.issuer_for_device(&anchor)?);
+    let request = author
+        .revoke(principal.device_id.as_str())
+        .await
+        .context("author the accepted sibling revocation")?;
+    super::device_revoke_live::create(&anchor, &request)
+        .await
+        .context("submit the sibling revocation")?;
     // Issuer time and current PCR admission have independent owners. Even a
     // still-live issuer credential must not let this frozen Device write.
     let rejected = fixture
@@ -391,7 +410,9 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         "owning Station identity changed"
     );
     fixture.client = anchor;
-    recovery::verify_recovery_generation_boundary(&fixture, &recovery_authority).await?;
+    recovery::verify_recovery_generation_boundary(&fixture, &recovery_authority)
+        .await
+        .context("recovery completion at the original Station")?;
     println!(
         "[2343-coauth-denials] issue={issue_denial} refresh={refresh_denial} pair={pair_denial}"
     );
@@ -406,25 +427,24 @@ fn require_device_denial<T>(result: Result<T>, operation: &str) -> Result<String
         Ok(_) => anyhow::bail!("revoked Device was allowed to {operation}"),
         Err(error) => error,
     };
-    let Some(arkret_http_client::Error::Api { error: problem, .. }) =
-        error.downcast_ref::<arkret_http_client::Error>()
+    let Some(arkret_http_client::Error::Api {
+        status,
+        error: problem,
+        ..
+    }) = error.downcast_ref::<arkret_http_client::Error>()
     else {
         anyhow::bail!("{operation} failed outside the actual issuer API: {error:#}");
     };
-    let code = problem
-        .error_code()
-        .context("issuer refusal lacks a registered code")?
-        .as_str();
+    let code = problem.diagnostic_code();
     ensure!(
-        [
-            "device_revoked",
-            "device_generation_fenced",
-            "session_revoked",
-            "unauthenticated",
-            "soft_logged_out"
-        ]
-        .contains(&code),
-        "{operation} did not fail on its actual revoked binding: {problem}"
+        *status == 409
+            && problem.status == *status
+            && problem.validate().is_ok()
+            && problem.error_code() == Some(arkret_wire::ErrorCode::EndpointRevokedOrFenced)
+            && problem.recovery_class == arkret_wire::RecoveryClass::ReauthenticateOrRecover
+            && matches!(code, "device_revoked" | "device_generation_fenced"),
+        "{operation} failed outside the current-device fence: HTTP {status} {} ({code})",
+        problem.code()
     );
     Ok(code.to_owned())
 }
