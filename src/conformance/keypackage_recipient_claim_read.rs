@@ -468,6 +468,7 @@ impl World {
                         signature: Base64UrlString::new("AA").map_err(anyhow::Error::msg)?,
                     },
                 },
+            sidecar_device_allocation: None,
             leaf_allocation: None,
             target_membership_commit_id: None,
             requester_actor_id: None,

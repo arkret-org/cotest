@@ -1197,6 +1197,7 @@ async fn realm_device_owned_query_prepared_guard_crosses_deadline(
     );
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut request = KeyPackagesClaimRequestBody {
+        sidecar_device_allocation: None,
         leaf_allocation: None,
         target_membership_commit_id: None,
         claim_request_token: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
@@ -1286,7 +1287,8 @@ async fn realm_device_owned_query_prepared_guard_crosses_deadline(
         Some(&authority.device_id)
     );
     assert_eq!(
-        outcome.claims[0].authorization_event_id, authority.authorization_ref.event_id
+        outcome.claims[0].authorization_event_id,
+        authority.authorization_ref.event_id
     );
     let query = KeyPackagesClaimQueryRequestBody {
         claim_id: arkret_wire::KeypackageClaimId::new(outcome.claims[0].claim_id.as_str()).unwrap(),

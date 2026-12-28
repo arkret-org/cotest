@@ -463,6 +463,7 @@ fn admission_signed_claim(
     let method = DidUrl::new(format!("{}#{}", source.native_did, source.device_id)).unwrap();
     let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut body = KeyPackagesClaimRequestBody {
+        sidecar_device_allocation: None,
         leaf_allocation: None,
         target_membership_commit_id: None,
         claim_request_token: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
