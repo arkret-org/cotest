@@ -369,6 +369,16 @@ function receivedAndAdmitted(rows: Array<Record<string, any>>, digest: string): 
   return stages.includes("frame_received") && stages.includes("admitted");
 }
 
+async function recordSignalArrival(
+  finishTransport: Awaited<ReturnType<typeof observeSignalTransport>>,
+  digest: string | null,
+) {
+  const path = test.info().outputPath(`signal-public-receive-${randomUUID()}.json`);
+  await writeFile(path, JSON.stringify({ actual_envelope_digest: digest,
+    transport: await finishTransport().catch(() => ({ available: false as const })) }));
+  await test.info().attach("signal-public-receive-timing", { path, contentType: "application/json" });
+}
+
 async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string, chat: string,
   proof: DirectStructureProof) {
   const target = proof.boundaryTargets?.realmStrand;
@@ -448,57 +458,68 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
     const file = test.info().outputPath("direct-typing-public-observation.json");
     await writeFile(file, JSON.stringify(observed));
     await test.info().attach("direct-typing-public-observation", { path: file, contentType: "application/json" });
-    const transportFile = test.info().outputPath(`signal-public-receive-${randomUUID()}.json`);
-    await writeFile(transportFile, JSON.stringify({ actual_envelope_digest: positiveDigest,
-      transport: await finishTransport().catch(() => ({ available: false as const })) }));
-    await test.info().attach("signal-public-receive-timing", { path: transportFile, contentType: "application/json" });
+    await recordSignalArrival(finishTransport, positiveDigest);
   }
-  const negative = await realTyping(alice, realm, target!, true);
-  expect(negative.accepted, "wrong plaintext target must still have a legal encrypted outer Signal").toBe(true);
-  expect(negative.envelope_digest).not.toBe(positive.envelope_digest);
-  expect(negative).not.toHaveProperty("dispatched_recipient_count");
-  expect(negative.group_id === positive.group_id && negative.epoch === positive.epoch,
-    "positive and negative use the same genuine MLS group/epoch").toBe(true);
-  let rows: Array<Record<string, any>> = [];
-  await expect.poll(async () => {
-    const evidence = await realSignalReceiver(bob);
-    if (!receivedAndAdmitted(evidence, negative.envelope_digest)) return false;
-    rows = evidence.filter(row => row.target_ref?.kind === "strand" && row.target_ref.strand_id === target
-      && isDeepStrictEqual(row.sender_actor_id, negative.sender_actor_id)
-      && row.sender_endpoint?.device_id === negative.sender_device_id);
-    return rows.some(row => row.admitted_and_decrypted === true && row.target_scope_matches === false);
-  }, { timeout: 15_000 }).toBe(true).catch(async (error: unknown) => {
-    const file = test.info().outputPath("direct-typing-negative-receiver.json");
-    await writeFile(file, JSON.stringify({ envelope_digest: negative.envelope_digest,
-      receipts: [...(await realSignalReceiver(bob)).filter(row => row.envelope_digest === negative.envelope_digest), ...rows] }));
-    await test.info().attach("direct-typing-negative-receiver", { path: file, contentType: "application/json" });
-    throw error;
-  });
-  expect(rows.every(row => row.scope_ref?.kind === "realm" && row.scope_ref.realm_id === realm
-    && row.target_ref?.kind === "strand" && row.target_ref.strand_id === target && row.live_applied === false && row.visible_count === 0),
-    "actual decrypted wrong-Strand Typing produces no live AppSink state").toBe(true);
+  const finishNegativeTransport = await observeSignalTransport(bob, realm);
+  let negativeDigest: string | null = null;
+  try {
+    const negative = await realTyping(alice, realm, target!, true);
+    negativeDigest = negative.envelope_digest;
+    expect(negative.accepted, "wrong plaintext target must still have a legal encrypted outer Signal").toBe(true);
+    expect(negative.envelope_digest).not.toBe(positive.envelope_digest);
+    expect(negative).not.toHaveProperty("dispatched_recipient_count");
+    expect(negative.group_id === positive.group_id && negative.epoch === positive.epoch,
+      "positive and negative use the same genuine MLS group/epoch").toBe(true);
+    let rows: Array<Record<string, any>> = [];
+    await expect.poll(async () => {
+      const evidence = await realSignalReceiver(bob);
+      if (!receivedAndAdmitted(evidence, negative.envelope_digest)) return false;
+      rows = evidence.filter(row => row.target_ref?.kind === "strand" && row.target_ref.strand_id === target
+        && isDeepStrictEqual(row.sender_actor_id, negative.sender_actor_id)
+        && row.sender_endpoint?.device_id === negative.sender_device_id);
+      return rows.some(row => row.admitted_and_decrypted === true && row.target_scope_matches === false);
+    }, { timeout: 15_000 }).toBe(true).catch(async (error: unknown) => {
+      const file = test.info().outputPath("direct-typing-negative-receiver.json");
+      await writeFile(file, JSON.stringify({ envelope_digest: negative.envelope_digest,
+        receipts: [...(await realSignalReceiver(bob)).filter(row => row.envelope_digest === negative.envelope_digest), ...rows] }));
+      await test.info().attach("direct-typing-negative-receiver", { path: file, contentType: "application/json" });
+      throw error;
+    });
+    expect(rows.every(row => row.scope_ref?.kind === "realm" && row.scope_ref.realm_id === realm
+      && row.target_ref?.kind === "strand" && row.target_ref.strand_id === target && row.live_applied === false && row.visible_count === 0),
+      "actual decrypted wrong-Strand Typing produces no live AppSink state").toBe(true);
+  } finally {
+    await recordSignalArrival(finishNegativeTransport, negativeDigest);
+  }
   // Stop the same actual positive indicator; no fabricated final Message is involved.
-  const stopped = await realTyping(alice, realm, chat, false);
-  expect(stopped.accepted).toBe(true);
-  let stoppedRows: Array<Record<string, any>> = [];
-  await expect.poll(async () => {
-    stoppedRows = await realSignalReceiver(bob);
-    if (!receivedAndAdmitted(stoppedRows, stopped.envelope_digest)) return false;
-    return stoppedRows.some(row => row.target_ref?.kind === "strand" && row.target_ref.strand_id === chat
-      && row.typing === false && row.target_scope_matches === true && row.live_applied === true
-      && row.visible_count === 0 && isDeepStrictEqual(row.sender_actor_id, positive.sender_actor_id)
-      && row.sender_endpoint?.device_id === positive.sender_device_id);
-  }, { timeout: 15_000 }).toBe(true).catch(async (error: unknown) => {
-    const file = test.info().outputPath("direct-typing-stop-receiver.json");
-    await writeFile(file, JSON.stringify({ envelope_digest: stopped.envelope_digest,
-      receipts: stoppedRows.filter(row => row.envelope_digest === stopped.envelope_digest
-        || (row.target_ref?.kind === "strand" && row.target_ref.strand_id === chat && row.typing === false
-          && isDeepStrictEqual(row.sender_actor_id, positive.sender_actor_id)
-          && row.sender_endpoint?.device_id === positive.sender_device_id)) }));
-    await test.info().attach("direct-typing-stop-receiver", { path: file, contentType: "application/json" });
-    throw error;
-  });
-  await expect(bob.locator(".typing-indicator")).toHaveCount(0);
+  const finishStoppedTransport = await observeSignalTransport(bob, realm);
+  let stoppedDigest: string | null = null;
+  try {
+    const stopped = await realTyping(alice, realm, chat, false);
+    stoppedDigest = stopped.envelope_digest;
+    expect(stopped.accepted).toBe(true);
+    let stoppedRows: Array<Record<string, any>> = [];
+    await expect.poll(async () => {
+      stoppedRows = await realSignalReceiver(bob);
+      if (!receivedAndAdmitted(stoppedRows, stopped.envelope_digest)) return false;
+      return stoppedRows.some(row => row.target_ref?.kind === "strand" && row.target_ref.strand_id === chat
+        && row.typing === false && row.target_scope_matches === true && row.live_applied === true
+        && row.visible_count === 0 && isDeepStrictEqual(row.sender_actor_id, positive.sender_actor_id)
+        && row.sender_endpoint?.device_id === positive.sender_device_id);
+    }, { timeout: 15_000 }).toBe(true).catch(async (error: unknown) => {
+      const file = test.info().outputPath("direct-typing-stop-receiver.json");
+      await writeFile(file, JSON.stringify({ envelope_digest: stopped.envelope_digest,
+        receipts: stoppedRows.filter(row => row.envelope_digest === stopped.envelope_digest
+          || (row.target_ref?.kind === "strand" && row.target_ref.strand_id === chat && row.typing === false
+            && isDeepStrictEqual(row.sender_actor_id, positive.sender_actor_id)
+            && row.sender_endpoint?.device_id === positive.sender_device_id)) }));
+      await test.info().attach("direct-typing-stop-receiver", { path: file, contentType: "application/json" });
+      throw error;
+    });
+    await expect(bob.locator(".typing-indicator")).toHaveCount(0);
+  } finally {
+    await recordSignalArrival(finishStoppedTransport, stoppedDigest);
+  }
   const after = await readCommitStreamHeadApi(proof.request, proof.token, realm);
   expect(isDeepStrictEqual(after, before), "ephemeral Typing must not append Event/Commit").toBe(true);
   await test.info().attach("encrypted-signal-actual-wrong-plaintext-strand", {
