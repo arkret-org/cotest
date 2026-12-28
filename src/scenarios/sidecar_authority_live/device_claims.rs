@@ -15,6 +15,7 @@ use crate::scenarios::mls_lifecycle_live::{
     claim_request_between_scoped, post_bytes_at, post_claim, sign_device_claim, upload_durable_cut,
 };
 
+mod add_replay;
 mod pending_add;
 
 async fn durable_state(url: &str) -> Result<Value> {
@@ -114,8 +115,13 @@ pub async fn run_generation_change() -> Result<()> {
     crate::harness::heap_future(|| exercise(Change::Generation)).await
 }
 
+pub async fn run_add_replay() -> Result<()> {
+    crate::harness::heap_future(|| exercise(Change::LostAdd)).await
+}
+
 enum Change {
     None,
+    LostAdd,
     Reader,
     Generation,
 }
@@ -358,8 +364,22 @@ async fn exercise(change: Change) -> Result<()> {
         .context("missing Add retry key")?
         .as_uuid()
         .to_string();
+    let send = || {
+        client
+            .post("/_arkret/self/events")
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .header("Idempotency-Key", add_key.as_str())
+            .body(body.clone())
+    };
     let (label, code) = match change {
         Change::None => unreachable!(),
+        Change::LostAdd => {
+            pending_add::assert_unspent(&spent, &claim, &accepted)?;
+            return crate::harness::heap_future(|| {
+                add_replay::verify(send, &target, identity, &realm, &accepted, &submission, url)
+            })
+            .await;
+        }
         Change::Reader => {
             let reader = agent.as_ref().context("missing Sidecar Agent")?;
             crate::harness::heap_future(|| {
@@ -383,13 +403,7 @@ async fn exercise(change: Change) -> Result<()> {
     pending_add::assert_unspent(&before, &claim, &accepted)?;
     // Create the transport proof only now, so an expired request proof cannot
     // be mistaken for a refusal of the old device or reader allocation.
-    let response = client
-        .post("/_arkret/self/events")
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .header("Idempotency-Key", add_key.as_str())
-        .body(body)
-        .send()
-        .await?;
+    let response = send().send().await?;
     refused(
         label,
         (response.status(), response.bytes().await?.to_vec()),

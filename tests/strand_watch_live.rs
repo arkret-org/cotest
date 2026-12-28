@@ -142,6 +142,12 @@ async fn sidecar_device_claim_is_private_to_self() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[serial]
+async fn sidecar_controller_add_replays_the_winning_commit_after_response_loss() -> Result<()> {
+    cotest::scenarios::sidecar_authority_live::device_claims::run_add_replay().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
 async fn sidecar_controller_add_refuses_a_changed_reader_set() -> Result<()> {
     cotest::scenarios::sidecar_authority_live::device_claims::run_reader_change().await
 }
