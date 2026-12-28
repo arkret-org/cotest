@@ -122,6 +122,11 @@ async fn account_erasure_retains_native_terminal_intent_and_physical_receipt() -
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn departed_peer_recovers_only_the_sealed_account_status_chain() -> anyhow::Result<()> {
+    cotest::scenarios::native_operation_contracts::departed_peer_status().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn mimi_proxy_download_retains_public_object_current_policy_and_provider_originals()
 -> anyhow::Result<()> {
     cotest::scenarios::native_operation_contracts::mimi_proxy_download().await

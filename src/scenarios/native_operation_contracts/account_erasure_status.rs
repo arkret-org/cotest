@@ -1,5 +1,6 @@
 //! Actual AA acceptance, native publication/resolve and physical receipt custody.
 mod active_gateway;
+mod departed;
 mod feedback;
 mod feedback_crash;
 mod originals;
@@ -12,6 +13,12 @@ use super::*;
 use crate::harness::{expect_json, expect_response};
 
 type Deployment = crate::harness::deployment::ActualAgentDeployment;
+
+pub async fn departed_peer_status() -> Result<()> {
+    validate_registered_schema_bindings()?;
+    crate::harness::heap_future(departed::run).await
+}
+
 const SCOPE: [&str; 7] = [
     "ak.gate.account.erasure_request.command.create.v1",
     "ak.peer.account_status.command.submit.v1",
