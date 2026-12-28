@@ -752,16 +752,33 @@ export async function openSidecarDiscussionFeed(card: Locator): Promise<Locator>
   return feed;
 }
 
+export async function sourceCardDiscussionAddress(page: Page, card: Locator, realm: string): Promise<URL> {
+  // The modal can render before navigation finishes. Bind the Strand first,
+  // then wait for both the selected tab and the router's replacement URL.
+  await expect(page).toHaveURL(url => {
+    const path = decodeURIComponent(url.pathname);
+    return path.startsWith(`/kanban/${realm}/`) && /\/task\/ak:strand:[^/]+$/.test(path);
+  }, { timeout: 120_000 });
+  const address = new URL(page.url());
+  address.searchParams.set("tab", "discussion");
+  const discussion = card.locator(".card-detail-tab-discussion");
+  await discussion.click();
+  await expect(discussion).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(address.toString(), { timeout: 120_000 });
+  return address;
+}
+
 export async function confirmSidecarSourceCardGrant(
   page: Page, card: Locator, realm: string, controller: AccountId, agentId: string,
 ): Promise<void> {
-  await card.locator(".card-detail-tab-discussion").click();
-  const cardAddress = new URL(page.url());
+  const cardAddress = await sourceCardDiscussionAddress(page, card, realm);
   const strand = decodeURIComponent(cardAddress.pathname).split("/task/")[1];
   expect(strand).toMatch(/^ak:strand:/);
   const title = await card.locator(".card-detail-title-block h2").innerText();
   await card.getByRole("button", { name: "Close card detail", exact: true }).click();
   await expect(card).toBeHidden();
+  const boardPath = cardAddress.pathname.split("/task/")[0];
+  await expect(page).toHaveURL(url => url.pathname === boardPath, { timeout: 120_000 });
   const boardAddress = page.url();
   await openBoardOptions(page, { timeout: 120_000 });
   await page.locator(".realm-row-actions-panel:visible")
@@ -772,8 +789,8 @@ export async function confirmSidecarSourceCardGrant(
   await expect(page).toHaveURL(boardAddress, { timeout: 120_000 });
   await page.locator(".kanban-card").filter({ hasText: title }).click({ timeout: 120_000 });
   await expect(card).toBeVisible({ timeout: 120_000 });
-  await card.locator(".card-detail-tab-discussion").click();
-  await expect(page).toHaveURL(cardAddress.toString(), { timeout: 120_000 });
+  const reopened = await sourceCardDiscussionAddress(page, card, realm);
+  expect(reopened.toString()).toBe(cardAddress.toString());
 }
 
 export async function createSidecarSourceCard(

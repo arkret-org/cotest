@@ -8,7 +8,7 @@ import { openCardMembers } from "../../helpers/kanban-product-ui";
 import { accountActorId } from "../../helpers/coland-api";
 import { agentMemberRow } from "../../helpers/product-locators";
 import { actorRow } from "../../helpers/product-locators";
-import { authorizeSavfoxRuntime, PRIVATE_COMPOSER_SCOPE_LABEL, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, approvePrivateAgentReply, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage } from "../../helpers/agent-sidecar-product-ui";
+import { authorizeSavfoxRuntime, PRIVATE_COMPOSER_SCOPE_LABEL, openSidecarDiscussionFeed, sourceCardDiscussionAddress, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, approvePrivateAgentReply, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage } from "../../helpers/agent-sidecar-product-ui";
 import { uint64Decimal } from "../../helpers/uint64-decimal";
 import { observeNativeSearch } from "../../helpers/native-search";
 import { openAndPairSecondController } from "../../helpers/paired-controller";
@@ -1456,8 +1456,7 @@ nativePublicReplyTest.describe("Native public fixed reply @native-public-reply",
             return !!group && group.covered_key_access_revision === group.current_key_access_revision;
           }, { timeout: 120_000 }).toBe(true);
           const card = await createSidecarSourceCard(controller, realm, `Native public source ${Date.now()}`);
-          await card.locator(".card-detail-tab-discussion").click();
-          const cardAddress = new URL(controller.url());
+          const cardAddress = await sourceCardDiscussionAddress(controller, card, realm);
           const strand = decodeURIComponent(cardAddress.pathname).split("/task/")[1];
           expect(strand).toMatch(/^ak:strand:/);
           await confirmAgentStrandMessageGrant(controller, realm, jointRealm.aliceSession.accountId, pairing.agentId, strand);
