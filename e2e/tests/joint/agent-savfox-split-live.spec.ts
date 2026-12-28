@@ -1,6 +1,6 @@
 import { prepareAccountStreamOutage, cutAccountStream } from "../../helpers/account-stream-outage";
 import { saveSavfoxChannel, verifySavfoxListener } from "../../helpers/agent-sidecar-product-ui";
-import { accountRow } from "../../helpers/product-locators";
+import { accountRow, withDiscussionUsersPanel } from "../../helpers/product-locators";
 import { publicScreenshot } from "../../helpers/screenshots";
 import { expectPlaintextMessage, renderedMessageId } from "../../helpers/message-evidence";
 import { openCardMembers } from "../../helpers/kanban-product-ui";
@@ -410,6 +410,9 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           secondController.page.locator(".sidecar-security-state"),
         ).toHaveCount(0);
 
+        // A paired, offline sibling must not be enrolled by an Agent grant.
+        await secondController.page.context().setOffline(true);
+
         // ── Phase 9: route a source-card prompt through the private Sidecar ──
         // Direct Conversation above proves the runtime can speak Arkret. This
         // phase proves the actual Sidecar contract: the controller adds the
@@ -612,6 +615,11 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           secondController.page,
           sidecarId,
         );
+        await secondController.page.context().setOffline(false);
+        const pendingView = secondController.page.waitForResponse(response =>
+          response.request().method() === "GET" && response.ok() &&
+          decodeURIComponent(new URL(response.url()).pathname) === `/_arkret/self/sidecars/${sidecarId}`,
+          { timeout: 180_000 }).then(response => response.json() as Promise<SidecarView>);
         await secondController.page.goto(sourceCardUrl, {
           waitUntil: "domcontentloaded",
         });
@@ -634,7 +642,11 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         ).toBeAttached({ timeout: 180_000 });
         await expect(
           secondController.page.locator(".sidecar-security-state"),
-        ).toHaveText("E2EE", { timeout: 180_000 });
+        ).toHaveText("Reconciling access", { timeout: 180_000 });
+        const pending = await pendingView;
+        expect(pending.access_readiness).toBe("key_material_pending");
+        expect(pending.mls_context.current_controller_device_ready).toBe(false);
+        expect(pending.mls_context.genesis_event_id).toBe(readySidecar.mls_context.genesis_event_id);
         const secondRequest = secondCard
           .locator(".chat-message")
           .filter({ hasText: sidecarPrompt })
@@ -720,6 +732,76 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           contentType: "application/json",
         });
         await paginatedBackfill.restore();
+
+        // Only the already effective device can approve a new reader. A
+        // cancelled preview cannot allocate a package or change the epoch.
+        const claims: Request[] = [];
+        const observeClaim = (req: Request) => {
+          if (req.method() === "POST" &&
+              new URL(req.url()).pathname === "/_arkret/self/keys/keypackages/claim" &&
+              req.postDataJSON()?.intended_scope?.realm_id === sidecarId) {
+            claims.push(req);
+          }
+        };
+        inkson.on("request", observeClaim);
+        try {
+          const target = secondControllerFlow.deviceId;
+          const before = await readSidecarCurrent(request, jointRealm, sidecarId);
+          expect(before.mls_context.current_controller_device_ready).toBe(true);
+          await withDiscussionUsersPanel(inkson, async panel => {
+            const review = async () => {
+              await panel.locator(".sidecar-devices-open").click();
+              await expect(panel.locator(".sidecar-device-id")).toHaveText(target, { timeout: 90_000 });
+              await panel.locator(".sidecar-device-review").click();
+              await expect(panel.locator(".sidecar-device-scope")).toContainText(sidecarId, { timeout: 90_000 });
+              await expect(panel.locator(".sidecar-device-reader")).toContainText(jointRealm.alice.deviceId);
+              await expect(panel.locator(".sidecar-device-agent")).toContainText(firstPairing.agentId);
+              await expect(panel.locator(".sidecar-device-runtime")).toContainText(firstPairing.agentId);
+              await expect(panel.locator(".sidecar-device-target")).toContainText(target);
+              await expect(panel.locator(".sidecar-device-target")).toContainText("ak:event:");
+            };
+            await review();
+            await panel.locator(".sidecar-device-cancel").click();
+            await review();
+            expect(claims).toHaveLength(0);
+            expect((await readSidecarCurrent(request, jointRealm, sidecarId)).mls_context).toEqual(before.mls_context);
+            const [consumed] = await Promise.all([
+              secondCard.page().waitForResponse(response => {
+                if (new URL(response.url()).pathname !== "/_arkret/self/keys/keypackages/consume" ||
+                    response.request().method() !== "POST" || !response.ok()) return false;
+                const receipt = response.request().postDataJSON();
+                return receipt?.effective_scope?.realm_id === sidecarId &&
+                  receipt.recipient_endpoint?.device_id === target;
+              }, { timeout: 180_000 }),
+              panel.locator(".sidecar-device-confirm").click(),
+            ]);
+            expect(claims).toHaveLength(1);
+            const original = claims[0]!.postDataJSON();
+            expect(original.target_device_ids).toEqual([target]);
+            expect(original.target_account_id).toEqual(jointRealm.aliceSession.accountId);
+            expect(original.target_agent_account_id).toBeUndefined();
+            expect(original.leaf_allocation).toBeUndefined();
+            expect(original.target_membership_commit_id).toBeUndefined();
+            const allocation = original.sidecar_device_allocation;
+            expect(allocation.genesis_event_id).toBe(before.mls_context.genesis_event_id);
+            expect(allocation.epoch).toBe(before.mls_context.epoch);
+            expect(allocation.device_generation).toBeGreaterThan(0);
+            const receipt = consumed.request().postDataJSON();
+            expect(receipt.claim_request_token).toBe(original.claim_request_token);
+            expect(receipt.authorization_event_id).toBe(allocation.device_authorize_event_id);
+            expect(BigInt(uint64Decimal(receipt.mls_epoch))).toBe(BigInt(uint64Decimal(before.mls_context.epoch)) + 1n);
+            const after = await readSidecarCurrent(request, jointRealm, sidecarId);
+            expect(after.mls_context.epoch).toBe(receipt.mls_epoch);
+            expect(after.current_permissions).toEqual(before.current_permissions);
+            expect(after.effective_endpoints).toEqual(before.effective_endpoints);
+          });
+        } finally {
+          inkson.off("request", observeClaim);
+        }
+        await expect(secondController.page.locator(".sidecar-security-state"))
+          .toHaveText("E2EE", { timeout: 180_000 });
+        expect(await eventIdFromMessage(secondRequest)).toBe(evidence.request_event_id);
+        expect(await eventIdFromMessage(secondPong)).toBe(evidence.response_event_id);
 
         // ── Phase 10: a live but unaddressed eligible runtime is non-executing ──
         // Bring up a second independently paired Savfox Agent. Both runtimes
