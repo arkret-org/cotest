@@ -228,9 +228,15 @@ impl HarnessTls {
     }
 
     fn http_client(&self) -> Result<HttpClient> {
+        self.http_client_builder()?
+            .build()
+            .context("build Cotest TLS client")
+    }
+
+    fn http_client_builder(&self) -> Result<reqwest::ClientBuilder> {
         let certificates =
             reqwest::Certificate::from_pem_bundle(&self.ca_pem).context("parse Cotest TLS CA")?;
-        HttpClient::builder()
+        Ok(HttpClient::builder()
             // This is a run-scoped test PKI, so validate it with rustls/webpki
             // directly instead of routing the extra root through the platform
             // verifier.  On Windows the latter delegates the chain signature
@@ -242,9 +248,7 @@ impl HarnessTls {
             .connect_timeout(HARNESS_CONNECT_TIMEOUT)
             .timeout(HARNESS_HTTP_TIMEOUT)
             .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .context("build Cotest TLS client")
+            .redirect(reqwest::redirect::Policy::none()))
     }
 
     fn apply_to_command(&self, command: &mut Command) {

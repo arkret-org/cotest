@@ -40,6 +40,32 @@ def routes():
 
 
 class SingleHopFeedback(unittest.TestCase):
+    def test_receiver_restart_is_bound_to_pre_enqueue_custody_and_outbound_original(self):
+        terminal = {"account_id": "alice", "account_status_record_id": "terminal", "account_authority_id": "aa"}
+        payload = {"receipt_id": "one", "issuer_id": "receiver"}
+        delivery = {"delivered": payload, "idempotency_key": "ak:outbox:erasure-receipt:one"}
+        process = {"pid": 11, "origin": "receiver", "executable": "coland", "sha256": "sha256:" + "a" * 64}
+        completion = {"state": "completed", "package": payload, "receiver_id": "receiver",
+                      "account_id": "alice", "triggering_status_record_id": "terminal", "account_authority_id": "aa"}
+        restart = {"before": dict(process, pid=10), "restarted": process, "completion": completion,
+                   "custody_digest": "sha256:" + "b" * 64, "recovered_custody_digest": "sha256:" + "b" * 64,
+                   "payload_digest": "sha256:" + gate.canonical_digest(payload),
+                   "idempotency_key": delivery["idempotency_key"]}
+        processes = [restart["before"], process]
+        gate.verify_feedback_restart(restart, delivery, terminal, processes)
+        for field, changed in (
+            ("before", process),
+            ("before", dict(process, pid=10, sha256="different")),
+            ("restarted", dict(process, pid=12)),
+            ("completion", dict(completion, state="fanout_enqueued")),
+            ("completion", dict(completion, package=dict(payload, receipt_id="two"))),
+            ("payload_digest", "sha256:" + "a" * 64),
+            ("recovered_custody_digest", "sha256:" + "a" * 64),
+            ("idempotency_key", "other"),
+        ):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                gate.verify_feedback_restart({**restart, field: changed}, delivery, terminal, processes)
+
     def test_no_extra_delivery_or_change_to_original_acceptance(self):
         gate.verify_receipt_routes(*routes())
         for mutation in (

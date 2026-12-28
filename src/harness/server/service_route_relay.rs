@@ -305,7 +305,10 @@ async fn listen(
     let relay = Relay {
         upstream,
         public_base: public.clone(),
-        http: tls.http_client()?,
+        // Preserve the original Host over the private hop. HTTP/2 derives
+        // :authority from the backend URL, which names the relay's private
+        // port rather than the WebVH method host.
+        http: tls.http_client_builder()?.http1_only().build()?,
         control: control.clone(),
     };
     let router = Router::new()

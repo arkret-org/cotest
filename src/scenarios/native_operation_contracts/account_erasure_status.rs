@@ -1,6 +1,7 @@
 //! Actual AA acceptance, native publication/resolve and physical receipt custody.
 mod active_gateway;
 mod feedback;
+mod feedback_crash;
 mod originals;
 mod private_seed;
 mod receipts;
@@ -239,6 +240,7 @@ async fn exercise() -> Result<Value> {
             arkret_canonical::Timestamp::now(),
         )
     };
+    let crash = feedback_crash::Gate::arm(&target).await?;
     feedback::defer_delivery(&target).await?;
     live_gateway.hold_revoke(&source).await?;
     let first = expect_response(signed_request()?, reqwest::StatusCode::ACCEPTED).await?;
@@ -432,6 +434,10 @@ async fn exercise() -> Result<Value> {
         )?;
     let receiver_trigger =
         receipts::verified_receiver_trigger(&target, &terminal_record, &target_resolution).await?;
+    let checkpoint = crate::harness::heap_future(|| {
+        crash.restart_at_insert(&mut target, &terminal_record, &target_resolution)
+    })
+    .await?;
     // Read only through the original holder capability. Each continuation
     // gets its own DPoP proof, even though it belongs to the same cut.
     use arkret_models_kernel::governance::erasure::{
@@ -474,6 +480,7 @@ async fn exercise() -> Result<Value> {
         Ok::<_, anyhow::Error>(assembler.finish()?)
     };
     let held = feedback::wait_for_delivery(&target, &terminal_record, false).await?;
+    let feedback_restart = checkpoint.verify(&target, &terminal_record, &held).await?;
     let read_started_at = arkret_canonical::Timestamp::now();
     let partial = read_cut().await?;
     let coverage = partial.validate_coverage(&terminal_record.account_authority_id)?;
@@ -740,7 +747,7 @@ async fn exercise() -> Result<Value> {
         "originals":originals,"originals_after_refusal":after_refusal,"canonical_outcome_before":original["canonical_outcome_base64"],
         "erasure_request_max_auth_age":max_auth_age,"deployment_policy":{"config_sha256":arkret_canonical::sha256_digest(&actual_configuration),"configured_erasure_request_max_auth_age":configuration["arkret"]["erasure_request_max_auth_age"]},"original_pcr":source.controller.principal.as_ref().unwrap().pcr_realm_id,
         "publications":publications,"replica":completion["replica"],"resolved":resolved,"resolve_request":resolve_request,
-        "receipt_evidence":receipt_evidence,"delayed_feedback":{"idempotency_key":held.key,
+        "receipt_evidence":receipt_evidence,"feedback_restart":feedback_restart,"delayed_feedback":{"idempotency_key":held.key,
             "window_ms":window,"read_started_at":read_started_at,"before":partial.receipts,
             "after":evidence.receipts,"delivered":delivered.package},
         "active_gateway":active_gateway,"issuer_continuity":continuity,"issuer_bindings":[source_binding,target_binding],
@@ -752,11 +759,18 @@ pub(super) async fn run() -> Result<()> {
     let (result, observations) = observe(crate::harness::heap_future(exercise)).await;
     retain_attempt("account-erasure-status", &observations)?;
     let mut artifact = result?;
-    let gateway_process = artifact["active_gateway"]["gateway"]["process"].clone();
+    // Receipt replay restarts the receiver once more after the outbox
+    // recovery probe. Retain both intermediate identities for independent
+    // binary verification alongside the final process.
+    let extra_processes = [
+        artifact["feedback_restart"]["before"].clone(),
+        artifact["feedback_restart"]["restarted"].clone(),
+        artifact["active_gateway"]["gateway"]["process"].clone(),
+    ];
     artifact["processes"]
         .as_array_mut()
         .context("actual process originals")?
-        .push(gateway_process);
+        .extend(extra_processes);
     validate_exchange_schemas(&observations, &SCOPE)?;
     verify_native_issuer_bindings(&observations)?;
     // Frozen startup observations remain immutable. Current routing proof is

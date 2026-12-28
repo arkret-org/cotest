@@ -1602,6 +1602,25 @@ def verify_erasure_login(originals, exchanges, create, accepted):
             "erasure request lacks its actual newly authenticated issuer session")
 
 
+def verify_feedback_restart(restart, delivery, terminal, processes):
+    before, after = restart["before"], restart["restarted"]
+    require(before in processes and after in processes and before["pid"] != after["pid"] and
+            all(before[field] and before[field] == after[field] for field in ("origin", "executable", "sha256")),
+            "feedback restart must replace the receiver process on the same binary and origin")
+    original = restart["completion"]
+    package = delivery["delivered"]
+    require(original["state"] == "completed" and original["account_id"] == terminal["account_id"] and
+            original["triggering_status_record_id"] == terminal["account_status_record_id"] and
+            original["account_authority_id"] == terminal["account_authority_id"] and
+            original["receiver_id"] == package["issuer_id"] and original["package"] == package and
+            restart["idempotency_key"] == delivery["idempotency_key"] == "ak:outbox:erasure-receipt:" + package["receipt_id"],
+            "restarted receiver did not send its original signed completion under the original key")
+    require(restart["payload_digest"] == "sha256:" + canonical_digest(package) and
+            restart["custody_digest"] == restart["recovered_custody_digest"] and
+            re.fullmatch(r"sha256:[0-9a-f]{64}", restart["custody_digest"]),
+            "feedback restart changed issuer custody or the canonical payload")
+
+
 def account_erasure_status(evidence):
     bindings = evidence["issuer_bindings"]
     participants = {evidence["receipt_evidence"]["source_id"], evidence["receipt_evidence"]["receiver_id"]}
@@ -1687,6 +1706,7 @@ def account_erasure_status(evidence):
     require(evidence["delayed_feedback"]["delivered"] == evidence["receipt_evidence"]["single_hop"]["before"]["receiver"]["payload"],
             "holder winner is not the exact feedback sent to the origin")
     native_erasure_receipts(evidence["receipt_evidence"],records[-1],evidence["observations"])
+    verify_feedback_restart(evidence["feedback_restart"], evidence["delayed_feedback"], records[-1], evidence["processes"])
     require(evidence["active_gateway"]["gateway"]["process"] in evidence["processes"], "actual Gateway process is absent from the frozen binary evidence")
     native_active_erasure_gateway(evidence["active_gateway"],evidence["observations"],evidence["receipt_evidence"]["package"],records[-1]["account_id"])
     native_active_erasure_gateway_mutations(evidence["active_gateway"],evidence["observations"],evidence["receipt_evidence"]["package"],records[-1]["account_id"])

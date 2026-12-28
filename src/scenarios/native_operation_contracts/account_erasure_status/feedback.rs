@@ -10,10 +10,10 @@ pub(super) struct Delivery {
     pub(super) key: String,
     pub(super) package: ErasureReceiptPackage,
     id: String,
-    bytes: String,
+    pub(super) bytes: String,
 }
 
-fn database(target: &Deployment) -> Result<String> {
+pub(super) fn database(target: &Deployment) -> Result<String> {
     Ok(target
         .station
         .owned_database_url()
@@ -29,7 +29,15 @@ pub(super) async fn defer_delivery(target: &Deployment) -> Result<()> {
              BEGIN
                IF NEW.endpoint = '/_arkret/peer/erasure-receipts'
                   AND NEW.payload_json::jsonb#>>'{trigger,kind}' = 'account_status_record'
-               THEN NEW.next_attempt_at = 4102444800000;
+               THEN
+                 -- Only the old process encounters the exclusive test lock.
+                 -- A backend may outlive its killed client. Never let that
+                 -- backend finish an autocommit INSERT after the lock opens.
+                 IF NOT pg_try_advisory_xact_lock_shared(2206, 1228) THEN
+                   PERFORM pg_advisory_xact_lock_shared(2206, 1228);
+                   RAISE EXCEPTION 'interrupted account feedback insert';
+                 END IF;
+                 NEW.next_attempt_at = 4102444800000;
                END IF;
                RETURN NEW;
              END $$;
