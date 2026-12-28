@@ -54,14 +54,15 @@ export async function revealTimelineEvent(
     }
     // Unmounted virtual rows cannot scrollIntoView. Traverse the actual feed,
     // allowing each layout update to mount its window before the next probe.
-    restart = await feed.evaluate((element, fromStart) => {
-      if (fromStart) {
-        element.scrollTop = 0;
-        return false;
-      }
+    restart = await feed.evaluate(async (element, fromStart) => {
       const before = element.scrollTop;
-      element.scrollTop += Math.max(1, element.clientHeight * 0.75);
-      return element.scrollTop === before;
+      element.scrollTop = fromStart ? 0 : before + Math.max(1, element.clientHeight * 0.75);
+      const atEnd = !fromStart && element.scrollTop === before;
+      // A busy renderer can coalesce several scrolls before its first frame.
+      // Let the scroll handler and its scheduled layout mount this window
+      // before looking for the target or advancing to the next window.
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      return atEnd;
     }, restart);
     return false;
   }, {
