@@ -30,6 +30,26 @@ pub async fn run_pending_agent_disclosure() -> Result<()> {
     run_with_options(None, None, true).await
 }
 
+// A second authorized device is not an implicit Add target. In this
+// scenario it stays disconnected and never publishes a KeyPackage.
+async fn require_empty_sibling_inventory(url: &str, device: &arkret_wire::DeviceId) -> Result<()> {
+    let url = url.to_owned();
+    let id = device.to_string();
+    let empty = tokio::task::spawn_blocking(move || -> Result<bool> {
+        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+        Ok(db
+            .query_one(
+                "SELECT NOT EXISTS(SELECT 1 FROM mls_key_packages WHERE device_id=$1)
+               AND NOT EXISTS(SELECT 1 FROM mls_welcome_deliveries WHERE recipient_device_id=$1)",
+                &[&id],
+            )?
+            .get(0))
+    })
+    .await??;
+    ensure!(empty, "unselected sibling has a KeyPackage or Welcome");
+    Ok(())
+}
+
 pub async fn run_with_genesis_observer(
     observer: Option<&dyn crate::scenarios::mls_lifecycle_live::MlsGenesisObserver>,
 ) -> Result<()> {
@@ -175,6 +195,20 @@ async fn run_with_options(
     )
     .await?;
     let controller = Member::from_client(client, account)?;
+    let offline = if pending_agent && sync_observer.is_none() && observer.is_none() {
+        let sibling = Member::provision(
+            station,
+            &coauth,
+            "sidecar-controller",
+            "ak:device:01904100-0000-7000-8000-000000002879",
+        )
+        .await?;
+        ensure!(sibling.account == controller.account && sibling.device != controller.device);
+        require_empty_sibling_inventory(&database.connect_url, &sibling.device).await?;
+        Some(sibling)
+    } else {
+        None
+    };
     let outsider = Member::provision(
         station,
         &coauth,
@@ -594,6 +628,17 @@ async fn run_with_options(
             Some(&pending),
         )
         .await?;
+        if let Some(sibling) = offline {
+            require_empty_sibling_inventory(&database.connect_url, &sibling.device).await?;
+            let restored = sibling.client.sdk().sidecar_get(&sidecar_id).await?;
+            ensure!(
+                restored.sidecar.id == sidecar_id
+                    && restored.mls_context.epoch == agent_group.epoch()
+                    && !restored.mls_context.current_controller_device_ready,
+                "a sibling without a leaf must see the private stream without gaining send rights"
+            );
+            require_empty_sibling_inventory(&database.connect_url, &sibling.device).await?;
+        }
         if let Some(probe) = sync_observer.filter(|probe| probe.requires_private_agent_reply()) {
             probe
                 .private_agent_ready(
