@@ -2,6 +2,15 @@ use anyhow::Result;
 use cotest::transcripts::init_transcript_writer;
 use serial_test::serial;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn concurrent_management_policies_share_permanent_slots_per_family() -> Result<()> {
+    cotest::harness::heap_future(
+        cotest::scenarios::approval_admission_live::management_capacity::run,
+    )
+    .await
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[serial]
 async fn historical_wip_approval_and_private_audit() -> Result<()> {

@@ -1,4 +1,6 @@
 //! Actual detached WIP approval, governance-only evidence audit and clean replication.
+pub mod management_capacity;
+
 use anyhow::{Context, Result, ensure};
 use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
