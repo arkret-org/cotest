@@ -1,0 +1,268 @@
+//! Only the local controller's signed device claim can allocate a sibling package.
+use arkret_models_collaboration::sidecar_operations::SidecarEnsureHttpBody;
+use arkret_models_crypto::{
+    KeyPackagesClaimResponseBody, KeyPackagesUploadResponseBody, SidecarDeviceAllocation,
+};
+use arkret_wire::{
+    EndpointId, ErrorCode, MlsFirstLeafRequestBody, MlsJoinSigner, Problem, ReasonCode,
+};
+use reqwest::StatusCode;
+use serde_json::Value;
+
+use super::*;
+use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows;
+use crate::scenarios::mls_lifecycle_live::{
+    claim_request_between_scoped, post_bytes_at, post_claim, sign_device_claim, upload_durable_cut,
+};
+
+async fn durable_state(url: &str) -> Result<Value> {
+    let mut cut = upload_durable_cut(url).await?;
+    cut["acceptance"] = acceptance_rows(url).await?;
+    let url = url.to_owned();
+    tokio::task::spawn_blocking(move || ->Result<Value>{
+        let mut db = postgres::Client::connect(&url,postgres::NoTls)?;
+        for table in ["mls_first_leaf_consents", "sidecar_ensure_receipts"] {
+            let query = format!("SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)), '[]'::jsonb) FROM {table} r");
+            cut[table] = db.query_one(&query,&[])?.get(0);
+        }
+        Ok(cut)
+    }).await?
+}
+
+async fn refused(
+    label: &str,
+    (status, raw): (StatusCode, Vec<u8>),
+    code: ErrorCode,
+    url: &str,
+    before: &Value,
+) -> Result<()> {
+    let problem: Problem = serde_json::from_slice(&raw)
+        .with_context(|| format!("{label}: expected a Problem, got {status}"))?;
+    ensure!(
+        status.as_u16() == code.http_status()
+            && problem.status == code.http_status()
+            && problem.problem_type == code.type_uri()
+            && problem.title == code.title()
+            && problem.validate().is_ok(),
+        "{label}: unexpected refusal {status} {}",
+        problem.code()
+    );
+    if code == ErrorCode::InvalidRequest {
+        ensure!(
+            problem.extensions.len() == 1
+                && problem.diagnostic_code() == ReasonCode::CLAIM_FAILED
+                && problem.detail == "KeyPackage claim failed",
+            "{label}: non-opaque claim refusal"
+        );
+    }
+    let after = durable_state(url).await?;
+    for (table, rows) in before.as_object().context("durable cut")? {
+        ensure!(&after[table] == rows, "{label}: changed {table}");
+    }
+    Ok(())
+}
+
+pub async fn run() -> Result<()> {
+    let Some(home) = database(GROUP)? else {
+        return Ok(());
+    };
+    let peer_db = database(GROUP)?.context("second Station database")?;
+    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
+        HARNESS_INTERNAL_AUTHORITY_SECRET,
+    )
+    .await?;
+    let url = &home.connect_url;
+    let Some(servers) = TestServerGroup::try_multi_external_with_node_envs(
+        GROUP,
+        &[
+            station_env(url, &coauth),
+            station_env(&peer_db.connect_url, &coauth),
+        ],
+    )
+    .await?
+    else {
+        return skip_or_fail(GROUP, "two real Coland Stations required");
+    };
+    let station = servers.server(0);
+    let peer = servers.server(1);
+    let owner = "sidecar-claim-owner";
+    let controller = Member::provision(
+        station,
+        &coauth,
+        owner,
+        "ak:device:01904100-0000-7000-8000-000000002875",
+    )
+    .await?;
+    let client = &controller.client;
+    let created = client
+        .create_realm_with(json!({
+            "title":"Private Sidecar","public":false,"join_rule":"public",
+            "plaintext_visible_services":[station.service_id()]
+        }))
+        .await?;
+    let realm = RealmId::new(created["realm_id"].as_str().context("source Realm")?)?;
+    let join = created["event_response"]["commits"]
+        .as_array()
+        .and_then(|v| v.last())
+        .context("controller join")?;
+    let (request, _group) = client
+        .sidecar_unit_with_group(&realm, "sidecar-claims-0001")
+        .await?;
+    let genesis = &request
+        .body
+        .mls_genesis_submission
+        .as_ref()
+        .context("private Genesis")?
+        .event;
+    let sidecar = request.target()?;
+    let accepted = client
+        .sdk()
+        .sidecar_ensure(&client.verify_publication(request.clone())?)
+        .await?;
+    accepted.validate_for_request(&request)?;
+    ensure!(matches!(
+        accepted,
+        SidecarEnsureResponseBody::Committed { .. }
+    ));
+    let target = Member::provision(
+        station,
+        &coauth,
+        owner,
+        "ak:device:01904100-0000-7000-8000-000000002876",
+    )
+    .await?;
+    ensure!(target.account == controller.account && target.device != controller.device);
+    let identity = target.mls_identity().await?;
+    let record = identity.key_package_record()?;
+    let upload = identity.signed_key_packages_upload_request(
+        std::slice::from_ref(&record),
+        target.method.as_str(),
+    )?;
+    let uploaded: KeyPackagesUploadResponseBody = serde_json::from_value(
+        expect_json(
+            target
+                .client
+                .post("/_arkret/self/keys/keypackages/upload")
+                .canonical_json(&upload)?,
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    ensure!(
+        uploaded.accepted_count == 1
+            && uploaded.keypackage_refs == [record.keypackage_ref.to_string()]
+    );
+    let ordinary = claim_request_between_scoped(
+        &controller,
+        station,
+        station,
+        &target,
+        &genesis.scope_ref,
+        [81; 16],
+        jiff::SignedDuration::from_mins(4),
+    )?;
+    let mut claim = claim_request_between_scoped(
+        &controller,
+        station,
+        station,
+        &target,
+        &genesis.scope_ref,
+        [82; 16],
+        jiff::SignedDuration::from_mins(4),
+    )?;
+    claim.sidecar_device_allocation = Some(Box::new(SidecarDeviceAllocation {
+        device_generation: 1,
+        device_authorize_event_id: target.authorize_event_id.clone(),
+        genesis_event_id: genesis.event_id.clone(),
+        base_group_state_event_id: genesis.event_id.clone(),
+        epoch: 0,
+        permission_commit_id: None,
+    }));
+    sign_device_claim(&controller, &mut claim)?;
+    claim.validate_shape().map_err(anyhow::Error::msg)?;
+    let before = durable_state(url).await?;
+    let key = claim.claim_request_token.as_str();
+    let transport = station.signed_peer_post_request_with_idempotency_key(
+        peer,
+        "/_arkret/peer/keys/keypackages/claim",
+        &arkret_canonical::canonical_json_bytes(&claim)?,
+        station.service_id(),
+        Some(key),
+    )?;
+    let response = station.http().execute(transport).await?;
+    refused(
+        "peer",
+        (response.status(), response.bytes().await?.to_vec()),
+        ErrorCode::InvalidRequest,
+        url,
+        &before,
+    )
+    .await?;
+    let first = MlsFirstLeafRequestBody {
+        realm_id: sidecar.clone(),
+        target_membership_commit_id: serde_json::from_value(join["commit_id"].clone())?,
+        caller: MlsJoinSigner {
+            actor_id: controller.actor.clone(),
+            endpoint: EndpointId::Device {
+                device_id: controller.device.clone(),
+            },
+            authorization_event_ref: controller.authorize_event_id.clone(),
+            verification_method: controller.method.clone(),
+        },
+        leaf_allocation: None,
+    };
+    first.validate()?;
+    refused(
+        "first-leaves",
+        post_bytes_at(client, "/_arkret/self/mls/first-leaves/reconcile", &first).await?,
+        ErrorCode::InvalidRequest,
+        url,
+        &before,
+    )
+    .await?;
+    let approval = SidecarEnsureHttpBody {
+        realm_id: Some(sidecar),
+        claim_confirmed_agent_keypackages: Some(true),
+        confirmed_agent_claim_requests: Some(vec![claim.clone()]),
+        ..Default::default()
+    };
+    let response = client
+        .post("/_arkret/self/sidecars/ensure")
+        .header("Idempotency-Key", key)
+        .canonical_json(&approval)?
+        .send()
+        .await?;
+    refused(
+        "agent approval",
+        (response.status(), response.bytes().await?.to_vec()),
+        ErrorCode::SchemaViolation,
+        url,
+        &before,
+    )
+    .await?;
+    refused(
+        "missing allocation",
+        post_claim(client, &ordinary).await?,
+        ErrorCode::InvalidRequest,
+        url,
+        &before,
+    )
+    .await?;
+    let (status, bytes) = post_claim(client, &claim).await?;
+    ensure!(status == StatusCode::OK, "owner claim: {status}");
+    let accepted: KeyPackagesClaimResponseBody = serde_json::from_slice(&bytes)?;
+    accepted
+        .validate_for_request(&claim)
+        .map_err(anyhow::Error::msg)?;
+    ensure!(
+        accepted.claims.len() == 1
+            && accepted.claims[0].keypackage_ref == record.keypackage_ref.to_string()
+    );
+    let spent = durable_state(url).await?;
+    let replay = post_claim(client, &claim).await?;
+    ensure!(
+        replay == (status, bytes) && durable_state(url).await? == spent,
+        "owner replay changed the receipt or durable state"
+    );
+    Ok(())
+}

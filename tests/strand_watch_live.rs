@@ -133,3 +133,9 @@ async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
     )
     .await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn sidecar_device_claim_is_private_to_self() -> Result<()> {
+    cotest::scenarios::sidecar_authority_live::device_claims::run().await
+}
