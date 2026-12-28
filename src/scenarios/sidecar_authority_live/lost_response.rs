@@ -92,3 +92,34 @@ pub(super) async fn interrupt(command: RequestBuilder) -> Result<(StatusCode, Ve
     );
     Ok(reply)
 }
+
+pub(super) async fn verify_finality(
+    url: &str,
+    accepted: &arkret_wire::CommittedEventFullView,
+    expected_state: &'static str,
+) -> Result<()> {
+    let url = url.to_owned();
+    let realm = accepted
+        .commit
+        .stream_ref
+        .realm_id()
+        .context("private Realm")?
+        .to_string();
+    let add = accepted.event.event_id.to_string();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+        let row = db.query_one(
+            "SELECT count(*), count(*) FILTER (WHERE d.state=$3 AND p.state='consumed'
+                 AND b.consume_receipt IS NOT NULL AND b.consume_receipt=p.consume_receipt),
+                 EXISTS(SELECT 1 FROM realm_authorities WHERE realm_id=$2)
+             FROM keypackage_claim_welcome_bindings b
+             JOIN peer_keypackage_claims p USING (source_id,claim_request_token)
+             JOIN mls_welcome_deliveries d ON d.welcome_id=b.welcome_id AND d.keypackage_claim_ref=b.claim_id
+             WHERE b.commit_event_ref=$1",
+            &[&add, &realm, &expected_state],
+        )?;
+        ensure!(row.get::<_,i64>(0) == 1 && row.get::<_,i64>(1) == 1, "expected one consumed allocation and one {expected_state} Welcome");
+        eprintln!("private Welcome: consume replay exact, one {expected_state} row, realm authority={}",row.get::<_,bool>(2));
+        Ok(())
+    }).await?
+}

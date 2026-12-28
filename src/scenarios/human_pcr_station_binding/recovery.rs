@@ -118,6 +118,24 @@ pub(crate) async fn prepare_native(
         session.state == RecoverySessionState::Verified,
         "real recovery factor did not verify"
     );
+    let create = signed_recovery_request(custody, &session, recovery_method, recovery_seed)?;
+    Ok(PreparedCandidate {
+        candidate,
+        gate,
+        create,
+        initial,
+        handoff,
+    })
+}
+
+/// Sign the reanchor and replacement authorization against the verified PCR head.
+/// Both the native issuer and the introspection fixture submit this exact request.
+pub(crate) fn signed_recovery_request(
+    custody: &crate::harness::ProvisionedTestPrincipal,
+    session: &RecoverySession,
+    recovery_method: &DidUrl,
+    recovery_seed: [u8; 32],
+) -> Result<RecoveryTransactionCreateRequestBody> {
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let next = session
         .current_device_generation
@@ -248,19 +266,12 @@ pub(crate) async fn prepare_native(
             signature: base64url("A".repeat(86))?,
         },
     };
-    receipt.validate_for_session(&session, receipt.completed_at)?;
+    receipt.validate_for_session(session, receipt.completed_at)?;
     receipt.signature_proof.signature = sign(
         &custody.device_signing_key,
         &receipt.signature_transcript_bytes()?,
     )?;
-    let create = RecoveryTransactionCreateRequestBody::new(receipt)?;
-    Ok(PreparedCandidate {
-        candidate,
-        gate,
-        create,
-        initial,
-        handoff,
-    })
+    Ok(RecoveryTransactionCreateRequestBody::new(receipt)?)
 }
 
 impl PreparedCandidate {
@@ -664,8 +675,12 @@ pub(super) async fn verify_recovery_generation_boundary(
     // The first accepted completion is held before issuance. A second real
     // recovery advances the native generation, so no replay record can mask
     // whether the issuer checked the first replacement's current binding.
-    let stale = complete_native(fixture, &authority.method, authority.seed).await?;
-    let current = complete_native(fixture, &authority.method, authority.seed).await?;
+    let stale = complete_native(fixture, &authority.method, authority.seed)
+        .await
+        .context("prepare the first accepted replacement")?;
+    let current = complete_native(fixture, &authority.method, authority.seed)
+        .await
+        .context("prepare the next accepted replacement")?;
     ensure!(
         stale
             .completion
@@ -703,7 +718,8 @@ pub(super) async fn verify_recovery_generation_boundary(
     let accepted = current
         .gate
         .issue_recovery_completion_grant(&current.request)
-        .await?;
+        .await
+        .context("redeem the current replacement grant")?;
     let grant = accepted.issued_session;
     let current_receipt = &current.completion.recovery_receipt;
     grant.validate_binding(
@@ -758,7 +774,8 @@ pub(super) async fn verify_recovery_generation_boundary(
     let projection = client
         .sdk()
         .current_principal(&current.completion.completion_attestation.account_id.clone())
-        .await?;
+        .await
+        .context("read the new principal from the original Station")?;
     ensure!(
         projection.principal_control_realm_id == custody.pcr_realm_id,
         "recovery replaced the PCR lineage"

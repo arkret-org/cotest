@@ -15,15 +15,34 @@ use crate::scenarios::mls_lifecycle_live::{
     claim_request_between_scoped, post_bytes_at, post_claim, sign_device_claim, upload_durable_cut,
 };
 
+mod pending_add;
+
 async fn durable_state(url: &str) -> Result<Value> {
     let mut cut = upload_durable_cut(url).await?;
     cut["acceptance"] = acceptance_rows(url).await?;
     let url = url.to_owned();
-    tokio::task::spawn_blocking(move || ->Result<Value>{
-        let mut db = postgres::Client::connect(&url,postgres::NoTls)?;
-        for table in ["mls_first_leaf_consents", "sidecar_ensure_receipts"] {
-            let query = format!("SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)), '[]'::jsonb) FROM {table} r");
-            cut[table] = db.query_one(&query,&[])?.get(0);
+    tokio::task::spawn_blocking(move || -> Result<Value> {
+        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+        for table in [
+            "mls_first_leaf_consents",
+            "sidecar_ensure_receipts",
+            "keypackage_claim_sources",
+            "mls_welcome_provenance",
+            "mls_recipient_claim_winners",
+            "mls_claim_entry_finalities",
+            "mls_endpoint_current_bindings",
+            "mls_roster_leaf_origins",
+            "mls_roster_add_claims",
+            "capability_quota_counters",
+            "capability_quota_buckets",
+            "capability_quota_consumptions",
+            "notifications",
+            "event_notification_relay",
+        ] {
+            let query = format!(
+                "SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)), '[]'::jsonb) FROM {table} r"
+            );
+            cut[table] = db.query_one(&query, &[])?.get(0);
         }
         Ok(cut)
     }).await?
@@ -38,14 +57,20 @@ async fn refused(
 ) -> Result<()> {
     let problem: Problem = serde_json::from_slice(&raw)
         .with_context(|| format!("{label}: expected a Problem, got {status}"))?;
+    let expected = match code {
+        ErrorCode::EndpointRevokedOrFenced => 403,
+        ErrorCode::FailedPrecondition => 409,
+        _ => code.http_status(),
+    };
     ensure!(
-        status.as_u16() == code.http_status()
-            && problem.status == code.http_status()
+        status.as_u16() == expected
+            && problem.status == expected
             && problem.problem_type == code.type_uri()
             && problem.title == code.title()
             && problem.validate().is_ok(),
-        "{label}: unexpected refusal {status} {}",
-        problem.code()
+        "{label}: unexpected refusal {status} {} ({})",
+        problem.code(),
+        problem.diagnostic_code()
     );
     if code == ErrorCode::InvalidRequest {
         ensure!(
@@ -53,6 +78,21 @@ async fn refused(
                 && problem.diagnostic_code() == ReasonCode::CLAIM_FAILED
                 && problem.detail == "KeyPackage claim failed",
             "{label}: non-opaque claim refusal"
+        );
+    }
+    if code == ErrorCode::FailedPrecondition {
+        ensure!(
+            problem.diagnostic_code() == "failed_precondition"
+                && !problem.extensions.contains_key("reason_code"),
+            "{label}: unexpected reader-cut reason {}",
+            problem.diagnostic_code()
+        );
+    }
+    if code == ErrorCode::EndpointRevokedOrFenced {
+        ensure!(
+            problem.diagnostic_code() == ReasonCode::DEVICE_UNAUTHORIZED,
+            "{label}: unexpected old-device reason {}",
+            problem.diagnostic_code()
         );
     }
     let after = durable_state(url).await?;
@@ -63,6 +103,24 @@ async fn refused(
 }
 
 pub async fn run() -> Result<()> {
+    crate::harness::heap_future(|| exercise(Change::None)).await
+}
+
+pub async fn run_reader_change() -> Result<()> {
+    crate::harness::heap_future(|| exercise(Change::Reader)).await
+}
+
+pub async fn run_generation_change() -> Result<()> {
+    crate::harness::heap_future(|| exercise(Change::Generation)).await
+}
+
+enum Change {
+    None,
+    Reader,
+    Generation,
+}
+
+async fn exercise(change: Change) -> Result<()> {
     let Some(home) = database(GROUP)? else {
         return Ok(());
     };
@@ -105,7 +163,7 @@ pub async fn run() -> Result<()> {
         .as_array()
         .and_then(|v| v.last())
         .context("controller join")?;
-    let (request, _group) = client
+    let (request, mut group) = client
         .sidecar_unit_with_group(&realm, "sidecar-claims-0001")
         .await?;
     let genesis = &request
@@ -124,6 +182,16 @@ pub async fn run() -> Result<()> {
         accepted,
         SidecarEnsureResponseBody::Committed { .. }
     ));
+    let agent = if matches!(change, Change::Reader) {
+        Some(
+            crate::harness::heap_future(|| {
+                pending_add::join_reader(station, &coauth, &controller, &realm, &sidecar, join)
+            })
+            .await?,
+        )
+    } else {
+        None
+    };
     let target = Member::provision(
         station,
         &coauth,
@@ -221,7 +289,7 @@ pub async fn run() -> Result<()> {
     )
     .await?;
     let approval = SidecarEnsureHttpBody {
-        realm_id: Some(sidecar),
+        realm_id: Some(sidecar.clone()),
         claim_confirmed_agent_keypackages: Some(true),
         confirmed_agent_claim_requests: Some(vec![claim.clone()]),
         ..Default::default()
@@ -248,15 +316,19 @@ pub async fn run() -> Result<()> {
         &before,
     )
     .await?;
-    let (status, bytes) = super::lost_response::interrupt(
-        client
-            .post("/_arkret/self/keys/keypackages/claim")
-            .header("idempotency-key", key)
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(arkret_canonical::canonical_json_bytes(&claim)?),
-    )
-    .await
-    .context("lose the owner's single-use allocation response")?;
+    let (status, bytes) = if matches!(change, Change::None) {
+        super::lost_response::interrupt(
+            client
+                .post("/_arkret/self/keys/keypackages/claim")
+                .header("idempotency-key", key)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(arkret_canonical::canonical_json_bytes(&claim)?),
+        )
+        .await
+        .context("lose the owner's single-use allocation response")?
+    } else {
+        post_claim(client, &claim).await?
+    };
     ensure!(status == StatusCode::OK, "owner claim: {status}");
     let accepted: KeyPackagesClaimResponseBody = serde_json::from_slice(&bytes)?;
     accepted
@@ -272,5 +344,59 @@ pub async fn run() -> Result<()> {
         replay == (status, bytes) && durable_state(url).await? == spent,
         "owner replay changed the receipt or durable state"
     );
-    Ok(())
+    if matches!(change, Change::None) {
+        return Ok(());
+    }
+    let submission = crate::harness::heap_future(|| {
+        pending_add::signed(&controller, &target, &realm, genesis, &mut group, &accepted)
+    })
+    .await?;
+    // Freeze the HTTP body and retry key before changing either authority.
+    let body = arkret_canonical::canonical_json_bytes(&submission.http_body())?;
+    let add_key = submission
+        .http_idempotency_key()
+        .context("missing Add retry key")?
+        .as_uuid()
+        .to_string();
+    let (label, code) = match change {
+        Change::None => unreachable!(),
+        Change::Reader => {
+            let reader = agent.as_ref().context("missing Sidecar Agent")?;
+            crate::harness::heap_future(|| {
+                pending_add::change_reader(&controller, reader, &sidecar, genesis)
+            })
+            .await?;
+            ("reader change", ErrorCode::FailedPrecondition)
+        }
+        Change::Generation => {
+            crate::harness::heap_future(|| {
+                super::generation_change::advance(station, &coauth, &controller, &target, url)
+            })
+            .await?;
+            (
+                "device generation change",
+                ErrorCode::EndpointRevokedOrFenced,
+            )
+        }
+    };
+    let before = durable_state(url).await?;
+    pending_add::assert_unspent(&before, &claim, &accepted)?;
+    // Create the transport proof only now, so an expired request proof cannot
+    // be mistaken for a refusal of the old device or reader allocation.
+    let response = client
+        .post("/_arkret/self/events")
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .header("Idempotency-Key", add_key.as_str())
+        .body(body)
+        .send()
+        .await?;
+    refused(
+        label,
+        (response.status(), response.bytes().await?.to_vec()),
+        code,
+        url,
+        &before,
+    )
+    .await?;
+    pending_add::assert_no_retry_record(url, add_key).await
 }

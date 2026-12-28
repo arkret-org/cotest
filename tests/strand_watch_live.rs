@@ -139,3 +139,15 @@ async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
 async fn sidecar_device_claim_is_private_to_self() -> Result<()> {
     cotest::scenarios::sidecar_authority_live::device_claims::run().await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn sidecar_controller_add_refuses_a_changed_reader_set() -> Result<()> {
+    cotest::scenarios::sidecar_authority_live::device_claims::run_reader_change().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn sidecar_controller_add_refuses_a_fenced_device_generation() -> Result<()> {
+    cotest::scenarios::sidecar_authority_live::device_claims::run_generation_change().await
+}

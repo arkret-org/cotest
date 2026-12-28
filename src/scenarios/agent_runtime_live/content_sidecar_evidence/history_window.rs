@@ -9,6 +9,7 @@ use arkret_wire::{CommittedEventFullView, CommittedEventView, RealmStateSnapshot
 use garth::{CursorScope, CursorStore, FileStore};
 
 use super::*;
+use crate::scenarios::sidecar_authority_live::handshake::signer_query;
 
 async fn verify_private_window(
     expected: &StreamRef,
@@ -392,40 +393,6 @@ async fn original(
         full.event.event_id.digest_suite_code().digest_suite(),
     )?;
     Ok((snapshot, full, cursor))
-}
-
-fn signer_query(
-    account: &AccountId,
-    full: &CommittedEventFullView,
-) -> Result<arkret::SignerKeysQueryRequestBody> {
-    let proof = full
-        .event
-        .producer_proof
-        .as_ref()
-        .context("unsigned private create")?;
-    let device = full
-        .event
-        .account_device_producer()?
-        .context("missing controller device")?;
-    Ok(arkret::SignerKeysQueryRequestBody {
-        known_endpoint_bundle_refs: Vec::new(),
-        request_id: RequestId::new(format!("ak:request:{}", unique_uuid7()))?,
-        stream_ref: full.commit.stream_ref.clone(),
-        recipient_account_id: Some(account.clone()),
-        recipient_actor_id: None,
-        queries: vec![arkret::SignerKeyQuerySelector::HistoricalEvent {
-            sender: arkret::HistoricalSignerKeyQuerySender::AccountDevice {
-                actor: full.event.actor_id.clone(),
-                device_id: device.device_id,
-                verification_method: proof.verification_method.clone(),
-                committed_event_ref: arkret::HistoricalTargetRef {
-                    event_id: full.event.event_id.clone(),
-                    commit_id: full.commit.commit_id.clone(),
-                    stream_position: full.commit.stream_position,
-                },
-            },
-        }],
-    })
 }
 
 async fn assert_signer_withheld(

@@ -17,6 +17,8 @@ use crate::scenarios::mls_lifecycle_live::{Member, canonical};
 const GROUP: &str = "sidecar-authority-live";
 
 pub mod device_claims;
+mod generation_change;
+pub(crate) mod handshake;
 mod lost_response;
 pub(crate) mod private_reply;
 
@@ -578,6 +580,8 @@ async fn run_with_options(
     );
     if let Some(agent) = &agent {
         let pending = PendingAgentDisclosure {
+            database_url: &database.connect_url,
+            station: servers.server(0),
             create: &create,
             source_strand: &strand,
             material: &material,
@@ -660,6 +664,8 @@ async fn verify_desired_agent_without_add(
 }
 
 struct PendingAgentDisclosure<'a> {
+    database_url: &'a str,
+    station: &'a crate::harness::ArkretServer,
     create: &'a arkret_wire::Event,
     source_strand: &'a arkret_wire::StrandId,
     material: &'a arkret_models_kernel::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody,
@@ -667,6 +673,10 @@ struct PendingAgentDisclosure<'a> {
 
 #[async_trait::async_trait(?Send)]
 impl private_reply::JoinObserver for PendingAgentDisclosure<'_> {
+    fn receipt_loss_database(&self) -> Option<&str> {
+        Some(self.database_url)
+    }
+
     async fn before_consume(
         &self,
         controller: &Member,
@@ -684,16 +694,31 @@ impl private_reply::JoinObserver for PendingAgentDisclosure<'_> {
         };
         let view = controller.client.sdk().sidecar_get(sidecar_id).await?;
         ensure!(
-            view.current_permissions
-                .as_deref()
-                .into_iter()
-                .flatten()
-                .map(|entry| &entry.agent_account_id)
-                .collect::<Vec<_>>()
-                == vec![&agent.agent_account]
-                && view.effective_endpoints.is_empty()
-                && durable_state_path.is_file(),
-            "the real Welcome must be durable while its consume is still pending"
+            durable_state_path.is_file(),
+            "Welcome is not durable before consume"
+        );
+        let [permission] = view
+            .current_permissions
+            .as_deref()
+            .context("missing permissions")?
+        else {
+            bail!("expected exactly one selected Agent before consume")
+        };
+        ensure!(permission.agent_account_id == agent.agent_account);
+        // The controller can send after durable enqueue. The recipient still cannot read content.
+        let [recipient] = view.effective_endpoints.as_slice() else {
+            bail!("expected only the queued Agent as a controller send target")
+        };
+        ensure!(
+            recipient.agent_account_id == agent.agent_account
+                && recipient.admission_generation == permission.admission_generation
+                && recipient.authorization_event_ref == agent.key_authorization
+                && recipient.endpoint
+                    == (arkret_wire::EndpointId::AgentRuntime {
+                        verification_method: agent.verification_method.clone(),
+                    })
+                && recipient.history_floor == accepted.commit.stream_position,
+            "controller send target does not match the winning Add"
         );
         let mut private = controller
             .client
@@ -728,6 +753,8 @@ impl private_reply::JoinObserver for PendingAgentDisclosure<'_> {
         let mut material = self.material.clone();
         material.target_commit_event_ref = accepted.event.event_id.clone();
         material.target_epoch = 1;
+        handshake::verify_pending_signers(self.station, controller, agent, accepted, &private)
+            .await?;
         verify_pending_agent_reads(
             agent,
             controller,

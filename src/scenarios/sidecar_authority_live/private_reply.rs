@@ -15,6 +15,10 @@ use crate::scenarios::mls_lifecycle_live::{accepted_full_view, post_self_submiss
 
 #[async_trait::async_trait(?Send)]
 pub(crate) trait JoinObserver {
+    fn receipt_loss_database(&self) -> Option<&str> {
+        None
+    }
+
     async fn before_submission(
         &self,
         _controller: &Member,
@@ -123,7 +127,7 @@ struct JoinOptions<'a> {
 
 /// Encrypted Sidecars admit the endpoint with the actual Add and durable
 /// Welcome receipt. Only plaintext endpoints sign endpoint.confirm.
-async fn set_private_permission(
+pub(super) async fn set_private_permission(
     controller: &Member,
     sidecar_id: &arkret_wire::RealmId,
     agent: &arkret_wire::AccountId,
@@ -580,6 +584,24 @@ async fn admit_and_consume(
     let mut unsigned = serde_json::to_value(&consume)?;
     unsigned.as_object_mut().unwrap().remove("signature");
     ensure!(signed_digest != arkret_canonical::canonical_sha256(&unsigned)?);
+    let loss_database = observer.and_then(|probe| probe.receipt_loss_database());
+    let interrupt = loss_database.is_some();
+    let original = if interrupt {
+        let (status, raw) = super::lost_response::interrupt(
+            agent
+                .runtime
+                .post("/_arkret/self/keys/keypackages/consume")
+                .canonical_json(&consume)?,
+        )
+        .await
+        .context("lose the first consume receipt")?;
+        ensure!(status == reqwest::StatusCode::OK);
+        Some(serde_json::from_slice::<
+            arkret_models_crypto::KeyPackagesConsumeResponseBody,
+        >(&raw)?)
+    } else {
+        None
+    };
     let consumed = agent
         .runtime
         .sdk()
@@ -590,17 +612,28 @@ async fn admit_and_consume(
         consumed.consume_receipt.request_digest.as_str() == signed_digest,
         "Sidecar consume receipt did not bind the complete signed command"
     );
-    if lifecycle {
+    if let Some(original) = original {
+        ensure!(
+            arkret_canonical::canonical_json_bytes(&original)?
+                == arkret_canonical::canonical_json_bytes(&consumed)?,
+            "consume retry replaced the lost receipt"
+        );
+    }
+    if let Some(url) = loss_database {
+        super::lost_response::verify_finality(url, &accepted, "queued").await?;
+    }
+    let ack = DeviceMessagesAcknowledgementRequestBody {
+        acknowledged_indices: vec![0],
+        acknowledgement_token,
+    };
+    let send = || {
         agent
             .runtime
             .post("/_arkret/self/device-messages/ack")
-            .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
-                acknowledged_indices: vec![0],
-                acknowledgement_token,
-            })?
-            .send()
-            .await?
-            .error_for_status()?;
+            .canonical_json(&ack)
+    };
+    if lifecycle && !interrupt {
+        send()?.send().await?.error_for_status()?;
     }
     let installed = installed_group_value(&base, &accepted)?;
     let outcome = |state, receiver| ConsumedAdmission {
@@ -656,7 +689,9 @@ async fn admit_and_consume(
                 direction,
                 limit: 100,
             };
-            let page = http.scan_commit_stream(&request).await?;
+            let page = http.scan_commit_stream(&request).await.with_context(|| {
+                format!("post-consume private stream scan {:?}", request.direction)
+            })?;
             page.validate_for_request(&request)?;
             ensure!(
                 !page.truncated
@@ -674,6 +709,18 @@ async fn admit_and_consume(
                 request.direction,
                 arkret_wire::StreamScanDirection::After(_)
             ) {
+                if interrupt {
+                    ensure!(
+                        page.committed_events.first().is_some_and(
+                            |item| item.commit().commit_id == accepted.commit.commit_id
+                        ) && page.committed_events.len() >= 2,
+                        "private catch-up must start at the winning Add and include its successor"
+                    );
+                    let mut checkpoint = tempfile::NamedTempFile::new_in(journal.path())?;
+                    serde_json::to_writer(&mut checkpoint, &ids)?;
+                    checkpoint.as_file().sync_all()?;
+                    checkpoint.persist(journal.path().join("readback.json"))?;
+                }
                 forward = ids;
             } else {
                 ensure!(
@@ -685,6 +732,25 @@ async fn admit_and_consume(
         eprintln!(
             "[2133-effective-agent] actual_openmls_welcome=1 durable_restore=1 signed_consume=1 private_current=1 exact_by_ref=1 bidirectional_scan=1"
         );
+    }
+    if let Some(url) = loss_database {
+        let checkpoint: Vec<arkret_wire::StreamCommitId> =
+            serde_json::from_slice(&std::fs::read(journal.path().join("readback.json"))?)?;
+        ensure!(checkpoint.first() == Some(&accepted.commit.commit_id));
+        let (status, raw) = super::lost_response::interrupt(send()?)
+            .await
+            .context("lose the first queue ACK")?;
+        ensure!(
+            status == reqwest::StatusCode::OK && pruned_count(&raw)? == 1,
+            "first ACK must release one queued Welcome"
+        );
+        let response = send()?.send().await?.error_for_status()?;
+        ensure!(
+            response.status() == reqwest::StatusCode::OK
+                && pruned_count(&response.bytes().await?)? == 0,
+            "ACK retry must not release capacity twice"
+        );
+        super::lost_response::verify_finality(url, &accepted, "delivered").await?;
     }
     Ok(outcome(accepted, agent_group))
 }
@@ -707,4 +773,10 @@ pub(crate) fn installed_group_value(
         public_tree_ref: payload.ratchet_tree_ref().clone(),
         ..prior.clone()
     })
+}
+
+fn pruned_count(bytes: &[u8]) -> Result<u64> {
+    let ack: arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementResponseBody =
+        serde_json::from_slice(bytes)?;
+    Ok(ack.pruned_count)
 }
