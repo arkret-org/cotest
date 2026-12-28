@@ -411,7 +411,7 @@ dependencies = [
  "redb",
  "reqwest 0.13.5",
  "rustls",
- "salvo 2.0.0-rc.3",
+ "salvo 2.0.0-rc.4",
  "serde",
  "serde-saphyr 1.3.0",
  "serde_json",
@@ -841,7 +841,7 @@ dependencies = [
  "arkret-signatures",
  "arkret-wire",
  "getrandom 0.4.3",
- "salvo_core 2.0.0-rc.3",
+ "salvo_core 2.0.0-rc.4",
  "serde",
  "serde_json",
  "web-time",
@@ -1472,9 +1472,9 @@ dependencies = [
 
 [[package]]
 name = "certon"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbb8164949d77321d4ba4f922684299c75aa11edd7ce4c1fc9306170252539b8"
+checksum = "a597e868b884ac524f40abbf9d66c56a566b7b1193fd6e1ad69a3c7b3decfd43"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1796,7 +1796,7 @@ dependencies = [
  "rand 0.10.3",
  "reqwest 0.13.5",
  "rustls",
- "salvo 2.0.0-rc.3",
+ "salvo 2.0.0-rc.4",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -1971,7 +1971,7 @@ dependencies = [
  "rand_chacha 0.10.0",
  "rand_core 0.10.1",
  "rustls",
- "salvo 2.0.0-rc.3",
+ "salvo 2.0.0-rc.4",
  "serde_json",
  "sha2 0.11.1",
  "tokio",
@@ -2167,7 +2167,7 @@ dependencies = [
  "rand_core 0.10.1",
  "reqwest 0.13.5",
  "rustls",
- "salvo 2.0.0-rc.3",
+ "salvo 2.0.0-rc.4",
  "savfox-gateway-server",
  "serde",
  "serde_json",
@@ -5736,9 +5736,9 @@ dependencies = [
 
 [[package]]
 name = "mime-infer"
-version = "6.0.0"
+version = "6.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b79aba187dabae621e49665b0ee20aaa5468883a650387d4af877eeab7e8925"
+checksum = "24b3ac3a9b9f5a60c3ca3f4dbf40683e2da94b57f1d63b060add8eb9f3aad325"
 dependencies = [
  "mime",
  "unicase",
@@ -8208,17 +8208,17 @@ dependencies = [
 
 [[package]]
 name = "salvo"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0f9e6886ed35ba8ba553cb0976940f300a0f9167819be50b1dfdfe5e463f90c"
+checksum = "285f1bf5eee4b04b6b2ad1b513fba6a75eb0a6754b9ea025072dbbd15c13350c"
 dependencies = [
- "salvo-acme 2.0.0-rc.3",
+ "salvo-acme 2.0.0-rc.4",
  "salvo-cors",
  "salvo-oapi",
  "salvo-otel",
- "salvo-proxy 2.0.0-rc.3",
+ "salvo-proxy 2.0.0-rc.4",
  "salvo-rate-limiter",
- "salvo_core 2.0.0-rc.3",
+ "salvo_core 2.0.0-rc.4",
  "salvo_extra",
 ]
 
@@ -8251,15 +8251,15 @@ dependencies = [
 
 [[package]]
 name = "salvo-acme"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3c3a23f4112c34f0f7ad50388e64eb1ae89e424c85da875e02dc1dfca99017e"
+checksum = "470474f1a90df9ea393226a06411fa27c658f996bfa72b610b77a0773dce5066"
 dependencies = [
  "certon",
  "jiff 1.1.1",
  "quinn",
  "rcgen",
- "salvo_core 2.0.0-rc.3",
+ "salvo_core 2.0.0-rc.4",
  "sha2 0.11.1",
  "tokio",
  "tokio-rustls",
@@ -8268,12 +8268,12 @@ dependencies = [
 
 [[package]]
 name = "salvo-cors"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "668d042d3f8ccb8a20fae73290cbe2adab7efb1521ac84ee547439024f8a5ca0"
+checksum = "c64d48cfcecf7702847f75513aaaf66cf1abd99172a0718bafb3d62b2f15d70d"
 dependencies = [
  "bytes",
- "salvo_core 2.0.0-rc.3",
+ "salvo_core 2.0.0-rc.4",
  "tracing",
 ]
 
@@ -8296,19 +8296,19 @@ dependencies = [
 
 [[package]]
 name = "salvo-oapi"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c613a206ee64c3c6dfe1bc8e4cf2944292ba032a85c93bd88e6423d94b67804"
+checksum = "1593d6703ebf89dd252dee33b3fe5f130850c681cfed1b2786dce28cf70d31c3"
 dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures-util",
  "http",
  "indexmap 2.14.2",
- "mime-infer 6.0.0",
+ "mime-infer 6.0.1",
  "regex",
  "salvo-oapi-macros",
- "salvo_core 2.0.0-rc.3",
+ "salvo_core 2.0.0-rc.4",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -8318,27 +8318,27 @@ dependencies = [
 
 [[package]]
 name = "salvo-oapi-macros"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1a0383125739016f124bdf4c354bc179fba1d9f69fc661ec77a478138d0295d"
+checksum = "a1ec048431c32e478b83bd80c1d1cffa386d06345eab5dcd1ba2fe40db98598b"
 dependencies = [
  "proc-macro2",
  "quote",
- "salvo-serde-util 2.0.0-rc.3",
+ "salvo-serde-util 2.0.0-rc.4",
  "syn 3.0.9",
 ]
 
 [[package]]
 name = "salvo-otel"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "efc43cbff8072ec322b4c3f857b5e39b2310d281bafa698c7a27a04a7d30c0af"
+checksum = "55d28c9945171ad36bfaa5b60df03a98a95cadb99fdfdb0593ef21c0788f4d0a"
 dependencies = [
  "opentelemetry",
  "opentelemetry-http",
  "opentelemetry-semantic-conventions",
  "percent-encoding",
- "salvo_core 2.0.0-rc.3",
+ "salvo_core 2.0.0-rc.4",
  "tracing",
 ]
 
@@ -8363,9 +8363,9 @@ dependencies = [
 
 [[package]]
 name = "salvo-proxy"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cbfd345781074a7ab802c92250a1b674a83a989c0aaa4f618c72f37f312b44c6"
+checksum = "32643d31b209833e18d73d80afb2fee31dafdea6c103cdbb0642fb96fe499e69"
 dependencies = [
  "fastrand",
  "futures-util",
@@ -8375,20 +8375,21 @@ dependencies = [
  "percent-encoding",
  "reqwest 0.13.5",
  "rustls",
- "salvo_core 2.0.0-rc.3",
+ "rustls-platform-verifier",
+ "salvo_core 2.0.0-rc.4",
  "tokio",
  "tracing",
 ]
 
 [[package]]
 name = "salvo-rate-limiter"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6a12ed2835c9057422cab3e0e6cae2a9656275e6911a859e017719e0199d025"
+checksum = "a14a1c8b5764da1cc6616317d2f5eba88e2d6c9cf5e862a8bd6be15383f03752"
 dependencies = [
  "jiff 1.1.1",
  "moka",
- "salvo_core 2.0.0-rc.3",
+ "salvo_core 2.0.0-rc.4",
  "serde",
  "tokio",
  "tracing",
@@ -8407,14 +8408,15 @@ dependencies = [
 
 [[package]]
 name = "salvo-serde-util"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "263b9cc2d2f1faff7c9dafe11ecaa27abcb6f3f17e428ba97585bfadfc0ceaa1"
+checksum = "ba9e5eebe31e6a5e276e8d1dbce4c622348d48dae3e30842c569f80438d49607"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+ "toml_edit",
 ]
 
 [[package]]
@@ -8472,9 +8474,9 @@ dependencies = [
 
 [[package]]
 name = "salvo_core"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "387428f0d2da5ca6cded69eacdff3765f0a86fcffc22f9d7cfe42cd97c15c001"
+checksum = "c9cd3f17e5b4866959ccb18f2f846e81e93675e98b609410241e17e845625e3e"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -8500,7 +8502,7 @@ dependencies = [
  "pin-project",
  "quinn",
  "rustls",
- "salvo_macros 2.0.0-rc.3",
+ "salvo_macros 2.0.0-rc.4",
  "serde",
  "serde_json",
  "serde_urlencoded",
@@ -8517,16 +8519,16 @@ dependencies = [
 
 [[package]]
 name = "salvo_extra"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "340d2d61869d0199f608cd66c550c05ab5d70db5e1fc5d70d93c004a20b8f76a"
+checksum = "a9aae623c1be7ab47ba435ed7c1bfd4d40db4744d3f2ee7e87ca835859361eb7"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
  "http-body-util",
  "hyper",
  "pin-project",
- "salvo_core 2.0.0-rc.3",
+ "salvo_core 2.0.0-rc.4",
  "serde",
  "serde_json",
  "tokio",
@@ -8551,13 +8553,13 @@ dependencies = [
 
 [[package]]
 name = "salvo_macros"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8fcd30966a7858555ab18ddbc7e37cd0707f4abebce20c54f18347e25880b73b"
+checksum = "bfc764e6fb4714362f9367816eaefbbb98e1cf0f366cb6d80d9fd1ae16f5c94c"
 dependencies = [
  "proc-macro2",
  "quote",
- "salvo-serde-util 2.0.0-rc.3",
+ "salvo-serde-util 2.0.0-rc.4",
  "syn 3.0.9",
 ]
 
@@ -8873,7 +8875,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rust-embed",
  "rustls",
- "salvo 2.0.0-rc.3",
+ "salvo 2.0.0-rc.4",
  "savfox-app-server-protocol",
  "savfox-browser-automation",
  "savfox-channels",
@@ -9006,7 +9008,7 @@ dependencies = [
  "oauth2",
  "reqwest 0.13.5",
  "rmcp",
- "salvo 2.0.0-rc.3",
+ "salvo 2.0.0-rc.4",
  "savfox-keyring-store",
  "savfox-protocol",
  "savfox-utils",

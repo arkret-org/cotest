@@ -20,7 +20,7 @@ arkret = { version = "0.3.0", git = "https://github.com/arkret-org/arkret-rust-s
 ] }
 garth = { git = "https://github.com/arkret-org/garth.git", rev = "b3" }
 arkret-bridge-runtime = { git = "https://github.com/arkret-org/bridges.git", rev = "c4" }
-glory = "=0.13.0"
+glory = "=0.14.2"
 [patch.crates-io]
 other = { git = "https://example.com/other", rev = "ddd" }
 [patch."https://github.com/arkret-org/garth.git"]
@@ -39,7 +39,7 @@ debug = false
             self.assertEqual(deps[name]["path"], path.as_posix())
             self.assertNotIn("rev", deps[name])
         self.assertEqual(deps["arkret"]["features"], ["mls", "client"])
-        self.assertEqual(deps["glory"], "=0.13.0")
+        self.assertEqual(deps["glory"], "=0.14.2")
         self.assertEqual(set(result["patch"]), {"crates-io"})
         self.assertEqual(result["patch"]["crates-io"]["other"]["rev"], "ddd")
         self.assertFalse(result["profile"]["test"]["debug"])

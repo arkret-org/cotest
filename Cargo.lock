@@ -173,9 +173,9 @@ checksum = "7ca2fd0316a69236961fabec82e40a506aeaf7d66a0eb4daff94c122355e3291"
 
 [[package]]
 name = "apace-dom"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b525460cf0d4f9e9d9ddc5a20e5d200bed5fc0f4b1a80cb26b802ec7bdda3265"
+checksum = "b53532ccef0db2325c733e56f0ea22d53a877e4f1fb8a14b200082009a59ef8f"
 dependencies = [
  "apace-debug-timing",
  "apace-stylo-takia",
@@ -217,9 +217,9 @@ dependencies = [
 
 [[package]]
 name = "apace-stylo-takia"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7fe0e114fe371200e5cc471c9aed6a8e2040c8395492fb295b5303159d6f4a3"
+checksum = "9a6eaafcc9348e64cae595e3d853efe578ac36718e4fab4d5d697e3f077a4569"
 dependencies = [
  "bitflags",
  "stylo",
@@ -229,9 +229,9 @@ dependencies = [
 
 [[package]]
 name = "apace-traits"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d3c01554402de0a9da67da5d9d2aa23ee359341c4cb31ab43fd453c80e44ea7"
+checksum = "55db214cf61c56fe76ef2ac368836073bc8569360abcdeb06ba84c2f0acedd8f"
 dependencies = [
  "atomic_refcell",
  "bitflags",
@@ -4608,9 +4608,9 @@ dependencies = [
 
 [[package]]
 name = "glory"
-version = "0.13.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ccb8a1b59261fc4b5864f9b023c6dadec843167620aa9f6ad8d869e55a234cf5"
+checksum = "bbf1b332bc8a33be15f6d04a7d9fa3fec9fc3f8c3aa23989cdb2ab63be997cc9"
 dependencies = [
  "glory-apace",
  "glory-core",
@@ -4624,9 +4624,9 @@ dependencies = [
 
 [[package]]
 name = "glory-apace"
-version = "0.13.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4113e1a46adc5f6682454c99c0e2f65988fd592c9d73de1d15a55d69f96deb0e"
+checksum = "075bf9465ffa26a6e1f0f379fc810ebfd538f70606451bbb3e9bf1c569c7238c"
 dependencies = [
  "apace-dom",
  "apace-traits",
@@ -4639,24 +4639,24 @@ dependencies = [
 
 [[package]]
 name = "glory-core"
-version = "0.13.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4813b4d3599090fee1daeddfb391a1a3c740fa0b654afc4af936c4c835b96d6"
+checksum = "480ebb767d5f7dcd1edf3a6197d38ca5a8b86b4d47574f884cea14d698069d38"
 dependencies = [
  "glory-runtime-types",
 ]
 
 [[package]]
 name = "glory-href"
-version = "0.13.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfc36983d6572efaf1b5200c04142cf3f2cb5bb0221be5696141ab7bc1309d1d"
+checksum = "571210e0abe9b49134380d525350812261e219888ef4b86784efc83423800c5d"
 
 [[package]]
 name = "glory-html"
-version = "0.13.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "525fccd6f0d0fa944f036b20205b87d7ac60a5064f2cf67013cd340ff8550470"
+checksum = "f46edda68355d2ff12972af0138135360217c0b2c0f8248abaa57b5a9e9b19c4"
 dependencies = [
  "glory-href",
  "glory-render",
@@ -4665,9 +4665,9 @@ dependencies = [
 
 [[package]]
 name = "glory-render"
-version = "0.13.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "926a1227e2d00286af7a384cb548143eefb854788e9ec2288cba6934de6ff08b"
+checksum = "7f568f2c806aa5c792223b957b5635a4b9b3cd38834df45130efc1d12c997915"
 dependencies = [
  "glory-href",
  "glory-runtime-types",
@@ -4676,15 +4676,15 @@ dependencies = [
 
 [[package]]
 name = "glory-runtime-types"
-version = "0.13.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e03575354dd703b9fca86996fa043932c49c301cc2aad70c16a05dcfe11657c"
+checksum = "531c627d21dd2d22d6a8288fcf7aaac84a23be6008422117618f28eca1abf5fd"
 
 [[package]]
 name = "glory-ssr"
-version = "0.13.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f622e1dfca7ae5f9828dc09a4cd31a23202f11ab5f7601f868eca125a1d094c"
+checksum = "ed65ae3ccd8f783488ac6afcdbb23db3c67da756167f49e23c5270d7bfc39257"
 dependencies = [
  "glory-core",
  "glory-html",
@@ -4694,18 +4694,18 @@ dependencies = [
 
 [[package]]
 name = "glory-style"
-version = "0.13.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9106e06b7cac01e38ce89e07e8331249fed06df8b4b815f5e6e9c6d33291d0d9"
+checksum = "1bee09304378ec3b61016ad6c2ba0c3cf9029107650619097cff8643ef75d6e4"
 dependencies = [
  "cssparser",
 ]
 
 [[package]]
 name = "glory-ui"
-version = "0.13.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75320c06c80957e45f32561dd0f7bf3d6912d8bd9aa9c856331b7071f134ea29"
+checksum = "816e90c08ccdbc59efa5a0a846c017dcda0dce8d4ed742a2ed7cb803e0929c00"
 dependencies = [
  "glory-core",
  "glory-render",
@@ -4715,9 +4715,9 @@ dependencies = [
 
 [[package]]
 name = "glory-wry"
-version = "0.13.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6ecb8c4d6e258b8a6ca7d189b5025348c9bcbc21721080ed3ae32e084193a54"
+checksum = "79496f627025999decf0f358404d311d58d981e814a8201e39df7085aa4f4731"
 dependencies = [
  "base64 0.23.1",
  "glory-html",
@@ -6856,9 +6856,9 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
 name = "mime-infer"
-version = "6.0.0"
+version = "6.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b79aba187dabae621e49665b0ee20aaa5468883a650387d4af877eeab7e8925"
+checksum = "24b3ac3a9b9f5a60c3ca3f4dbf40683e2da94b57f1d63b060add8eb9f3aad325"
 dependencies = [
  "mime",
  "unicase",
@@ -6965,9 +6965,9 @@ dependencies = [
 
 [[package]]
 name = "multra"
-version = "3.0.0"
+version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb1793b0e1c68ae9f2ba90f6de07b0a702d45dd971d73534f8ef2e4e0ba80352"
+checksum = "ff408be647628ba57474fca54f4f3a8022b5aebf4d98112b0a95f7824e912bb1"
 dependencies = [
  "bytes",
  "encoding_rs",
@@ -9629,9 +9629,9 @@ dependencies = [
 
 [[package]]
 name = "salvo"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0f9e6886ed35ba8ba553cb0976940f300a0f9167819be50b1dfdfe5e463f90c"
+checksum = "285f1bf5eee4b04b6b2ad1b513fba6a75eb0a6754b9ea025072dbbd15c13350c"
 dependencies = [
  "salvo-cors",
  "salvo-oapi",
@@ -9644,9 +9644,9 @@ dependencies = [
 
 [[package]]
 name = "salvo-cors"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "668d042d3f8ccb8a20fae73290cbe2adab7efb1521ac84ee547439024f8a5ca0"
+checksum = "c64d48cfcecf7702847f75513aaaf66cf1abd99172a0718bafb3d62b2f15d70d"
 dependencies = [
  "bytes",
  "salvo_core",
@@ -9655,9 +9655,9 @@ dependencies = [
 
 [[package]]
 name = "salvo-oapi"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c613a206ee64c3c6dfe1bc8e4cf2944292ba032a85c93bd88e6423d94b67804"
+checksum = "1593d6703ebf89dd252dee33b3fe5f130850c681cfed1b2786dce28cf70d31c3"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -9677,9 +9677,9 @@ dependencies = [
 
 [[package]]
 name = "salvo-oapi-macros"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1a0383125739016f124bdf4c354bc179fba1d9f69fc661ec77a478138d0295d"
+checksum = "a1ec048431c32e478b83bd80c1d1cffa386d06345eab5dcd1ba2fe40db98598b"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9689,9 +9689,9 @@ dependencies = [
 
 [[package]]
 name = "salvo-otel"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "efc43cbff8072ec322b4c3f857b5e39b2310d281bafa698c7a27a04a7d30c0af"
+checksum = "55d28c9945171ad36bfaa5b60df03a98a95cadb99fdfdb0593ef21c0788f4d0a"
 dependencies = [
  "opentelemetry 0.33.1",
  "opentelemetry-http 0.33.1",
@@ -9703,9 +9703,9 @@ dependencies = [
 
 [[package]]
 name = "salvo-rate-limiter"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6a12ed2835c9057422cab3e0e6cae2a9656275e6911a859e017719e0199d025"
+checksum = "a14a1c8b5764da1cc6616317d2f5eba88e2d6c9cf5e862a8bd6be15383f03752"
 dependencies = [
  "jiff 1.1.1",
  "moka",
@@ -9717,21 +9717,22 @@ dependencies = [
 
 [[package]]
 name = "salvo-serde-util"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "263b9cc2d2f1faff7c9dafe11ecaa27abcb6f3f17e428ba97585bfadfc0ceaa1"
+checksum = "ba9e5eebe31e6a5e276e8d1dbce4c622348d48dae3e30842c569f80438d49607"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
  "syn 3.0.3",
+ "toml_edit",
 ]
 
 [[package]]
 name = "salvo-serve-static"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2078c73ebac83003f40b8528831d40b8ff633bf8493c5adff69e12f80ede4b76"
+checksum = "a48aa83fe257d66254ccd02ccff220cc761bd47d0af74ead9047970071f43d98"
 dependencies = [
  "jiff 1.1.1",
  "mime",
@@ -9747,9 +9748,9 @@ dependencies = [
 
 [[package]]
 name = "salvo_core"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "387428f0d2da5ca6cded69eacdff3765f0a86fcffc22f9d7cfe42cd97c15c001"
+checksum = "c9cd3f17e5b4866959ccb18f2f846e81e93675e98b609410241e17e845625e3e"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -9798,9 +9799,9 @@ dependencies = [
 
 [[package]]
 name = "salvo_extra"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "340d2d61869d0199f608cd66c550c05ab5d70db5e1fc5d70d93c004a20b8f76a"
+checksum = "a9aae623c1be7ab47ba435ed7c1bfd4d40db4744d3f2ee7e87ca835859361eb7"
 dependencies = [
  "salvo_core",
  "tracing",
@@ -9808,9 +9809,9 @@ dependencies = [
 
 [[package]]
 name = "salvo_macros"
-version = "2.0.0-rc.3"
+version = "2.0.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8fcd30966a7858555ab18ddbc7e37cd0707f4abebce20c54f18347e25880b73b"
+checksum = "bfc764e6fb4714362f9367816eaefbbb98e1cf0f366cb6d80d9fd1ae16f5c94c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9829,9 +9830,9 @@ dependencies = [
 
 [[package]]
 name = "sapid"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3015435087a98e66e458089e2a91636dadfdc91c6cb3fadac6167c11ffea57fc"
+checksum = "8ccf9f3ce090c66a36b76f4084dd1d9806455e3153fc80ad85e92aaeff652e35"
 dependencies = [
  "glory",
 ]
@@ -10896,9 +10897,9 @@ checksum = "7b2093cf4c8eb1e67749a6762251bc9cd836b6fc171623bd0a9d324d37af2417"
 
 [[package]]
 name = "takia"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "90e83f8147d0724a9960cbd5972252e33fd4d2aa4f9f75d14e92ee695c75f8bc"
+checksum = "89a72b3faa9f526378f783902bba59ec7947d81e5608d56e041cc80a684eee75"
 dependencies = [
  "serde",
  "slotmap",
