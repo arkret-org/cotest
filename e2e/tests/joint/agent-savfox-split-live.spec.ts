@@ -170,7 +170,10 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         await savfox.getByRole("checkbox", { name: "Confirm disconnecting the current agent" }).click();
         await savfox.getByRole("button", { name: "Disconnect current agent", exact: true }).click();
         await expect(savfox.locator(".arkret-pairing")).toContainText("Disconnected.", { timeout: 60_000 });
-        const replacementBinding = await authorizeSavfoxRuntime(inkson, savfox, firstPairing, firstBinding, true);
+        // A late account-backup prompt owns focus after the initial pairing.
+        await inkson.bringToFront();
+        await jointRealm.alicePage.completeRecoveryKeySetupIfPrompted(2_000);
+        const replacementBinding = await authorizeSavfoxRuntime(inkson, savfox, firstPairing, firstBinding, true, true);
         await verifySavfoxListener(savfox);
 
         // ── Phase 7: Direct Conversation materialization survives a crash ──
@@ -517,8 +520,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           jointRealm,
           sidecarId,
         );
-        // Embedded cards hide the chat header; verify its derived crypto state
-        // and the typed readiness below, then require visible private messages.
+        // Check the embedded access badge and typed readiness before the messages.
         await expect(inkson.locator(".sidecar-security-state")).toBeAttached({
           timeout: 120_000,
         });
@@ -886,6 +888,8 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           inkson,
           unaddressedSavfox,
           unaddressedAgent,
+          undefined,
+          true, // Equally authorized. Only the explicit address may select a runtime.
         );
         await addAgentToRealm(
           inkson,

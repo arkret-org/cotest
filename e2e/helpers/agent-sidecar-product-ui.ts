@@ -1,7 +1,7 @@
 import { privateControlAttempt, privateLiveFilter, verifyInitialReplyGrant, type PrivateReplyTarget } from "./private-reply-evidence";
 import { accountActorId, canonicalJson, retypeEventDerivedId } from "./coland-api";
 import { selectProductOptionByLabel, selectProductOptionByReference } from "./product-select";
-import { boardSwitcher, openNewBoard, addBoardList, prepareBoardTitle, submitBoardCardDraft } from "./kanban-product-ui";
+import { boardSwitcher, openBoardOptions, openNewBoard, addBoardList, prepareBoardTitle, submitBoardCardDraft } from "./kanban-product-ui";
 import { accountRow, actorRow, ownedAgentAuthorityCard } from "./product-locators";
 import { enterSecretText } from "./secret-input";
 // Shared product UI actions; no session or protocol outcome is injected.
@@ -186,8 +186,9 @@ export async function pairManagedSavfoxAgent(
   savfox: Page,
   pairing: { agentId: string },
   previous?: AuthorizedRuntime,
+  privateReplies = false,
 ): Promise<AuthorizedRuntime> {
-  const binding = await authorizeSavfoxRuntime(inkson, savfox, pairing, previous);
+  const binding = await authorizeSavfoxRuntime(inkson, savfox, pairing, previous, false, privateReplies);
   await verifySavfoxListener(savfox);
   return binding;
 }
@@ -203,13 +204,24 @@ type AuthorizedRuntime = {
 
 export async function authorizeSavfoxRuntime(
   inkson: Page, savfox: Page, pairing: { agentId: string }, previous?: AuthorizedRuntime,
-  loseReplacementReceipt = false,
+  loseReplacementReceipt = false, privateReplies = false,
 ): Promise<AuthorizedRuntime> {
-  await inkson.locator(".agent-key-import-toggle").click();
-  // Each authorization starts empty, including replacement keys. Select
-  // the same messaging ceiling as provisioning, before freezing the claim.
+  await inkson.bringToFront();
+  const toggle = inkson.locator(".agent-key-import-toggle");
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toBeEnabled();
   const importForm = inkson.locator(".agent-key-import-form");
+  // Replacement can leave the previous export mounted until the refreshed
+  // directory arrives. Close that form before requesting a fresh key.
+  if (previous && await importForm.isVisible()) {
+    await toggle.click();
+    await expect(importForm).toBeHidden();
+  }
+  await toggle.click();
+  await expect(importForm).toBeVisible();
+  // Each authorization starts empty, including replacement keys.
   const capabilities = ["Read", "Reply as agent", "Subscribe events", "Scan catch-up", "Submit events", "Secure messaging"];
+  if (privateReplies) capabilities.push("Private replies");
   await expect(importForm.getByRole("checkbox", { checked: true })).toHaveCount(0);
   for (const name of capabilities) {
     const option = importForm.getByRole("checkbox", { name, exact: true });
@@ -221,6 +233,7 @@ export async function authorizeSavfoxRuntime(
   // Wait for the exported target to include the final checkbox update.
   // Checking the native input alone can precede the reactive export.
   await expect(target).toContainText("ak.self.signal.command.send.v1");
+  if (privateReplies) await expect(target).toContainText("ak.sidecar.write");
   const config = JSON.parse(await target.innerText());
   expect(config.agent_account_id.principal_id).toBe(pairing.agentId);
   expect(Object.keys(config).sort()).toEqual([
@@ -299,6 +312,7 @@ export async function authorizeSavfoxRuntime(
   // content-read capabilities nor a stream subscription can stand in for it.
   const runtimeSelf = "ak.self.agent.resource.get.v1";
   expect(proposed_key_scope.actions).toContain(runtimeSelf);
+  expect(proposed_key_scope.actions.includes("ak.sidecar.write")).toBe(privateReplies);
   expect(proposed_key_scope.resources).toContainEqual({ kind: "operation", operation: runtimeSelf });
   const authorizes = (request: Request) => request.method() === "POST"
     && new URL(request.url()).pathname === EVENTS_SUBMIT_PATH
@@ -683,7 +697,10 @@ export async function composeSourceAgentMention(
 
 export async function confirmAgentStrandMessageGrant(page: Page, realm: string, controller: AccountId,
   agentId: string, strand: string): Promise<void> {
-  await page.goto(`/realms/${realm}/members`, { waitUntil: "domcontentloaded" });
+  const members = `/realms/${realm}/members`;
+  if (decodeURIComponent(new URL(page.url()).pathname) !== members) {
+    await page.goto(members, { waitUntil: "domcontentloaded" });
+  }
   await expect(page.locator(".realm-members-panel")).toBeVisible({ timeout: 120_000 });
   await page.getByRole("button", { name: "My agents", exact: true }).click();
   const row = actorRow(page, ".member-self-agent-row", accountActorId(agentId));
@@ -742,9 +759,21 @@ export async function confirmSidecarSourceCardGrant(
   const cardAddress = new URL(page.url());
   const strand = decodeURIComponent(cardAddress.pathname).split("/task/")[1];
   expect(strand).toMatch(/^ak:strand:/);
+  const title = await card.locator(".card-detail-title-block h2").innerText();
+  await card.getByRole("button", { name: "Close card detail", exact: true }).click();
+  await expect(card).toBeHidden();
+  const boardAddress = page.url();
+  await openBoardOptions(page, { timeout: 120_000 });
+  await page.locator(".realm-row-actions-panel:visible")
+    .locator(`a[href="/realms/${realm}/members"]`).click();
+  await expect(page).toHaveURL(url => decodeURIComponent(url.pathname) === `/realms/${realm}/members`);
   await confirmAgentStrandMessageGrant(page, realm, controller, agentId, strand);
-  await page.goto(cardAddress.toString(), { waitUntil: "domcontentloaded" });
+  await page.goBack({ waitUntil: "domcontentloaded" });
+  await expect(page).toHaveURL(boardAddress, { timeout: 120_000 });
+  await page.locator(".kanban-card").filter({ hasText: title }).click({ timeout: 120_000 });
   await expect(card).toBeVisible({ timeout: 120_000 });
+  await card.locator(".card-detail-tab-discussion").click();
+  await expect(page).toHaveURL(cardAddress.toString(), { timeout: 120_000 });
 }
 
 export async function createSidecarSourceCard(
@@ -752,10 +781,12 @@ export async function createSidecarSourceCard(
   realmId: string,
   title: string,
 ) {
-  await page.goto(`/kanban/${realmId}`, { waitUntil: "domcontentloaded" });
-  await expect(page.locator(".kanban-panel")).toBeVisible({
-    timeout: 120_000,
-  });
+  // Use the real Realm action in the active session. It navigates to the
+  // Board composer itself, without tearing down the just-updated membership.
+  const segments = decodeURIComponent(new URL(page.url()).pathname).split("/");
+  if (segments[2] !== realmId) {
+    await page.goto(`/kanban/${realmId}`, { waitUntil: "domcontentloaded" });
+  }
   let acceptedBoardId: string | undefined;
   let publicationError: unknown;
   let frozenSubmission: string | undefined;
@@ -784,7 +815,9 @@ export async function createSidecarSourceCard(
     acceptedBoardId = id;
   });
   void boardAcceptance.catch(error => { publicationError = error; });
-  await openNewBoard(page);
+  await page.bringToFront();
+  await openNewBoard(page, { timeout: 120_000 });
+  await expect(page.locator(".kanban-panel")).toBeVisible({ timeout: 120_000 });
   await prepareBoardTitle(page, title);
   await page.locator(".create-board-space-button").click();
   // The toolbar is visible while the Board is still a local pending create.

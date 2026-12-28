@@ -56,7 +56,7 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
       await owner.completeMlsAccountBackupIfPrompted(recovery);
       const pairing = await provisionAgent(page, `readback-${Date.now().toString(36)}`);
       await openSavfoxArkretChannel(runtime, gateway!, gatewayToken!);
-      await pairManagedSavfoxAgent(page, runtime, pairing);
+      await pairManagedSavfoxAgent(page, runtime, pairing, undefined, true);
       await addAgentToRealm(page, realm, pairing.agentId);
       console.info("[private-readback-ui] real Agent paired and Realm participation ready");
       const card = await createSidecarSourceCard(page, realm, `Readback source ${Date.now()}`);
