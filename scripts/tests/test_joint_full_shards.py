@@ -5,10 +5,11 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from joint_full_shards import P0, SETUP, merge, allocate
+from joint_full_shards import P0, SETUP, merge, allocate, select, plan
 from native_api_evidence import selection, stem
 
 
@@ -21,6 +22,8 @@ class MergeTests(unittest.TestCase):
         self.plan = root / "plan.json"
         files = {P0: [f"P0 {i}" for i in range(5)], "capacity.spec.ts": ["capacity"]}
         self.plan.write_text(json.dumps({"parts": [[P0], ["capacity.spec.ts"]], "files": files,
+                                         "controls": dict(network_shape="full-mesh", shard_required_scenarios=[],
+                                                          forbid_skipped_tests=True, native_api_prebuild=False),
                                          "selection_sha256": digest, "setup": [["../setup/build.ts", "build"]]}))
         self.runs = [root / "one", root / "two"]
         for index, (run, file) in enumerate(zip(self.runs, files), start=1):
@@ -62,10 +65,59 @@ class MergeTests(unittest.TestCase):
     def verify(self, runs=None):
         merge(SimpleNamespace(plan=self.plan, runs=runs or self.runs))
 
+    def update_plan(self, **settings):
+        data = json.loads(self.plan.read_text())
+        data["controls"].update(settings)
+        self.plan.write_text(json.dumps(data))
+        for run in self.runs:
+            path = run / "summary.json"
+            summary = json.loads(path.read_text())
+            summary.update(settings, shard_plan_sha256=hashlib.sha256(self.plan.read_bytes()).hexdigest())
+            path.write_text(json.dumps(summary))
+
+    def test_both_shards_cannot_relax_the_plan(self):
+        for key, value in (("network_shape", "ordered-candidates"), ("forbid_skipped_tests", False),
+                           ("native_api_prebuild", True), ("shard_required_scenarios", [])):
+            with self.subTest(key=key):
+                self.update_plan(network_shape="full-mesh", forbid_skipped_tests=True,
+                                 native_api_prebuild=False, shard_required_scenarios=["capacity"])
+                for run in self.runs:
+                    path = run / "summary.json"
+                    path.write_text(json.dumps({**json.loads(path.read_text()), key: value}))
+                with self.assertRaisesRegex(ValueError, key):
+                    self.verify()
+
+    def test_selection_checks_required_settings_before_discovery(self):
+        data = json.loads(self.plan.read_text())
+        args = SimpleNamespace(plan=self.plan, output=self.plan.with_name("planned.json"),
+                               network_shape="full-mesh", required_scenarios="capacity",
+                               forbid_skipped_tests="true", native_api_prebuild="false",
+                               history=[], command=["node"], index=1)
+        with patch("joint_full_shards.discover", return_value=(data["files"], data["setup"])) as collect:
+            plan(args)
+            args.plan = args.output
+            select(args)
+            collect.reset_mock()
+            args.required_scenarios = ""
+            with self.assertRaisesRegex(ValueError, "shard_required_scenarios"):
+                select(args)
+            for field in data["controls"]:
+                broken = json.loads(self.plan.read_text())
+                del broken["controls"][field]
+                args.plan.write_text(json.dumps(broken))
+                with self.assertRaisesRegex(ValueError, "missing"):
+                    select(args)
+            collect.assert_not_called()
+
     def test_partition_and_duplicate(self):
         self.verify()
         with self.assertRaisesRegex(ValueError, "duplicate shard"):
             self.verify([self.runs[0]] * 2)
+
+    def test_native_api_must_only_run_on_the_first_shard(self):
+        (self.runs[1] / "native-api-migrations").mkdir()
+        with self.assertRaisesRegex(ValueError, "duplicate native API"):
+            self.verify()
 
     def test_missing_or_extra_case(self):
         path = self.runs[1] / "junit.xml"
@@ -120,17 +172,9 @@ class MergeTests(unittest.TestCase):
         tree.write(part / "junit.xml")
         summary["test_totals"].update(skipped=1, fixme=0)
         path.write_text(json.dumps(summary))
-        for run in self.runs:
-            path = run / "summary.json"
-            summary = json.loads(path.read_text())
-            summary["forbid_skipped_tests"] = False
-            path.write_text(json.dumps(summary))
+        self.update_plan(forbid_skipped_tests=False)
         self.verify()
-        for run in self.runs:
-            path = run / "summary.json"
-            summary = json.loads(path.read_text())
-            summary["shard_required_scenarios"] = ["capacity"]
-            path.write_text(json.dumps(summary))
+        self.update_plan(shard_required_scenarios=["capacity"])
         with self.assertRaisesRegex(ValueError, "no passing"):
             self.verify()
 
@@ -183,8 +227,7 @@ class MergeTests(unittest.TestCase):
             self.verify()
 
     def test_prebuilt_requires_consistent_native_digests(self):
-        path = self.runs[0] / "summary.json"
-        path.write_text(json.dumps(dict(json.loads(path.read_text()), native_api_prebuild=True)))
+        self.update_plan(native_api_prebuild=True)
         data = json.loads(self.native.read_text())
         data["prebuilt"] = True
         for row in data["results"]:

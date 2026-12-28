@@ -149,15 +149,53 @@ def allocate(files, history):
                        predicted_loads=loads)
 
 
+NETWORK_SHAPES = ("full-mesh", "ordered-candidates")
+
+
+def add_controls(parser):
+    parser.add_argument("--network-shape", required=True, choices=NETWORK_SHAPES)
+    parser.add_argument("--required-scenarios", required=True,
+                        help="Comma-separated scenario keys, or --required-scenarios= for P0 only")
+    parser.add_argument("--forbid-skipped-tests", required=True, choices=("true", "false"))
+    parser.add_argument("--native-api-prebuild", required=True, choices=("true", "false"))
+
+
+def requested_controls(args):
+    scenarios = [name.strip().replace("\\", "/").removesuffix(".spec.ts")
+                 for name in args.required_scenarios.split(",")] if args.required_scenarios else []
+    return dict(network_shape=args.network_shape, shard_required_scenarios=sorted(set(scenarios)),
+                forbid_skipped_tests=args.forbid_skipped_tests == "true",
+                native_api_prebuild=args.native_api_prebuild == "true")
+
+
+def controls(source, files):
+    require(isinstance(source, dict), "missing shard controls")
+    names = source.get("shard_required_scenarios")
+    require(isinstance(names, list) and all(isinstance(name, str) and name and name + ".spec.ts" in files
+                                           for name in names), "missing or unknown required scenario")
+    require(source.get("network_shape") in NETWORK_SHAPES, "missing or invalid network shape")
+    for key in ("forbid_skipped_tests", "native_api_prebuild"):
+        require(type(source.get(key)) is bool, f"missing or invalid {key}")
+    return dict(network_shape=source["network_shape"], shard_required_scenarios=sorted(set(names)),
+                forbid_skipped_tests=source["forbid_skipped_tests"],
+                native_api_prebuild=source["native_api_prebuild"])
+
+
+def check_controls(data, actual):
+    for key, value in controls(actual, data["files"]).items():
+        require(value == data["controls"][key], f"shard setting differs from plan: {key}")
+
+
 def plan(args):
     files, setup = discover(["node", str(E2E / "node_modules/@playwright/test/cli.js"), "test",
                              "--config", "playwright.config.ts", "--project=chrome",
                              "--grep-invert", "@platform-live|@native-public-reply"])
+    settings = controls(requested_controls(args), files)
     parts, estimate = allocate(files, args.history)
     selection_sha256, _ = selection()
     with args.output.open("x", encoding="utf8") as output:
         json.dump(dict(run_id=str(uuid.uuid4()), files=files, setup=setup, parts=parts,
-                       selection_sha256=selection_sha256, estimate=estimate),
+                       selection_sha256=selection_sha256, estimate=estimate, controls=settings),
                   output, ensure_ascii=False, indent=2)
     print(f"{sum(map(len, files.values()))} business tests, files per shard: {list(map(len, parts))}")
 
@@ -168,14 +206,21 @@ def read_plan(path):
     require(len(data["files"].get(P0, [])) >= 5 and data["setup"], "missing mandatory P0 or setup")
     require(all(names and len(names) == len(set(names)) for names in data["files"].values()),
             "empty file or duplicate planned case")
+    data["controls"] = controls(data.get("controls"), data["files"])
     parts = data["parts"]
     require(len(parts) == 2 and all(parts), "expected two nonempty shards")
     require(Counter(parts[0] + parts[1]) == Counter(data["files"].keys()), "invalid file partition")
     return data
 
 
-def select(args):
+def validate(args):
     data = read_plan(args.plan)
+    check_controls(data, requested_controls(args))
+    return data
+
+
+def select(args):
+    data = validate(args)
     files, setup = discover(args.command)
     require(files == data["files"] and setup == data["setup"], "plan differs from full runner collection")
     print(json.dumps(data["parts"][args.index - 1]))
@@ -218,7 +263,6 @@ def merge(args):
     data = read_plan(args.plan)
     digest = hashlib.sha256(args.plan.read_bytes()).hexdigest()
     sources = None
-    settings = None
     seen = set()
     skipped = 0
     for run in args.runs:
@@ -233,10 +277,7 @@ def merge(args):
                 and summary["source_stable"] is True and summary["source_coverage"] == "complete"
                 and summary["secret_scan_status"] == "passed" and summary["managed_service_failure_count"] == 0
                 and summary["selection_gate_failures"] == [], f"shard {index}: runner gates failed")
-        controls = (summary["network_shape"], sorted(summary["shard_required_scenarios"]),
-                    summary["forbid_skipped_tests"])
-        require(settings in (None, controls), "different acceptance settings")
-        settings = controls
+        check_controls(data, summary)
         freeze = load(run / "source-freeze.json")
         inputs = freeze["inputs"]
         require(freeze["source_stable"] is True and freeze["status"] == "passed"
@@ -255,10 +296,9 @@ def merge(args):
         expected.update((SETUP, file, name) for file, name in data["setup"])
         actual = Counter()
         counts = dict(passed=0, failed=0, skipped=0, fixme=0)
-        mandatory = {name + ".spec.ts" for name in summary["shard_required_scenarios"]}
-        require(mandatory <= set(data["files"]), "unknown required scenario")
+        mandatory = {name + ".spec.ts" for name in data["controls"]["shard_required_scenarios"]}
         required = mandatory.intersection(data["parts"][index - 1])
-        require(type(summary["forbid_skipped_tests"]) is bool and summary["test_execution"] == "executed",
+        require(summary["test_execution"] == "executed",
                 "incomplete execution evidence")
         xml = ET.parse(run / "junit.xml").getroot()
         for project, file, name, case in cases_in(xml):
@@ -297,19 +337,23 @@ def merge(args):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="action", required=True)
-    create = commands.add_parser("plan")
+    create = commands.add_parser("plan", allow_abbrev=False)
+    add_controls(create)
     create.add_argument("--history", type=Path, action="append", default=[],
                         help="Repeat with comparable successful joint run directories or Chrome JUnit XML files")
     create.add_argument("--output", required=True, type=Path)
-    select_files = commands.add_parser("select")
-    select_files.add_argument("plan", type=Path)
+    preflight = commands.add_parser("validate", allow_abbrev=False)
+    select_files = commands.add_parser("select", allow_abbrev=False)
+    for command in (preflight, select_files):
+        add_controls(command)
+        command.add_argument("plan", type=Path)
     select_files.add_argument("index", type=int, choices=(1, 2))
     select_files.add_argument("command", nargs=argparse.REMAINDER)
     verify = commands.add_parser("merge")
     verify.add_argument("plan", type=Path)
     verify.add_argument("runs", nargs=2, type=Path)
     args = parser.parse_args()
-    {"plan": plan, "select": select, "merge": merge}[args.action](args)
+    {"plan": plan, "select": select, "validate": validate, "merge": merge}[args.action](args)
 
 
 if __name__ == "__main__":

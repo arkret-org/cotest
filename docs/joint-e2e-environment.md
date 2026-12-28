@@ -9,10 +9,18 @@ first machine, create one plan in a fresh artifact directory.
 
 ```powershell
 New-Item -ItemType Directory -Force artifacts/full-pair | Out-Null
-python scripts/joint_full_shards.py plan --output artifacts/full-pair/plan.json --history PATH/TO/previous/junit.xml
+python scripts/joint_full_shards.py plan --output artifacts/full-pair/plan.json --network-shape full-mesh --required-scenarios= --forbid-skipped-tests true --native-api-prebuild false
 ```
 
-Pass `--history` repeatedly for comparable successful three-Station run
+Specify all four settings when creating the plan. The example requires
+`-ForbidSkippedTests` on both machines and has no additional required
+scenarios beyond mandatory P0. For additional scenarios, pass the same
+comma-separated keys to `--required-scenarios` and `-RequireScenario`. Match
+`-NetworkShape` and `-PrebuildNativeApi` on both machines. The runner validates
+the settings before deployment and again during selection. Merge verifies
+each summary against the plan independently.
+
+Pass `--history PATH/TO/previous/junit.xml` repeatedly for comparable successful three-Station run
 directories. Each directory provides `phase_seconds` and the original
 `junit.xml`. The planner reserves preparation and native API time, then
 balances whole files using median passing durations. A standalone XML file

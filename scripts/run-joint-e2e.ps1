@@ -2953,6 +2953,24 @@ $requiresInkson = Resolve-InksonRequirement `
 # Validate suite selection and test evidence before starting the deployment.
 $offlineGateFailures = @()
 $jointPython = Get-PythonExecutable
+$requiredScenarios = @(
+    $RequireScenario -split "," |
+        ForEach-Object { $_.Trim() -replace '\\', '/' } |
+        Where-Object { $_ } |
+        ForEach-Object { ConvertTo-CanonicalScenarioKey -Scenario $_ }
+)
+$forbidRuntimeSkips = [bool]$ForbidSkippedTests -or $RunProfile -eq "joint-smoke"
+$shardRequiredScenarios = @($requiredScenarios)
+if ($JointFullShard) {
+    $shardControls = @(
+        "--network-shape=$NetworkShape"
+        "--required-scenarios=$($shardRequiredScenarios -join ',')"
+        "--forbid-skipped-tests=$($forbidRuntimeSkips.ToString().ToLowerInvariant())"
+        "--native-api-prebuild=$(([bool]$PrebuildNativeApi).ToString().ToLowerInvariant())"
+    )
+    & $jointPython (Join-Path $PSScriptRoot "joint_full_shards.py") validate @shardControls $JointFullShardPlan
+    if ($LASTEXITCODE -ne 0) { throw "Joint-full settings do not match the shard plan" }
+}
 $apiOnlyGateOutput = & $jointPython (Join-Path $PSScriptRoot "check_api_test_selection.py") 2>&1
 if ($LASTEXITCODE -ne 0) {
     $offlineGateFailures += "check_api_test_selection.py: $($apiOnlyGateOutput -join ' ')"
@@ -5625,7 +5643,7 @@ try {
             Copy-Item -LiteralPath $JointFullShardPlan -Destination $localPlan
             $shardPlanDigest = (Get-FileHash -LiteralPath $localPlan -Algorithm SHA256).Hash.ToLowerInvariant()
             $cliPrefix = @($playwrightCli.Arguments)
-            $partition = & $jointPython (Join-Path $PSScriptRoot "joint_full_shards.py") select $localPlan $JointFullShard $playwrightCommand @cliPrefix @playwrightArgs
+            $partition = & $jointPython (Join-Path $PSScriptRoot "joint_full_shards.py") select @shardControls $localPlan $JointFullShard $playwrightCommand @cliPrefix @playwrightArgs
             if ($LASTEXITCODE -ne 0) { throw "Joint-full shard plan does not match the current full collection" }
             $shardFiles = @($partition | ConvertFrom-Json)
             $shardRequiresP0 = "federation/three-server-p0.spec.ts" -in $shardFiles
@@ -6276,14 +6294,6 @@ if (-not (Test-Path $junitPath)) {
     $scenarioLines += "No drift - junit totals align with static-source counts."
 }
 
-$requiredScenarios = @(
-    $RequireScenario -split "," |
-        ForEach-Object { $_.Trim() -replace '\\', '/' } |
-        Where-Object { $_ } |
-        ForEach-Object { ConvertTo-CanonicalScenarioKey -Scenario $_ }
-)
-$forbidRuntimeSkips = [bool]$ForbidSkippedTests -or $RunProfile -eq "joint-smoke"
-$shardRequiredScenarios = @($requiredScenarios)
 if ($JointFullShard -and $shardFiles.Count -gt 0) {
     $knownFiles = (Get-Content -LiteralPath $localPlan -Raw | ConvertFrom-Json -AsHashtable).files.Keys
     # Keep unknown requirements so the ordinary selection gate rejects them.
