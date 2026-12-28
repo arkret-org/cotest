@@ -1190,7 +1190,14 @@ privatePairingTest("fresh Agent pairing gates the first send until binding and a
     await expect(pong.locator(".member-badge-agent")).toBeVisible();
     await expect(pong.locator(".crypto-status-needs-verification")).toHaveCount(0);
     await expect(pong).toHaveCount(1);
+    await expect(input).toHaveValue("");
+    await expect(send).toBeDisabled();
+    await input.fill("Unsent follow-up");
     await expect(send).toBeEnabled();
+    await input.fill("");
+    await expect(send).toBeDisabled();
+    expect(messages).toHaveLength(1);
+    await expect(pong).toHaveCount(1);
     await testInfo.attach("cold-first-send", { body: JSON.stringify({
       phases, binding: heldBinding!.event_id, firstMessage: messages[0].event_id,
       reply: await eventIdFromMessage(pong), messageSubmissions: messages.length,

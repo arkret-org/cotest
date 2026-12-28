@@ -522,6 +522,18 @@ export async function submitSidecarComposerDraft(
   expect(original.length > 0, "the private draft must be prepared before Send").toBe(true);
   let started = false;
   const messages: { event: SubmittedEvent; request: Request }[] = [];
+  // Let the signed Add window establish the audience. Cut delivery before
+  // the first message can reach admission, including its own echo.
+  let cutApplied = false;
+  const cut = async (route: Route) => {
+    const request = route.request();
+    if (!cutApplied && request.method() === "POST" &&
+        eventSubmissions(request.postData()).some(event => event.kind === "ak.message.create")) {
+      await beforeFirstPublication!();
+      cutApplied = true;
+    }
+    await route.fallback();
+  };
   const observe = (request: Request) => {
     if (request.method() !== "POST") return;
     const path = new URL(request.url()).pathname;
@@ -557,9 +569,12 @@ export async function submitSidecarComposerDraft(
     if (firstDraft) {
       expect(messages, "the first private draft requires explicit owner review").toHaveLength(0);
       await expect(input).toHaveValue(original);
-      await beforeFirstPublication?.();
+      if (beforeFirstPublication) await page.route(isEventsSubmit, cut);
       await approvePrivateAgentReply(card, { ...target, sidecar });
       await expect.poll(() => messages.length, { timeout: 120_000 }).toBeGreaterThan(0);
+    }
+    if (firstDraft && beforeFirstPublication) {
+      await expect.poll(() => cutApplied, { timeout: 10_000 }).toBe(true);
     }
     expect(messages.length, "the approved draft must publish").toBeGreaterThan(0);
     for (const { event } of messages) {
@@ -568,6 +583,7 @@ export async function submitSidecarComposerDraft(
     return messages[0]!.request;
   } finally {
     page.off("request", observe);
+    if (firstDraft && beforeFirstPublication) await page.unroute(isEventsSubmit, cut);
   }
 }
 
