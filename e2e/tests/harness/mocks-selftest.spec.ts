@@ -9,6 +9,7 @@
 // started for a given run, the test is skipped (rather than fail).
 
 import { createHash, createPublicKey, verify } from "node:crypto";
+import { signRegistryPackage } from "../extensions/applet-bridge-package";
 import { expect, test } from "../../helpers/arkret-test";
 import {
   mockAppletRegistryBaseUrl,
@@ -324,14 +325,10 @@ test.describe("harness mocks selftest @fully-implemented", () => {
     test.skip(!baseUrl, "mock-applet-registry not started for this run");
 
     const namespace = `selftest-${Date.now()}`;
-    const signed = await request.post(`${baseUrl}/sign-package`, {
-      data: {
-        namespace,
-        requested_scopes: ["ak.message.create"],
-      },
+    const { body } = await signRegistryPackage(request, baseUrl!, {
+      namespace,
+      requested_scopes: ["ak.message.create"],
     });
-    expect(signed.status()).toBe(200);
-    const body = await signed.json();
     expect(body.package_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(body.applet_package.schema).toBe("ak.schema.applet_package.v1");
     expect(Object.keys(body).sort()).toEqual([

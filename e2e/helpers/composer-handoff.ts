@@ -21,3 +21,16 @@ export async function submitOrdinaryComposerDraft(scope: Page | Locator, origina
     await expect(input).toHaveValue("", { timeout: 1_000 });
   }).toPass({ timeout: Math.max(1, deadline - Date.now()), intervals: [250, 500, 1_000] });
 }
+
+// Offline composition starts only after the live authority and draft gates
+// are ready. Clear the probe before disconnecting and author offline.
+export async function expectComposerReadyBeforeDisconnect(page: Page): Promise<void> {
+  const input = page.locator(".chat-input");
+  await page.bringToFront();
+  await expect(input).toHaveValue("");
+  await input.fill("offline readiness");
+  await expect(page.locator(".send-chat-button")).toBeEnabled({ timeout: 90_000 });
+  await input.fill("");
+  await expect(input).toHaveValue("");
+  await expect(page.locator(".send-chat-button")).toBeDisabled();
+}

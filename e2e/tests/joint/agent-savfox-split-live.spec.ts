@@ -472,6 +472,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
                   type: "https://arkret.org/problems/temporarily_unavailable",
                   title: "Temporarily unavailable",
                   status: 503,
+                  recovery_class: "retry_exact_backoff",
                   detail: "fixture: accepting stream head advanced before the unit",
                 }),
               });

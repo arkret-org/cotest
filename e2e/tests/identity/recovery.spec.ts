@@ -328,35 +328,24 @@ test.describe("account recovery", () => {
     }
   });
 
-  test("E8.5 recovery policy read surface is fail-closed before any policy is accepted", async ({
+  test("E8.5 recovery policy read returns the registered Human PCR policy", async ({
     request,
   }) => {
-    // spec: key-management.md §7.11 + §8.1
-    // The v1 recovery methods are the closed four (did_root, recovery_unlock,
-    // device_quorum, trusted_recovery_service); there is no configurable
-    // attestation gate. What stays observable here is the fail-closed default:
-    // the routed recovery-policy read MUST report no accepted policy for a
-    // brand-new principal, so the §7.11 recovery gate cannot be satisfied by an
-    // absent policy.
+    // key-management.md requires recovery_unlock in registration slot 3.
     const alice = uniqueUser("recovery-e8-5");
     await ensureRegistered(request, alice);
     const token = await issueUserSession(request, alice);
 
-    // The recovery-policy GET surface MUST be routed and MUST report null
-    // active policy for a brand-new principal (fail-closed default, §7.11).
     const policyUrl = `${colandBaseUrl()}/_arkret/self/recovery-policy`;
     const getResp = await request.get(policyUrl, {
       headers: authHeaders(token, "GET", policyUrl),
     });
-    expect(
-      [200, 401, 403].includes(getResp.status()),
-      `recovery-policy GET must be routed: ${getResp.status()}`,
-    ).toBeTruthy();
-    if (getResp.ok()) {
-      const body = await getResp.json();
-      // A fresh principal has no accepted recovery policy.
-      expect(body.active_policy ?? null).toBeNull();
-    }
+    expect(getResp.status()).toBe(200);
+    const { active_policy, recovery_policy_ref } = await getResp.json();
+    expect(active_policy.account_id).toEqual(accountActorId(alice.id).account_id);
+    expect(active_policy.policy_revision).toBe(1);
+    expect(active_policy.methods).toContainEqual(expect.objectContaining({ kind: "recovery_unlock" }));
+    expect(recovery_policy_ref).toEqual({ policy_id: active_policy.policy_id, policy_revision: 1 });
   });
 
   test("E8.6 secret_storage_mixed envelope honors the §7.1 KDF floor and domain rules", async ({

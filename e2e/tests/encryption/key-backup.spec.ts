@@ -1,3 +1,4 @@
+import { enterSecretText } from "../../helpers/secret-input";
 import { completeRecoverySetup } from "../../helpers/recovery-setup";
 import { boardSwitcher, openNewBoard, prepareBoardTitle, addBoardList, fillCardNarrative } from "../../helpers/kanban-product-ui";
 import { clickCardSave } from "../../helpers/card-save";
@@ -1092,7 +1093,15 @@ async function createMlsRecoveryBackupFromPrompt(
     "true",
   );
   await expect(page.getByRole("button", { name: /^(Create recovery key|Back up with Recovery Key|Retry backup|Backing up\.\.\.)$/ })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Recovery Key (24 words)", exact: true })).toHaveCount(0);
+  const existing = backupPrompt.getByRole("textbox", { name: "Recovery Key (24 words)", exact: true });
+  if (bootstrapRecoveryKey && await existing.isVisible()) {
+    await enterSecretText(page, existing, bootstrapRecoveryKey);
+    await backupPrompt.getByRole("button", { name: "Back up with Recovery Key", exact: true }).click();
+    await expectMlsAccountSecretBackupUploaded(keyBackupPuts);
+    await expect(backupPrompt).toBeHidden({ timeout: 120_000 });
+    return bootstrapRecoveryKey;
+  }
+  await expect(existing).toHaveCount(0);
   await expect(page.locator(".mls-backup-confirm")).toHaveCount(0);
 
   await page.getByRole("button", { name: /^(Create recovery key|Back up with Recovery Key|Retry backup|Backing up\.\.\.)$/ }).click();
@@ -1201,7 +1210,7 @@ async function writeAndExpectContentRootBackup(
         expect(upload).not.toHaveProperty("backup_id");
         const path = new URL(hit.url).pathname;
         const backupId = decodeURIComponent(path.slice(path.lastIndexOf("/") + 1));
-        return { ...upload, backup_id: backupId };
+        return { upload, backup_id: backupId };
       });
     const coverage = cotestWire<{ registered_slots: number; covered_slots: number }>(
       "content-backup-coverage", { event, backups });

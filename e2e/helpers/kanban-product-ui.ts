@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, type Response } from "@playwright/test";
 import { assertAuthoritySubmitOutcome, sdkEventDerivedIds, wireErrCode } from "./coland-api";
+import type { CommitStreamHead } from "./generated/spec-wire-objects";
 import { eventIsInRealm, decodeEventIngressBody, ingressEvents } from "./event-ingress";
 
 export function newBoardTrigger(page: Page): Locator {
@@ -38,11 +39,12 @@ export async function openArchivedBoardItems(page: Page, title: string): Promise
   await expect(page.locator(".board-archive-drawer")).toBeVisible();
 }
 
-export async function acceptBoardLifecycle(page: Page, kind: "ak.strand.archive" | "ak.strand.restore", activate: () => Promise<void>): Promise<void> {
+export async function acceptBoardLifecycle(page: Page, kind: "ak.strand.archive" | "ak.strand.restore", activate: () => Promise<void>, strandId?: string) {
   const eventOf = (response: Response) => {
     const request = response.request();
     if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return undefined;
-    return ingressEvents(decodeEventIngressBody(request.postDataJSON())).find(event => event.kind === kind);
+    return ingressEvents(decodeEventIngressBody(request.postDataJSON())).find(event =>
+      event.kind === kind && (strandId === undefined || event.payload?.strand_id === strandId));
   };
   const accepted = page.waitForResponse(async response => {
     if (!eventOf(response)) return false;
@@ -56,7 +58,9 @@ export async function acceptBoardLifecycle(page: Page, kind: "ak.strand.archive"
   const event = eventOf(response)!;
   expect(typeof event.payload?.strand_id).toBe("string");
   expect(typeof event.payload?.expected_commit_id).toBe("string");
-  assertAuthoritySubmitOutcome(await response.json(), event, kind);
+  const outcome = await response.json();
+  assertAuthoritySubmitOutcome(outcome, event, kind);
+  return { event, commit: outcome.commit as CommitStreamHead };
 }
 
 export function boardSwitcher(page: Page): Locator {

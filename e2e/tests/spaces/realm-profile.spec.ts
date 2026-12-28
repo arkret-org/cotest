@@ -1,3 +1,4 @@
+import { decodeIngressEvents } from "../../helpers/event-ingress";
 // Realm profile editing through the Inkson administration surface.
 // Contract: e2e/scenarios/spaces/realm-profile.md
 // Spec: models/realm-and-space.md, models/event-and-patch.md
@@ -83,13 +84,12 @@ test("@fully-implemented Realm owner changes title and summary, then explicitly 
     const cleared = await clearWrite;
     const clearedText = await cleared.text();
     expect(cleared.status(), clearedText).toBeLessThan(400);
-    const clearedWire = JSON.parse(cleared.request().postData() ?? "{}") as {
-      event?: {
-        payload?: { title?: string; summary?: string };
-      };
-    };
-    expect(clearedWire.event?.payload?.summary).toBeUndefined();
-    expect(clearedWire.event?.payload?.title).toBe(updatedTitle);
+    const profiles = decodeIngressEvents(cleared.request().postData())
+      .filter(event => event.kind === "ak.realm.profile");
+    expect(profiles).toHaveLength(1);
+    const clearedProfile = profiles[0].payload?.profile;
+    expect(clearedProfile).toHaveProperty("title", updatedTitle);
+    expect(clearedProfile).not.toHaveProperty("summary");
     await page.page.reload({ waitUntil: "domcontentloaded" });
     await expect(profile).toBeVisible({ timeout: 60_000 });
     await expect(profile.locator(".realm-name-input input, .realm-name-input textarea")).toHaveValue(

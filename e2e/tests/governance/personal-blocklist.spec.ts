@@ -420,7 +420,6 @@ test.describe("personal blocklist", () => {
 
     const intent = {
       request_id: typedId("request"),
-      device_id: alice.deviceId,
       push_gateway_url: "https://push.example",
       push_key: `s31e112-${stamp}`,
       platform: "desktop",
@@ -461,7 +460,9 @@ test.describe("personal blocklist", () => {
     const registerText = await registerDevice.text();
     expect(registerDevice.status(), registerText).toBe(503);
     const registerProblem = JSON.parse(registerText) as Record<string, unknown>;
-    expect(wireErrCode(registerProblem), registerText).toBe("push_gateway_unreachable");
+    expect(wireErrCode(registerProblem), registerText).toBe("temporarily_unavailable");
+    expect(registerProblem.reason_code).toBe("push_gateway_unreachable");
+    expect(registerProblem.recovery_class).toBe("retry_exact_backoff");
     expect(registerProblem).not.toHaveProperty("push_target_id");
 
     await replaceAccountDataApi(

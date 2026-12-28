@@ -1,5 +1,5 @@
 import { requestedSnapshotRealm } from "../../helpers/snapshot-url";
-import { eventIsInRealm } from "../../helpers/event-ingress";
+import { decodeIngressEvents, eventIsInRealm } from "../../helpers/event-ingress";
 import { expect, test, type Page, type Response } from "../../helpers/arkret-test";
 import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
 // The mock_email delivery boundary supplies the verification code; registration stays in the UI.
@@ -209,60 +209,37 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         const faultKind = cut === "accepted_create_response_loss" ? "ak.realm.create"
           : cut === "accepted_discussion_response_loss" ? "ak.strand.create"
           : "ak.realm.settings.update";
-        let scopeCreateRequest: Record<string, unknown> | undefined;
-        let acceptedInterrupted: Record<string, unknown> | undefined;
+        // realm-and-space.md: the profile, default selection, discussion
+        // and Genesis are slots of one transaction with one HTTP response.
         let lostResponse = false;
-        const createRequests: string[] = [];
-        const interruptedRequests: string[] = [];
-        const genesisRequests: string[] = [];
-        const initializationRequests: Array<{ kind: string; raw: string; event: Record<string, unknown> }> = [];
-        const primaryEvent = (body?: Record<string, unknown>) => body?.unit_kind === "ordinary_realm_bootstrap"
-          ? (body.events as Array<{ event: Record<string, unknown> }>)[0]?.event
-          : body?.event as Record<string, unknown> | undefined;
-        const trackCreate = (eventPage: Page) => eventPage.on("request", (outgoing) => {
-          if (new URL(outgoing.url()).pathname !== "/_arkret/self/events") return;
-          const body = safeRecord(outgoing.postData() ?? "");
-          const event = primaryEvent(body);
-          if (event?.kind === "ak.realm.create") {
-            const candidateRealm = String(event.event_id).replace(/^ak:event:/, "ak:realm:");
-            if (!realmId) realmId = candidateRealm;
-            if (candidateRealm === realmId) {
-              scopeCreateRequest ??= body;
-              createRequests.push(outgoing.postData()!);
-              if (faultKind === event.kind) interruptedRequests.push(outgoing.postData()!);
-            }
-          }
-          if (!event || !eventIsInRealm(event, realmId)) return;
-          if (["ak.strand.create", "ak.realm.settings.update", "ak.mls.genesis"].includes(String(event.kind))) {
-            initializationRequests.push({ kind: String(event.kind), raw: outgoing.postData()!, event });
-          }
-          if (event.kind === "ak.mls.genesis") genesisRequests.push(outgoing.postData()!);
-          if (event.kind === faultKind) interruptedRequests.push(outgoing.postData()!);
+        const originals: string[] = [];
+        const trackCreate = (eventPage: Page) => eventPage.on("request", outgoing => {
+          if (outgoing.method() !== "POST" || new URL(outgoing.url()).pathname !== "/_arkret/self/events") return;
+          const raw = outgoing.postData()!;
+          const events = decodeIngressEvents(raw);
+          const create = events[0];
+          if (create?.kind !== "ak.realm.create") return;
+          const id = String(create.event_id).replace(/^ak:event:/, "ak:realm:");
+          if (!realmId) realmId = id;
+          if (id === realmId) originals.push(raw);
         });
         trackCreate(page);
         if (cut !== "none") {
-          await page.route(/\/_arkret\/self\/events(?:\?.*)?$/, async (route) => {
-            const body = route.request().postDataJSON() as Record<string, unknown>;
-            const event = primaryEvent(body);
-            const matchesRealm = event?.kind === "ak.realm.create"
-              ? String(event.event_id).replace(/^ak:event:/, "ak:realm:") === realmId
-              : eventIsInRealm(event, realmId);
-            if (event?.kind !== faultKind || !matchesRealm) { await route.continue(); return; }
+          await page.route(/\/_arkret\/self\/events(?:\?.*)?$/, async route => {
+            const raw = route.request().postData();
+            const events = decodeIngressEvents(raw);
+            if (events[0]?.kind !== "ak.realm.create" || !events.some(event => event.kind === faultKind)) {
+              return route.continue();
+            }
+            expect(raw === originals[0], "retry must preserve the original signed bytes").toBe(true);
             if (!lostResponse) {
               const accepted = await route.fetch();
-              expect(accepted.ok(), "the original product initialization Event must be accepted before response loss").toBe(true);
-              const outcome = await accepted.json() as Record<string, unknown>;
-              if (body.unit_kind === "ordinary_realm_bootstrap") {
-                const events = body.events as Array<{ event: Record<string, unknown> }>;
-                const commits = outcome.commits as Array<Record<string, unknown>>;
-                expect(outcome.unit_kind).toBe("ordinary_realm_bootstrap");
-                expect(commits).toHaveLength(events.length);
-                events.forEach((submission, index) => assertAuthoritySubmitOutcome(
-                  { status: outcome.status, commit: commits[index] }, submission.event, "accepted original bootstrap"));
-              } else {
-                assertAuthoritySubmitOutcome(outcome, event, "accepted original discussion initialization");
-              }
-              acceptedInterrupted = body;
+              expect(accepted.ok(), "the complete bootstrap must commit before response loss").toBe(true);
+              const outcome = await accepted.json();
+              expect(outcome.unit_kind).toBe("ordinary_realm_bootstrap");
+              expect(outcome.commits).toHaveLength(events.length);
+              events.forEach((event, index) => assertAuthoritySubmitOutcome(
+                { status: outcome.status, commit: outcome.commits[index] }, event, "accepted original bootstrap"));
               lostResponse = true;
             }
             await route.abort("aborted");
@@ -280,9 +257,9 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         }).then(value => ({ value }), error => ({ error }));
         if (cut !== "none") {
           await expect.poll(() => lostResponse, { timeout: 120_000 }).toBe(true);
-          expect(acceptedInterrupted).toBeDefined();
           expect(realmId).toMatch(/^ak:realm:/);
-          expect(genesisRequests, "response loss must interrupt the creator before Genesis authoring").toHaveLength(0);
+          expect(decodeIngressEvents(originals[0]).at(-1)?.kind).toBe("ak.mls.genesis");
+          const beforeRestart = originals.length;
           await jointPage.close();
           await creating;
           jointPage = await openUserPage(browser, user, {
@@ -297,18 +274,9 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
           await jointPage.gotoHome();
           await expect(page.locator(".shell.app")).toBeVisible({ timeout: 120_000 });
           expect(await readActiveIdentity(page)).toEqual(identity);
-          await waitForEventIngress(protocolHits,
-            (wire) => wire.includes(realmId) && wire.includes("ak.mls.genesis"),
-            "resumed original creator Genesis ingress");
-          expect(interruptedRequests.length, "resume must replay the original accepted initialization bytes").toBeGreaterThan(1);
-          for (const raw of interruptedRequests) {
-            expect(raw).toBe(interruptedRequests[0]);
-            expect(safeRecord(raw)).toEqual(acceptedInterrupted);
-          }
-          for (const raw of createRequests) {
-            expect(raw).toBe(createRequests[0]);
-            expect(safeRecord(raw)).toEqual(scopeCreateRequest);
-          }
+          await expect.poll(() => originals.length, {
+            timeout: 120_000, message: "restart must replay the accepted bootstrap",
+          }).toBeGreaterThan(beforeRestart);
         } else {
           const result = await creating;
           if ("error" in result) throw result.error;
@@ -317,17 +285,18 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         await waitForEventIngress(protocolHits,
           (wire) => wire.includes(realmId) && wire.includes("ak.mls.genesis"),
           "original creator Genesis follows product discussion initialization");
-        const discussionCreates = initializationRequests.filter(hit => hit.kind === "ak.strand.create");
-        const defaultSelections = initializationRequests.filter(hit => hit.kind === "ak.realm.settings.update");
-        expect(discussionCreates.length).toBeGreaterThan(0);
-        expect(defaultSelections.length).toBeGreaterThan(0);
-        expect(new Set(discussionCreates.map(hit => hit.raw)).size, "one original default discussion").toBe(1);
-        expect(new Set(defaultSelections.map(hit => hit.raw)).size, "one original default selection").toBe(1);
-        const defaultStrandId = String(discussionCreates[0].event.event_id).replace(/^ak:event:/, "ak:strand:");
-        expect((defaultSelections[0].event.payload as {settings:{default_strand_id:string}}).settings.default_strand_id).toBe(defaultStrandId);
-        const genesisIndex = initializationRequests.findIndex(hit => hit.kind === "ak.mls.genesis");
-        expect(genesisIndex, "Genesis follows the original default selection").toBeGreaterThan(
-          initializationRequests.findIndex(hit => hit.kind === "ak.realm.settings.update"));
+        expect(new Set(originals).size, "one immutable original across all retries").toBe(1);
+        expect(safeRecord(originals[0])?.unit_kind).toBe("ordinary_realm_bootstrap");
+        const events = decodeIngressEvents(originals[0]);
+        const kinds = events.map(event => event.kind);
+        expect(kinds).toEqual([
+          "ak.realm.create", "ak.realm.profile", "ak.realm.settings.update",
+          ...(kinds.includes("ak.realm.alias") ? ["ak.realm.alias"] : []),
+          "ak.member.state", "ak.strand.create", "ak.mls.genesis",
+        ]);
+        for (const event of events.slice(1)) expect(eventIsInRealm(event, realmId)).toBe(true);
+        const defaultStrandId = String(events.at(-2)!.event_id).replace(/^ak:event:/, "ak:strand:");
+        expect(events[2].payload?.settings).toHaveProperty("default_strand_id", defaultStrandId);
         await jointPage.sendTimelineMessage(realmId, message);
         await expect(jointPage.timelineEvent(message)).toBeVisible({
           timeout: 120_000,

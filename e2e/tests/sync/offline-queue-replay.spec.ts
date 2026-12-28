@@ -1,3 +1,4 @@
+import { expectComposerReadyBeforeDisconnect, submitOrdinaryComposerDraft } from "../../helpers/composer-handoff";
 // Offline queue replay
 // Contract: e2e/scenarios/sync/offline-queue-replay.md
 
@@ -31,6 +32,7 @@ test.describe("offline queue replay", () => {
     }
     try {
       await fixture.bobPage.completeRecoveryKeySetupIfPrompted(30_000);
+      await expectComposerReadyBeforeDisconnect(fixture.bobPage.page);
       await fixture.bobPage.page.context().setOffline(true);
       const body = `offline queued replay ${Date.now()}`;
       await composeMessage(fixture.bobPage, body);
@@ -115,7 +117,7 @@ async function createOfflineFixture(
 
 async function composeMessage(userPage: JointUserPage, body: string) {
   await userPage.page.locator(".chat-input").fill(body);
-  await userPage.page.locator(".send-chat-button").click();
+  await submitOrdinaryComposerDraft(userPage.page, body);
 }
 
 async function closeFixture(fixture: OfflineFixture) {

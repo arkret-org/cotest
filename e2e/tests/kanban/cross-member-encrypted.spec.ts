@@ -1028,6 +1028,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           let ordinaryCommit = "";
           let ordinaryHead: CommitStreamHead | undefined;
           await bobPage.gotoTimelineRealm(realmId);
+          await bobPage.page.bringToFront();
           for (let index = 0; index < 20; index += 1) {
             const receipt = bobPage.page.waitForResponse(response => {
               const request = response.request();
@@ -1036,9 +1037,18 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
               const event = request.postDataJSON()?.event;
               return eventIsInRealm(event, realmId) && event?.kind === "ak.message.create";
             }, { timeout: 90_000 });
+            const sender = bobPage;
+            const body = `Net ordinary ${stamp}/${index}`;
+            const feed = sender.page.locator(".message-list");
             const [response] = await Promise.all([
               receipt,
-              bobPage.sendTimelineMessage(realmId, `Net ordinary ${stamp}/${index}`),
+              sender.sendTimelineMessage(realmId, body),
+              // Follow the newest rows as the virtual feed grows. The normal
+              // sender still checks the canonical settled row after enqueue.
+              receipt.then(() => expect.poll(async () => {
+                await feed.evaluate(element => { element.scrollTop = element.scrollHeight; });
+                return sender.timelineEvent(body).isVisible();
+              }, { timeout: 60_000 }).toBe(true)),
             ]);
             const event = response.request().postDataJSON().event as Record<string, unknown>;
             const outcome = await response.json();

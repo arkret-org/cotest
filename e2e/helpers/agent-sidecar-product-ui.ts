@@ -218,6 +218,9 @@ export async function authorizeSavfoxRuntime(
   }
   await expect(importForm.getByRole("checkbox", { checked: true })).toHaveCount(capabilities.length);
   const target = inkson.locator(".agent-runtime-target");
+  // Wait for the exported target to include the final checkbox update.
+  // Checking the native input alone can precede the reactive export.
+  await expect(target).toContainText("ak.self.signal.command.send.v1");
   const config = JSON.parse(await target.innerText());
   expect(config.agent_account_id.principal_id).toBe(pairing.agentId);
   expect(Object.keys(config).sort()).toEqual([
@@ -279,8 +282,14 @@ export async function authorizeSavfoxRuntime(
   expect(claim.agent_account_id).toEqual(config.agent_account_id);
   expect(claim.controller_account_id).toEqual(config.controller_account_id);
   expect(claim.principal_control_realm_id).toBe(config.principal_control_realm_id);
+  expect(proof.candidate.endpoint_subject.key_id).toBe(config.key_id);
+  expect(proof.candidate.device_generation).toBe(config.controller_device_generation);
+  expect(JSON.parse(await target.innerText()), "the controller must retain its exact exported target").toEqual(config);
   await enterSecretText(inkson, inkson.locator(".agent-key-claim-input"), canonicalJson(enrollment));
   const verified = inkson.locator(".agent-key-verified-box");
+  const rejected = inkson.locator(".agent-key-claim-error");
+  await expect(verified.or(rejected)).toBeVisible({ timeout: 60_000 });
+  await expect(rejected, "the controller must validate the complete runtime enrollment").toBeHidden();
   await verified.locator(".agent-key-details-collapsible").getByRole("button").click();
   await expect(verified).toContainText(parts[1]);
   expect(proof.candidate.account_id).toEqual(config.controller_account_id);
@@ -336,25 +345,33 @@ export async function authorizeSavfoxRuntime(
   expect(typeof issuer_signature === "string" && issuer_signature.length > 0).toBe(true);
   expect(payload.agent_key_scope).toEqual(proposed_key_scope);
   expect(payload.public_key.key).toBe(claim.public_key.key);
-  expect(payload.supersedes ?? []).toEqual(previous ? [{
-    key_id: previous.key_id, authorized_event_id: previous.authorized_event_id,
-  }] : []);
+  // The Station retires active authorizations under the signed control CAS.
+  // The writer cannot nominate a subset of keys to supersede.
+  expect(payload).not.toHaveProperty("supersedes");
+  expect(payload).not.toHaveProperty("verification_method");
+  expect(payload.expected_control_commit_id).toMatch(/^ak:stream_commit:/);
+  expect(payload.public_key.verification_method).toBe(proof.candidate.endpoint_subject.verification_method);
   if (previous) {
     expect(submission.event.event_id).not.toBe(previous.authorized_event_id);
-    expect(payload.verification_method).not.toBe(previous.verification_method);
+    expect(payload.public_key.verification_method).not.toBe(previous.verification_method);
     expect(payload.key_id).not.toBe(previous.key_id);
   }
   const outcome = await response.json();
   assertAuthoritySubmitOutcome(outcome, submission.event, "runtime authorization");
   expect(outcome.commit.commit_id).toMatch(/^ak:stream_commit:/);
+  if (loseReplacementReceipt) {
+    // Reload can read the directory before the durable replay completes.
+    // Re-read controller state only after verifying the exact replay receipt.
+    await inkson.locator(".agent-admin-refresh-button").click();
+  }
   await expect(approved).toContainText(submission.event.event_id, { timeout: 120_000 });
   expect(payload.key_id).toBe(key_id);
   expect("runtime_installation_id" in payload).toBe("runtime_installation_id" in claim);
   expect(payload.runtime_installation_id).toBe(claim.runtime_installation_id);
-  expect(payload.verification_method.split("#").slice(1)).toEqual([key_id]);
+  expect(payload.public_key.verification_method.split("#").slice(1)).toEqual([key_id]);
   const connection = JSON.parse(await approved.innerText());
   expect(connection).toEqual({ ...connectionTarget, authorized_event_id: submission.event.event_id,
-    authority_commit_id: outcome.commit.commit_id, verification_method: payload.verification_method });
+    authority_commit_id: outcome.commit.commit_id, verification_method: payload.public_key.verification_method });
   await field("Approved connection").fill(canonicalJson(connection));
   await savfox.getByRole("button", { name: "Verify runtime-self & Save", exact: true }).click();
   const saved = "Agent runtime-self verified and channel saved";
@@ -370,7 +387,7 @@ export async function authorizeSavfoxRuntime(
   return { authorized_event_id: submission.event.event_id, authority_commit_id: outcome.commit.commit_id, key_id: payload.key_id,
     signing_key: payload.public_key.key,
     principal_control_realm_id: config.principal_control_realm_id,
-    verification_method: payload.verification_method };
+    verification_method: payload.public_key.verification_method };
 }
 
 export async function verifySavfoxListener(savfox: Page): Promise<void> {

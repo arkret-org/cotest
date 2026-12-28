@@ -412,8 +412,8 @@ test.describe("cross-server federation", () => {
     await waitForMember(request, bobToken, bob.id, realmId, "server2", "server2");
 
     // Wait for each single-item fanout before sending the next message.
-    // Replaying the fanout body itself must preserve its original outcome
-    // (api-conventions §6.1). A new two-item batch exercises pair deduplication.
+    // federation.md §4.1.1 preserves each first terminal receipt even
+    // when the same committed pairs are regrouped in a different batch.
     const messages = [];
     for (const index of [1, 2]) {
       const body = `committed replication smoke ${stamp} item ${index}`;
@@ -444,7 +444,7 @@ test.describe("cross-server federation", () => {
         server: "server2",
         realmId,
       });
-      expect(outcome.replication_outcomes, attempt).toEqual([{ status: "duplicate" }, { status: "duplicate" }]);
+      expect(outcome.replication_outcomes, attempt).toEqual([{ status: "stored" }, { status: "stored" }]);
     }
     for (const sent of messages) {
       expect(await committedEventStatus(request, bobToken, sent.event_id, "server2")).toBe(200);

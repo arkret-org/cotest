@@ -91,7 +91,7 @@ test.describe("workflow: kanban week-in-review", () => {
     test.setTimeout(360_000);
     const stamp = Date.now();
     const patFlow = await openDpopUserPage(browser, request, "wf-kanban-pat", {
-      prepareMlsDevice: false,
+      prepareMlsDevice: true,
     });
     test.skip(
       !patFlow,
@@ -126,6 +126,7 @@ test.describe("workflow: kanban week-in-review", () => {
       await expect(patPage.page.locator(".kanban-panel")).toBeVisible({
         timeout: 120_000,
       });
+      await patPage.completeRecoveryKeySetupIfPrompted(5_000);
       await openBoardOptions(patPage.page);
       await patPage.clickWithPassivePromptRetry(newBoardTrigger(patPage.page));
       await patPage.page
@@ -156,6 +157,7 @@ test.describe("workflow: kanban week-in-review", () => {
       }
       await stepShot(patPage.page, testInfo, "A-board-ready");
 
+      await patPage.completeRecoveryKeySetupIfPrompted(5_000);
       // Phase B — load Today with four real tasks.
       const today = patPage.page
         .locator(".kanban-column")
@@ -197,7 +199,7 @@ test.describe("workflow: kanban week-in-review", () => {
           .first();
         await finishedCard.hover();
         await acceptBoardLifecycle(patPage.page, "ak.strand.archive",
-          () => finishedCard.locator(".card-archive-button").click());
+          () => finishedCard.locator(".card-archive-button").click(), cardIds.get(finished)!);
         await expect(today.locator(".kanban-card").filter({ hasText: finished })).toHaveCount(
           0,
           { timeout: 30_000 },
@@ -225,8 +227,10 @@ test.describe("workflow: kanban week-in-review", () => {
         .filter({ hasText: prTask })
         .first();
       await prCard.hover();
-      await acceptBoardLifecycle(patPage.page, "ak.strand.archive",
-        () => prCard.locator(".card-archive-button").click());
+      const archive = await acceptBoardLifecycle(patPage.page, "ak.strand.archive",
+        () => prCard.locator(".card-archive-button").click(), cardIds.get(prTask)!);
+      expect(archive.event.payload?.strand_id).toBe(cardIds.get(prTask));
+      await waitForDurableCurrentCut(patPage.page, archive.commit);
       await expect(today.locator(".kanban-card").filter({ hasText: prTask })).toHaveCount(0, {
         timeout: 30_000,
       });
@@ -249,6 +253,7 @@ test.describe("workflow: kanban week-in-review", () => {
       const restoreCardEvent = decodeIngressEvents(restoreCardResponse.request().postData())
         .find(event => event.kind === "ak.strand.restore" && event.payload?.strand_id === cardIds.get(prTask));
       expect(restoreCardEvent).toBeDefined();
+      expect(restoreCardEvent!.payload?.expected_commit_id).toBe(archive.commit.commit_id);
       const restoreCardOutcome = await restoreCardResponse.json();
       assertAuthoritySubmitOutcome(restoreCardOutcome, restoreCardEvent!, "week-in-review exact Card restore");
       await waitForDurableCurrentCut(patPage.page, restoreCardOutcome.commit as CommitStreamHead,

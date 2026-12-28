@@ -130,6 +130,8 @@ test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reac
     expect([...seen].sort((a, b) => a - b), "every accepted message is reachable through real scroll")
       .toEqual(Array.from({ length: count }, (_, index) => index));
 
+    await flow.page.completeRecoveryKeySetupIfPrompted(5_000);
+    await page.bringToFront();
     const input = page.locator(".chat-input");
     await input.fill("unsent history responsiveness check");
     await expect(input).toHaveValue("unsent history responsiveness check");

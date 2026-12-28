@@ -690,7 +690,7 @@ test.describe("project simulation", () => {
     const before = await readStrandView(request, aliceToken, realmId, cardId);
     expect(before?.state).toBe("active");
 
-    // Stale expected_commit_id on ak.space.archive must reject with 409 cas_conflict.
+    // Stale expected_commit_id on ak.space.archive must reject with 409 failed_precondition.
     const staleArchive = signedEventEnvelope({
       actorId: alice.id,
       realmId,
@@ -708,7 +708,7 @@ test.describe("project simulation", () => {
       },
     );
     expect(staleResponse.status()).toBe(409);
-    expect(wireErrCode(await staleResponse.json())).toBe("cas_conflict");
+    expect(wireErrCode(await staleResponse.json())).toBe("failed_precondition");
 
     // Archive the whole board.
     await submitSignedEventApi(

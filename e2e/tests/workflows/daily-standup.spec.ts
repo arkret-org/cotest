@@ -1,3 +1,4 @@
+import { expectComposerReadyBeforeDisconnect, submitOrdinaryComposerDraft } from "../../helpers/composer-handoff";
 // Async daily standup workflow — three engineers post + cross-unblock
 // Contract: e2e/scenarios/workflows/daily-standup.md
 // Spec refs:
@@ -201,6 +202,7 @@ test.describe("workflow: async daily standup", () => {
       // Drop connectivity mid-post: navigator.onLine flips false and the
       // composer parks the send into the offline outbox instead of failing.
       await patPage.completeRecoveryKeySetupIfPrompted(30_000);
+      await expectComposerReadyBeforeDisconnect(patPage.page);
       await context.setOffline(true);
       await expect
         .poll(
@@ -213,7 +215,7 @@ test.describe("workflow: async daily standup", () => {
         )
         .toBeTruthy();
       await patPage.page.locator(".chat-input").fill(offlinePost);
-      await patPage.page.locator(".send-chat-button").click();
+      await submitOrdinaryComposerDraft(patPage.page, offlinePost);
 
       // The optimistic row stays visible but is marked queued-offline, and
       // the outbox banner surfaces the parked count.

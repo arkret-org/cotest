@@ -411,7 +411,7 @@ test.describe("core object invariants", () => {
     });
     const staleRestoreResponse = await rawSubmitSignedEventApi(request, aliceToken, staleRestore);
     expect(staleRestoreResponse.status()).toBe(409);
-    expect(wireErrCode(await staleRestoreResponse.json())).toBe("cas_conflict");
+    expect(wireErrCode(await staleRestoreResponse.json())).toBe("failed_precondition");
     rejected.push(staleRestore);
     await refuse("ak.space.tombstone", parentSpaceId, "space_has_live_dependents");
 
@@ -590,7 +590,7 @@ test.describe("core object invariants", () => {
     });
     const staleTombstoneResult = await rawSubmitSignedEventApi(request, token, staleTombstone);
     expect(staleTombstoneResult.status()).toBe(409);
-    expect(wireErrCode(await staleTombstoneResult.json())).toBe("cas_conflict");
+    expect(wireErrCode(await staleTombstoneResult.json())).toBe("failed_precondition");
     rejected.push(String(staleTombstone.event_id));
     const parentTerminal = envelope("ak.space.tombstone", {
       space_id: parent,

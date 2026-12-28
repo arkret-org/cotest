@@ -599,7 +599,7 @@ export async function structureWrite(page: Page, action: string, kind: string, t
       } else {
         await expect(panel.locator(".direct-structure-status")).toHaveText("Saved", { timeout: Math.max(1, deadline - Date.now()) });
       }
-      if (kind === "ak.strand.update") {
+      if (kind === "ak.strand.update" || kind === "ak.space.update") {
         // A forwarded receipt can precede the local projection. The next
         // edit must derive its expected_commit_id from the installed revision.
         const commit = outcome.commit as CommitStreamHead;

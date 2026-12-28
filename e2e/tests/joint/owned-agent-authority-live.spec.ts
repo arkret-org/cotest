@@ -62,6 +62,8 @@ async function rejectedWithoutEffects(bridge: ProvisioningBridge, runtime: strin
 
 async function provisionOwnedAgent(user: JointUserPage): Promise<string> {
   const page = user.page;
+  await page.bringToFront();
+  await user.completeRecoveryKeySetupIfPrompted(5_000);
   await user.gotoSettings();
   await page.locator(".rail-agents:visible").click();
   await expect(page.locator(".agent-admin")).toBeVisible();

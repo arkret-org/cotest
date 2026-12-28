@@ -218,6 +218,16 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       );
       sessionsToClose.push(replacement);
       const responses = collectProtocolResponses(replacement.page);
+      // Inline recovery can verify the single factor during creation.
+      const verifiedSession = replacement.page.waitForResponse(response =>
+        response.request().method() === "POST" && response.status() === 200 &&
+        new URL(response.url()).pathname === "/_arkret/self/recovery-sessions",
+      { timeout: 300_000 }).then(async response => {
+        const proof = response.request().postDataJSON().recovery_proof;
+        const snapshot = await response.json();
+        return { kind: proof?.kind, state: snapshot.state, summary: snapshot.proof_summary?.kind };
+      });
+      void verifiedSession.catch(() => undefined);
       const completionRequests: string[] = [];
       let lostCompletionResponse = false;
       let failedAccountCommit = false;
@@ -315,11 +325,13 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       );
       expect(created.some((hit) => hit.status === 200)).toBe(true);
       expect(created.filter((hit) => hit.status >= 200 && hit.status < 300 && hit.status !== 200)).toEqual([]);
-      expectSuccessfulPathMatch(
-        responses,
-        "POST",
-        /^\/_arkret\/self\/recovery-sessions\/[^/]+\/proofs$/,
-      );
+      const verified = await verifiedSession;
+      if (verified.kind) {
+        expect(verified).toEqual({ kind: "recovery_unlock", state: "verified", summary: "recovery_unlock" });
+      } else {
+        expect(verified.state).toBe("pending");
+        expectSuccessfulPathMatch(responses, "POST", /^\/_arkret\/self\/recovery-sessions\/[^/]+\/proofs$/);
+      }
       const createPath = /^\/_arkret\/self\/security-transactions$/;
       expectExactlyOnePathMatch(responses, "POST", createPath);
       if (cut !== "none") {

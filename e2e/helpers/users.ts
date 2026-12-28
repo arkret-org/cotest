@@ -767,14 +767,25 @@ export class JointUserPage {
     timeoutMs = 5_000,
   ): Promise<string | undefined> {
     await waitForRecoverySetupCompletion(this.page);
-    const prompt = recoverySetupDialog(this.page);
-    const dialog = prompt;
-    const visible = await prompt
-      .waitFor({ state: "visible", timeout: timeoutMs })
-      .then(() => true)
-      .catch(() => false);
-    if (!visible) {
+    const dialog = recoverySetupDialog(this.page);
+    const registeredKey = this.session.recoveryKey;
+    const prompt = registeredKey
+      ? dialog.or(this.page.getByRole("dialog", { name: /^(Back up encrypted history|Restore encryption keys)$/ })).last()
+      : dialog;
+    if (!await prompt.waitFor({ state: "visible", timeout: timeoutMs }).then(() => true, () => false)) {
+      if (timeoutMs >= 90_000) {
+        console.warn("[recovery-prompt] " + JSON.stringify({
+          registered: Boolean(registeredKey),
+          dialogs: await this.page.locator('[role="dialog"]:visible').count(),
+          backup: await this.page.locator(".mls-backup-banner:visible").count(),
+          setup: await this.page.locator(".recovery-key-setup-modal:visible").count(),
+          shell: await this.page.locator(".shell.app:visible").count(),
+        }));
+      }
       return undefined;
+    }
+    if (registeredKey && !await dialog.isVisible()) {
+      return await this.completeMlsAccountRecoveryIfPrompted(registeredKey) ? registeredKey : undefined;
     }
 
     const unauthorized = dialog.getByText(/^This device isn't authorized to save recovery data yet\./);
@@ -908,18 +919,7 @@ export class JointUserPage {
       "the account's confirmed Recovery Key is required for the MLS backup").toBe(true);
     const existingKey = prompt.getByRole("textbox", { name: "Recovery Key (24 words)", exact: true });
     await expect(existingKey).toBeVisible({ timeout: 30_000 });
-    // Dispatch the normal input event without exposing Recovery Key words
-    // in a locator.fill failure's reporter-visible call log.
-    await existingKey.evaluate((element, secret) => {
-      const prototype = element instanceof HTMLTextAreaElement
-        ? HTMLTextAreaElement.prototype
-        : element instanceof HTMLInputElement
-          ? HTMLInputElement.prototype
-          : undefined;
-      if (!prototype) throw new Error("MLS backup key control is not a real text input");
-      Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(element, secret);
-      element.dispatchEvent(new Event("input", { bubbles: true }));
-    }, recoveryKey);
+    await enterSecretText(this.page, existingKey, recoveryKey);
     const submit = prompt.getByRole("button", { name: "Back up with Recovery Key", exact: true });
     await expect(submit).toBeEnabled({ timeout: 30_000 });
     const accepted = this.page.waitForResponse((response) =>

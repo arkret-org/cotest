@@ -1115,19 +1115,41 @@ pub fn project_committed_stream_scan(input: Value) -> Result<Value> {
 pub fn content_backup_coverage(input: Value) -> Result<Value> {
     use arkret_event_draft::EventContentEnvelopesExt as _;
     use arkret_models_crypto::{
-        EncryptedEnvelopeEncryptionContext, KeyBackup, SecretStorageItemKind,
+        EncryptedEnvelopeEncryptionContext, KeyBackupUpload, SecretStorageItemKind,
     };
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct AcceptedUpload {
+        backup_id: arkret_wire::BackupId,
+        upload: KeyBackupUpload,
+    }
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Input {
         event: Event,
-        backups: Vec<KeyBackup>,
+        backups: Vec<AcceptedUpload>,
     }
     let input: Input = serde_json::from_value(input).context("parse content backup coverage")?;
     let slots = input.event.event_content_envelopes()?;
-    for backup in &input.backups {
+    let mut backups = Vec::with_capacity(input.backups.len());
+    for AcceptedUpload {
+        backup_id,
+        mut upload,
+    } in input.backups
+    {
+        // As at Station admission, the atomic series Event is a sibling
+        // of the signed backup envelope, never an extension of that envelope.
+        let initial = upload.initial_active_series_event.take();
+        let backup = upload.bind_path(backup_id)?;
+        if let Some(event) = initial {
+            anyhow::ensure!(
+                event.actor_id == backup.actor_id,
+                "initial series actor mismatch"
+            );
+        }
         backup.validate()?;
         backup.validate_ciphertext_digest()?;
+        backups.push(backup);
     }
     let mut covered = 0;
     for slot in &slots {
@@ -1137,7 +1159,7 @@ pub fn content_backup_coverage(input: Value) -> Result<Value> {
             root_ref,
             ..
         } = &slot.envelope.encryption_context;
-        let matched = input.backups.iter().any(|backup| {
+        let matched = backups.iter().any(|backup| {
             backup.actor_id == input.event.actor_id
                 && backup.contents.iter().any(|item| {
                     item.item_kind == SecretStorageItemKind::ContentEpochRoot

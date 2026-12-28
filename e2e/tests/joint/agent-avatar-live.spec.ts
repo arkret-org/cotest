@@ -1,3 +1,4 @@
+import { expectAgentProvisionReceipt } from "../../helpers/agent-provision-receipt";
 import { openManageAccounts } from "../../helpers/account-navigation";
 import { test as jointTest, expect } from "../../helpers/joint-fixture";
 import { decodeIngressEvents } from "../../helpers/event-ingress";
@@ -45,6 +46,8 @@ test.use({ trace: "off", screenshot: "off", video: "off" });
 test.setTimeout(720_000);
 
 async function openAgentSettings(user: JointUserPage) {
+  await user.page.bringToFront();
+  await user.completeRecoveryKeySetupIfPrompted(5_000);
   await user.gotoSettings();
   await user.page.locator(".rail-agents:visible").click();
   await expect(user.page).toHaveURL(url => url.pathname === "/agents");
@@ -145,17 +148,15 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
         if (!response) return;
         expect(response.ok()).toBe(true);
         const result = await response.json();
-        expect(result.status).toBe("complete");
+        expectAgentProvisionReceipt(request, result);
         allocatedAgents.add(result.agent_id);
-        if (result.status === "complete") {
-          agent = result.agent_id;
-          pcr = result.principal_control_realm_id;
-          delegation = result.principal_control_realm_id.replace(/^ak:realm:/, "ak:event:");
-          if (mode === "lost-responses" && generation === 1) {
-            await route.abort("failed");
-            lostProvision = true;
-            return;
-          }
+        agent = result.agent_id;
+        pcr = result.principal_control_realm_id;
+        delegation = body.genesis_event.event.event_id;
+        if (mode === "lost-responses" && generation === 1) {
+          await route.abort("failed");
+          lostProvision = true;
+          return;
         }
         await route.fulfill({ response });
       });

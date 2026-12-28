@@ -25,6 +25,8 @@ test("0540 real local search never treats missing MLS keys or opaque ciphertext 
       discoverability: "listed", historyAccess: "since_join", mlsActivated: true });
     await first.page.sendTimelineMessage(encryptedRealm, body);
     const page = first.page.page;
+    await first.page.completeRecoveryKeySetupIfPrompted(2_000);
+    await page.bringToFront();
     await page.keyboard.press("Control+F");
     const panel = page.locator(".global-search-panel");
     await panel.locator(".global-search-input").fill(body);
@@ -108,6 +110,8 @@ test("2223 encrypted member search matches the masked body after a field grant",
     const original = `private member body ${Date.now()}`;
     await open.page.sendTimelineMessage(realm, original);
     const page = open.page.page;
+    await open.page.completeRecoveryKeySetupIfPrompted(2_000);
+    await page.bringToFront();
     await page.keyboard.press("Control+F");
     const panel = page.locator(".global-search-panel");
     const query = async (text: string) => {

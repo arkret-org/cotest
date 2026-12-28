@@ -2,7 +2,6 @@ import { openManageAccounts } from "../../helpers/account-navigation";
 // Real accepted Device roots and issuer-backed holder sessions for both readers.
 import { expect, test } from "../../helpers/arkret-test";
 import type { PlaywrightTestArgs, PlaywrightWorkerArgs, TestInfo } from "@playwright/test";
-import { enterSecretText } from "../../helpers/secret-input";
 import { createRealmViaApi, sendPlaintextMessageViaApi } from "../../helpers/api";
 import { authHeaders, resolveDefaultStrandId, typedId } from "../../helpers/coland-api";
 import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
@@ -194,9 +193,8 @@ async function runHolderRevocation(
       sameDocument: true, deliveredLateAuthenticatedRead: true,
       originalEvent: retainedSource.event_id, originalCommit: retainedSource.covering_commit.commit_id });
     if (revokedHolder === "Device") {
-      // device-lifecycle section 2.2 requires a durable prepared rotation before
-      // its revoke Event. Exercise the existing complete product transaction.
-      expect(owner.recoveryKey?.trim().split(/\s+/).length).toBe(24);
+      // Revoke with the live controller. The committed PCR Event precedes
+      // coverage cleanup and ends the sibling's authority independently.
       const ownerPage = flows[0]!.page.page;
       await ownerPage.goto(new URL("/settings/devices", ownerPage.url()).toString());
       const target = ownerPage.locator(".device-row").filter({
@@ -204,10 +202,19 @@ async function runHolderRevocation(
       });
       await expect(target).toBeVisible({ timeout: 120_000 });
       await target.locator(".device-revoke-button").click();
-      await enterSecretText(ownerPage, ownerPage.getByLabel("Recovery Key (24 words)", { exact: true }), owner.recoveryKey!);
+      const committed = ownerPage.waitForResponse(response => {
+        const request = response.request();
+        const event = request.method() === "POST" && new URL(request.url()).pathname === "/_arkret/self/events"
+          ? request.postDataJSON()?.event : undefined;
+        return event?.kind === "ak.device.revoke" && event.payload.device_id === sibling.user.deviceId;
+      }, { timeout: 180_000 });
+      void committed.catch(() => undefined);
       await ownerPage.locator(".device-revoke-confirm-button").click();
       await expect(ownerPage.locator(".device-list-card > .write-status"))
-        .toContainText("through transaction", { timeout: 180_000 });
+        .toContainText(/^Revoked .+\. (Checking backup coverage|Backup cleanup)/, { timeout: 180_000 });
+      const revoke = await committed;
+      expect(revoke.request().postDataJSON().device_revoke_approval).toBeTruthy();
+      expect(revoke.status()).toBe(200);
       await expect(flows[1]!.page.page.locator(".global-search-result-item")).toHaveCount(0,
         { timeout: 120_000 });
       await expect(observeNativeSearch(sibling, realm, body,

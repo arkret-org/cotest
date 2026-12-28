@@ -12,6 +12,25 @@ export async function signPackage(
   data: Record<string, unknown>,
   options: { dropResponseAfterPersistence?: boolean } = {},
 ): Promise<SignedPackage> {
+  const botBuilt = await buildRealmActorIdentity(request,colandBaseUrl(),`applet-bot-${uuidV7()}`);
+  const signed = await signRegistryPackage(request, registryBase, {
+    ...data,
+    requested_scopes: [...new Set([...(data.requested_scopes as string[] ?? data.requested_capabilities as string[] ?? data.capabilities as string[] ?? ["ak.message.create"]), "ak.applet.bot.provision"])],
+  }, options);
+  return {
+    ...signed.body,
+    service_id_operation: signed.service_id_operation,
+    bot_actor_operation: botBuilt,
+    service_signing_private_key: signed.service_signing_private_key,
+  };
+}
+
+export async function signRegistryPackage(
+  request: APIRequestContext,
+  registryBase: string,
+  data: Record<string, unknown>,
+  options: { dropResponseAfterPersistence?: boolean } = {},
+) {
   const serviceSigningKey = generateWebvhKey();
   const versionTime = canonicalTimestamp();
   const servicePublicJwk = {
@@ -44,7 +63,6 @@ export async function signPackage(
       updated: versionTime,
     }),
   });
-  const botBuilt = await buildRealmActorIdentity(request,colandBaseUrl(),`applet-bot-${uuidV7()}`);
   const requestedWebhookAuth =
     data.webhook_signature_policy && typeof data.webhook_signature_policy === "object"
       ? (data.webhook_signature_policy as Record<string, unknown>)
@@ -60,7 +78,6 @@ export async function signPackage(
     maxRetries: 1,
     data: {
       ...data,
-      requested_scopes: [...new Set([...(data.requested_scopes as string[] ?? data.requested_capabilities as string[] ?? data.capabilities as string[] ?? ["ak.message.create"]), "ak.applet.bot.provision"])],
       service_id: projectDidToCoreId(built.did),
       service_id_document: built.didDocument,
       service_genesis_entry: built.entry,
@@ -90,9 +107,8 @@ export async function signPackage(
   }
   expect(response.status()).toBe(200);
   return {
-    ...((await response.json()) as SignedPackage),
+    body: await response.json(),
     service_id_operation: built,
-    bot_actor_operation: botBuilt,
     service_signing_private_key: serviceSigningKey.privateKey,
   };
 }

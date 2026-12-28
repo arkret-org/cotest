@@ -1,3 +1,4 @@
+import { expectAgentProvisionReceipt } from "../../helpers/agent-provision-receipt";
 import { createHash } from "node:crypto";
 import { test, expect } from "../../helpers/arkret-test";
 import { createDpopUserSession, openUserPage } from "../../helpers/users";
@@ -78,20 +79,23 @@ test("Agent creation checks recovery before generating or publishing its DID @ag
         writes.push(path);
       }
     });
+    // Interrupt only the policy read. The active-policy case below checks
+    // the real positive result for a registered Human.
+    const policyPath = "**/_arkret/self/recovery-policy";
+    await page.route(policyPath, route => route.request().method() === "GET"
+      ? route.abort("failed") : route.continue());
     for (let attempt = 0; attempt < 2; attempt++) {
-      const checked = page.waitForResponse(response => response.request().method() === "GET"
-        && new URL(response.url()).pathname === "/_arkret/self/recovery-policy");
+      const checked = page.waitForEvent("requestfailed", failed => failed.method() === "GET"
+        && new URL(failed.url()).pathname === "/_arkret/self/recovery-policy");
       await page.locator(".agent-admin-provision-button").click();
-      const response = await checked;
-      expect(response.status()).toBe(200);
-      const outcome = await response.json();
-      expect(outcome.active_policy).toBeNull();
+      await checked;
       await expect(page.locator(".agent-admin .write-status"))
-        .toHaveText("Set up your recovery policy before creating an Agent.");
+        .toHaveText("Could not check your recovery policy. Refresh and try again.");
       await expect(page.locator(".agent-admin-provision-button")).toBeEnabled();
       expect(writes).toEqual([]);
       expect(await agentKeyCount()).toBe(0);
     }
+    await page.unroute(policyPath);
   } finally {
     await user.close();
   }
@@ -115,7 +119,7 @@ test("Agent creation continues in one command with an active recovery policy @ag
   try {
     await user.gotoHome();
     const savedKey = await user.completeRecoveryKeySetupIfPrompted(120_000);
-    expect(Boolean(savedKey), "the recovery policy must be saved through the product UI").toBe(true);
+    expect(Boolean(savedKey), "the registered recovery material must be confirmed through the product UI").toBe(true);
     await user.gotoSettings();
     await page.locator(".rail-agents:visible").click();
     await expect(page.locator(".agent-admin")).toBeVisible();
@@ -134,7 +138,10 @@ test("Agent creation continues in one command with an active recovery policy @ag
     const policy = (await recovery.json()).active_policy;
     expect(policy.account_id).toEqual(session.accountId);
     // Retain only the public Agent locator.
-    const agentId = (await (await complete).json()).agent_id;
+    const receipt = await complete;
+    const result = await receipt.json();
+    expectAgentProvisionReceipt(receipt.request(), result);
+    const agentId = result.agent_id;
     expect(agentId).toMatch(/^ak:did_core:/);
     await expect(page.locator(".agent-admin .write-status"))
       .toContainText("Station-committed Agent PCR", { timeout: 60_000 });
@@ -163,7 +170,7 @@ for (const cut of ["before-send", "after-acceptance", "repeated-loss"] as const)
     const receipts = new Set<string>();
     let stopped = false;
     let observedCut = false;
-    let acceptedStage = "";
+    let acceptedBeforeLoss = false;
     let didCalls = 0;
     let releaseCut!: () => void;
     const cutReached = new Promise<void>(resolve => { releaseCut = resolve; });
@@ -199,7 +206,8 @@ for (const cut of ["before-send", "after-acceptance", "repeated-loss"] as const)
           const accepted = await route.fetch({ maxRetries: 0 });
           expect(accepted.status()).toBe(200);
           receipts.add(digest(await accepted.text()));
-          acceptedStage = (await accepted.json()).status;
+          expectAgentProvisionReceipt(outbound, await accepted.json());
+          acceptedBeforeLoss = true;
         }
         stopped = true;
         observedCut = true;
@@ -218,12 +226,12 @@ for (const cut of ["before-send", "after-acceptance", "repeated-loss"] as const)
           observedCut,
           didCalls,
           commitRequests: commitHashes.length,
-          acceptedStage,
+          acceptedBeforeLoss,
         }));
         throw error;
       }
       await cutReached;
-      expect(acceptedStage).toBe(cut === "before-send" ? "" : "complete");
+      expect(acceptedBeforeLoss).toBe(cut !== "before-send");
       await expect(page.locator(".agent-admin .write-status")).toContainText("remains recoverable");
       await page.unroute(protocolRequest);
       stopped = false;
@@ -258,7 +266,7 @@ for (const cut of ["before-send", "after-acceptance", "repeated-loss"] as const)
       await page.goto("/", { waitUntil: "domcontentloaded" });
       const result = await complete;
       receipts.add(digest(await result.text()));
-      expect((await result.json()).status).toBe("complete");
+      expectAgentProvisionReceipt(result.request(), await result.json());
       expect(receipts.size).toBe(1);
       expect(new Set(commitHashes).size, "both signed originals are immutable").toBe(1);
       expect(keys.size, "one idempotency key across reloads").toBe(1);

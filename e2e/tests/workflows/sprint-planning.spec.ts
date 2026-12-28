@@ -446,6 +446,8 @@ test.describe("workflow: sprint planning", () => {
       ).toContainText(synthesisNote, {
         timeout: 30_000,
       });
+      await bobPage.page.bringToFront();
+      await bobPage.completeRecoveryKeySetupIfPrompted(5_000);
       await bobPage.page.locator(".card-detail-tab-synthesis").click();
       await expect(
         bobPage.page.locator(".card-synthesis-panel"),
@@ -470,6 +472,8 @@ test.describe("workflow: sprint planning", () => {
       await expect(
         bobPage.page.locator(".card-description-panel"),
       ).toContainText(detailDescription, { timeout: 60_000 });
+      await bobPage.page.bringToFront();
+      await bobPage.completeRecoveryKeySetupIfPrompted(5_000);
       await bobPage.page.locator(".card-detail-tab-synthesis").click();
       await expect(
         bobPage.page.locator(".card-synthesis-panel"),
