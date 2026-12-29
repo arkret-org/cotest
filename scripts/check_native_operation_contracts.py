@@ -1550,28 +1550,66 @@ def holder_erasure_pages(exchanges, application):
     return pages[0], {"manifest": manifest, "peers": peers}
 
 
-def delayed_erasure_reads(exchanges, application, token, feedback, source, receiver):
-    pages = [row for row in exchanges if row["operation_id"] == "ak.gate.account.erasure_request.resource.get.v1"]
-    ends = [i + 1 for i, row in enumerate(pages) if row["response_body"]["has_more"] is False]
-    require(len(ends) == 2 and ends[-1] == len(pages), "expected two complete erasure reads")
-    proofs = set()
-    for row in pages:
-        headers = row["explicit_request_headers"]
+def erasure_holder_proof(headers, method, target, token, holder_key, seen):
+    require(token and headers.get("authorization") == "DPoP " + token and headers.get("dpop"),
+            "erasure request did not present the expected capability and proof")
+    protected, payload, signature = headers["dpop"].split(".")
+    header, claims = decoded_json(protected), decoded_json(payload)
+    jwk = header["jwk"]
+    require(header["typ"] == "dpop+jwt" and header["alg"] == "Ed25519" and len(decoded_bytes(signature)) == 64 and
+            jwk["kty"] == "OKP" and jwk["crv"] == "Ed25519" and jwk["x"] == holder_key and "d" not in jwk and
+            claims["htm"] == method and claims["htu"] == target and
+            decoded_bytes(claims["ath"]) == hashlib.sha256(token.encode("ascii")).digest() and
+            isinstance(claims["jti"], str) and claims["jti"].strip() and claims["jti"] not in seen,
+            "erasure DPoP changed holder, target or capability, or reused an attempt")
+    seen.add(claims["jti"])
+
+
+def delayed_erasure_reads(exchanges, application, issuer, feedback, source, receiver, page_items):
+    # Native observations contain only successful operations. The failed cursor
+    # probes and the fenced create replay are checked separately.
+    prefix = "ak.gate.account.erasure_request."
+    sequence = [row for row in exchanges if row["operation_id"].startswith(prefix)]
+    require([row["operation_id"].removeprefix(prefix) for row in sequence] == [
+        "command.create.v1", "resource.get.v1", "resource.get.v1", "command.recover.v1", "resource.get.v1"
+    ], "expected a single recovery between the completed first page and its continuation")
+    create, pending, completed, recovery, continuation = sequence
+    endpoint = create["url"]
+    target = endpoint + "/" + application["request_id"]
+    request = recovery["request_body"]
+    original = create["response_body"]["read_grant"]["erasure_status_token"]
+    renewed = recovery["response_body"]["read_grant"]["erasure_status_token"]
+    require(create["method"] == "POST" and create["response_status"] == 202 and
+            create["request_body"] == {"request_id": application["request_id"]} and
+            recovery["method"] == "POST" and recovery["response_status"] == 200 and
+            recovery["url"] == endpoint + "/recover" and
+            request["request_id"] == application["request_id"] and request["account_id"] == application["account_id"] and
+            request["target_service_id"] == issuer and request["purpose"] == "erasure_request_recover" and
+            len(decoded_bytes(request["holder_public_key"])) == 32 and
+            recovery["response_body"]["application"] == create["response_body"]["application"] == application and
+            renewed != original, "recovered capability did not preserve the holder's exact recorded application")
+    seen = set()
+    headers = create["explicit_request_headers"]
+    erasure_holder_proof(headers, "POST", endpoint, headers["authorization"].removeprefix("DPoP "),
+                         request["holder_public_key"], seen)
+    require(type(page_items) is int and page_items == 2, "missing actual two-item erasure page policy")
+    for row, token, peer_count in ((pending, original, 1), (completed, original, 1), (continuation, renewed, 0)):
         require(row["method"] == "GET" and row["response_status"] == 200 and
-                headers["authorization"] == "DPoP " + token and headers["dpop"] and headers["dpop"] not in proofs and
-                urlsplit(row["url"])._replace(query="") == urlsplit(pages[0]["url"]),
-                "holder read changed endpoint or capability or reused a proof")
-        proofs.add(headers["dpop"])
-    first, second = pages[:ends[0]], pages[ends[0]:]
+                urlsplit(row["url"])._replace(query="") == urlsplit(target) and
+                len(row["response_body"]["peers"]) == peer_count and len(row["response_body"]["receipts"]) == 1,
+                "holder read changed endpoint or did not exercise the deployed page boundary")
+        erasure_holder_proof(row["explicit_request_headers"], "GET", target, token, request["holder_public_key"], seen)
+    first, second = [pending], [completed, continuation]
     status, seal = holder_erasure_pages(first, application)
     final, recovered = holder_erasure_pages(second, application)
     require(seal == recovered and status["response_body"]["erasure_state"] == "erasure_pending" and
             final["response_body"]["erasure_state"] == "completed", "delayed feedback changed seal or state")
     def instant(value):
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    require(feedback["window_ms"] == 100 and
+    require(feedback["window_ms"] == 100 and instant(create["observed_at"]) <= instant(status["observed_at"]) and
             instant(seal["manifest"]["issued_at"]) + timedelta(milliseconds=feedback["window_ms"])
-            <= instant(feedback["read_started_at"]) <= instant(status["observed_at"]) <= instant(final["observed_at"]),
+            <= instant(feedback["read_started_at"]) <= instant(status["observed_at"]) <= instant(final["observed_at"])
+            <= instant(recovery["observed_at"]) <= instant(continuation["observed_at"]),
             "missing feedback was not observed after the configured deadline")
     delivered = feedback["delivered"]
     require(delivered["issuer_id"] == receiver != source["issuer_id"] and
@@ -1582,7 +1620,7 @@ def delayed_erasure_reads(exchanges, application, token, feedback, source, recei
             [r for row in second for r in row["response_body"]["receipts"]] == feedback["after"] ==
             sorted([source, delivered], key=lambda r: r["issuer_id"]),
             "holder did not recover the exact delayed receipt and retain the original winner")
-    return status, seal
+    return create, seal
 
 
 def verify_erasure_login(originals, exchanges, create, accepted):
@@ -1621,6 +1659,20 @@ def verify_feedback_restart(restart, delivery, terminal, processes):
             "feedback restart changed issuer custody or the canonical payload")
 
 
+def verify_erasure_outcome(evidence):
+    """The AA opens the record on holder GET/recover. Preserve its exact sealed bytes here."""
+    original = evidence["originals"]
+    after = evidence["originals_after_refusal"]
+    sealed = original["sealed_outcome"]
+    application = evidence["accepted"]
+    recorded = datetime.fromisoformat(original["intent"]["recorded_at"].replace("Z", "+00:00"))
+    issued = datetime.fromisoformat(application["recorded_at"].replace("Z", "+00:00"))
+    require(sealed_credential(sealed) and sealed == after["sealed_outcome"] == evidence["sealed_outcome_before"]
+            and original["issuer_id"] == after["issuer_id"] == evidence["receipt_evidence"]["source_id"]
+            and recorded == issued and len(original["intents"]) == 1,
+            "erasure issuer, recorded instant, protected outcome or intent count changed")
+
+
 def account_erasure_status(evidence):
     bindings = evidence["issuer_bindings"]
     participants = {evidence["receipt_evidence"]["source_id"], evidence["receipt_evidence"]["receiver_id"]}
@@ -1633,8 +1685,8 @@ def account_erasure_status(evidence):
     require(evidence["erasure_request_max_auth_age"] == 300, "native erasure has no actual configured high-risk freshness policy")
     accepted=evidence["accepted"]
     intent=evidence["originals"]["intent"]
-    require(accepted==json.loads(base64.b64decode(evidence["originals"]["canonical_outcome_base64"])) and
-            accepted["request_id"]==evidence["request"]["request_id"]==intent["request_id"] and
+    verify_erasure_outcome(evidence)
+    require(accepted["request_id"]==evidence["request"]["request_id"]==intent["request_id"] and
             intent["request_digest"]=="sha256:"+canonical_digest(evidence["request"]) and intent["record_issued_at"] and
             "withdrawal_window_ends_at" not in accepted,"erasure response did not retain its actual atomic intent and original acceptance")
     require([(p["status"], p["type"], p["reason_code"]) for p in evidence["cursor_rejections"]] == [
@@ -1645,36 +1697,19 @@ def account_erasure_status(evidence):
             "erasure holder cursor rejection changed classification or issued a handle")
     refusal=evidence["post_issuance_replay"]
     exchanges = evidence["observations"]["exchanges"]
-    def erasure_exchange(operation):
-        rows = [row for row in exchanges if row["operation_id"] == "ak.gate.account.erasure_request." + operation + ".v1"]
-        require(len(rows) == 1, "missing or repeated erasure operation")
-        return rows[0]
-    recovery = erasure_exchange("command.recover")
-    status, seal = delayed_erasure_reads(
-        exchanges, accepted, recovery["response_body"]["read_grant"]["erasure_status_token"],
-        evidence["delayed_feedback"], evidence["receipt_evidence"]["package"], evidence["receipt_evidence"]["receiver_id"])
+    create, seal = delayed_erasure_reads(
+        exchanges, accepted, evidence["originals"]["issuer_id"], evidence["delayed_feedback"],
+        evidence["receipt_evidence"]["package"], evidence["receipt_evidence"]["receiver_id"],
+        evidence["deployment_policy"]["configured_erasure_status_page_items"])
     require(seal == evidence["originals"]["home_seal"] == evidence["receipt_evidence"]["completion"]["after"]["home_seal"] and
             evidence["receipt_evidence"]["receiver_id"] in {peer["service_id"] for peer in seal["peers"]},
             "holder pages do not match both durable seals or omitted the actual receiver")
-    create = erasure_exchange("command.create")
-    require(recovery["request_body"]["request_id"] == accepted["request_id"] and
-            recovery["request_body"]["account_id"] == accepted["account_id"] and
-            recovery["request_body"]["target_service_id"] == evidence["originals"]["issuer_id"] and
-            recovery["response_body"]["application"] == status["response_body"]["application"] ==
-            create["response_body"]["application"] == accepted and
-            unquote(urlsplit(status["url"]).path).endswith("/" + accepted["request_id"]) and
-            recovery["response_body"]["read_grant"]["erasure_status_token"] !=
-            create["response_body"]["read_grant"]["erasure_status_token"],
-            "recovered capability did not preserve the holder's exact recorded application")
     require(refusal["status"]==401 and refusal["body"]["type"]=="https://arkret.org/problems/account_state_blocked"
             and refusal["body"]["reason_code"]=="account_erased",
             "issued terminal original did not fence the exact HTTP retry")
     after_refusal=evidence["originals_after_refusal"]
     for field in ("intent","records","intents","bindings"):
         require(after_refusal[field]==evidence["originals"][field],f"terminal retry changed the original {field}")
-    require(evidence["canonical_outcome_before"]==after_refusal["canonical_outcome_base64"]==evidence["originals"]["canonical_outcome_base64"] and
-            len(evidence["originals"]["intents"])==1,
-            "terminal retry changed durable bytes or created another intent")
     require(evidence["deployment_policy"]["configured_erasure_request_max_auth_age"]==300 and
             evidence["deployment_policy"]["config_sha256"].startswith("sha256:"),
             "native erasure policy was not read from the actual deployment configuration")

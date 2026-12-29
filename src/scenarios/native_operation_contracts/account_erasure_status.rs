@@ -106,8 +106,9 @@ fn verify_continuity(evidence: &Value) -> Result<()> {
 }
 
 async fn exercise() -> Result<Value> {
-    let mut source = crate::harness::deployment::actual_account_erasure_deployment(
+    let mut source = crate::harness::deployment::paged_account_erasure_deployment(
         "native-account-erasure-source",
+        std::num::NonZeroUsize::new(2).unwrap(),
     )
     .await?;
     let mut target =
@@ -126,6 +127,10 @@ async fn exercise() -> Result<Value> {
         source.station.service_id() != target.station.service_id(),
         "receipt receiver reused the source authority"
     );
+    let page_items = configuration["arkret"]["erasure_status_page_items"]
+        .as_u64()
+        .context("actual issuer erasure page limit")?;
+    ensure!(page_items == 2, "holder page limit changed");
     let original_source_process = source.station.native_process_identity()?;
     let old_route = source.station.install_service_route_relay().await?;
     let retired_describe_url = source.station.url("/_arkret/describe");
@@ -286,17 +291,9 @@ async fn exercise() -> Result<Value> {
         "native erasure lacks real authentication within sixty seconds of recording"
     );
     ensure!(
-        original["canonical_outcome"] == accepted["application"],
-        "AA did not persist its exact first canonical outcome"
-    );
-    use base64::Engine as _;
-    ensure!(
-        base64::engine::general_purpose::STANDARD.decode(
-            original["canonical_outcome_base64"]
-                .as_str()
-                .context("original outcome bytes")?
-        )? == arkret_canonical::canonical_json_bytes(&accepted_typed.application)?,
-        "first HTTP outcome changed actual durable bytes"
+        original["intent"]["request_id"] == request.request_id.as_str()
+            && original["issuer_id"] == source_resolution.service_id.as_str(),
+        "issuer recorded another erasure request or Station"
     );
     let replay = expect_response(signed_request()?, reqwest::StatusCode::UNAUTHORIZED).await?;
     let refusal: Value = serde_json::from_slice(&replay.body)?;
@@ -305,41 +302,8 @@ async fn exercise() -> Result<Value> {
             == "account_erased",
         "signed terminal status did not fence exact HTTP replay"
     );
-    // Session credentials are fenced. Recover only the original holder's
-    // limited read capability and prove that it names the same application.
-    use cotest_test_support::operation_observation::send_json_exchange;
-    use ed25519_dalek::Signer as _;
-    let mut recovery = arkret_models_identity::AccountErasureRecoverRequestBody {
-        purpose: arkret_models_identity::ErasureRecoveryPurpose::Recover,
-        target_service_id: serde_json::from_value(original["issuer_id"].clone())?,
-        request_id: request.request_id.clone(),
-        account_id: source.account.clone(),
-        issued_at: arkret_canonical::Timestamp::now(),
-        holder_public_key: arkret_canonical::base64url_encode(
-            signing_key.verifying_key().as_bytes(),
-        ),
-        signature: String::new(),
-    };
-    recovery.signature = arkret_canonical::base64url_encode(
-        &signing_key.sign(&recovery.signing_bytes()?).to_bytes(),
-    );
-    let recovered: arkret_models_identity::AccountRequestErasureResponseBody =
-        serde_json::from_value(
-            send_json_exchange(
-                arkret_wire::ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_COMMAND_RECOVER_V1,
-                source.http.post(format!("{path}/recover")).json(&recovery),
-            )
-            .await?,
-        )?;
-    recovered.validate()?;
-    ensure!(
-        recovered.application == accepted_typed.application
-            && recovered.read_grant.erasure_status_token
-                != accepted_typed.read_grant.erasure_status_token,
-        "recovery changed the application or reused the previous capability"
-    );
     let status_url = format!("{path}/{}", request.request_id);
-    let token = &recovered.read_grant.erasure_status_token;
+    let token = &accepted_typed.read_grant.erasure_status_token;
     // Exercise public error precedence with real holder proof and no
     // writes to the issuer's handle table. Never decode a received cursor.
     use arkret_server::cursor::Cursor as IssuerCursor;
@@ -392,7 +356,7 @@ async fn exercise() -> Result<Value> {
     let after_refusal = originals::issuer(&source, &request, &grant).await?;
     for field in [
         "intent",
-        "canonical_outcome_base64",
+        "sealed_outcome",
         "page_handle_count",
         "records",
         "intents",
@@ -431,6 +395,10 @@ async fn exercise() -> Result<Value> {
         "physical erasure changed canonical PCR originals"
     );
     let originals = originals::issuer(&source, &request, &grant).await?;
+    ensure!(
+        originals["sealed_outcome"] == original["sealed_outcome"],
+        "physical erasure changed the protected issuer outcome"
+    );
     let terminal_record: arkret_models_kernel::account_status::AccountStatusRecord =
         serde_json::from_value(
             originals["records"]
@@ -445,52 +413,64 @@ async fn exercise() -> Result<Value> {
         crash.restart_at_insert(&mut target, &terminal_record, &target_resolution)
     })
     .await?;
-    // Read only through the original holder capability. Each continuation
-    // gets its own DPoP proof, even though it belongs to the same cut.
     use arkret_models_kernel::governance::erasure::{
-        AccountErasureEvidenceAssembler, AccountErasureStatusResponseBody, ErasureReceiptPackage,
+        AccountErasureStatusResponseBody, ErasureReceiptPackage,
     };
-    let read_cut = || async {
-        let mut assembler = AccountErasureEvidenceAssembler::default();
-        let mut cursor: Option<arkret_wire::Cursor> = None;
-        loop {
-            let mut url = reqwest::Url::parse(&status_url)?;
-            if let Some(previous) = cursor.take() {
-                url.query_pairs_mut()
-                    .append_pair("cursor", previous.as_str());
-            }
-            let proof = arkret_signatures::dpop::build_dpop_proof(
-                &arkret_signatures::dpop::DpopProofRequest::new("GET", &status_url)
-                    .access_token(token),
-                signing_key,
-            )?;
-            let value = send_json_exchange(
-                arkret_wire::ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_RESOURCE_GET_V1,
-                source
-                    .http
-                    .get(url)
-                    .header("Authorization", format!("DPoP {token}"))
-                    .header("DPoP", proof.proof_jwt),
-            )
-            .await?;
-            let page: AccountErasureStatusResponseBody = serde_json::from_value(value)?;
-            ensure!(
-                page.application == accepted_typed.application,
-                "holder read another erasure request"
-            );
-            cursor = page.next_cursor.clone();
-            assembler.push(page)?;
-            if cursor.is_none() {
-                break;
-            }
+    use cotest_test_support::operation_observation::send_json_exchange;
+    use garth::account_erasure::verify_account_erasure_status;
+
+    ensure!(terminal_record.account_authority_id == source_resolution.service_id);
+    let histories = std::collections::BTreeMap::from([
+        (
+            source_resolution.service_id.clone(),
+            source_resolution.clone(),
+        ),
+        (
+            target_resolution.service_id.clone(),
+            target_resolution.clone(),
+        ),
+    ]);
+    let read_page = async |grant: &str,
+                           cursor: Option<&arkret_wire::Cursor>|
+           -> Result<AccountErasureStatusResponseBody> {
+        let mut url = reqwest::Url::parse(&status_url)?;
+        if let Some(previous) = cursor {
+            url.query_pairs_mut()
+                .append_pair("cursor", previous.as_str());
         }
-        Ok::<_, anyhow::Error>(assembler.finish()?)
+        let proof = arkret_signatures::dpop::build_dpop_proof(
+            &arkret_signatures::dpop::DpopProofRequest::new("GET", &status_url).access_token(grant),
+            signing_key,
+        )?;
+        let value = send_json_exchange(
+            arkret_wire::ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_RESOURCE_GET_V1,
+            source
+                .http
+                .get(url)
+                .header("Authorization", format!("DPoP {grant}"))
+                .header("DPoP", proof.proof_jwt),
+        )
+        .await?;
+        let page: AccountErasureStatusResponseBody = serde_json::from_value(value)?;
+        page.validate_shape()?;
+        ensure!(
+            page.application == accepted_typed.application,
+            "holder read another erasure request"
+        );
+        Ok(page)
     };
     let held = feedback::wait_for_delivery(&target, &terminal_record, false).await?;
     let feedback_restart = checkpoint.verify(&target, &terminal_record, &held).await?;
     let read_started_at = arkret_canonical::Timestamp::now();
-    let partial = read_cut().await?;
-    let coverage = partial.validate_coverage(&terminal_record.account_authority_id)?;
+    let pending = read_page(token, None).await?;
+    ensure!(!pending.has_more && pending.peers.len() == 1 && pending.receipts.len() == 1);
+    let pending_status = verify_account_erasure_status(
+        &source_resolution.service_id,
+        &accepted_typed.application,
+        [pending],
+        &histories,
+    )?;
+    let partial = pending_status.status();
     let sealed_at = partial
         .affected_peer_manifest
         .as_ref()
@@ -505,8 +485,8 @@ async fn exercise() -> Result<Value> {
     ensure!(
         partial.erasure_state
             == arkret_models_kernel::governance::erasure::ErasureState::ErasurePending
-            && !coverage.feedback_complete
-            && !coverage.erasure_complete
+            && !pending_status.feedback_complete()
+            && !pending_status.is_complete()
             && partial.receipts == [package.receipt.clone()],
         "a local completion or remote status acceptance closed a missing feedback slot"
     );
@@ -523,13 +503,69 @@ async fn exercise() -> Result<Value> {
     );
     let original_feedback =
         crate::harness::heap_future(|| feedback::replay(&source, &target, &delivered)).await?;
-    let evidence = read_cut().await?;
-    let recovered_coverage = evidence.validate_coverage(&terminal_record.account_authority_id)?;
+    let first = read_page(token, None).await?;
+    ensure!(first.has_more && first.peers.len() == 1 && first.receipts.len() == 1);
+    let cursor = first
+        .next_cursor
+        .as_ref()
+        .context("missing holder continuation")?;
+    ensure!(
+        verify_account_erasure_status(
+            &source_resolution.service_id,
+            &accepted_typed.application,
+            [first.clone()],
+            &histories,
+        )
+        .is_err(),
+        "an intermediate page was accepted as a complete holder cut"
+    );
+
+    // Sign only after receiving the opaque cursor. The replacement ticket
+    // carries the original holder key across the same frozen cut.
+    use ed25519_dalek::Signer as _;
+    let mut recovery = arkret_models_identity::AccountErasureRecoverRequestBody {
+        purpose: arkret_models_identity::ErasureRecoveryPurpose::Recover,
+        target_service_id: serde_json::from_value(original["issuer_id"].clone())?,
+        request_id: request.request_id.clone(),
+        account_id: source.account.clone(),
+        issued_at: arkret_canonical::Timestamp::now(),
+        holder_public_key: arkret_canonical::base64url_encode(
+            signing_key.verifying_key().as_bytes(),
+        ),
+        signature: String::new(),
+    };
+    recovery.signature = arkret_canonical::base64url_encode(
+        &signing_key.sign(&recovery.signing_bytes()?).to_bytes(),
+    );
+    let recovered: arkret_models_identity::AccountRequestErasureResponseBody =
+        serde_json::from_value(
+            send_json_exchange(
+                arkret_wire::ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_COMMAND_RECOVER_V1,
+                source.http.post(format!("{path}/recover")).json(&recovery),
+            )
+            .await?,
+        )?;
+    recovered.validate()?;
+    ensure!(
+        recovered.application == accepted_typed.application
+            && recovered.read_grant.erasure_status_token
+                != accepted_typed.read_grant.erasure_status_token,
+        "recovery changed the application or reused the previous capability"
+    );
+    let last = read_page(&recovered.read_grant.erasure_status_token, Some(cursor)).await?;
+    ensure!(!last.has_more && last.peers.is_empty() && last.receipts.len() == 1);
+    let verified = verify_account_erasure_status(
+        &source_resolution.service_id,
+        &accepted_typed.application,
+        [first, last],
+        &histories,
+    )?;
+    let evidence = verified.status();
     ensure!(
         evidence.erasure_state
             == arkret_models_kernel::governance::erasure::ErasureState::Completed
-            && recovered_coverage.feedback_complete
-            && recovered_coverage.erasure_complete
+            && verified.feedback_complete()
+            && verified.is_complete()
             && evidence.affected_peer_manifest == partial.affected_peer_manifest
             && evidence.peers == partial.peers
             && evidence.receipts.len() == 2
@@ -538,7 +574,7 @@ async fn exercise() -> Result<Value> {
         "late authenticated feedback did not complete the same sealed holder cut"
     );
     println!(
-        "[erasure-feedback] missing_after_deadline=1 late_exact_delivery=1 verified_winners=2 physical_completion=1"
+        "[erasure-feedback] missing_after_deadline=1 late_exact_delivery=1 verified_winners=2 physical_completion=1 holder_pages=2 recovered_continuation=1"
     );
     let manifest = evidence
         .affected_peer_manifest
@@ -751,8 +787,8 @@ async fn exercise() -> Result<Value> {
     receipt_evidence["completion"] = json!({"package":package,"after":completion});
     Ok(
         json!({"request":request,"accepted":accepted["application"],"cursor_rejections":rejections,"post_issuance_replay":{"status":401,"body":refusal},
-        "originals":originals,"originals_after_refusal":after_refusal,"canonical_outcome_before":original["canonical_outcome_base64"],
-        "erasure_request_max_auth_age":max_auth_age,"deployment_policy":{"config_sha256":arkret_canonical::sha256_digest(&actual_configuration),"configured_erasure_request_max_auth_age":configuration["arkret"]["erasure_request_max_auth_age"]},"original_pcr":source.controller.principal.as_ref().unwrap().pcr_realm_id,
+        "originals":originals,"originals_after_refusal":after_refusal,"sealed_outcome_before":original["sealed_outcome"],
+        "erasure_request_max_auth_age":max_auth_age,"deployment_policy":{"config_sha256":arkret_canonical::sha256_digest(&actual_configuration),"configured_erasure_request_max_auth_age":configuration["arkret"]["erasure_request_max_auth_age"],"configured_erasure_status_page_items":page_items},"original_pcr":source.controller.principal.as_ref().unwrap().pcr_realm_id,
         "publications":publications,"replica":completion["replica"],"resolved":resolved,"resolve_request":resolve_request,
         "receipt_evidence":receipt_evidence,"feedback_restart":feedback_restart,"delayed_feedback":{"idempotency_key":held.key,
             "window_ms":window,"read_started_at":read_started_at,"before":partial.receipts,

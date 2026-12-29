@@ -183,7 +183,11 @@ async fn erase(home: &Deployment) -> Result<Cut> {
     let completion = completed(home).await?;
     let ledger = originals::issuer(home, &request, &grant).await?;
     ensure!(ledger["home_seal"] == completion["home_seal"]);
-    ensure!(ledger["canonical_outcome"] == json!(accepted.application));
+    ensure!(
+        ledger["intent"]["request_id"] == accepted.application.request_id.as_str()
+            && ledger["issuer_id"] == home.station.service_id().as_str()
+            && ledger["intent"]["request_digest"] == request.canonical_request_digest()?.as_str()
+    );
     Ok(Cut {
         accepted,
         holder,

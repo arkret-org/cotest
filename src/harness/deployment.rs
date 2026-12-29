@@ -45,6 +45,14 @@ pub fn actual_account_erasure_deployment(
     crate::harness::heap_future(|| actual_agent_deployment_configured(label, true, None, &[]))
 }
 
+/// Use the issuer's real entry limit to exercise a continuation on a small cut.
+pub(crate) fn paged_account_erasure_deployment(
+    label: &str,
+    page_items: std::num::NonZeroUsize,
+) -> impl std::future::Future<Output = Result<ActualAgentDeployment>> + '_ {
+    crate::harness::heap_future(|| deploy_agent(label, true, None, &[], None, Some(page_items)))
+}
+
 pub(crate) async fn actual_agent_deployment_configured(
     label: &str,
     erasure_policy: bool,
@@ -67,6 +75,25 @@ pub(crate) async fn actual_agent_deployment_at(
     registration_burst: Option<u32>,
     extra_station_environment: &[(String, String)],
     historical_created_at: Option<arkret_canonical::Timestamp>,
+) -> Result<ActualAgentDeployment> {
+    deploy_agent(
+        label,
+        erasure_policy,
+        registration_burst,
+        extra_station_environment,
+        historical_created_at,
+        None,
+    )
+    .await
+}
+
+async fn deploy_agent(
+    label: &str,
+    erasure_policy: bool,
+    registration_burst: Option<u32>,
+    extra_station_environment: &[(String, String)],
+    historical_created_at: Option<arkret_canonical::Timestamp>,
+    erasure_status_page_items: Option<std::num::NonZeroUsize>,
 ) -> Result<ActualAgentDeployment> {
     let mut port = reserve_port()?;
     let email_base = format!("http://127.0.0.1:{}", port.port());
@@ -170,6 +197,9 @@ pub(crate) async fn actual_agent_deployment_at(
         );
         config["arkret"]["erasure_request_max_auth_age"] = json!(300);
         config["arkret"]["erasure_propagation_window_ms"] = json!(100);
+        if let Some(items) = erasure_status_page_items {
+            config["arkret"]["erasure_status_page_items"] = json!(items);
+        }
     }
     config["clients"] = serde_json::to_value(json!([{
         "client_id": client_id,

@@ -16,6 +16,28 @@ import audit_native_operation_schemas as schema_audit
 
 
 class ErasureLoginBindings(unittest.TestCase):
+    def test_erasure_outcome_is_protected_stable_and_bound_to_the_real_issuer(self):
+        original = {"sealed_outcome": "sg1:YWJj", "issuer_id": "home", "intents": [{}],
+                    "intent": {"recorded_at": "2026-12-26T01:00:00+00:00"}}
+        evidence = {"originals": original, "originals_after_refusal": copy.deepcopy(original),
+                    "sealed_outcome_before": original["sealed_outcome"],
+                    "accepted": {"recorded_at": "2026-12-26T01:00:00Z"},
+                    "receipt_evidence": {"source_id": "home"}}
+        gate.verify_erasure_outcome(evidence)
+        for key, value in (("sealed_outcome", "sg1:ZGVm"), ("issuer_id", "peer")):
+            invalid = copy.deepcopy(evidence)
+            invalid["originals_after_refusal"][key] = value
+            with self.assertRaises(ValueError):
+                gate.verify_erasure_outcome(invalid)
+        invalid = copy.deepcopy(evidence)
+        invalid["accepted"]["recorded_at"] = "2026-12-26T01:00:01Z"
+        with self.assertRaises(ValueError):
+            gate.verify_erasure_outcome(invalid)
+        evidence["sealed_outcome_before"] = original["sealed_outcome"] = "{}"
+        evidence["originals_after_refusal"]["sealed_outcome"] = "{}"
+        with self.assertRaises(ValueError):
+            gate.verify_erasure_outcome(evidence)
+
     def test_only_fresh_authentication_for_the_presented_grant_counts(self):
         accepted = {"account_id": "account", "recorded_at": "2026-12-26T01:00:00Z"}
         grant = {"session_grant_id": "grant", "session_grant": "credential", "account_id": "account"}
@@ -400,8 +422,7 @@ class NativeOperationContractGates(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=(name, field)):
                     gate.erasure_uploads(invalid)
 
-    def test_delayed_erasure_requires_two_exact_authenticated_reads_after_deadline(self):
-        import copy
+    def test_delayed_erasure_requires_fresh_holder_recovery_between_completed_pages(self):
         application = {"request_id": "r", "account_id": {"principal_id": "p", "station_id": "h"}}
         peers = [{"service_id": "r", "mandatory_storage_boundaries": ["account_private_store"]}]
         manifest = {"account_id": application["account_id"], "total_peer_count": 1,
@@ -410,21 +431,58 @@ class NativeOperationContractGates(unittest.TestCase):
                 "trigger": "t", "subject": "p", "scope": {"storage_boundary": "account_private_store"},
                 "applicable_storage_boundaries": ["account_private_store"]}
         peer = dict(home, issuer_id="r", receipt_id="b")
-        def read(receipts, state, proof):
-            return {"method": "GET", "operation_id": "ak.gate.account.erasure_request.resource.get.v1",
-                    "url": "https://home.example/erasure-requests/r", "observed_at": "2026-12-27T00:00:01.000Z",
-                    "response_status": 200, "explicit_request_headers": {"authorization": "DPoP token", "dpop": proof},
-                    "response_body": {"application": application, "erasure_state": state, "has_more": False,
-                                      "affected_peer_manifest": manifest, "peers": peers, "receipts": receipts,
-                                      "total_receipt_count": len(receipts),
-                                      "receipts_digest": "sha256:" + gate.canonical_digest(receipts)}}
-        pages = [read([home], "erasure_pending", "first"), read([home, peer], "completed", "second")]
+        endpoint = "https://home.example/_arkret/gate/account/erasure-requests"
+        target = endpoint + "/r"
+        prefix = "ak.gate.account.erasure_request."
+        observed = "2026-12-27T00:00:01.000Z"
+
+        def encode(raw):
+            return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+        holder = encode(bytes(32))
+
+        def headers(token, jti, key=holder, method="GET", url=target):
+            header = {"typ": "dpop+jwt", "alg": "Ed25519", "jwk": {"kty": "OKP", "crv": "Ed25519", "x": key}}
+            payload = {"htm": method, "htu": url, "jti": jti, "ath": encode(hashlib.sha256(token.encode()).digest())}
+            proof = ".".join(encode(part) for part in (json.dumps(header).encode(), json.dumps(payload).encode(), bytes(64)))
+            return {"authorization": "DPoP " + token, "dpop": proof}
+
+        def read(token, jti, state, winners, continuation=False):
+            body = {"application": application, "erasure_state": state, "has_more": len(winners) > 1 and not continuation,
+                    "affected_peer_manifest": manifest, "peers": [] if continuation else peers,
+                    "receipts": winners[1:] if continuation else winners[:1], "total_receipt_count": len(winners),
+                    "receipts_digest": "sha256:" + gate.canonical_digest(winners)}
+            if body["has_more"]:
+                body["next_cursor"] = "ak:cursor:YWJj"
+            return {"method": "GET", "operation_id": prefix + "resource.get.v1", "observed_at": observed,
+                    "url": target + ("?cursor=ak%3Acursor%3AYWJj" if continuation else ""),
+                    "response_status": 200, "explicit_request_headers": headers(token, jti), "response_body": body}
+
+        create = {"operation_id": prefix + "command.create.v1", "method": "POST", "url": endpoint,
+                  "request_body": {"request_id": "r"}, "response_status": 202, "observed_at": observed,
+                  "explicit_request_headers": headers("session", "create", method="POST", url=endpoint),
+                  "response_body": {"application": application, "read_grant": {"erasure_status_token": "original"}}}
+        recover = {"operation_id": prefix + "command.recover.v1", "method": "POST", "url": endpoint + "/recover",
+                   "request_body": {**application, "purpose": "erasure_request_recover", "target_service_id": "issuer",
+                                    "holder_public_key": holder}, "response_status": 200, "observed_at": observed,
+                   "response_body": {"application": application, "read_grant": {"erasure_status_token": "new"}}}
+        pages = [create, read("original", "pending", "erasure_pending", [home]),
+                 read("original", "terminal", "completed", [home, peer]), recover,
+                 read("new", "continued", "completed", [home, peer], continuation=True)]
         feedback = {"window_ms": 100, "read_started_at": "2026-12-27T00:00:00.100Z", "delivered": peer,
                     "idempotency_key": "ak:outbox:erasure-receipt:b", "before": [home], "after": [home, peer]}
-        def verify(rows, delayed):
-            gate.delayed_erasure_reads(rows, application, "token", delayed, home, "r")
+
+        def verify(rows, delayed, limit=2):
+            return gate.delayed_erasure_reads(rows, application, "issuer", delayed, home, "r", limit)
+
         verify(pages, feedback)
-        for case in ("early", "dropped", "repeated", "premature", "seal", "key", "proof", "token", "winner", "issuer"):
+        for limit in (1, 3, None):
+            with self.assertRaises(ValueError):
+                verify(pages, feedback, limit)
+        for case in ("early", "dropped", "repeated", "premature", "seal", "key", "proof", "token", "winner", "issuer",
+                     "missing recover", "extra recover", "early recover", "late recover", "changed cursor", "no cursor",
+                     "same token", "premature token", "old token", "same jti", "wrong holder", "wrong ath", "wrong htu",
+                     "wrong account", "wrong endpoint", "backdated recover", "wrong split", "wrong create holder"):
             rows, delayed = copy.deepcopy(pages), copy.deepcopy(feedback)
             if case == "early":
                 delayed["read_started_at"] = "2026-12-27T00:00:00.099Z"
@@ -433,19 +491,56 @@ class NativeOperationContractGates(unittest.TestCase):
             elif case == "repeated":
                 rows.append(rows[-1])
             elif case == "premature":
-                rows[0]["response_body"]["erasure_state"] = "completed"
+                rows[1]["response_body"]["erasure_state"] = "completed"
             elif case == "seal":
                 rows[1]["response_body"]["affected_peer_manifest"] = dict(manifest, issued_at="2026-12-26T00:00:00Z")
             elif case == "key":
                 delayed["idempotency_key"] += "x"
             elif case == "proof":
-                rows[1]["explicit_request_headers"]["dpop"] = "first"
+                rows[2]["explicit_request_headers"] = rows[1]["explicit_request_headers"]
             elif case == "token":
                 rows[1]["explicit_request_headers"]["authorization"] = "DPoP different"
             elif case == "winner":
-                rows[1] = read([peer], "completed", "second")
-            else:
+                rows[1] = read("original", "pending", "erasure_pending", [peer])
+            elif case == "issuer":
                 delayed["delivered"]["issuer_id"] = "other"
+            elif case == "missing recover":
+                rows.pop(3)
+            elif case == "extra recover":
+                rows.insert(3, recover)
+            elif case == "early recover":
+                rows[2], rows[3] = rows[3], rows[2]
+            elif case == "late recover":
+                rows[3], rows[4] = rows[4], rows[3]
+            elif case == "changed cursor":
+                rows[4]["url"] += "x"
+            elif case == "no cursor":
+                rows[4]["url"] = target
+            elif case == "same token":
+                rows[3]["response_body"]["read_grant"]["erasure_status_token"] = "original"
+                rows[4]["explicit_request_headers"] = headers("original", "continued")
+            elif case == "premature token":
+                rows[2]["explicit_request_headers"] = headers("new", "terminal")
+            elif case == "old token":
+                rows[4]["explicit_request_headers"] = headers("original", "continued")
+            elif case == "same jti":
+                rows[4]["explicit_request_headers"] = headers("new", "terminal")
+            elif case == "wrong holder":
+                rows[4]["explicit_request_headers"] = headers("new", "continued", encode(b"x" * 32))
+            elif case == "wrong create holder":
+                rows[0]["explicit_request_headers"] = headers("session", "create", encode(b"x" * 32), "POST", endpoint)
+            elif case == "wrong ath":
+                rows[4]["explicit_request_headers"]["dpop"] = headers("original", "continued")["dpop"]
+            elif case == "wrong htu":
+                rows[4]["explicit_request_headers"] = headers("new", "continued", url=endpoint)
+            elif case == "wrong account":
+                rows[3]["request_body"]["account_id"] = "other"
+            elif case == "wrong endpoint":
+                rows[3]["url"] = "https://other.example/recover"
+            elif case == "backdated recover":
+                rows[3]["observed_at"] = "2026-12-27T00:00:00.500Z"
+            elif case == "wrong split":
+                rows[4]["response_body"]["receipts"].insert(0, rows[2]["response_body"]["receipts"].pop())
             with self.assertRaises(ValueError, msg=case):
                 verify(rows, delayed)
 
