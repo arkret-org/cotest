@@ -134,7 +134,13 @@ async fn pcr_count(database: &str, realm: &arkret_wire::RealmId) -> Result<i64> 
 
 pub(super) async fn run() -> Result<()> {
     let (result,observations)=observe(async {
-        let mut deployment=crate::harness::deployment::actual_agent_deployment("native-identity-reservations").await?;
+        // Controller onboarding, Bob's login and fresh authentication, and
+        // Charlie's login share one loopback IP even on a fast run.
+        let mut deployment = crate::harness::heap_future(|| {
+            crate::harness::deployment::actual_agent_deployment_configured(
+                "native-identity-reservations", false, Some(4), &[],
+            )
+        }).await?;
         let bob=user(&deployment,"bob").await?;
         let holder=FoundingDeviceKey::generate("reservation-holder")?;
         let pending=handoff(&deployment,&bob,holder.clone()).await?;
