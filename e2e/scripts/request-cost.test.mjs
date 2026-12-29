@@ -11,7 +11,7 @@ function blankPage() {
 function request(path, sizes) {
   return { url: () => `https://station.test${path}`, method: () => "GET",
     sizes: async () => { if (sizes instanceof Error) throw sizes; return sizes; },
-    response: async () => ({ ok: () => true, headerValue: async () => "application/json",
+    response: async () => ({ status: () => 200, ok: () => true, headerValue: async () => "application/json",
       json: async () => ({ spaces: [{ title: "private metadata must not escape" }] }) }) };
 }
 
@@ -22,6 +22,7 @@ test("unknown sizes remain null and evidence contains no response content", asyn
   page.emit("request", read); page.emit("requestfinished", read);
   const value = await cost.snapshot();
   assert.equal(value.http[0].response_body_bytes, null);
+  assert.equal(value.http[0].status, 200);
   assert.equal(value.http[0].rows, 1);
   assert.equal(JSON.stringify(value).includes("private metadata"), false);
   const aborted = request("/_arkret/self/realms/other/spaces", {
@@ -88,7 +89,7 @@ test("channel discriminator counts distinguish idle transport from delivered Acc
   send({ kind: "open", channel_key: "account-1", operation: "ak.self.account.stream.subscribe.v1" });
   receive({ kind: "opened", channel_key: "account-1" });
   receive({ kind: "data", channel_key: "account-1", payload: { kind: "delta", cursor: "private-cursor", contacts: ["private-content"] } });
-  receive({ kind: "control", frame_scope: "channel", channel_key: "account-1", payload: { kind: "heartbeat" } });
+  receive({ kind: "control", channel_key: "account-1", payload: { kind: "heartbeat" } });
   receive({ kind: "ping", ping_nonce: "private-challenge" });
   receive({ kind: "private-kind", channel_key: "account-1", payload: { kind: "private-payload-kind" } });
   socket.emit("socketerror", "private-error-message");

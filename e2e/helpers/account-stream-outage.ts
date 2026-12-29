@@ -1,4 +1,4 @@
-import { WebSocketChannels } from "./websocket-channels";
+import { WebSocketChannels } from "./websocket-channels.ts";
 import type { Page } from "@playwright/test";
 
 const prepared = new WeakMap<Page, { cut: () => AccountStreamOutage }>();

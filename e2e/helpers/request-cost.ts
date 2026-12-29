@@ -1,4 +1,4 @@
-import { WebSocketChannels } from "./websocket-channels";
+import { WebSocketChannels } from "./websocket-channels.ts";
 import type { Page, Request, WebSocket } from "@playwright/test";
 
 type PublicScanCost = { realm: string; scope: "realm" | "sidecar";

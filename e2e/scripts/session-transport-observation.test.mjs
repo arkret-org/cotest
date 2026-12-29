@@ -70,10 +70,10 @@ test("an observation failure is recorded and does not silently drop the next res
 function aligned() {
   return {
     truncated: false,
-    events: [{ event_id: "e0", realm_id: "realm" }, { event_id: "e1", realm_id: "realm" }],
+    events: ["e0", "e1"].map(event_id => ({ event_id, scope_ref: { kind: "realm", realm_id: "realm" } })),
     commits: [
-      { commit_id: "c0", event_ref: "e0", realm_id: "realm", stream_ref: { realm_id: "realm", kind: "realm" }, stream_position: 0, previous_commit_ref: null },
-      { commit_id: "c1", event_ref: "e1", realm_id: "realm", stream_ref: { kind: "realm", realm_id: "realm" }, stream_position: 1, previous_commit_ref: "c0" },
+      { commit_id: "c0", event_id: "e0", stream_ref: { realm_id: "realm", kind: "realm" }, stream_position: 0, previous_commit_id: null },
+      { commit_id: "c1", event_id: "e1", stream_ref: { kind: "realm", realm_id: "realm" }, stream_position: 1, previous_commit_id: "c0" },
     ],
   };
 }
@@ -85,12 +85,12 @@ test("exact Event/Commit scan accepts key-order-independent stream coordinates",
 test("same-length swapped, duplicated, foreign and noncontinuous scan pairs fail closed", () => {
   for (const corrupt of [
     scan => scan.commits.reverse(),
-    scan => { scan.commits[1].event_ref = "e0"; },
+    scan => { scan.commits[1].event_id = "e0"; },
     scan => { scan.commits[1].commit_id = "c0"; },
-    scan => { scan.commits[1].realm_id = "foreign"; },
+    scan => { scan.events[1].scope_ref.realm_id = "foreign"; },
     scan => { scan.commits[1].stream_ref.realm_id = "foreign"; },
     scan => { scan.commits[1].stream_position = 2; },
-    scan => { scan.commits[1].previous_commit_ref = "foreign"; },
+    scan => { scan.commits[1].previous_commit_id = "foreign"; },
     scan => { scan.truncated = true; },
     scan => { scan.commits.pop(); },
   ]) {
@@ -123,10 +123,9 @@ function constructiveGenesisScan() {
     scan: {
       truncated: false,
       events: [event],
-      commits: [{ commit_id: "observed-c0", event_ref: event.event_id,
-        realm_id: vector.derived_realm_id,
+      commits: [{ commit_id: "observed-c0", event_id: event.event_id,
         stream_ref: { kind: "realm", realm_id: vector.derived_realm_id },
-        stream_position: 0, previous_commit_ref: null }],
+        stream_position: 0, previous_commit_id: null }],
     },
   };
 }
@@ -144,19 +143,18 @@ test("forged genesis coordinates and Event refs fail without weakening ordinary 
     ({ scan }) => { scan.events[0].realm_id = null; },
     ({ realm, scan }) => { scan.events[0].scope_ref = { kind: "realm", realm_id: realm }; },
     ({ scan }) => { scan.events[0].event_id = "ak:event:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-      scan.commits[0].event_ref = scan.events[0].event_id; },
-    ({ scan }) => { scan.commits[0].event_ref = "ak:event:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"; },
+      scan.commits[0].event_id = scan.events[0].event_id; },
+    ({ scan }) => { scan.commits[0].event_id = "ak:event:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"; },
     (fixture) => { fixture.realm = "ak:realm:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-      fixture.scan.commits[0].realm_id = fixture.realm;
       fixture.scan.commits[0].stream_ref.realm_id = fixture.realm; },
-    ({ scan }) => { scan.commits[0].previous_commit_ref = "not-genesis"; },
+    ({ scan }) => { scan.commits[0].previous_commit_id = "not-genesis"; },
     ({ scan }) => { scan.events.push(structuredClone(scan.events[0]));
       scan.commits.push({ ...scan.commits[0], commit_id: "observed-c1", stream_position: 1,
-        previous_commit_ref: scan.commits[0].commit_id }); },
+        previous_commit_id: scan.commits[0].commit_id }); },
     ({ realm, scan }) => { scan.events.push({ event_id: "ordinary", kind: "ak.message.create" });
-      scan.commits.push({ commit_id: "observed-c1", event_ref: "ordinary", realm_id: realm,
+      scan.commits.push({ commit_id: "observed-c1", event_id: "ordinary",
         stream_ref: { kind: "realm", realm_id: realm }, stream_position: 1,
-        previous_commit_ref: scan.commits[0].commit_id }); },
+        previous_commit_id: scan.commits[0].commit_id }); },
   ]) {
     const changed = structuredClone(original);
     corrupt(changed);

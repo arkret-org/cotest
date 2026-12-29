@@ -9,7 +9,6 @@ import { cutAccountStream, prepareAccountStreamOutage } from "../helpers/account
 const operation = "ak.self.account.stream.subscribe.v1";
 const frameSchema = JSON.parse(readFileSync(new URL("../../../arkret/spec/v1/artifacts/schemas/websocket-frame.schema.json", import.meta.url), "utf8"));
 const controlKind = frameSchema.$defs.channel_control.properties.kind.const;
-const channelScope = frameSchema.$defs.channel_control.properties.frame_scope.const;
 function frame(value) {
   const body = Buffer.from(JSON.stringify(value));
   const head = Buffer.alloc(body.length < 126 ? 2 : 4);
@@ -27,7 +26,7 @@ async function streamServer() {
     current++;
     for (const send of clients.values()) {
       send({ kind: "data", channel_key: "account", body: current });
-      send({ kind: controlKind, frame_scope: channelScope, channel_key: "account", payload: { kind: "checkpoint", cursor: current } });
+      send({ kind: controlKind, channel_key: "account", payload: { kind: "checkpoint", cursor: current } });
       send({ kind: "data", channel_key: "signal", body: current });
     }
   }, 30);
@@ -44,7 +43,7 @@ function connect() {
   };
   ws.onmessage = event => {
     const frame = JSON.parse(event.data);
-    if (frame.kind === ${JSON.stringify(controlKind)} && frame.frame_scope === ${JSON.stringify(channelScope)} && frame.channel_key === 'account') { window.cursor = frame.payload.cursor; return; }
+    if (frame.kind === ${JSON.stringify(controlKind)} && frame.channel_key === 'account') { window.cursor = frame.payload.cursor; return; }
     if (frame.kind !== 'data') return;
     if (frame.channel_key === 'account') { window.account.push(frame.body); window.cursor = frame.body; }
     else window.signals.push(frame.body);

@@ -6,39 +6,55 @@ import { forbiddenWireScanner } from "../helpers/forbidden-wire.ts";
 const artifacts = fileURLToPath(new URL("../../../arkret/spec/v1/artifacts", import.meta.url));
 const scanner = forbiddenWireScanner(artifacts);
 
-test("The Strand stage axis rejects both progress patch paths", () => {
-  const kind = "ak.strand.update";
-  for (const [path, value] of [["stage", "done"], ["stage_changed_at", "2026-09-07T00:00:00.000Z"]]) {
-    for (const patch of [{ [path]: value }, { [path]: { $op: "set", value } }]) {
-      assert.ok(scanner.scanEvent({ kind, payload: { patch } }).some(hit => hit.id === "patch:stage"));
+test("Strand creation and patching reject workflow metadata in the owning object", () => {
+  for (const field of ["stage", "stage_changed_at", "status"]) {
+    const metadata = { fields: { [field]: "closed" } };
+    const path = "metadata.fields." + field;
+    const created = scanner.scanEvent({ kind: "ak.strand.create", payload: { object: { metadata } } });
+    assert.ok(created.some(hit => hit.id === "strand_workflow_metadata" && hit.detail === path));
+    for (const patch of [{ [path]: "closed" }, { [path]: { $op: "set", value: "closed" } }, { metadata }]) {
+      const hits = scanner.scanEvent({ kind: "ak.strand.update", payload: { patch } });
+      assert.ok(hits.some(hit => hit.id === "strand_workflow_metadata" && hit.detail === path));
     }
   }
-  assert.deepEqual(scanner.scanEvent({ kind, payload: { patch: { metadata: { title: "Updated" } } } }), []);
+  assert.deepEqual(scanner.scanEvent({ kind: "ak.strand.update", payload: {
+    patch: { metadata: { fields: { jira_status: "custom" } } },
+  } }), []);
 });
 
-test("Message object and signed create payload have distinct field domains", () => {
-  assert.equal(scanner.scan({ track_name: "discussion" }, "materialized_object", "message.schema.json")[0].id, "track_name");
-  assert.deepEqual(scanner.scanEvent({ kind: "ak.message.create", payload: { track_name: "discussion", strand_id: "fixture", content: { kind: "ak.content.text", body: "hello" } } }), []);
-  assert.deepEqual(scanner.scan({ metadata: { track_name: "custom" } }, "materialized_object", "message.schema.json"), []);
-  assert.deepEqual(scanner.scanEvent({ kind: "ak.message.create", payload: { track_name: "discussion", content: { body: "ak:notif:quoted text" } } }), []);
-  assert.equal(scanner.scan("ak:notif:old", "typed_id_value", "*")[0].id, "ak:notif:");
-});
-
-test("real create object wrapper and nested KDF pointer are enforced", () => {
-  const hits = scanner.scanEvent({ kind: "ak.strand.create", payload: { object: { metadata: { fields: { status: "closed" } } } } });
-  assert.ok(hits.some(v => v.id === "metadata.fields.status"));
-  assert.equal(scanner.scan({ encryption: { kdf: { parameters: { hash: "SHA256" } } } }, "schema_instance", "key-backup.schema.json")[0].id, "hash#key_backup_kdf_params");
-  assert.deepEqual(scanner.scan({ other: { hash: "SHA256" } }, "schema_instance", "key-backup.schema.json"), []);
-});
-
-test("patch descendants and explicit aggregate matchers are checked", () => {
+test("patch descendants and ancestor replacement values cannot set assignment or position", () => {
   for (const patch of [
     { "metadata.fields.assignee.detail": "x" },
     { metadata: { fields: { assignee: "x" } } },
     { "metadata.fields": { $op: "set", value: { assignee: "x" } } },
-  ]) assert.ok(scanner.scanEvent({ kind: "ak.strand.update", payload: { patch } }).some(v => v.id === "patch:metadata.fields.assignee"));
-  assert.deepEqual(scanner.scanEvent({ kind: "ak.strand.update", payload: { patch: { metadata: { fields: { jira_status: "custom" } } } } }), []);
-  assert.ok(scanner.scanEvent({ kind: "ak.strand.update", payload: { patch: { metadata: { fields: { status: "closed" } } } } }).some(v => v.id === "metadata.fields.status"));
-  assert.ok(scanner.scan({ allowed_strand_refs: [] }, "schema_instance", "grant-constraint.schema.json").some(v => v.id === "grant_constraint_single_kind_refs_to_ids"));
-  assert.deepEqual(scanner.scan({ type: "about:blank" }, "http_response", "http-problem-details.schema.json"), []);
+  ]) assert.ok(scanner.scanEvent({ kind: "ak.strand.update", payload: { patch } })
+    .some(hit => hit.id === "strand_assignment_metadata"));
+  assert.ok(scanner.scanEvent({ kind: "ak.strand.update", payload: {
+    patch: { metadata: { $op: "add", value: { fields: { rank: "x" } } } },
+  } }).some(hit => hit.id === "strand_position_metadata"));
+  assert.ok(scanner.scanEvent({ kind: "ak.space.create", payload: { object: { fields: { rank: "x" } } } })
+    .some(hit => hit.id === "fields.rank"));
+  assert.deepEqual(scanner.scanEvent({ kind: "ak.space.create", payload: { object: { rank: "x" } } }), []);
+});
+
+test("the metadata binding exception covers only the exact declared member", () => {
+  const schema = "message.schema.json#/$defs/message_metadata";
+  const binding = { sidecar_exchange_binding: {} };
+  assert.deepEqual(scanner.scan(binding, "schema_instance", schema), []);
+  for (const value of [{ nested: [binding] }, { sidecar_exchange_binding: binding }]) {
+    assert.ok(scanner.scan(value, "schema_instance", schema).some(hit => hit.id === "sidecar_exchange_binding"));
+  }
+  assert.ok(scanner.scanEvent({ kind: "ak.message.create", payload: { content: [binding] } })
+    .some(hit => hit.id === "sidecar_exchange_binding"));
+  assert.ok(scanner.scanEvent({ kind: "ak.strand.update", payload: {
+    patch: { "metadata.fields.sidecar_exchange_binding": "x" },
+  } }).some(hit => hit.id === "sidecar_exchange_binding"));
+  assert.deepEqual(scanner.scanEvent({ kind: "ak.message.create", payload: { content: { body: "sidecar_exchange_binding" } } }), []);
+});
+
+test("the generic ok discriminator is forbidden only at the HTTP response root", () => {
+  const schema = "http-problem-details.schema.json";
+  assert.ok(scanner.scan({ ok: false }, "http_response", schema).some(hit => hit.id === "ok"));
+  assert.deepEqual(scanner.scan({ extra: { ok: false } }, "http_response", schema), []);
+  assert.deepEqual(scanner.scan({ ok: false }, "schema_instance", schema), []);
 });

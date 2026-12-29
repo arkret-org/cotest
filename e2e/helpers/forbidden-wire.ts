@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-type Selector = { document_kind: string; schema_ref: string; instance_pointer: string; match_scope: string };
-type Entry = { id: string; context: string; rejection_level: string; match: { kind: string; values: string[]; value_pointer?: string } };
+type Selector = { document_kind: string; schema_ref: string; instance_pointer: string; match_kind: "root" | "descendants" | "patch"; except_instance_pointer?: string };
+type Entry = { id: string; context: string; rejection_level: string; match: { kind: string; values: string[] } };
 export type WireViolation = { id: string; rule: string; path: string; detail: string };
 
 /** Interpret the spec registry; no private context-name table or id heuristics. */
@@ -15,6 +15,9 @@ export function forbiddenWireScanner(artifactsRoot: string) {
   };
   for (const entry of registry.entries) {
     if (!registry.context_definitions[entry.context] || !entry.match) throw new Error(`undefined forbidden-wire contract: ${entry.context}/${entry.id}`);
+    for (const selector of registry.context_definitions[entry.context].selectors) {
+      if (!["root", "descendants", "patch"].includes(selector.match_kind)) throw new Error(`unknown selector for ${entry.id}`);
+    }
   }
   function* pointers(value: unknown, pointer: string, path = ""): Generator<{ value: unknown; path: string }> {
     if (!pointer) { yield { value, path }; return; }
@@ -29,7 +32,7 @@ export function forbiddenWireScanner(artifactsRoot: string) {
   function* nodes(value: unknown, path: string, recursive: boolean): Generator<{ value: unknown; path: string }> {
     yield { value, path };
     if (recursive && value && typeof value === "object") {
-      for (const [key, child] of Object.entries(value)) yield* nodes(child, `${path}/${key}`, true);
+      for (const [key, child] of Object.entries(value)) yield* nodes(child, `${path}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`, true);
     }
   }
   function scan(document: unknown, documentKind: string, schemaRef: string): WireViolation[] {
@@ -38,15 +41,21 @@ export function forbiddenWireScanner(artifactsRoot: string) {
     for (const entry of registry.entries) {
       if (entry.rejection_level !== "hard_reject") continue;
       for (const selector of registry.context_definitions[entry.context].selectors) {
-        if (!(selector.document_kind === documentKind || selector.document_kind === "schema_instance" || (selector.document_kind === "wire" && documentKind !== "executable_artifact"))) continue;
+        if (selector.document_kind !== documentKind && selector.document_kind !== "schema_instance") continue;
         if (selector.schema_ref !== "*" && selector.schema_ref !== schemaRef) continue;
         for (const root of pointers(document, selector.instance_pointer)) {
-          for (const node of nodes(root.value, root.path, selector.match_scope === "descendants")) {
+          for (const node of nodes(root.value, root.path, selector.match_kind === "descendants")) {
             const object = node.value && typeof node.value === "object" ? node.value as Record<string, unknown> : undefined;
             for (const expected of entry.match.values) {
               let hit = false;
-              switch (selector.match_scope === "patch" && ["field", "path"].includes(entry.match.kind) ? "patch_path" : entry.match.kind) {
-                case "field": hit = !!object && Object.hasOwn(object, expected); break;
+              switch (selector.match_kind === "patch" && ["field", "path"].includes(entry.match.kind) ? "patch_path" : entry.match.kind) {
+                case "field":
+                  hit = !!object && Object.hasOwn(object, expected)
+                    && selector.except_instance_pointer !== `${node.path}/${expected}`;
+                  if (object && node.path === "/patch" && selector.instance_pointer === "/patch" && selector.match_kind === "descendants") {
+                    hit ||= Object.keys(object).some(path => path.split(".").includes(expected));
+                  }
+                  break;
                 case "path": hit = [...pointers(node.value, `/${expected.split(".").join("/")}`)].length > 0; break;
                 case "patch_path": hit = !!object?.patch && typeof object.patch === "object" && !Array.isArray(object.patch) && Object.entries(object.patch).some(([path, op]) => {
                   if (path === expected || path.startsWith(`${expected}.`)) return true;
@@ -55,10 +64,6 @@ export function forbiddenWireScanner(artifactsRoot: string) {
                   const replacement = explicit ? ["set", "add"].includes(explicit.$op) ? explicit.value : undefined : op;
                   return [...pointers(replacement, `/${expected.slice(path.length + 1).split(".").join("/")}`)].length > 0;
                 }); break;
-                case "value": case "prefix": case "pattern":
-                  hit = [...pointers(node.value, entry.match.value_pointer ?? "")].some(({ value }) => typeof value === "string" && (
-                    entry.match.kind === "value" ? value === expected : entry.match.kind === "prefix" ? value.startsWith(expected) : new RegExp(expected).test(value)
-                  )); break;
                 default: throw new Error(`unknown matcher ${entry.match.kind}`);
               }
               if (hit) violations.push({ id: entry.id, rule: entry.match.kind, path: node.path, detail: expected });

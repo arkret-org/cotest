@@ -33,7 +33,7 @@ test("batched authoring matches individual SDK IDs and signatures, in order", ()
     const created_at = new Date(Date.UTC(2026, 6, 7) + i).toISOString();
     return { actor_did: did, verification_method: did + "#device", created_at,
       signing_seed_b64url: Buffer.alloc(32, 42).toString("base64url"),
-      event: { kind: "ak.strand.create", realm_id: realm, scope_ref: { kind: "realm", realm_id: realm },
+      event: { kind: "ak.strand.create", scope_ref: { kind: "realm", realm_id: realm },
         actor_id: actor, created_at, payload: { object: { schema: "ak.schema.strand.v1", realm_id: realm,
           tracks: { discussion: { enabled: true, is_primary: true, profile: "discussion" } },
           created_by: actor, created_at } } } };
