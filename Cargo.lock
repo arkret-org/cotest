@@ -1717,12 +1717,16 @@ dependencies = [
  "arkret-push",
  "arkret-wire",
  "futures-util",
+ "gloo-timers 0.4.0",
  "reqwest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "url",
+ "wasm-bindgen-futures",
+ "web-sys",
  "zeroize",
 ]
 

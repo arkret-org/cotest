@@ -5,7 +5,7 @@ use arkret_wire::ServiceOperationId::{
     EdgePushDeviceRegistrationCommandRegisterV1 as Register,
     EdgePushDeviceRegistrationCommandUnregisterV1 as Unregister,
 };
-use chime::{ArkretPushClient, ChimePushRegisterDeviceRequest, PushRegistrationError};
+use chime::{ArkretPushClient, PushRegistrationError};
 use cotest::harness::deployment::actual_agent_deployment;
 use cotest::harness::{
     ArkretServer, ClientSession, TestActorClient, expect_api_error, next_typed_id,
@@ -31,22 +31,39 @@ fn vector(operation: &str) -> Result<Value> {
 fn chime_preserves_optional_intent_fields() -> Result<()> {
     let v = vector(Register.as_str())?;
     let body = &v["body"];
-    let pending = json!({"device_id":"local","request_id":body["request_id"],"push_gateway":body["push_gateway_url"],"push_key":body["push_key"]});
-    let mut request: ChimePushRegisterDeviceRequest = serde_json::from_value(pending.clone())?;
+    let device = "ak:device:01904100-0000-7000-8000-000000000004";
+    let mut request = chime::build_register_device_request(
+        &chime::PushDeviceConfig {
+            account_id: None,
+            device_id: device,
+            credential: chime::PlatformPushCredential {
+                token: body["push_key"].as_str().context("fixture token")?,
+                platform: None,
+            },
+            app_id: None,
+            domestic_app_id: None,
+            visible_notification_opt_in: false,
+            request_id: Some(body["request_id"].as_str().context("fixture request")?),
+        },
+        &chime::GatewayBinding::new(
+            chime::PushGatewayType::Standard,
+            body["push_gateway_url"]
+                .as_str()
+                .context("fixture gateway")?,
+        ),
+        &chime::PushPreferences::default(),
+    )?;
+    request.visible_notification_opt_in = None;
     assert_eq!(json!(request.intent()?), *body);
     assert_eq!(
         json!(request.registration_intent_digest()?),
         v["registration_intent_digest"]
     );
-    assert_eq!(json!(request), pending);
     request.visible_notification_opt_in = Some(false);
     assert_ne!(
         json!(request.registration_intent_digest()?),
         v["registration_intent_digest"]
     );
-    let mut invalid = pending;
-    invalid["visible_notification_opt_in"] = Value::Null;
-    assert!(serde_json::from_value::<ChimePushRegisterDeviceRequest>(invalid).is_err());
     let v = vector(Unregister.as_str())?;
     let account = arkret_wire::AccountId::new(
         arkret_wire::DidCoreId::new("ak:did_core:web:alice.example")?,
@@ -54,7 +71,7 @@ fn chime_preserves_optional_intent_fields() -> Result<()> {
     );
     let revoke = chime::build_unregister_device_request(
         &account,
-        "local",
+        device,
         v["body"]["push_registration_handle"]
             .as_str()
             .context("fixture handle")?,
@@ -260,7 +277,7 @@ async fn lifecycle() -> Result<()> {
     let http = transport(client, &ctx.station_url)?;
     let mut register = build_register_request(&ctx, "inkson-test-provider-token")?;
     inkson::push::ensure_production_register_request(&register)?;
-    register.request_id = Some(next_typed_id("request"));
+    register.request_id = Some(arkret_wire::RequestId::new(next_typed_id("request"))?);
     let signed = client
         .signed_push_registration(register.intent()?, &gateway.identity.service_id, 0)
         .await?;
