@@ -1,0 +1,112 @@
+{
+  "cotest/e2e/tests/conformance/realm-state-snapshot-query-scalability.spec.ts": [
+    "Phase C — query filters / sort / pagination return expected_rows in order",
+    "Phase D — query schema fail-closed on unknown ops / conflicting sort / unauthorized fields",
+    "Phase E — scalability constraints fail-closed (page_size / batch / depth / envelope)",
+    "Phase G — /server/describe development posture matches the conformance surface"
+  ],
+  "cotest/e2e/tests/extensions/applet-bridge.spec.ts": [
+    "AC lightweight Ghost creation returns the exact realm_control audit reference",
+    "Service installation creates zero Bots and permits two independent Bot provisions",
+    "E4.1 namespace conflict: second applet claiming same namespace is rejected with 409 applet_namespace_conflict",
+    "E4.2 capability revoke preserves Bot creation history and removes the legacy private write route",
+    "E4.3 idempotency: active signed originals recover across keys, stale new signatures require rebase",
+    "E4.4 install evidence has one carrier in the caller-signed registration manifest",
+    "E4.4a runtime service identity cannot substitute for controller_principal_id",
+    "E4.5 tampered package body: post-signing mutation breaks package_digest and is rejected with schema_violation",
+    "E4.6 tampered proof: proof that no longer covers the package body is rejected with proof_invalid",
+    "E4.7 an exact successful install replay remains byte-stable",
+    "AC signed Signal-only ingress rejects Account forwarding without consuming the original self Signal",
+    "valid applet service signature inbound transaction push → 200 accepted",
+    "missing Signature on service-only inbound transaction push → 401 http_signature_required",
+    "invalid/forged Signature inbound transaction push → 401 http_signature_invalid",
+    "expired signature window inbound transaction push → 401 signature_window_invalid"
+  ],
+  "cotest/e2e/tests/federation/contact-graph-federation.spec.ts": [
+    "S1-fed cross-PS add friend federates request + accept and converges both sides",
+    "S3-fed cross-PS resolver gives both Humans authority over the same founding round",
+    "S4-fed consent_grant evidence delivers cross-PS to server2 and bob joins",
+    "tombstone-fed cross-PS tombstone downgrades the peer's mirrored row to tombstoned"
+  ],
+  "cotest/e2e/tests/federation/cross-server.spec.ts": [
+    "both coland instances expose the peer Event submit and peer stream scan endpoints",
+    "unsigned peer stream scan is rejected",
+    "server1→server2 committed replication smoke: a Station hosting no joined member refuses the Realm; after the member's own join the exact committed pair is held",
+    "peer stream scan recovery: server2 reads a committed message from server1 through ak.peer.committed_event.read.scan.v1 and holds it exactly once",
+    "membership-terminating fanout: after bob@server2 leaves, server1 delivers no later Realm Commit to server2 (federation.md §4.1.1)",
+    "RFC 9421 signature failure: tampered Signature header makes server2 reject the entire batch with 4xx",
+    "member-Station self publication replays through its explicit governance source to an authorized third Station",
+    "two-way timeline messaging${largeHistory ? \" after paged governance history\" : \"\"}: alice@server1 and bob@server2 exchange messages and both servers converge on identical effective state"
+  ],
+  "cotest/e2e/tests/federation/three-server-p0.spec.ts": [
+    "P0.1 three servers and three users converge with idempotent replay",
+    "P0.2 a member leaving server2 stops its fanout without breaking server1/server3 or a sentinel Realm",
+    "P0.3 a lagging server recovers through the authorized peer stream scan without duplicate materialization",
+    "P0.4 ordered candidate failure is recorded before an authorized source succeeds",
+    "P0.5 three-way concurrent writes survive a server restart with the same durable event set"
+  ],
+  "cotest/e2e/tests/governance/personal-blocklist.spec.ts": [
+    "personal-blocklist endpoint surface probe"
+  ],
+  "cotest/e2e/tests/identity/consent-grant.spec.ts": [
+    "Contact request and Consent replacement keep their independent current facts",
+    "full read preserves expired, future, unknown constraints and optional presence across replacement and exact retry",
+    "empty remains present, stale and never_written CAS cannot reopen it, same principal at another Station is independent",
+    "outbound request is opaque and any is rejected",
+    "MIMI consent update admits exact Events, rejects conflicts, and hides correlations"
+  ],
+  "cotest/e2e/tests/identity/onboarding.spec.ts": [
+    "the creating device is accepted without a second approver",
+    "a register-consumed handoff can still read the terminal onboarding state"
+  ],
+  "cotest/e2e/tests/identity/recovery.spec.ts": [
+    "backup API surface probe (recovery and key-backup endpoints)",
+    "E8.5 recovery policy read returns the registered Human PCR policy",
+    "E8.6 secret_storage_mixed envelope honors the §7.1 KDF floor and domain rules"
+  ],
+  "cotest/e2e/tests/joint/blob-storage-classification.spec.ts": [
+    "Blob storage classification survives multipart, tus and a real Station restart"
+  ],
+  "cotest/e2e/tests/kanban/end-to-end.spec.ts": [
+    "two moves of one card commit in order and the later commit wins",
+    "cross-realm contains relation rejected with reason=cross_realm_structural_relation",
+    "commenting on an archived strand is rejected by reducer (no writes on archived Strand)"
+  ],
+  "cotest/e2e/tests/kanban/project-simulation.spec.ts": [
+    "alice assigns Card 1 to bob via ak.relation.create assigned_to; bob's strand projection surfaces the assignment",
+    "canonical Strand stage uses ak.strand.stage.set; core permits planned → done without a workflow profile and rejects metadata.fields.status",
+    "E16.G default assigned_to cardinality retains multiple distinct assignees",
+    "E16.1 unassign emits ak.relation.tombstone; assignment no longer shows in card projection",
+    "alice archives the board; child lists and cards stay active and writable"
+  ],
+  "cotest/e2e/tests/messaging/chat-advanced.spec.ts": [
+    "API reactions add/remove round-trip as projection events",
+    "API reply messages preserve reply_to and discussion track ordering",
+    "API mention payload persists canonical mention metadata",
+    "API sync timeline preserves canonical mentions, reactions, and reply events"
+  ],
+  "cotest/e2e/tests/messaging/triad-collaboration.spec.ts": [
+    "API create → revise → redact updates projection visibility",
+    "API late-join triad member sees only post-join messages in joined history",
+    "E1.2 history_access=all_history_for_current_members exposes pre-join messages to late joiner",
+    "E1.4 membership leave gates writes; owner re-add restores membership"
+  ],
+  "cotest/e2e/tests/models/core-object-invariants.spec.ts": [
+    "Phase B — stale ak.strand.move expected_position rejects with zero writes; fresh position CAS succeeds",
+    "Phase C — ak.space.archive does NOT cascade; tombstone with live dependents fails; post-tombstone writes are rejected",
+    "Phase C2 — archive preserves children; live dependencies block tombstone; explicit removal closes the parent",
+    "Phase D — belongs_to is one active value per from domain; exact Relation replay is idempotent; cross-Realm contains rejected"
+  ],
+  "cotest/e2e/tests/spaces/moderation-ban.spec.ts": [
+    "ak.member.state ban -> post-ban writes rejected -> redaction filters public timeline",
+    "E5.3 same-state ban is rejected and leaves mallory non-member"
+  ],
+  "cotest/e2e/tests/sync/offline-conflict.spec.ts": [
+    "minimal reconnect smoke: bob misses alice writes while away, then events query catches up",
+    "during offline window alice writes; on bob's reconnect both writes are visible with deterministic ordering",
+    "long offline → on reconnect, the authorized peer stream scan backfills missing Commits; bob's timeline catches up to head"
+  ],
+  "cotest/e2e/tests/workflows/incident-response.spec.ts": [
+    "E-incident.stage records the canonical direct stage transition when no workflow profile is installed"
+  ]
+}

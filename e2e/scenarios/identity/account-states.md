@@ -32,13 +32,13 @@
 ### Phase A — Active baseline
 
 1. alice 完成 onboarding(假设 identity/onboarding 已通过),持有 session grant + holder key
-2. 断言:`GET /_coland/self/account/me` 返回 `state: "active"`
+2. 断言:`GET /_arkret/self/account/viewer` 返回 `state: "active"`
 
 ### Phase B — Soft logout
 
 3. alice inkson 点 "Log out"
 4. 客户端:revoke session grant(coauth)、清 localStorage 的 session_credential
-5. 断言:`/_coland/self/account/me` with old session credential → 401
+5. 断言:`/_arkret/self/account/viewer` with old session credential → 401
 6. 断言:account state 仍 `active`(soft_logged_out 是客户端语义;spec 可能也建模为 server state,要查)
 7. alice 用旧 grant + DPoP holder proof 走 `/_arkret/gate/account/session-grants/refresh` → 拿新 session grant,回到正常
 
@@ -46,7 +46,7 @@
 
 8. 模拟:测试 harness 调 admin endpoint `POST /_coland/admin/accounts/<alice.did>/lock { reason: "suspicious_login" }`
 9. coauth revoke alice 的所有 session grant;refresh SHOULD fail closed
-10. 断言:`/_coland/self/account/me` 返 401 / 403
+10. 断言:`/_arkret/self/account/viewer` 返 401 / 403
 11. 断言:account state = `locked`(若 spec 暴露)
 12. alice 重新 login 触发 lock check → 客户端 UI 显示 "Account locked, contact support"
 13. alice 通过 recovery 流程或 admin 解锁后 → state 回 `active`
@@ -64,7 +64,7 @@
 19. alice 经 support 渠道申请停用账号(coland task 2335 方案 A 起无自助 deactivate 路由;`account-lifecycle.md` §10 把发起权划给 admin/support 面)
 20. admin 提交 `POST /_coland/admin/accounts/<alice.did>/deactivate { reason }`
 21. coauth 把所有 session grant revoke;所有 device 标 `revoked`
-22. 断言:`/_coland/self/account/me` 永久 401
+22. 断言:`/_arkret/self/account/viewer` 永久 401
 23. 断言:account state = `deactivated`
 24. alice 的 messages 在 spaces 中仍然可见(deactivated ≠ erasure;PII 保留,active session 没了)
 

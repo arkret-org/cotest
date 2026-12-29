@@ -1816,6 +1816,7 @@ dependencies = [
  "coauth-data-model",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -2325,6 +2326,7 @@ dependencies = [
  "ed25519-dalek",
  "futures-util",
  "jiff 1.1.1",
+ "metrics",
  "parking_lot 0.12.5",
  "serde",
  "serde_json",
@@ -2398,6 +2400,7 @@ dependencies = [
  "diesel-async",
  "diesel_migrations",
  "ed25519-dalek",
+ "futures-util",
  "hmac 0.13.0",
  "horme",
  "jiff 1.1.1",

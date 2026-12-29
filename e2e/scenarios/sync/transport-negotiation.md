@@ -49,7 +49,7 @@ operation→Rust test 与原选择数量见 `config/api-test-selection.json.nati
 ## Pre-conditions
 
 - 两个 coland 实例 `/health` 返回 200（通过 `hasServerCount(2)` gate）
-- alice 在 coland_a 上 `POST /_coland/self/account/register` + `POST /_coland/gate/auth/dev-login` 完成
+- alice 通过同站 Coauth 完成注册并取得有效会话
 - bob 在 coland_b 上完成同样的注册 + dev session
 - 两侧 DID 文档暴露 `service` 数组；角色 Describe 的 `transport_bindings` 至少包含 `http_json`
 - alice 已经在 coland_a 上 createRealm,该 space 的 `service_binding_ref` 包含 coland_b 为允许的 federation peer

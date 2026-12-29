@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import json
 import re
 from pathlib import Path
@@ -31,7 +32,8 @@ BROWSER_SIGNAL = re.compile(
     # Declaring the fixture is enough: Playwright resolves it before the test
     # body runs, even when a runtime branch never reads it.
     r"async\s*\(\s*\{[^}]*\bbrowser\b|"
-    r"\bpage\s*[.,:})]|"
+    r"async\s*\(\s*\{[^}]*\b(?:page|context|jointUsers|jointRealm)\b|"
+    r"\bpage\s*\.(?:goto|reload|evaluate|waitFor\w+|context|route)\s*\(|"
     r"\bpage\b\s*=>|"
     r"\.newPage\(|"
     r"browser\.newContext\(|"
@@ -40,6 +42,19 @@ BROWSER_SIGNAL = re.compile(
     r"getByTitle|getByAltText|screenshot)\(|"
     r"\b(?:" + "|".join(BROWSER_ENTRY_HELPERS) + r")\s*\("
 )
+
+
+# This checks fixture signatures. A request-only signature is a review
+# candidate even if the callback indirectly uses a browser through a helper.
+REQUEST_CASE = re.compile(
+    r"""(?m)^[ \t]*test(?:\.(?:only|skip|fixme))?\s*\(\s*(?://[^\n]*\n\s*)*"""
+    r"""(?P<title>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60)\s*,\s*"""
+    r"""(?:\{[^{}]*\}\s*,\s*)?(?:async\s*)?\(\s*\{\s*request(?:\s*:\s*\w+)?\s*,?\s*\}"""
+)
+
+
+def request_cases(text: str) -> list[str]:
+    return [m["title"][1:-1] for m in REQUEST_CASE.finditer(text)]
 
 
 def _load_manifest(path: Path) -> dict[str, Any]:
@@ -79,11 +94,31 @@ def validation_errors(
     if not specialized or len(specialized_set) != len(specialized):
         errors.append("browserless API selection must be nonempty and unique")
     tests_root = workspace_root / "cotest" / "e2e" / "tests"
+    review = workspace_root / "cotest/config/request-only-cases.json"
+    known = _load_manifest(review) if review.is_file() else {}
+    actual = {}
     for path in sorted(tests_root.rglob("*.spec.ts")):
         relative = path.relative_to(workspace_root).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
-        if not BROWSER_SIGNAL.search(text) and relative not in specialized_set:
+        # Five P0 restart/failover probes require the runner-owned three-Station
+        # topology. The joint-api project cannot provide that topology alone.
+        p0 = relative == "cotest/e2e/tests/federation/three-server-p0.spec.ts"
+        if not BROWSER_SIGNAL.search(text) and relative not in specialized_set and not p0:
             errors.append(f"API-only Playwright spec is not classified: {relative}")
+
+        if relative not in specialized_set and (titles := request_cases(text)):
+            actual[relative] = titles
+
+    for path in sorted(set(actual) | set(known)):
+        titles = known.get(path, [])
+        if not isinstance(titles, list) or not all(isinstance(t, str) for t in titles):
+            errors.append(f"invalid request-only case inventory: {path}")
+            continue
+        before, after = Counter(titles), Counter(actual.get(path, []))
+        for title in sorted(after - before):
+            errors.append(f"new request-only case must use native coverage: {path} › {title}")
+        for title in sorted(before - after):
+            errors.append(f"remove stale request-only entry: {path} › {title}")
 
     native = manifest.get("native_tests", [])
     if not isinstance(native, list) or not native:

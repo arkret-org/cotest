@@ -13,7 +13,11 @@ async fn read_current(
     account: &AccountId,
 ) -> Result<(serde_json::Value, CurrentPrincipalResponseBody)> {
     let value = expect_json(
-        client.get("/_arkret/self/account/current-principal"),
+        client.get(
+            arkret_wire::ServiceOperationId::SelfAccountCurrentPrincipalResourceGetV1
+                .descriptor()
+                .http_path,
+        ),
         StatusCode::OK,
     )
     .await?;

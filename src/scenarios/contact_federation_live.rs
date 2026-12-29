@@ -216,6 +216,10 @@ async fn tombstone_contact(
         "tombstone result changed its signed head"
     );
     let state = holder.contact_prestate(row.peer.clone()).await?;
+    crate::scenarios::native_operation_contracts::validate_operation_response(
+        arkret_wire::ServiceOperationId::SelfContactPrestateReadResolveV1,
+        &state,
+    )?;
     ensure!(
         state.closed_fact.is_some()
             && state
@@ -558,6 +562,97 @@ async fn assert_cross_station_consent_request(
         replayed.revision == first.revision && replayed.content == first.content,
         "Consent replay or key rebinding changed the holder quarantine"
     );
+
+    let cell: HolderQuarantine = serde_json::from_value(first.content.clone())?;
+    let entry = cell
+        .live_consent_request(source, request.consent_scope)
+        .context("queued Consent disappeared before dismissal")?;
+    let dismiss = |revision: u64, idempotency_key: &str| {
+        holder
+            .post("/_arkret/self/account-data/entries/dismiss")
+            .header("Idempotency-Key", idempotency_key)
+            .json(
+                &arkret_models_identity::StationCasEntryDismissRequestBody::HolderQuarantine {
+                    dismiss_entry_key: entry.entry_digest.clone(),
+                    expected_entry_revision: revision,
+                },
+            )
+    };
+    let stale = first
+        .revision
+        .checked_sub(1)
+        .context("new quarantine has zero revision")?;
+    let conflict = expect_json(
+        dismiss(stale, &arkret_identifiers::new_prefixed_uuid7("dismiss:")),
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    ensure!(
+        conflict["current_revision"] == first.revision.to_string()
+            && conflict["account_data_key"] == AccountDataKey::ACCOUNT_HOLDER_QUARANTINE
+            && conflict["current_entry"] == serde_json::to_value(&first)?
+            && conflict["type"]
+                .as_str()
+                .is_some_and(|t| t.ends_with("cas_conflict")),
+        "stale dismissal must return the holder's current entry"
+    );
+    let key = arkret_identifiers::new_prefixed_uuid7("dismiss:");
+    let absent_key = arkret_identifiers::new_prefixed_uuid7("dismiss:");
+    for retry_key in [&key, &key, &absent_key] {
+        let response = dismiss(first.revision, retry_key).send().await?;
+        ensure!(
+            response.status() == StatusCode::NO_CONTENT && response.bytes().await?.is_empty(),
+            "dismissal and its retries must return an empty 204"
+        );
+        let after = account_data_row(holder, AccountDataKey::ACCOUNT_HOLDER_QUARANTINE).await?;
+        let updated: HolderQuarantine = serde_json::from_value(after.content)?;
+        updated.validate_holder(holder_account)?;
+        ensure!(
+            after.revision == first.revision + 1
+                && updated
+                    .live_consent_request(source, request.consent_scope)
+                    .is_none(),
+            "dismissal failed to remove the request exactly once"
+        );
+    }
+    Ok(())
+}
+
+fn human_founding_evidence<'a>(
+    outcome: &'a DirectConversationResolveResponseBody,
+    expected_round: &arkret_wire::Hash,
+) -> Result<&'a arkret_models_collaboration::contact_operations::ContactRoundEvidenceBundle> {
+    let DirectConversationResolveResponseBody::CreationRequired {
+        next_founding_input,
+    } = outcome
+    else {
+        bail!("confirmed human Contact lacks DC creation authority");
+    };
+    let DirectConversationFoundingAuthorityEvidence::Human {
+        contact_round_evidence,
+    } = &next_founding_input.founding_authority_evidence
+    else {
+        bail!("human Contact received non-Contact DC authority");
+    };
+    ensure!(
+        &contact_round_evidence.contact_round_digest == expected_round,
+        "DC founding material changed the accepted Contact round"
+    );
+    Ok(contact_round_evidence)
+}
+
+// Contact/DC §5.4: both human participants may submit to the same fixed G0.
+fn assert_human_founding_inputs(
+    alice: &DirectConversationResolveResponseBody,
+    bob: &DirectConversationResolveResponseBody,
+    expected_round: &arkret_wire::Hash,
+) -> Result<()> {
+    let left = human_founding_evidence(alice, expected_round)?;
+    let right = human_founding_evidence(bob, expected_round)?;
+    ensure!(
+        left.initial_identity == right.initial_identity,
+        "participants resolved different initial Contact identities"
+    );
     Ok(())
 }
 
@@ -678,34 +773,11 @@ pub async fn normal_round_crosses_two_stations() -> Result<()> {
             },
         })
         .await?;
-    let founder_material = match (&alice_resolve, &bob_resolve) {
-        (
-            DirectConversationResolveResponseBody::CreationRequired {
-                next_founding_input,
-            },
-            DirectConversationResolveResponseBody::AwaitingFounder { .. },
-        )
-        | (
-            DirectConversationResolveResponseBody::AwaitingFounder { .. },
-            DirectConversationResolveResponseBody::CreationRequired {
-                next_founding_input,
-            },
-        ) => next_founding_input,
-        _ => bail!(
-            "restarted normal Contact did not identify one DC founder: Alice {alice_resolve:?}; Bob {bob_resolve:?}"
-        ),
-    };
-    let DirectConversationFoundingAuthorityEvidence::Human {
-        contact_round_evidence,
-        ..
-    } = &founder_material.founding_authority_evidence
-    else {
-        bail!("restarted founder received non-Contact DC authority");
-    };
-    ensure!(
-        contact_round_evidence.contact_round_digest == alice_round.contact_round_digest,
-        "restarted DC material names another Contact round"
-    );
+    assert_human_founding_inputs(
+        &alice_resolve,
+        &bob_resolve,
+        &alice_round.contact_round_digest,
+    )?;
     exercise_native_scope_aba_and_frozen_current(
         &group,
         &alice,
@@ -982,14 +1054,13 @@ pub async fn concurrent_requests_complete_priority_round() -> Result<()> {
         alice_round.contact_round_digest == bob_round.contact_round_digest,
         "priority Stations installed different Contact rounds"
     );
-    // Accepted list rows do not imply the founder already has both fresh
+    // Accepted list rows do not imply both participants have fresh
     // source attestations. Resolve can request the missing current material
     // and return the specified temporary state (Contact/DC sections 3.2, 9.1).
     // Poll only these reads within the existing Contact convergence budget;
     // never resubmit a signed request or transfer authority on timeout.
     let deadline = Instant::now() + Duration::from_secs(30);
-    let mut observed_founder = None;
-    let (alice_resolve, bob_resolve) = loop {
+    loop {
         let alice_resolve = alice
             .sdk()
             .direct_conversation_resolve(&DirectConversationResolveRequestBody {
@@ -1006,83 +1077,31 @@ pub async fn concurrent_requests_complete_priority_round() -> Result<()> {
                 },
             })
             .await?;
-        for (index, outcome) in [&alice_resolve, &bob_resolve].into_iter().enumerate() {
-            if let DirectConversationResolveResponseBody::CreationRequired {
-                next_founding_input,
-            } = outcome
-            {
-                ensure!(
-                    observed_founder.is_none_or(|founder| founder == index),
-                    "priority founder authority changed during current-material convergence"
-                );
-                observed_founder = Some(index);
-                let DirectConversationFoundingAuthorityEvidence::Human {
-                    contact_round_evidence,
-                } = &next_founding_input.founding_authority_evidence
-                else {
-                    bail!("priority founder received non-Contact DC authority");
-                };
-                ensure!(
-                    contact_round_evidence.contact_round_digest == alice_round.contact_round_digest,
-                    "priority founding material changed the accepted Contact round"
-                );
+        let mut pending = false;
+        for outcome in [&alice_resolve, &bob_resolve] {
+            match outcome {
+                DirectConversationResolveResponseBody::TemporarilyUnavailable { .. } => {
+                    pending = true
+                }
+                _ => {
+                    human_founding_evidence(outcome, &alice_round.contact_round_digest)?;
+                }
             }
         }
-        let temporary = matches!(
-            alice_resolve,
-            DirectConversationResolveResponseBody::TemporarilyUnavailable { .. }
-        ) || matches!(
-            bob_resolve,
-            DirectConversationResolveResponseBody::TemporarilyUnavailable { .. }
-        );
-        if !temporary {
-            break (alice_resolve, bob_resolve);
-        }
-        for outcome in [&alice_resolve, &bob_resolve] {
-            ensure!(
-                matches!(
-                    outcome,
-                    DirectConversationResolveResponseBody::CreationRequired { .. }
-                        | DirectConversationResolveResponseBody::AwaitingFounder { .. }
-                        | DirectConversationResolveResponseBody::TemporarilyUnavailable { .. }
-                ),
-                "priority reached an unexpected DC outcome: {outcome:?}"
-            );
+        if !pending {
+            assert_human_founding_inputs(
+                &alice_resolve,
+                &bob_resolve,
+                &alice_round.contact_round_digest,
+            )?;
+            break;
         }
         ensure!(
             Instant::now() < deadline,
-            "priority current material did not converge: Alice {alice_resolve:?}; Bob {bob_resolve:?}"
+            "priority current material did not converge"
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
-    };
-    let founder_material = match (&alice_resolve, &bob_resolve) {
-        (
-            DirectConversationResolveResponseBody::CreationRequired {
-                next_founding_input,
-            },
-            DirectConversationResolveResponseBody::AwaitingFounder { .. },
-        )
-        | (
-            DirectConversationResolveResponseBody::AwaitingFounder { .. },
-            DirectConversationResolveResponseBody::CreationRequired {
-                next_founding_input,
-            },
-        ) => next_founding_input,
-        _ => bail!(
-            "priority did not identify one DC founder: Alice {alice_resolve:?}; Bob {bob_resolve:?}"
-        ),
-    };
-    let DirectConversationFoundingAuthorityEvidence::Human {
-        contact_round_evidence,
-        ..
-    } = &founder_material.founding_authority_evidence
-    else {
-        bail!("priority founder received non-Contact DC authority");
-    };
-    ensure!(
-        contact_round_evidence.contact_round_digest == alice_round.contact_round_digest,
-        "priority DC founding input names another Contact round"
-    );
+    }
     tombstone_contact(&alice, &alice_row).await?;
     wait_contact(
         &alice,

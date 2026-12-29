@@ -201,6 +201,32 @@ fn operation_schema_document(
     Ok((identifier, document))
 }
 
+/// Check a typed result against its exact registered response fragment.
+/// This is a schema assertion, independent of native execution evidence.
+pub fn validate_operation_response(
+    operation: arkret_wire::ServiceOperationId,
+    response: &impl serde::Serialize,
+) -> Result<()> {
+    let reference = operation
+        .descriptor()
+        .response_schema_ref
+        .context("operation has no response schema")?;
+    let artifacts = arkret_schema_conformance::default_spec_artifacts_dir()
+        .context("operation schema artifacts are unavailable")?;
+    let (identifier, document) = operation_schema_document(&artifacts, reference)?;
+    let mut registry = arkret_schema_conformance::schema_registry_from_default_spec_artifacts()?
+        .context("schema registry absent")?;
+    let document_id = document["$id"]
+        .as_str()
+        .context("schema document id absent")?
+        .to_owned();
+    registry.register(document_id, document);
+    registry
+        .validate_value(&identifier, &serde_json::to_value(response)?)
+        .with_context(|| format!("invalid response for {operation}"))?;
+    Ok(())
+}
+
 pub fn validate_registered_schema_bindings() -> Result<()> {
     let obligations: Value = serde_json::from_str(OBLIGATIONS)?;
     let mut registry = arkret_schema_conformance::schema_registry_from_default_spec_artifacts()?

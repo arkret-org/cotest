@@ -53,7 +53,7 @@ durable Event;见 `models/private-objects.md` §2);notification 的 push fan-out
 
 ## Pre-conditions
 
-- alice 和 bob 的 DID 都通过 `POST /_coland/self/account/register` 注册过
+- alice 和 bob 的 DID 都通过 `POST /_arkret/gate/account/register` 注册过
 - alice 两台 device 各持一个有效 dev session token(`POST /_coland/gate/auth/dev-login`,actor 相同、
   `device_id` 不同 — 沿用 `identity/multi-device` Phase A 的 dev-login proxy)
 - bob 持有效 dev session token

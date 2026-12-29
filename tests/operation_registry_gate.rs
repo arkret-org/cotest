@@ -22,6 +22,61 @@ fn operation_selector_is_exact_versioned_and_route_bound() {
 }
 
 #[test]
+fn applet_selectors_require_the_right_resource_and_segment_count() {
+    use arkret_wire::ServiceOperationId;
+    for (selector, path, invalid) in [
+        (
+            ServiceOperationId::EdgeAppletProtocolResourceGetV1,
+            "/_arkret/edge/applets/protocols/slack",
+            "/_arkret/edge/applets/protocols/",
+        ),
+        (
+            ServiceOperationId::EdgeAppletRealmReadResolveV1,
+            "/_arkret/edge/applets/realms/team",
+            "/_arkret/edge/applets/realms/team/extra",
+        ),
+        (
+            ServiceOperationId::EdgeAppletThirdPartyLocationReadResolveV1,
+            "/_arkret/edge/applets/third-party-locations/resolve",
+            "/_arkret/edge/applets/third-party-locations",
+        ),
+    ] {
+        assert_eq!(
+            ServiceOperationId::from_http_request("GET", path),
+            Some(selector)
+        );
+        assert!(!selector.matches_http_request("POST", path));
+        assert!(!selector.matches_http_request("GET", invalid));
+    }
+}
+
+#[test]
+fn self_list_selectors_do_not_alias_each_other_or_account_mutations() {
+    use arkret_wire::ServiceOperationId;
+    let spaces = ServiceOperationId::SelfSpaceReadListV1;
+    let strands = ServiceOperationId::SelfStrandReadListV1;
+    for (selector, sibling, collection) in
+        [(spaces, strands, "spaces"), (strands, spaces, "strands")]
+    {
+        let path = format!("/_arkret/self/realms/r1/{collection}");
+        assert_eq!(
+            ServiceOperationId::from_http_request("GET", &path),
+            Some(selector)
+        );
+        assert!(!sibling.matches_http_request("GET", &path));
+        assert!(!selector.matches_http_request("GET", &path.replace("/r1/", "//")));
+    }
+    let dismiss = ServiceOperationId::SelfAccountDataEntryCommandDismissV1;
+    let path = "/_arkret/self/account-data/entries/dismiss";
+    assert_eq!(
+        ServiceOperationId::from_http_request("POST", path),
+        Some(dismiss)
+    );
+    assert!(!dismiss.matches_http_request("GET", path));
+    assert!(!dismiss.matches_http_request("POST", "/_arkret/self/account-data"));
+}
+
+#[test]
 fn openapi_operation_id_drift_fails() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let artifacts_root = temp.path().join("artifacts");

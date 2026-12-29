@@ -126,6 +126,11 @@ async fn run_realm_search_disclosure() {
         .await
         .unwrap()
         .expect("founder is an active member");
+    cotest::scenarios::native_operation_contracts::validate_operation_response(
+        arkret_wire::ServiceOperationId::SelfRealmContentReadSearchV1,
+        &founder_no_snippet_resp,
+    )
+    .expect("search result must satisfy the registered response schema");
     assert_eq!(founder_no_snippet_resp.matches.len(), 1);
     assert_eq!(
         founder_no_snippet_resp.matches[0].snippet, None,

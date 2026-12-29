@@ -46,7 +46,7 @@
 
 ## Pre-conditions
 
-- `alice` 和 `guest` 都通过 `POST /_coland/self/account/register` 注册过 (`ensureRegistered`)
+- `alice` 和 `guest` 都通过 `POST /_arkret/gate/account/register` 注册过 (`ensureRegistered`)
 - `alice` 持有有效 dev session token (`POST /_coland/gate/auth/dev-login`)
 - harness 已加载 spec fixture JSON,数据结构形如:
   ```json

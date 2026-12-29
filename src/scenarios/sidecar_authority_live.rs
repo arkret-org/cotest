@@ -358,7 +358,40 @@ async fn run_with_options(
         SidecarEnsureResponseBody::Committed { .. }
     ));
     let view = controller.client.sdk().sidecar_get(&sidecar_id).await?;
-    ensure!(view.main_strand_id == arkret_wire::StrandId::from_event_id(&main.event_id));
+    ensure!(
+        view.sidecar.id == sidecar_id
+            && view.sidecar.source_realm_id == realm
+            && view.sidecar.controller_account_id == controller.account
+            && view.main_strand_id == arkret_wire::StrandId::from_event_id(&main.event_id),
+        "{} returned the wrong private stream",
+        arkret_wire::ServiceOperationId::SELF_SIDECAR_RESOURCE_GET_V1
+    );
+    let query = arkret_wire::cursor::PageQuery {
+        limit: Some(1),
+        cursor: None,
+    };
+    let listed = controller
+        .client
+        .sdk()
+        .sidecar_page(Some(&realm), &query)
+        .await?;
+    ensure!(
+        !listed.has_more
+            && listed.next_cursor.is_none()
+            && listed.sidecars.len() == 1
+            && serde_json::to_value(&listed.sidecars[0])? == serde_json::to_value(&view)?,
+        "{} did not return exactly the controller's private stream",
+        arkret_wire::ServiceOperationId::SELF_SIDECAR_READ_LIST_V1
+    );
+    let hidden = outsider
+        .client
+        .sdk()
+        .sidecar_page(Some(&realm), &query)
+        .await?;
+    ensure!(
+        hidden.sidecars.is_empty() && !hidden.has_more && hidden.next_cursor.is_none(),
+        "source Realm membership disclosed another controller's Sidecar"
+    );
     ensure!(
         view.current_permissions
             .as_deref()

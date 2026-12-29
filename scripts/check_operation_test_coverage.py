@@ -72,18 +72,12 @@ RUST_OPERATION_CONSTANT_REFERENCE = re.compile(
 RUST_TEST_ATTRIBUTE = re.compile(
     r"#\[\s*(?:test|(?:tokio|async_std|actix_rt|sqlx)::test(?:\s*\([^]]*\))?|wasm_bindgen_test)\s*\]"
 )
-RUST_TEST_FUNCTION = re.compile(
-    r"^[ \t]*(?P<attrs>(?:\s*#\[[^\]]+\]\s*)+)"
-    r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(?P<name>[A-Za-z0-9_]+)"
-    r"[^\{;]*\{",
-    re.MULTILINE,
-)
 TS_TEST_START = re.compile(
     r"\b(?:test|it)(?:\.(?:only|skip|fixme))?\s*\(\s*"
     r"(?P<quote>['\"`])(?P<name>.*?)(?P=quote)",
 )
 ASSERTION_PATTERN = re.compile(
-    r"(?:assert(?:_eq|_ne|_matches)?!|matches!|expect_err|is_err\s*\(|"
+    r"(?:ensure!|assert(?:_eq|_ne|_matches)?!|matches!|expect_err|is_err\s*\(|"
     r"is_ok\s*\(|\bexpect\s*\(|\.to(?:Be|Equal|Match|Contain|Have|Throw)|"
     r"rejects\.|resolves\.|panic!)"
 )
@@ -353,32 +347,184 @@ def matching_brace(text: str, opening: int) -> int:
     return len(text)
 
 
-def rust_test_scopes(text: str) -> list[TestScope]:
-    scopes: list[TestScope] = []
-    for match in RUST_TEST_FUNCTION.finditer(text):
-        attrs = match.group("attrs")
-        if RUST_TEST_ATTRIBUTE.search(attrs) is None:
+# Keep offsets stable while distinguishing syntax from strings and comments.
+RUST_TOKEN = re.compile(
+    r'//[^\n]*|/\*|(?:b|c)?r(?P<hashes>\#*)"[\s\S]*?"(?P=hashes)|'
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\''
+)
+RUST_ITEM = re.compile(
+    r'(?P<attrs>(?:#\s*\[[^\]]*\]\s*)*)'
+    r'(?<!\w)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?'
+    r'(?P<kind>fn|mod)\s+(?P<name>\w+)(?:[^{;\[]|\[[^\]{}]*\])*\{'
+)
+RUST_CALL = re.compile(r'(?<![\w.:])((?:\w+::)*\w+)\s*(?:::\s*<[^;{}()]*>)?\s*\(')
+RUST_ORACLE = re.compile(r'\b(?:assert(?:_\w+)?|ensure|panic|bail)!|\bexpect(?:_\w+)?\s*\(')
+
+
+def rust_source(text: str) -> tuple[str, str]:
+    code = list(text)
+    literals = list(text)
+    offset = 0
+    while match := RUST_TOKEN.search(text, offset):
+        start, offset = match.span()
+        if match[0] == '/*':
+            depth = 1
+            for token in re.finditer(r'/\*|\*/', text[offset:]):
+                depth += 1 if token[0] == '/*' else -1
+                if not depth:
+                    offset += token.end()
+                    break
+            else:
+                offset = len(text)
+        blank = re.sub(r'[^\n]', ' ', text[start:offset])
+        code[start:offset] = blank
+        if match[0].startswith('/'):
+            literals[start:offset] = blank
+    return ''.join(code), ''.join(literals)
+
+
+def rust_items(code: str, test_file: bool):
+    """Only direct tests, test modules and dedicated test trees can own references."""
+    stack = []
+    pairs = {}
+    for token in re.finditer(r'[{}]', code):
+        if token[0] == '{':
+            stack.append(token.start())
+        elif stack:
+            pairs[stack.pop()] = token.end()
+    modules = []
+    for item in RUST_ITEM.finditer(code):
+        end = pairs.get(item.end() - 1)
+        if not end:
             continue
-        opening = text.find("{", match.start(), match.end())
-        if opening < 0:
+        while modules and modules[-1][0] <= item.start():
+            modules.pop()
+        attrs = item['attrs']
+        enabled = test_file or (modules and modules[-1][2]) or re.search(
+            r'#\[\s*cfg\s*\(\s*test\s*\)\s*\]', attrs)
+        if item['kind'] == 'mod':
+            modules.append((end, item['name'], bool(enabled)))
             continue
-        scopes.append(
-            TestScope(
-                name=match.group("name"),
-                kind="rust_test",
-                start=match.start(),
-                end=matching_brace(text, opening),
-                line=text.count("\n", 0, match.start()) + 1,
+        test = RUST_TEST_ATTRIBUTE.search(attrs)
+        if test or enabled:
+            yield tuple(m[1] for m in modules), TestScope(
+                item['name'], 'rust_test' if test else 'rust_helper',
+                item.start(), end, code.count('\n', 0, item.start()) + 1,
             )
-        )
-    return scopes
 
 
-def typescript_test_scopes(text: str) -> list[TestScope]:
-    starts = list(TS_TEST_START.finditer(text))
+def rust_test_scopes(text: str) -> list[TestScope]:
+    return [scope for _, scope in rust_items(rust_source(text)[0], False)
+            if scope.kind == 'rust_test']
+
+
+def rust_test_graph(paths):
+    """Resolve unambiguous direct calls, including cotest::scenarios test wrappers."""
+    files = {}
+    functions = {}
+    ambiguous = set()
+    for path in sorted(paths):
+        relative = relative_path(path)
+        parts = Path(relative).with_suffix('').parts
+        dedicated = ('tests' in parts[:-1] or path.name in {'tests.rs', 'contract_tests.rs'}
+                     or relative.startswith(('cotest/src/scenarios/', 'cotest/src/conformance/',
+                                              'cotest/crates/inkson-client-tests/src/')))
+        module = parts[:-1] if parts[-1] in ('mod', 'main', 'lib') else parts
+        original = read_source_text(path)
+        code, literals = rust_source(original)
+        scopes = []
+        files[path] = (code, literals, scopes, original)
+        imports = set(re.findall(r'(?m)^use\s+super::(\w+)\s*;', code))
+        constants = {}
+        if dedicated:
+            for item in re.finditer(r'(?m)^(?:pub(?:\([^)]*\))?\s+)?const\s+(\w+)\s*:[^=]+=\s*[^;]+;', code):
+                name = item[1]
+                constants[name] = TestScope(name, 'rust_constant', item.start(), item.end(),
+                                            code.count('\n', 0, item.start()) + 1)
+        for nested, scope in rust_items(code, dedicated):
+            key = (*module, *nested, scope.name)
+            if key in functions:
+                ambiguous.add(key)
+            body = code[code.index('{', scope.start, scope.end):scope.end]
+            calls = set()
+            if not nested and constants:
+                for name in set(re.findall(r'\b[A-Z][A-Z0-9_]*\b', body)) & constants.keys():
+                    constant = (*module, name)
+                    functions[constant] = (path, constants[name], set(), False)
+                    calls.add(constant)
+            targets = [m[1] for m in RUST_CALL.finditer(body)]
+            targets.extend(re.findall(r'\bheap_future\(\s*((?:\w+::)*\w+)\s*\)', body))
+            for target in targets:
+                names = target.split('::')
+                base = key[:-1]
+                if names[0] in ('cotest', 'crate') and parts[0] == 'cotest' and len(names) > 1:
+                    if names[0] == 'crate' and parts[1] != 'src':
+                        continue
+                    base = ('cotest', 'src')
+                    names.pop(0)
+                elif not nested and names[0] in imports:
+                    base = base[:-1]
+                elif names[0] == 'self':
+                    names.pop(0)
+                while names and names[0] == 'super' and base:
+                    base = base[:-1]
+                    names.pop(0)
+                calls.add((*base, *names))
+            functions[key] = (path, scope, calls, bool(RUST_ORACLE.search(body)))
+    roots = {}
+    for key, (path, scope, _, _) in functions.items():
+        if scope.kind != 'rust_test' or key in ambiguous:
+            continue
+        visited = set()
+        pending = [key]
+        while pending:
+            node = pending.pop()
+            if node in visited or node in ambiguous or node not in functions:
+                continue
+            visited.add(node)
+            pending.extend(functions[node][2])
+        if any(functions[node][3] for node in visited):
+            for node in visited:
+                roots.setdefault(node, (relative_path(path), scope.name))
+    provenance = {}
+    for key, (path, scope, _, _) in functions.items():
+        if key in roots:
+            files[path][2].append(scope)
+        if scope.kind != 'rust_test' and key in roots:
+            provenance[path, scope] = roots[key]
+    return files, provenance
+
+
+TS_TOKEN = re.compile(
+    r"""//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\x60(?:\\.|[^\x60\\])*\x60"""
+)
+
+
+def typescript_source(text: str) -> tuple[str, str]:
+    """Preserve offsets, masking comments for evidence and strings for code."""
+    def blank(match):
+        return re.sub(r'[^\n]', ' ', match[0])
+
+    return (TS_TOKEN.sub(blank, text),
+            TS_TOKEN.sub(lambda m: blank(m) if m[0].startswith('/') else m[0], text))
+
+
+def typescript_test_scopes(text: str, code: str | None = None) -> list[TestScope]:
+    if code is None:
+        code, text = typescript_source(text)
+    starts = [m for m in TS_TEST_START.finditer(text) if code[m.start()] != ' ']
     scopes: list[TestScope] = []
     for index, match in enumerate(starts):
-        end = starts[index + 1].start() if index + 1 < len(starts) else len(text)
+        limit = starts[index + 1].start() if index + 1 < len(starts) else len(text)
+        if re.match(r'(?:it|test)\.(?:skip|fixme)\b', code[match.start():match.end()]):
+            continue
+        callback = re.search(r'=>\s*\{', code[match.end():limit])
+        if not callback:
+            continue
+        opening = match.end() + callback.end() - 1
+        end = min(limit, matching_brace(code, opening))
+        if not ASSERTION_PATTERN.search(code[opening:end]):
+            continue
         scopes.append(
             TestScope(
                 name=match.group("name"),
@@ -436,8 +582,11 @@ def responsibility_for(layer: str, path: str, scope_name: str, scope_text: str) 
     explicit = EXPLICIT_RESPONSIBILITY.search(scope_text)
     if explicit is not None:
         return explicit.group(1)
+    if path.endswith("/tests/operation_registry_gate.rs"):
+        return "protocol_kat"
     lowered = f"{path} {scope_name}".lower()
-    if path.endswith("/storage/src/contract_tests.rs") or "/storage-postgres/" in path:
+    if (path.endswith(("/tests/realm_search_disclosure.rs", "/storage/src/contract_tests.rs"))
+            or "/storage-postgres/" in path):
         return "storage_parity"
     if any(token in lowered for token in FAULT_KEYWORDS):
         return "fault_recovery"
@@ -478,10 +627,6 @@ def classify_non_registry_literal(
     ):
         return "synthetic_registry_fixture"
     return None
-
-
-def source_scopes(path: Path, text: str) -> list[TestScope]:
-    return rust_test_scopes(text) if path.suffix == ".rs" else typescript_test_scopes(text)
 
 
 def sdk_operation_symbols(text: str, operation_ids: set[str]) -> dict[str, str]:
@@ -558,15 +703,39 @@ def evidence_from_file(
     path: Path,
     operation_ids: set[str],
     constants: dict[str, str],
+    graph=None,
+    pending=None,
+    routes=None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    text = read_source_text(path)
-    scopes = source_scopes(path, text)
+    if path.suffix == ".rs":
+        files, provenance = graph or rust_test_graph([path])
+        code, source, scopes, text = files[path]
+    else:
+        text = read_source_text(path)
+        code, source = typescript_source(text)
+        scopes = typescript_test_scopes(source, code)
     path_text = relative_path(path)
     grouped: dict[tuple[str, str, int], dict[str, Any]] = {}
     classified_non_registry: list[dict[str, Any]] = []
     unknown_literals: list[dict[str, Any]] = []
 
-    for token, start, end in operation_references(text, path.suffix, constants):
+    references = operation_references(source, path.suffix, {})
+    if path.suffix == ".rs":
+        references.extend(operation_references(code, ".rs", constants))
+    if routes and path.suffix == ".rs":
+        # Only direct request builders with a literal first argument. Ignore
+        # snippets embedded in source-scanner fixtures and documentation.
+        for request in re.finditer(
+            r'\.(get|post|put|delete|patch|head)\(\s*(?:\w+\.url\(\s*)?'
+            r'(?:&?format!\(\s*)?"(/_arkret/[^"\\?]+)(?:\?[^"\\]*)?"', source
+        ):
+            if code[request.start()] != ".":
+                continue
+            route = re.sub(r'\{[^{}]*\}', '{}', request[2])
+            token = routes.get(f"{request[1].upper()} {route}")
+            if token:
+                references.append((token, *request.span(2)))
+    for token, start, end in sorted(references, key=lambda ref: ref[1]):
         line = text.count("\n", 0, start) + 1
         if text[text.rfind("\n", 0, start) + 1 : start].lstrip().startswith("//"):
             continue
@@ -595,6 +764,10 @@ def evidence_from_file(
                 classified_non_registry.append(item)
             continue
 
+        if scope.kind == "module_helper":
+            if pending is not None:
+                pending.append(dict(operation_id=token, file=path_text, line=line))
+            continue
         key = (token, scope.name, scope.line)
         current = grouped.get(key)
         if current is not None:
@@ -616,6 +789,9 @@ def evidence_from_file(
             ),
             **fingerprints,
         }
+        if scope.kind in ("rust_constant", "rust_helper"):
+            owner, name = provenance[path, scope]
+            grouped[key]["called_by"] = dict(file=owner, test=name)
     return list(grouped.values()), classified_non_registry, unknown_literals
 
 
@@ -642,7 +818,7 @@ def duplicate_candidates(evidence: list[dict[str, Any]]) -> list[dict[str, Any]]
     groups: dict[tuple[str, str, str, str, str], list[dict[str, Any]]] = {}
     for item in evidence:
         assertion = item["assertion_sha256"]
-        if item["scope_kind"] == "module_helper" or assertion is None:
+        if item["scope_kind"] not in ("rust_test", "typescript_test") or assertion is None:
             continue
         key = (
             item["operation_id"],
@@ -719,6 +895,11 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
         constants_bytes = read_source_bytes(constants_path)
         constants = sdk_operation_symbols(constants_bytes.decode("utf-8"), set(operations))
 
+        routes = {}
+        for token, row in operations.items():
+            route = re.sub(r'\{[^{}]*\}', '{}', row.get("http") or "")
+            if route:
+                routes[route] = token if route not in routes else None
         layer_sources = discover_layer_sources(root)
         assigned_files = {
             path.resolve(): layer.name
@@ -728,12 +909,14 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
         all_evidence: list[dict[str, Any]] = []
         classified_non_registry: list[dict[str, Any]] = []
         unknown_literals: list[dict[str, Any]] = []
+        pending = []
         layer_metadata: dict[str, Any] = {}
         for layer in layer_sources:
             layer_evidence: list[dict[str, Any]] = []
+            graph = rust_test_graph(p for p in layer.files if p.suffix == ".rs")
             for path in layer.files:
                 evidence, classified, unknown = evidence_from_file(
-                    layer.name, path, set(operations), constants
+                    layer.name, path, set(operations), constants, graph, pending, routes
                 )
                 layer_evidence.extend(evidence)
                 classified_non_registry.extend(classified)
@@ -822,6 +1005,13 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
             },
             "closure": {
                 "covered_operation_count": len(covered_operations),
+                "unattributed_helper_refs": sorted(
+                    pending, key=lambda row: (row["file"], row["line"], row["operation_id"])
+                ),
+                "registry_gate_only_operation_ids": sorted(covered_operations - {
+                    row["operation_id"] for row in all_evidence
+                    if not row["file"].endswith("/tests/operation_registry_gate.rs")
+                }),
                 "uncovered_operation_ids": sorted(set(operations) - covered_operations),
                 "unknown_test_files": [],
                 "unknown_operation_literals": [],
@@ -854,26 +1044,32 @@ def serialized(value: Any) -> str:
 
 
 def coverage_baseline(report: dict[str, Any]) -> dict[str, list[str]]:
-    return {"allowed_uncovered_operation_ids": report["closure"]["uncovered_operation_ids"]}
+    return {
+        "allowed_uncovered_operation_ids": report["closure"]["uncovered_operation_ids"],
+        "registry_gate_only_operation_ids": report["closure"]["registry_gate_only_operation_ids"],
+    }
 
 
 def validate_coverage_baseline(report: dict[str, Any], path: Path) -> None:
     baseline = load_json(path)
-    field = "allowed_uncovered_operation_ids"
-    allowed = baseline.get(field) if isinstance(baseline, dict) else None
-    if (not isinstance(allowed, list) or set(baseline) != {field}
-            or not all(isinstance(item, str) for item in allowed)
-            or allowed != sorted(set(allowed))):
+    expected = coverage_baseline(report)
+    if not isinstance(baseline, dict) or set(baseline) != set(expected):
         raise ValueError(f"invalid operation coverage baseline: {path}")
-    uncovered = set(coverage_baseline(report)[field])
-    approved = set(allowed)
-    regressions = sorted(uncovered - approved)
-    stale = sorted(approved - uncovered)
     errors = []
-    if regressions:
-        errors.append(f"operations lost coverage or lack an approved gap: {', '.join(regressions)}")
-    if stale:
-        errors.append(f"coverage exemptions without a current gap: {', '.join(stale)}")
+    for field, lost, stale in (
+        ("allowed_uncovered_operation_ids",
+         "operations lost coverage or lack an approved gap", "coverage exemptions without a current gap"),
+        ("registry_gate_only_operation_ids",
+         "operations with only registry evidence", "stale registry-only entries"),
+    ):
+        approved = baseline[field]
+        if (not isinstance(approved, list) or not all(isinstance(item, str) for item in approved)
+                or approved != sorted(set(approved))):
+            raise ValueError(f"invalid operation coverage baseline: {path}")
+        for message, difference in ((lost, set(expected[field]) - set(approved)),
+                                    (stale, set(approved) - set(expected[field]))):
+            if difference:
+                errors.append(f"{message}: {', '.join(sorted(difference))}")
     if errors:
         raise ValueError("\n".join(errors))
 
@@ -900,6 +1096,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"operation coverage check failed: {error}", file=sys.stderr)
             return 1
         print(f"checked {args.output}")
+        for operation in report["closure"]["registry_gate_only_operation_ids"]:
+            print(f"registry selectors only: {operation}")
     else:
         args.output.write_bytes(serialized(coverage_baseline(report)).encode("utf-8"))
         print(f"generated {args.output}")

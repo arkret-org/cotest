@@ -34,7 +34,7 @@
 
 ## Pre-conditions
 
-- alice 通过 `POST /_coland/self/account/register` 注册 (与现有 `ensureRegistered` 行为一致)
+- alice 通过 `POST /_arkret/gate/account/register` 注册 (与现有 `ensureRegistered` 行为一致)
 - alice 持有有效 dev session token (`POST /_coland/gate/auth/dev-login`)
 - alice 的 browser context 通过 `inkson.config.v1` localStorage 注入 server_url + account_did + device_id + session_credential
 - coland 配置中启用了 `extensions.mimi_interop = true` (extension profile);如果未启用,整个 spec 应该跳过而非失败

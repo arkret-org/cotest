@@ -1,8 +1,8 @@
 {
-  "allowed_uncovered_operation_ids": [
-    "ak.self.account.current_principal.resource.get.v1",
-    "ak.self.invite_locator.command.revoke.v1",
-    "ak.self.sidecar.read.list.v1",
-    "ak.self.sidecar.resource.get.v1"
+  "allowed_uncovered_operation_ids": [],
+  "registry_gate_only_operation_ids": [
+    "ak.edge.applet.protocol.resource.get.v1",
+    "ak.edge.applet.realm.read.resolve.v1",
+    "ak.edge.applet.third_party_location.read.resolve.v1"
   ]
 }

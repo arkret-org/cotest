@@ -92,10 +92,12 @@ it does not prevent Coland from compiling independently.
 
 ## Operation coverage inventory
 
-`operation-test-coverage.json` records the allowed uncovered operation IDs. The
-check scans current sibling sources for coverage regressions, unknown operations
-and API-only boundary violations. A detailed report with source locations can
-be written to the ignored artifacts directory:
+`operation-test-coverage.json` tracks uncovered operations and operations with
+evidence only in the registry selector tests separately. The check rejects new
+gaps, stale entries, unknown operations and API selection drift. Static evidence
+does not establish successful service execution. The detailed report links
+reachable Rust helpers to their calling tests and lists unattributed references
+separately. Write it to the ignored artifacts directory with the second command.
 
 ```sh
 python scripts/check_operation_test_coverage.py --check

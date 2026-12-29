@@ -144,7 +144,9 @@ async fn manageable(holder: &TestActorClient) -> Result<Vec<InviteLocatorListEnt
 
 pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -> Result<()> {
     let issue_path = "/_arkret/self/invite-locators";
-    let revoke_path = "/_arkret/self/invite-locators/revoke";
+    let revoke_path = arkret_wire::ServiceOperationId::SelfInviteLocatorCommandRevokeV1
+        .descriptor()
+        .http_path;
     let hint = PrincipalLocatorDisplayHint {
         display_name_hint: Some("Cotest locator".into()),
         avatar_blob_ref: None,

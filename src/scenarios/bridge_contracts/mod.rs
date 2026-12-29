@@ -1,7 +1,7 @@
 //! Bridge-contract scenarios.
 //!
 //! Each submodule is single-responsibility:
-//! - [`discovery`] — `/_coland/gate/auth/bridge/describe` smoke check
+//! - [`discovery`] — `/_arkret/describe` smoke check
 //!   (`principal_bridge_contracts_are_discoverable`). Push-gateway discovery is canonical
 //!   `ServiceDescribe` and is covered by the push conformance suite.
 //! - [`session_grant`] — coauth-backed session-grant presentation support

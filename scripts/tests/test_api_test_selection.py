@@ -50,6 +50,19 @@ class ApiTestSelectionTests(unittest.TestCase):
     def test_current_selection(self) -> None:
         selection.validate_repository(self.root)
 
+    def test_mixed_file_cannot_hide_request_cases_or_duplicate_known_titles(self):
+        path = "cotest/e2e/tests/browser-flow.spec.ts"
+        source = "test('ui', async ({ page }) => {});\n"
+        api = "test(// contract\n 'api', async ({ request: http, }, info) => {});\n"
+        self.write(path, source + api)
+        self.assertIn("new request-only case", selection.validation_errors(self.root)[0])
+        self.write("cotest/config/request-only-cases.json", json.dumps({path: ["api"]}))
+        selection.validate_repository(self.root)
+        self.write(path, source + api + api)
+        self.assertIn("new request-only case", selection.validation_errors(self.root)[0])
+        self.write(path, source)
+        self.assertIn("stale request-only entry", selection.validation_errors(self.root)[0])
+
     def test_requires_runnable_selectors_and_registered_operations(self) -> None:
         for field, value in (("symbol", "absent"), ("operation_ids", ["ak.unknown.v1"]),
                              ("environment", "other")):
