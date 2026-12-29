@@ -1158,6 +1158,7 @@ export class JointUserPage {
       { message: "invite target input must preserve the exact private material" }).toBe(true);
     // Contact rows can still move the modal between pointer down and up.
     // Activate the real button once and require its command receipt.
+    await this.page.bringToFront();
     const send = invite.locator(".send-invite-button");
     await expect(send).toBeEnabled();
     await send.press("Enter");

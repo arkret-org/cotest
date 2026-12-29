@@ -150,6 +150,9 @@ test.describe("workflow: kanban week-in-review", () => {
       expect(boardCreate?.event_id, "Board create is an accepted Event").toMatch(/^ak:event:/);
 
       for (const columnName of [todayList, doingList, doneList]) {
+        // Sync may finish after the Board is accepted. Handle any newly
+        // visible account prompt before opening the menu, never replay a write.
+        await patPage.dismissPassiveBlockingPrompts();
         await addBoardList(patPage.page, columnName);
         await expect(
           patPage.page.locator(".kanban-column").filter({ hasText: columnName }),

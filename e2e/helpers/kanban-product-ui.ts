@@ -138,7 +138,39 @@ export async function addBoardList(page: Page, title: string): Promise<Locator> 
   const [, , realmId, , boardId] = decodeURIComponent(new URL(page.url()).pathname).split("/");
   const composer = page.locator(".board-list-compose");
   const trigger = page.locator(".board-toolbar-add-list .sapid-popover-trigger");
-  if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
+  if (await trigger.getAttribute("aria-expanded") !== "true") {
+    try {
+      await trigger.click();
+    } catch (error) {
+      // Collect fixed categories only. Never retain the DOM, labels, drafts or pointer coordinates.
+      try {
+        const hit = await trigger.evaluateAll(elements => {
+          const first = elements[0];
+          const box = first?.getBoundingClientRect();
+          const top = box && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return {
+            singleTrigger: elements.length === 1,
+            firstList: Boolean(document.querySelector(".board-first-list")),
+            triggerHasArea: Boolean(box && box.width > 0 && box.height > 0),
+            triggerInert: Boolean(first?.closest("[inert]")),
+            triggerDisabled: Boolean(first?.matches(':disabled, [aria-disabled="true"]')),
+            centerInViewport: Boolean(top),
+            centerHitsTrigger: Boolean(top && first?.contains(top)),
+            centerHitsDialog: Boolean(top?.closest('[role="dialog"], dialog')),
+            centerHitsMenu: Boolean(top?.closest('.board-toolbar-popover, .realm-row-actions-panel, [role="menu"]')),
+          };
+        });
+        const visible = (name: string) => page.getByRole("dialog", { name, exact: true }).isVisible();
+        const setup = await visible("Set up your recovery key");
+        const backup = await visible("Back up encrypted history");
+        const restore = await visible("Restore encryption keys");
+        console.warn("[board-list-trigger]", JSON.stringify({ ...hit, setup, backup, restore }));
+      } catch {
+        console.warn("[board-list-trigger] observation unavailable");
+      }
+      throw error;
+    }
+  }
   const input = composer.getByRole("textbox");
   const submit = composer.locator(".add-column-button");
   await expect(composer).toBeVisible();
