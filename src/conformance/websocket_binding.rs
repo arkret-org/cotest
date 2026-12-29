@@ -32,9 +32,8 @@ use arkret_signatures::websocket_auth::{
 };
 use arkret_wire::WebOrigin;
 use arkret_wire::websocket_binding::{
-    WEBSOCKET_AUTH_REPLAY_CONTEXT, WEBSOCKET_AUTHENTICATION_DEADLINE_MS,
-    WEBSOCKET_HARD_MAX_FRAME_BYTES, WebSocketChallengeRecord, WebSocketCloseCode,
-    WebSocketDpopProof, WebSocketOperationId,
+    WEBSOCKET_AUTHENTICATION_DEADLINE_MS, WEBSOCKET_HARD_MAX_FRAME_BYTES, WebSocketChallengeRecord,
+    WebSocketCloseCode, WebSocketDpopProof, WebSocketOperationId,
 };
 use ed25519_dalek::SigningKey;
 use serde::Deserialize;
@@ -504,13 +503,6 @@ fn run_dpop_kat<'a>(fixture: &'a WebSocketBindingFixture, env: &SchemaEnv) -> Re
     if kat.expected != "accepted" {
         bail!("{FIXTURE} dpop_kat must be the accepted known answer");
     }
-    if arkret_wire::ProofContextId::from_wire(WEBSOCKET_AUTH_REPLAY_CONTEXT).is_some() {
-        bail!(
-            "{FIXTURE} dpop_kat replay namespace `{}` is a registered proof context; the replay \
-             ledger namespace must not be confusable with a proof binding context",
-            WEBSOCKET_AUTH_REPLAY_CONTEXT
-        );
-    }
     if kat.challenge_state.key != [kat.connection_nonce.clone(), kat.nonce.clone()] {
         bail!("{FIXTURE} challenge_state key must be (connection_nonce, nonce)");
     }
@@ -612,14 +604,11 @@ fn run_dpop_kat<'a>(fixture: &'a WebSocketBindingFixture, env: &SchemaEnv) -> Re
             bail!("unexpected WebSocket challenge decision at {elapsed_ms}ms");
         }
     }
-    if verified.replay_ledger_key.as_triple().as_slice()
-        != [
-            kat.cnf_jkt.as_str(),
-            kat.decoded["claims"]["jti"]
+    if verified.replay_ledger_key.cnf_jkt != kat.cnf_jkt
+        || verified.replay_ledger_key.jti
+            != kat.decoded["claims"]["jti"]
                 .as_str()
-                .ok_or_else(|| anyhow!("missing KAT jti"))?,
-            WEBSOCKET_AUTH_REPLAY_CONTEXT,
-        ]
+                .ok_or_else(|| anyhow!("missing KAT jti"))?
     {
         bail!("dpop_kat replay ledger key drifted from the fixture");
     }

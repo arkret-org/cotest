@@ -26,6 +26,7 @@ const PAYLOAD_SCHEMA_REF: &str =
 struct FixtureRoot {
     runner: Runner,
     covers_vectors: Vec<String>,
+    security_evidence: Vec<cotest_suite_evidence::SecurityEvidenceRow>,
     account_data_key: String,
     cases: Vec<Value>,
     schema_validation_cases: Vec<SchemaValidationCase>,
@@ -166,8 +167,17 @@ fn spec_artifacts_root() -> PathBuf {
 
 fn load_fixture() -> Result<FixtureRoot> {
     let path = spec_artifacts_root().join("fixtures").join(FIXTURE);
-    serde_json::from_slice(&std::fs::read(&path)?)
-        .with_context(|| format!("parse fixture {}", path.display()))
+    let bytes = std::fs::read(&path)?;
+    let fixture: FixtureRoot = serde_json::from_slice(&bytes)
+        .with_context(|| format!("parse fixture {}", path.display()))?;
+    cotest_suite_evidence::verify_security_bindings(
+        FIXTURE,
+        &serde_json::from_slice(&bytes)?,
+        &fixture.security_evidence,
+        &fixture.covers_vectors,
+        &[("AK-NC-023", VECTOR_ID)],
+    )?;
+    Ok(fixture)
 }
 
 fn required<'a>(value: &'a Value, field: &str) -> Result<&'a Value> {

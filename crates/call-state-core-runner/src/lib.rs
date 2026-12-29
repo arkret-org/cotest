@@ -83,6 +83,7 @@ const EDGES: &[(&str, &str)] = &[
 struct FixtureRoot {
     runner: Runner,
     covers_vectors: Vec<String>,
+    security_evidence: Vec<cotest_suite_evidence::SecurityEvidenceRow>,
     cases: Vec<FixtureCase>,
 }
 
@@ -145,8 +146,32 @@ fn artifacts_root() -> PathBuf {
 
 fn load_fixture() -> Result<FixtureRoot> {
     let path = artifacts_root().join("fixtures").join(FIXTURE);
-    serde_json::from_slice(&std::fs::read(&path)?)
-        .with_context(|| format!("parse fixture {}", path.display()))
+    let bytes = std::fs::read(&path)?;
+    let fixture: FixtureRoot = serde_json::from_slice(&bytes)
+        .with_context(|| format!("parse fixture {}", path.display()))?;
+    cotest_suite_evidence::verify_security_bindings(
+        FIXTURE,
+        &serde_json::from_slice(&bytes)?,
+        &fixture.security_evidence,
+        &fixture.covers_vectors,
+        &[
+            ("AK-NC-021", "ak.vector.call_state.transition_matrix.v1"),
+            ("AK-NC-021", "ak.vector.call_state.terminal_absorbing.v1"),
+            (
+                "AK-NC-021",
+                "ak.vector.call_state.replay_same_state_noop.v1",
+            ),
+            (
+                "AK-NC-021",
+                "ak.vector.call_state.ordered_competing_transitions.v1",
+            ),
+            (
+                "AK-NC-021",
+                "ak.vector.call_state.participant_binding_invalid.v1",
+            ),
+        ],
+    )?;
+    Ok(fixture)
 }
 
 fn operation(kind: EventKind, payload: Value, sequence: u64) -> ProjectedEventOperation {

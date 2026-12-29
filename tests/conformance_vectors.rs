@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Result, anyhow, bail};
 use arkret_event_draft::EventPayloadExt;
 use cotest::conformance::{
-    ALL_AGENT_VECTOR_IDS, ALL_CALL_SIGNAL_VECTOR_IDS, ALL_CALL_STATE_MEDIA_LIFECYCLE_VECTOR_IDS,
-    ALL_CURSOR_VECTOR_IDS, ALL_HANDLE_CLAIM_REJECTION_VECTOR_IDS, ALL_MEDIA_BINDING_VECTOR_IDS,
+    ALL_AGENT_VECTOR_IDS, ALL_CALL_STATE_MEDIA_LIFECYCLE_VECTOR_IDS, ALL_CURSOR_VECTOR_IDS,
+    ALL_HANDLE_CLAIM_REJECTION_VECTOR_IDS, ALL_MEDIA_BINDING_VECTOR_IDS,
     ALL_MEMBER_IDENTITY_VECTOR_IDS, ALL_MEMBER_ROSTER_VECTOR_IDS, ALL_MENTION_RENDERING_VECTOR_IDS,
     ALL_OBJECT_ADDRESSING_VECTOR_IDS, ALL_PRESENCE_SIGNAL_VECTOR_IDS,
     ALL_PRIMARY_HANDLE_VECTOR_IDS, ALL_SIDECAR_VECTOR_IDS, load_local_fixture_value,
@@ -173,12 +173,17 @@ fn protocol_time_tolerance_layered_boundaries() -> Result<()> {
     use arkret_identifiers::ProtocolTimeToleranceScenario as Rule;
     let at = |ms| Timestamp::from_millisecond(ms).unwrap();
     let cut = at(100_999);
-    let fast = at(155_999);
-    assert!(!Rule::HttpSignature.accepts_at(fast, cut));
-    assert!(!Rule::Dpop.accepts_at(fast, cut));
-    assert!(Rule::ChallengeProof.accepts_at(fast, cut));
-    assert!(Rule::HttpSignature.accepts_at(at(130_999), cut));
-    assert!(!Rule::HttpSignature.accepts_at(at(131_000), cut));
+    for rule in [Rule::HttpSignature, Rule::Dpop, Rule::ChallengeProof] {
+        assert!(rule.accepts_at(at(130_999), cut));
+        assert!(!rule.accepts_at(at(131_000), cut));
+        assert!(!rule.accepts_at(at(155_999), cut));
+    }
+    // HTTP signatures and DPoP compare epoch seconds. Challenges compare milliseconds.
+    let whole_second = at(100_000);
+    let over = at(130_001);
+    assert!(Rule::HttpSignature.accepts_at(over, whole_second));
+    assert!(Rule::Dpop.accepts_at(over, whole_second));
+    assert!(!Rule::ChallengeProof.accepts_at(over, whole_second));
 
     // Issuer is slow by 9 seconds. A one-second transfer reaches E exactly.
     for (offset, delay, ok) in [(-9000, 999, true), (-9000, 1000, false), (-10001, 0, false)] {
@@ -389,7 +394,8 @@ fn mls_governance_binding_named_suite_executes_all_top_cases() -> Result<()> {
         execution.entrypoint,
         "ak.suite.mls.governance_binding_closure.v1"
     );
-    assert_eq!(execution.cases.len(), 5);
+    execution
+        .assert_complete_against(&cotest::conformance::load_fixture_value(execution.fixture)?)?;
     assert!(execution.cases.iter().all(|case| case.assertions > 0));
     Ok(())
 }
@@ -675,7 +681,7 @@ fn media_binding_vector_suite_runs_clean() -> Result<()> {
 // ─── webrtc-signaling.md §5 — ak.call.signal receiver vectors ──────────────
 //
 // signal_kind enum on the decrypted plaintext (rejects retired
-// offer/ice/device_change) + per-(realm, call, actor, device) sequence monotonicity
+// ack/ice/device_change) + per-(realm, call, actor, device) sequence monotonicity
 // + a REAL ed25519 round-trip under the `ak.signal_proof.v1` transcript +
 // outer-header metadata minimisation, the class TTL ceiling, and SDK-backed
 // closed plaintext schema rejection.
@@ -683,7 +689,6 @@ fn media_binding_vector_suite_runs_clean() -> Result<()> {
 #[test]
 fn call_signal_receiver_vector_suite_runs_clean() {
     run_call_signal_vector_suite().expect("call-signal receiver vectors must pass");
-    assert_eq!(ALL_CALL_SIGNAL_VECTOR_IDS.len(), 5);
 }
 
 // ─── profiles-presence.md §3 — presence receiver vectors ───────────────────
@@ -800,8 +805,6 @@ fn cursor_vector_suite_runs_clean() {
 #[test]
 fn member_identity_vector_suite_runs_clean() {
     run_member_identity_vector_suite().expect("member-identity vectors must pass");
-    // R3.2: VECT-MID-1..7 + VECT-COT-8 (handle_field_forbidden).
-    assert_eq!(ALL_MEMBER_IDENTITY_VECTOR_IDS.len(), 8);
 }
 
 // ─── R3.1 / VECT-ROST-1..3 — sync member roster vectors ───────────────────
@@ -880,7 +883,7 @@ fn vect_cot_vector_registry_is_mechanically_complete() {
         );
         for id in ids {
             assert!(
-                id.starts_with("ak.cotest_vector."),
+                id.starts_with("cotest.vector."),
                 "{label} id must use cotest-local vector namespace unless it is registered in vector-registry.json: {id}"
             );
             assert!(seen.insert(*id), "duplicate conformance vector id: {id}");
@@ -1032,13 +1035,6 @@ fn test_5_recovery_policy_fixture_state_machine_shape() -> Result<()> {
 #[test]
 fn test_6_internationalized_identifier_profiles_and_collision_scope() -> Result<()> {
     cotest::conformance::run_privacy_security_fixture_suite()
-}
-
-// ─── R3.1 / TEST-7 — `ak.member.identity.update` end-to-end ───────────────
-
-#[test]
-fn test_7_cx_member_identity_update_replacement_shape() -> Result<()> {
-    cotest::conformance::run_member_identity_vector_suite()
 }
 
 // ─── R3.1 / TEST-8 — Handle rename round-trip ──────────────────────────────

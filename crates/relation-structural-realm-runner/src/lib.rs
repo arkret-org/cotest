@@ -23,6 +23,7 @@ pub const FIXTURE: &str = "relation-structural-realm-fixture.json";
 struct FixtureRoot {
     runner: Runner,
     covers_vectors: Vec<String>,
+    security_evidence: Vec<cotest_suite_evidence::SecurityEvidenceRow>,
     authority: String,
     cases: Vec<Value>,
     schema_cases: Vec<Value>,
@@ -114,8 +115,20 @@ fn spec_artifacts_root() -> PathBuf {
 
 fn load_fixture() -> Result<FixtureRoot> {
     let path = spec_artifacts_root().join("fixtures").join(FIXTURE);
-    serde_json::from_slice(&std::fs::read(&path)?)
-        .with_context(|| format!("parse fixture {}", path.display()))
+    let bytes = std::fs::read(&path)?;
+    let fixture: FixtureRoot = serde_json::from_slice(&bytes)
+        .with_context(|| format!("parse fixture {}", path.display()))?;
+    cotest_suite_evidence::verify_security_bindings(
+        FIXTURE,
+        &serde_json::from_slice(&bytes)?,
+        &fixture.security_evidence,
+        &fixture.covers_vectors,
+        &[(
+            "AK-NC-019",
+            "ak.vector.relation.effective_scope_reducer_managed.v1",
+        )],
+    )?;
+    Ok(fixture)
 }
 
 fn validate_fixture_metadata(fixture: &FixtureRoot) -> Result<()> {

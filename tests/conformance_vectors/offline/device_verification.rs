@@ -164,18 +164,27 @@ pub fn run_device_verification_checkpoint_contract() -> Result<DeviceVerificatio
         assertions: 1,
     });
 
-    for case_id in ["revoked_checkpoint"] {
-        let mut revoked = live_facts(DeviceSummaryVerificationSource::PairingCode);
-        revoked.revocation_gate_active = false;
-        ensure!(
-            evaluate_device_checkpoint_live_eligibility(revoked)
-                == Err(DeviceCheckpointIneligibility::RevocationGateNotActive)
-        );
-        cases.push(CheckpointCaseResult {
-            case_id,
-            assertions: 1,
-        });
-    }
+    let mut revoked = live_facts(DeviceSummaryVerificationSource::PairingCode);
+    revoked.revocation_gate_active = false;
+    ensure!(
+        evaluate_device_checkpoint_live_eligibility(revoked)
+            == Err(DeviceCheckpointIneligibility::RevocationGateNotActive)
+    );
+    cases.push(CheckpointCaseResult {
+        case_id: "revoked_checkpoint",
+        assertions: 1,
+    });
+
+    let mut inactive = live_facts(DeviceSummaryVerificationSource::PairingCode);
+    inactive.lifecycle_active = false;
+    ensure!(
+        evaluate_device_checkpoint_live_eligibility(inactive)
+            == Err(DeviceCheckpointIneligibility::LifecycleNotActive)
+    );
+    cases.push(CheckpointCaseResult {
+        case_id: "inactive_device_cannot_use_a_verified_checkpoint",
+        assertions: 1,
+    });
 
     let mut generation_rotated = live_facts(DeviceSummaryVerificationSource::Recovery);
     generation_rotated.current_generation_ref = Some(8);

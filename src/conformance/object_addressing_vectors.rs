@@ -30,23 +30,23 @@ use arkret_wire::{
 // ── Vector ids ───────────────────────────────────────────────────────────────
 
 pub const VECTOR_ID_OA_GRAMMAR_SCHEME_EQUIVALENCE: &str =
-    "ak.cotest_vector.object_addressing.grammar.scheme_fragment_equivalence.v1";
+    "cotest.vector.object_addressing.grammar.scheme_fragment_equivalence.v1";
 pub const VECTOR_ID_OA_GRAMMAR_HIERARCHY_FORMS: &str =
-    "ak.cotest_vector.object_addressing.grammar.realm_strand_message_forms.v1";
+    "cotest.vector.object_addressing.grammar.realm_strand_message_forms.v1";
 pub const VECTOR_ID_OA_GRAMMAR_FAIL_CLOSED: &str =
-    "ak.cotest_vector.object_addressing.grammar.fail_closed.v1";
+    "cotest.vector.object_addressing.grammar.fail_closed.v1";
 pub const VECTOR_ID_OA_GRAMMAR_REALM_DISAMBIGUATION: &str =
-    "ak.cotest_vector.object_addressing.grammar.realm_id_vs_alias.v1";
+    "cotest.vector.object_addressing.grammar.realm_id_vs_alias.v1";
 pub const VECTOR_ID_OA_DIGEST_IGNORES_HINTS: &str =
-    "ak.cotest_vector.object_addressing.target_digest.ignores_hints.v1";
+    "cotest.vector.object_addressing.target_digest.ignores_hints.v1";
 pub const VECTOR_ID_OA_DIGEST_TRACKS_OBJECT: &str =
-    "ak.cotest_vector.object_addressing.target_digest.tracks_object_identity.v1";
+    "cotest.vector.object_addressing.target_digest.tracks_object_identity.v1";
 pub const VECTOR_ID_OA_DIGEST_OMITS_ABSENT: &str =
-    "ak.cotest_vector.object_addressing.target_digest.omits_absent_levels.v1";
+    "cotest.vector.object_addressing.target_digest.omits_absent_levels.v1";
 pub const VECTOR_ID_OA_SCOPE_CONFUSION_REPLAY: &str =
-    "ak.cotest_vector.object_addressing.scope_confusion.cross_object_replay_rejected.v1";
+    "cotest.vector.object_addressing.scope_confusion.cross_object_replay_rejected.v1";
 pub const VECTOR_ID_OA_SCOPE_TOKEN_ADDRESS_LINK_KIND_WINS: &str =
-    "ak.cotest_vector.object_addressing.scope_confusion.token_address_link_kind_wins.v1";
+    "cotest.vector.object_addressing.scope_confusion.token_address_link_kind_wins.v1";
 
 pub const ALL_OBJECT_ADDRESSING_VECTOR_IDS: &[&str] = &[
     VECTOR_ID_OA_GRAMMAR_SCHEME_EQUIVALENCE,

@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+cotest-suite-evidence = { path = "../suite-evidence" }
 arkret-models-collaboration = { workspace = true }
 arkret-wire = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

@@ -10,7 +10,21 @@ use super::{
     sha256_prefixed, value_array,
 };
 
-pub const CANONICAL_JSON_DIGEST_DOMAINS: [&str; 1] = ["ak.accountability_scope_set.v1"];
+pub const CANONICAL_JSON_DIGEST_DOMAINS: [&str; 13] = [
+    arkret_wire::DomainSeparationId::ACCOUNT_SUBJECT_V1,
+    arkret_wire::DomainSeparationId::ACCOUNTABILITY_GRANT_PAYLOAD_V1,
+    arkret_wire::DomainSeparationId::ACCOUNTABILITY_SCOPE_SET_V1,
+    arkret_wire::DomainSeparationId::AGENT_SESSION_REFRESH_INTENT_V1,
+    arkret_wire::DomainSeparationId::CONTACT_INTRODUCTION_EVIDENCE_V1,
+    arkret_wire::DomainSeparationId::CONTACT_ROUND_V1,
+    arkret_wire::DomainSeparationId::DEVICE_PAIRING_CHALLENGE_V1,
+    arkret_wire::DomainSeparationId::DIRECT_CONVERSATION_FOUNDING_UNIT_V1,
+    arkret_wire::DomainSeparationId::DIRECT_CONVERSATION_PAIR_KEY_V1,
+    arkret_wire::DomainSeparationId::ERASURE_RECEIPT_PAYLOAD_V1,
+    arkret_wire::DomainSeparationId::NOTIFICATION_PROJECTION_IDENTITY_V1,
+    arkret_wire::DomainSeparationId::PEER_CONTACT_CONTROL_RESULT_V1,
+    arkret_wire::DomainSeparationId::SESSION_GRANT_REFRESH_REQUEST_V1,
+];
 
 struct Kat {
     transcript: Value,
@@ -117,6 +131,10 @@ fn load_kats() -> Result<BTreeMap<String, Kat>> {
     let mut kats = BTreeMap::new();
     for case in value_array(required_field(&fixture, "cases")?, "cases")? {
         let domain = required_str(case, "domain")?.to_owned();
+        ensure!(
+            !kats.contains_key(&domain),
+            "duplicate digest vector for {domain}"
+        );
         kats.insert(
             domain,
             Kat {

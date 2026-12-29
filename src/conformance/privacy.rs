@@ -1253,10 +1253,9 @@ fn validate_search_surface_contract(
             if profile != "ak.profile.directory_service.v1" {
                 bail!("directory_search must use directory_service profile");
             }
-            if required_str(surface_case, "operation_id")?
-                != "ak.find.directory.realm.read.search.v1"
+            if required_str(surface_case, "operation")? != "ak.find.directory.realm.read.search.v1"
             {
-                bail!("directory_search operation_id drifted");
+                bail!("directory_search operation drifted");
             }
             for forbidden in ["query_tokens", "candidate_digest", "payload_digest"] {
                 if contains_key_recursive(payload, forbidden) {
@@ -1283,10 +1282,8 @@ fn validate_search_surface_contract(
             if profile != "ak.profile.mimi_interop.v1" {
                 bail!("bridge_interop must use mimi_interop profile");
             }
-            if required_str(surface_case, "operation_id")?
-                != "ak.peer.mimi.strand.command.notify.v1"
-            {
-                bail!("bridge_interop operation_id drifted");
+            if required_str(surface_case, "operation")? != "ak.peer.mimi.strand.command.notify.v1" {
+                bail!("bridge_interop operation drifted");
             }
             for forbidden in ["query_tokens", "candidate_digest", "title", "summary"] {
                 if contains_key_recursive(payload, forbidden) {

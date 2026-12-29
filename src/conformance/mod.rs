@@ -162,6 +162,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
+pub(crate) use cotest_suite_evidence::{SecurityEvidenceRow, verify_security_evidence};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -234,10 +235,7 @@ pub use blob_stream_aead::{
     ALL_BLOB_STREAM_AEAD_VECTOR_IDS, BLOB_STREAM_AEAD_ENTRYPOINT,
     run_blob_stream_aead_fixture_suite, run_blob_stream_aead_suite,
 };
-pub use call_signal::{
-    ALL_CALL_SIGNAL_VECTOR_IDS, run_call_signal_vector_suite, run_plaintext_closed_schema_vector,
-    run_proof_ed25519_vector, run_seq_monotonic_vector, run_signal_kind_enum_vector,
-};
+pub use call_signal::run_call_signal_vector_suite;
 pub use call_state_core_executable::{CALL_STATE_CORE_ENTRYPOINT, run_call_state_core_suite};
 pub use call_state_media_lifecycle::{
     ALL_CALL_STATE_MEDIA_LIFECYCLE_VECTOR_IDS, CALL_MEDIA_LIFECYCLE_ENTRYPOINT,
@@ -672,85 +670,6 @@ where
 {
     serde_json::from_value(value)
         .map_err(|error| anyhow!("failed to parse fixture {file_name}: {error}"))
-}
-
-/// One `security_evidence[]` row of a formal fixture: a normative clause and
-/// vector mapped to the decision points the fixture's own cases evidence.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SecurityEvidenceRow {
-    #[serde(rename = "vector")]
-    pub(crate) vector_id: String,
-    pub(crate) clause_id: String,
-    pub(crate) decision_points: Vec<SecurityDecisionPoint>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SecurityDecisionPoint {
-    pub(crate) id: String,
-    pub(crate) requirement: String,
-    pub(crate) evidence: Vec<String>,
-}
-
-/// Every evidence row names a vector the fixture covers and a clause, every
-/// decision point is unique and non-empty, and every evidence pointer resolves
-/// inside the same fixture document.
-pub(crate) fn verify_security_evidence(
-    file_name: &str,
-    fixture: &Value,
-    rows: &[SecurityEvidenceRow],
-    covers_vectors: &[String],
-) -> Result<()> {
-    if rows.is_empty() {
-        bail!("{file_name} security_evidence must not be empty");
-    }
-    for row in rows {
-        if !covers_vectors.iter().any(|vector| vector == &row.vector_id) {
-            bail!(
-                "{file_name} security_evidence vector {} is not in covers_vectors",
-                row.vector_id
-            );
-        }
-        if !row.clause_id.starts_with("AK-") {
-            bail!(
-                "{file_name} security_evidence {} has malformed clause_id {}",
-                row.vector_id,
-                row.clause_id
-            );
-        }
-        if row.decision_points.is_empty() {
-            bail!(
-                "{file_name} security_evidence {} has no decision points",
-                row.vector_id
-            );
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        for point in &row.decision_points {
-            if !seen.insert(point.id.as_str()) {
-                bail!(
-                    "{file_name} security_evidence {} repeats decision point {}",
-                    row.vector_id,
-                    point.id
-                );
-            }
-            if point.requirement.trim().is_empty() || point.evidence.is_empty() {
-                bail!(
-                    "{file_name} decision point {} lacks a requirement or evidence",
-                    point.id
-                );
-            }
-            for pointer in &point.evidence {
-                if cotest_suite_evidence::resolve_evidence(fixture, pointer).is_none() {
-                    bail!(
-                        "{file_name} decision point {} evidence pointer {pointer} does not resolve",
-                        point.id
-                    );
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 pub fn load_artifact_json(relative_path: &str) -> Result<Value> {

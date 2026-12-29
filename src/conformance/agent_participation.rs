@@ -66,6 +66,7 @@ const AGENT_PARTICIPATION_ENTRY_SCHEMA: &str =
 struct AgentParticipationFixture {
     runner: Value,
     covers_vectors: Vec<String>,
+    security_evidence: Vec<super::SecurityEvidenceRow>,
     cases: Vec<Value>,
     interaction_contract: Value,
     runtime_access_cases: Vec<Value>,
@@ -74,9 +75,26 @@ struct AgentParticipationFixture {
 }
 
 fn participation_fixture() -> Result<AgentParticipationFixture> {
-    let fixture: AgentParticipationFixture =
-        serde_json::from_value(super::load_fixture_value(AGENT_PARTICIPATION_FIXTURE_FILE)?)?;
+    let value = super::load_fixture_value(AGENT_PARTICIPATION_FIXTURE_FILE)?;
+    parse_participation_fixture(&value)
+}
+
+fn parse_participation_fixture(value: &Value) -> Result<AgentParticipationFixture> {
+    let fixture = AgentParticipationFixture::deserialize(value)?;
     validate_agent_participation_fixture_metadata(&fixture)?;
+    cotest_suite_evidence::verify_security_bindings(
+        AGENT_PARTICIPATION_FIXTURE_FILE,
+        value,
+        &fixture.security_evidence,
+        &fixture.covers_vectors,
+        &[
+            ("AK-NC-088", VECTOR_ID_AGENT_INTERACTION_MODE),
+            ("AK-NC-089", VECTOR_ID_AGENT_INTERACTION_MODE),
+            ("AK-NC-090", VECTOR_ID_AGENT_INTERACTION_MODE),
+            ("AK-NC-091", VECTOR_ID_AGENT_INTERACTION_MODE),
+            ("AK-NC-092", VECTOR_ID_AGENT_INTERACTION_MODE),
+        ],
+    )?;
     Ok(fixture)
 }
 
@@ -1263,6 +1281,28 @@ mod tests {
     #[test]
     fn agent_participation_vectors_run_clean() {
         run_agent_participation_fixture_suite().unwrap();
+    }
+
+    #[test]
+    fn participation_rejects_missing_misbound_or_unresolved_security_evidence() {
+        let value = super::super::load_fixture_value(AGENT_PARTICIPATION_FIXTURE_FILE).unwrap();
+        let mut missing = value.clone();
+        missing["security_evidence"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        assert!(parse_participation_fixture(&missing).is_err());
+
+        let mut misbound = value.clone();
+        misbound["security_evidence"][0]["vector"] =
+            VECTOR_ID_AGENT_PARTICIPATION_SELECTION_CAS.into();
+        assert!(parse_participation_fixture(&misbound).is_err());
+
+        let mut unresolved = value;
+        unresolved["security_evidence"][0]["decision_points"][0]["evidence"][0] =
+            "/cases/@case_id=missing".into();
+        let error = parse_participation_fixture(&unresolved).unwrap_err();
+        assert!(error.to_string().contains("/cases/@case_id=missing"));
     }
 
     #[test]

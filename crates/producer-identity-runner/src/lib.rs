@@ -12,7 +12,8 @@ use anyhow::{Context, Result, bail, ensure};
 use arkret_identifiers::{
     AppletId, BackupId, BackupSeriesId, BlockId, ConsentId, DeviceId, DeviceMessageId, Did,
     InviteLocatorId, KeypackageClaimId, MessageStreamId, MlsWelcomeDeliveryId, PolicyId, ReceiptId,
-    RecoverySessionId, RequestId, RtcParticipantId, ScheduledSendId, TransactionId,
+    RecoverySessionId, RequestId, RtcParticipantId, RuntimeInstallationId, ScheduledSendId,
+    TransactionId,
 };
 use arkret_schema::REGISTERED_ID_KINDS;
 use serde::Deserialize;
@@ -100,6 +101,17 @@ struct ObjectIdentityFixture {
     covers_vectors: Vec<String>,
     parameter_source: ParameterSource,
     cases: Vec<ObjectIdentityCase>,
+    receipt_read_matrix: Vec<ReceiptRead>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReceiptRead {
+    caller: String,
+    // The missing-query case is represented by an explicit null.
+    #[serde(deserialize_with = "Option::deserialize")]
+    issuer_id: Option<String>,
+    expected: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -274,6 +286,7 @@ fn parse_typed_id(kind: &str, value: &str) -> Result<()> {
         "recovery_session" => parse_id!(RecoverySessionId, value),
         "request" => parse_id!(RequestId, value),
         "rtc_participant" => parse_id!(RtcParticipantId, value),
+        "runtime_installation" => parse_id!(RuntimeInstallationId, value),
         "scheduled_send" => parse_id!(ScheduledSendId, value),
         "transaction" => parse_id!(TransactionId, value),
         other => bail!("fixture selected unsupported producer ID kind {other}"),
@@ -398,7 +411,7 @@ fn validate_driver(fixture: &FixtureRoot) -> Result<()> {
         .map(String::as_str)
         .collect::<BTreeSet<_>>();
     ensure!(
-        selected == generated,
+        selected == generated && selected.len() == fixture.driver.selected_id_kinds.len(),
         "fixture producer ID selection drifted from SDK registry"
     );
     Ok(())
@@ -534,6 +547,42 @@ fn run_object_case_for_kind(
     Ok(assertions)
 }
 
+fn verify_receipt_reads(reads: &[ReceiptRead]) -> Result<()> {
+    // Two issuers published different originals under the same receipt ID.
+    let ledger = BTreeMap::from([(("issuer", 1), "one"), (("second", 1), "two")]);
+    let mut required = BTreeSet::from([
+        ("issuer", None),
+        ("issuer", Some("issuer")),
+        ("issuer", Some("second")),
+        ("other", Some("unknown")),
+        ("other", Some("issuer")),
+        ("auditor", Some("issuer")),
+        ("auditor", Some("second")),
+        ("receiver", Some("second")),
+    ]);
+    for read in reads {
+        let caller = read.caller.as_str();
+        let issuer = read.issuer_id.as_deref();
+        ensure!(
+            required.remove(&(caller, issuer)),
+            "duplicate or unexpected receipt read for {caller}/{issuer:?}"
+        );
+        let outcome = match issuer {
+            None => "param_missing",
+            Some(id) if caller == id || matches!(caller, "auditor" | "receiver") => {
+                ledger.get(&(id, 1)).copied().unwrap_or("not_found")
+            }
+            Some(_) => "not_found",
+        };
+        ensure!(
+            read.expected == outcome,
+            "wrong receipt read result for {caller}/{issuer:?}"
+        );
+    }
+    ensure!(required.is_empty(), "missing receipt reads {required:?}");
+    Ok(())
+}
+
 pub fn run_object_identity_collision_suite() -> Result<ProducerIdentityExecution> {
     let fixture = load_object_identity_fixture()?;
 
@@ -546,6 +595,7 @@ pub fn run_object_identity_collision_suite() -> Result<ProducerIdentityExecution
     );
     ensure!(fixture.parameter_source.filter.id_form == "producer_allocated");
     ensure!(fixture.parameter_source.identity_key == ["mint_authority", "typed_id"]);
+    verify_receipt_reads(&fixture.receipt_read_matrix)?;
 
     let kinds = id_kinds_by_form(&fixture.parameter_source.filter.id_form);
     let mut stores = kinds
@@ -581,19 +631,56 @@ pub fn run_object_identity_collision_suite() -> Result<ProducerIdentityExecution
 mod tests {
     use super::*;
 
+    fn assert_registry_coverage(execution: &ProducerIdentityExecution) {
+        let path = spec_artifacts_root().join("registry/id-kind-registry.json");
+        let registry: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let kinds = registry["id_kinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["id_form"] == "producer_allocated")
+            .map(|row| row["kind"].as_str().unwrap())
+            .collect::<BTreeSet<_>>();
+        assert!(kinds.contains("runtime_installation"));
+        assert_eq!(execution.id_kinds_executed, kinds.len());
+        assert_eq!(
+            id_kinds_by_form("producer_allocated")
+                .into_iter()
+                .collect::<BTreeSet<_>>(),
+            kinds
+        );
+    }
+
     #[test]
     fn executes_all_cases_for_every_registry_selected_id_kind() {
         let execution = run_producer_identity_suite().unwrap();
         assert_eq!(execution.cases.len(), 5);
-        assert_eq!(execution.id_kinds_executed, 18);
+        assert_registry_coverage(&execution);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 
     #[test]
-    fn typed_parser_rejects_non_v7_uuid() {
-        assert!(
-            parse_typed_id("device", "ak:device:0196419b-0000-4000-8000-000000000001").is_err()
-        );
+    fn typed_parser_requires_v7_uuid_for_registered_kinds() {
+        for kind in ["runtime_installation", "device"] {
+            let valid = format!("ak:{kind}:0196419b-0000-7000-8000-000000000001");
+            let wrong_version = format!("ak:{kind}:0196419b-0000-4000-8000-000000000001");
+            parse_typed_id(kind, &valid).unwrap();
+            assert!(parse_typed_id(kind, &wrong_version).is_err(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn receipt_reads_reject_cross_issuer_disclosure_and_missing_coverage() {
+        let mut reads = load_object_identity_fixture().unwrap().receipt_read_matrix;
+        let cross_issuer = reads
+            .iter_mut()
+            .find(|read| read.caller == "issuer" && read.issuer_id.as_deref() == Some("second"))
+            .unwrap();
+        cross_issuer.expected = "two".into();
+        assert!(verify_receipt_reads(&reads).is_err());
+        reads.retain(|read| read.caller != "issuer");
+        assert!(verify_receipt_reads(&reads).is_err());
     }
 
     #[test]
@@ -616,7 +703,7 @@ mod tests {
     fn executes_all_object_identity_cases_for_every_producer_kind() {
         let execution = run_object_identity_collision_suite().unwrap();
         assert_eq!(execution.cases.len(), 6);
-        assert_eq!(execution.id_kinds_executed, 18);
+        assert_registry_coverage(&execution);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 }

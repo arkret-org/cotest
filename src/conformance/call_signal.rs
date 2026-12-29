@@ -8,19 +8,13 @@
 //! after decryption — except the ones the outer envelope itself carries
 //! (device proof, TTL class ceiling, AAD binding), which run *before* any
 //! ringing or candidate application.
-//!
-//! Registered vector ids:
-//! - `ak.vector.call_signal.signal_kind_enum.v1`
-//! - `ak.vector.call_signal.seq_monotonic.v1`
-//! - `ak.vector.call_signal.proof_ed25519.v1`
-//! - `ak.vector.call_signal.outer_metadata_minimal.v1`
 
 use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, bail};
 use arkret_canonical::Timestamp;
 use arkret_identifiers::{CallId, DeviceId, DidCoreId, RealmId, StreamCommitId};
-use arkret_models_collaboration::call_signal::CallSignalPlaintext;
+use arkret_models_collaboration::call_signal::{CallSignalKind, CallSignalPlaintext};
 use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::proof::verify_ed25519_signal_proof;
 use arkret_wire::signal::{SIGNAL_AEAD_PURPOSE, SIGNAL_AEAD_SCHEME};
@@ -32,88 +26,48 @@ use ed25519_dalek::SigningKey;
 use jiff::SignedDuration;
 use serde_json::{Value, json};
 
-pub const VECTOR_ID_SIGNAL_KIND_ENUM: &str = "ak.vector.call_signal.signal_kind_enum.v1";
-pub const VECTOR_ID_SEQ_MONOTONIC: &str = "ak.vector.call_signal.seq_monotonic.v1";
-pub const VECTOR_ID_PROOF_ED25519: &str = "ak.vector.call_signal.proof_ed25519.v1";
-pub const VECTOR_ID_OUTER_METADATA_MINIMAL: &str =
-    "ak.vector.call_signal.outer_metadata_minimal.v1";
-pub const VECTOR_ID_PLAINTEXT_CLOSED_SCHEMA: &str =
-    "ak.vector.call_signal.plaintext_closed_schema.v1";
-
-pub const ALL_CALL_SIGNAL_VECTOR_IDS: &[&str] = &[
-    VECTOR_ID_SIGNAL_KIND_ENUM,
-    VECTOR_ID_SEQ_MONOTONIC,
-    VECTOR_ID_PROOF_ED25519,
-    VECTOR_ID_OUTER_METADATA_MINIMAL,
-    VECTOR_ID_PLAINTEXT_CLOSED_SCHEMA,
-];
-
-const CALL_SIGNAL_KINDS: &[&str] = &[
-    "invite",
-    "answer",
-    "candidate",
-    "renegotiate",
-    "hangup",
-    "ack",
-    "reject",
-    "mute_state",
-    "media_state",
-    "speaking",
-    "focus_join",
-    "focus_leave",
-    "moderation",
-    "error",
-];
-
-// ─── VECT-CS-1 — signal_kind_enum (canonical 14-value set) ─────────────────
-
-/// The receiver MUST accept exactly the §5 14-value enum and MUST reject the
-/// retired non-spec types (`offer` / `ice` / `device_change`) the old coland
-/// stack used. `signal_kind` is a *decrypted plaintext* field: the check runs
-/// on the plaintext object, never on the outer header.
-pub fn run_signal_kind_enum_vector() -> Result<()> {
-    if CALL_SIGNAL_KINDS.len() != 14 {
-        bail!(
-            "CALL_SIGNAL_KINDS drifted: expected 14 values, got {}",
-            CALL_SIGNAL_KINDS.len()
-        );
+/// Check the current plaintext schema against the SDK enum independently of
+/// each kind's data shape. A malformed offer must not hide an enum mismatch.
+fn run_signal_kind_enum_vector() -> Result<()> {
+    let schema = super::load_artifact_json("schemas/call-signal-plaintext.schema.json")?;
+    let kinds = schema
+        .pointer("/properties/signal_kind/enum")
+        .and_then(Value::as_array)
+        .filter(|values| !values.is_empty())
+        .ok_or_else(|| anyhow!("missing call signal kind enum"))?;
+    for value in kinds {
+        let decoded: CallSignalKind = serde_json::from_value(value.clone())?;
+        if serde_json::to_value(decoded)? != *value {
+            bail!("call signal kind did not round-trip: {value}");
+        }
     }
-    for expected in [
-        "invite",
-        "answer",
-        "candidate",
-        "renegotiate",
-        "hangup",
-        "ack",
-        "reject",
-        "mute_state",
-        "media_state",
-        "speaking",
-        "focus_join",
-        "focus_leave",
-        "moderation",
-        "error",
+    for unknown in ["ack", "ice", "device_change"] {
+        if serde_json::from_value::<CallSignalKind>(json!(unknown)).is_ok()
+            || decode_call_signal_plaintext(&call_signal_plaintext(unknown, 1)).is_ok()
+        {
+            bail!("receiver accepted an unregistered signal_kind {unknown}");
+        }
+    }
+    for (kind, expected) in [
+        ("invite", CallSignalKind::Invite),
+        ("offer", CallSignalKind::Offer),
     ] {
-        if !CALL_SIGNAL_KINDS.contains(&expected) {
-            bail!("canonical signal_kind `{expected}` missing from CALL_SIGNAL_KINDS");
+        let decoded = decode_call_signal_plaintext(&call_signal_plaintext(kind, 1))?;
+        if decoded.signal.kind() != expected {
+            bail!("decoded the wrong signal kind for {kind}");
         }
     }
-    for retired in ["offer", "ice", "device_change"] {
-        if CALL_SIGNAL_KINDS.contains(&retired) {
-            bail!("retired non-spec signal_kind `{retired}` leaked into CALL_SIGNAL_KINDS");
-        }
-        if decode_call_signal_plaintext(&call_signal_plaintext(retired, 1)).is_ok() {
-            bail!("receiver accepted a retired signal_kind `{retired}` — must be rejected");
-        }
-    }
-    decode_call_signal_plaintext(&call_signal_plaintext("invite", 1))
-        .map_err(|err| anyhow!("canonical invite plaintext must validate: {err}"))?;
     Ok(())
 }
 
 /// The decrypted call plaintext is a closed SDK-owned schema. In particular,
 /// `payload_sequence` and the per-call `sequence` are independent required axes.
-pub fn run_plaintext_closed_schema_vector() -> Result<()> {
+fn run_plaintext_closed_schema_vector() -> Result<()> {
+    let mut empty_offer = call_signal_plaintext("offer", 1);
+    empty_offer["data"] = json!({});
+    if decode_call_signal_plaintext(&empty_offer).is_ok() {
+        bail!("offer without its SDP and media fields must be rejected");
+    }
     let valid = call_signal_plaintext("candidate", 3);
     let decoded = decode_call_signal_plaintext(&valid)?;
     if decoded.payload_sequence != 11 || decoded.sequence != 3 {
@@ -144,7 +98,7 @@ pub fn run_plaintext_closed_schema_vector() -> Result<()> {
 /// `sequence` is strictly increasing per `(realm_id, call_id, actor_id, device_id)`
 /// (§5). The receiver MUST accept an ascending stream and MUST drop a rollback
 /// or a repeat. The frontier is not advanced by a dropped frame.
-pub fn run_seq_monotonic_vector() -> Result<()> {
+fn run_seq_monotonic_vector() -> Result<()> {
     let mut frontier: BTreeMap<CallSignalSeqKey, u64> = BTreeMap::new();
     let key = CallSignalSeqKey {
         realm_id: RealmId::new("ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1")?,
@@ -200,7 +154,7 @@ pub fn run_seq_monotonic_vector() -> Result<()> {
 /// removed — and therefore to the ciphertext and complete header. AEAD binds
 /// that same header through production `aad_bytes`; neither binding needs a
 /// redundant digest on the wire.
-pub fn run_proof_ed25519_vector() -> Result<()> {
+fn run_proof_ed25519_vector() -> Result<()> {
     let signing_key = SigningKey::from_bytes(&[0x33u8; 32]);
     let public = PublicKeyMaterial::Ed25519Raw {
         bytes: signing_key.verifying_key().to_bytes().to_vec(),
@@ -343,7 +297,7 @@ pub fn run_proof_ed25519_vector() -> Result<()> {
 /// classification beyond `signal_class`. An `invite`, which needs a wake-up,
 /// takes `setup`; ordinary frames take `session`; and the class TTL ceilings
 /// are enforced on the outer envelope alone.
-pub fn run_outer_metadata_minimal_vector() -> Result<()> {
+fn run_outer_metadata_minimal_vector() -> Result<()> {
     let signing_key = SigningKey::from_bytes(&[0x44u8; 32]);
     let envelope = signed_call_signal_envelope(SignalClass::Setup, 120, &signing_key)?;
     let wire = serde_json::to_value(&envelope)?;
@@ -436,6 +390,10 @@ fn call_signal_plaintext(signal_kind: &str, sequence: u64) -> Value {
             "lifetime_ms": 60_000,
             "media": {"audio_enabled":true,"video_enabled":false,"screen_share_enabled":false}
         }),
+        "offer" => json!({
+            "offer": {"type":"offer","sdp":"v=0\r\n"},
+            "media": {"audio_enabled":true,"video_enabled":false,"screen_share_enabled":false}
+        }),
         "candidate" => json!({ "candidates": [] }),
         _ => json!({}),
     };
@@ -515,12 +473,6 @@ fn signed_call_signal_envelope(
 
 /// Suite entry point — runs all call-signal receiver vectors back to back.
 pub fn run_call_signal_vector_suite() -> Result<()> {
-    if ALL_CALL_SIGNAL_VECTOR_IDS.len() != 5 {
-        bail!(
-            "expected 5 call_signal vector ids, got {}",
-            ALL_CALL_SIGNAL_VECTOR_IDS.len()
-        );
-    }
     run_signal_kind_enum_vector()?;
     run_seq_monotonic_vector()?;
     run_proof_ed25519_vector()?;

@@ -230,6 +230,88 @@ fn validate_registry() -> Result<()> {
     Ok(())
 }
 
+fn staged_access(id: &str, input: &Value) -> Result<Value> {
+    let flag = |key: &str| {
+        input[key]
+            .as_bool()
+            .ok_or_else(|| anyhow!("{id} missing boolean {key}"))
+    };
+    let count = |key: &str| {
+        input[key]
+            .as_u64()
+            .ok_or_else(|| anyhow!("{id} missing count {key}"))
+    };
+    if let Some(stage) = input.get("agent_welcome_stage") {
+        ensure!(
+            stage == "handshake_and_consume" && input.get("owner_device_stage").is_none(),
+            "{id} unknown or ambiguous Welcome stage"
+        );
+        // Before durable consumption, disclosure is limited to the winning
+        // Add and the position-zero create anchor, never a mixed batch.
+        let disclosed = count("owner_devices")? > 0
+            && flag("live_session")?
+            && flag("same_controller_and_sidecar")?
+            && flag("endpoint_and_key_current")?
+            && flag("admission_generation_current")?
+            && flag("project_and_policy_allowed")?
+            && flag("claim_add_welcome_matched")?
+            && matches!(
+                input["target"].as_str(),
+                Some("welcome_add" | "position_zero_create")
+            )
+            && !flag("batch_extra_non_handshake_slot")?;
+        let ready = disclosed && flag("durable_installed")? && flag("consumed")?;
+        return Ok(json!({
+            "handshake_signer_disclosed": disclosed,
+            "snapshot_or_business_visible": ready,
+            "cursor_advanced_before_consume": false,
+            "welcome_ack_allowed": ready && !flag("retry_attempt")?,
+        }));
+    }
+    let current_device = || -> Result<bool> {
+        Ok(flag("same_home_station")?
+            && flag("device_active")?
+            && flag("device_generation_matches")?)
+    };
+    let (allow, recoverable, ready) = match input["owner_device_stage"].as_str() {
+        Some("agent_approval") => {
+            // Approving an Agent never claims a sibling device's KeyPackage.
+            let approved = flag("requester_effective")? && flag("agent_confirmed")?;
+            (
+                approved,
+                true,
+                approved && count("paired_sibling_devices")? == 0,
+            )
+        }
+        Some("sibling_live_write") => {
+            let current = current_device()?;
+            let live = current && flag("leaf_consumed")?;
+            (live, current && flag("backup_unlocked")?, live)
+        }
+        Some("sibling_admission") => {
+            let current = current_device()? && flag("same_controller_account")?;
+            let admitted = current
+                && input["surface"] == "self_claim"
+                && input["carrier"] == "sidecar_device_allocation"
+                && flag("requester_effective")?
+                && flag("target_distinct")?
+                && !flag("target_already_in_tree")?
+                && flag("authorize_event_matches")?
+                && flag("group_state_matches")?
+                && flag("permission_cut_matches")?
+                && matches!(input["prior_slot"].as_str(), Some("empty" | "exact_replay"));
+            (admitted, current, admitted && flag("leaf_consumed")?)
+        }
+        _ => return Err(anyhow!("{id} unknown owner device stage")),
+    };
+    Ok(json!({
+        "allow": allow,
+        "sibling_auto_claimed": false,
+        "history_recoverable": recoverable,
+        "live_write_ready": ready,
+    }))
+}
+
 pub(super) fn run_access() -> Result<super::SuiteExecutionResult> {
     const FILE: &str = "sidecar-access-fixture.json";
     let fixture = super::load_fixture_value(FILE)?;
@@ -258,6 +340,12 @@ pub(super) fn run_access() -> Result<super::SuiteExecutionResult> {
                 .iter()
                 .all(|k| input["observed"][*k] == 0);
                 json!({"conformant":clean})
+            }
+            Some(VECTOR_ID_SIDECAR_REVOKE_FAIL_CLOSED)
+                if input.get("owner_device_stage").is_some()
+                    || input.get("agent_welcome_stage").is_some() =>
+            {
+                staged_access(id, input)?
             }
             Some(VECTOR_ID_SIDECAR_REVOKE_FAIL_CLOSED)
                 if input.get("control_position").is_some() =>
@@ -326,7 +414,11 @@ pub(super) fn run_access() -> Result<super::SuiteExecutionResult> {
             assertions: 1,
         });
     }
-    ensure!(cases.len() == 32);
+    ensure!(
+        cases.len() == 52,
+        "expected 52 Sidecar access cases, got {}",
+        cases.len()
+    );
     for name in [
         "controller_complete_history",
         "agent_reentry_pre_floor",
@@ -334,8 +426,13 @@ pub(super) fn run_access() -> Result<super::SuiteExecutionResult> {
         "agent_old_cursor",
         "agent_missing_consume",
         "agent_removed",
+        "owner_single_device_agent_add_and_first_send",
+        "second_device_history_only_blocks_live_write_without_leaf",
+        "explicit_sibling_device_claim_add_welcome_consume_ready",
+        "agent_first_welcome_dual_device_owner_verifies_create_anchor_before_consume",
+        "agent_welcome_batch_smuggling_extra_slot_rejected",
     ] {
-        ensure!(ids.contains(name), "missing Sidecar history case {name}");
+        ensure!(ids.contains(name), "missing Sidecar access case {name}");
     }
     Ok(super::SuiteExecutionResult {
         entrypoint: "ak.suite.sidecar.access.v1",

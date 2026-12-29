@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, ensure};
 use arkret_canonical::Timestamp;
-use arkret_identifiers::protocol_time_tolerance_scenario;
+use arkret_identifiers::{
+    ProtocolTimeToleranceDirection as Direction, protocol_time_tolerance,
+    protocol_time_tolerance_scenario,
+};
 use serde_json::Value;
 
 use super::{
@@ -57,14 +60,27 @@ pub fn run_protocol_time_tolerance_suite() -> Result<SuiteExecutionResult> {
             .get(scenario_id)
             .ok_or_else(|| anyhow!("{case_id}: unknown scenario {scenario_id}"))?;
         let tolerance_id = required_str(scenario, "tolerance_id")?;
-        let tolerance = *tolerances
+        let nominal = *tolerances
             .get(tolerance_id)
             .ok_or_else(|| anyhow!("{case_id}: unknown tolerance {tolerance_id}"))?;
         let rule = protocol_time_tolerance_scenario(scenario_id)
             .ok_or_else(|| anyhow!("{case_id}: SDK scenario absent"))?;
         ensure!(
-            rule.tolerance_ms() == tolerance,
+            rule.tolerance_id == tolerance_id
+                && protocol_time_tolerance(tolerance_id).is_some_and(|t| t.value_ms == nominal),
             "{case_id}: SDK tolerance drift"
+        );
+        // A cut uses the authorization tolerance class, but grants no time after the deadline.
+        let (direction, limit) = match required_str(scenario, "direction")? {
+            "not_after_cut" => (Direction::NotAfterCut, 0),
+            "future_only" => (Direction::FutureOnly, nominal),
+            "past_only" => (Direction::PastOnly, nominal),
+            "symmetric_timestamp" => (Direction::SymmetricTimestamp, nominal),
+            other => anyhow::bail!("{case_id}: unexpected boundary direction {other}"),
+        };
+        ensure!(
+            rule.direction == direction && rule.tolerance_ms() == limit,
+            "{case_id}: SDK direction or effective limit drift"
         );
         let observed = match boundary {
             "future_not_before" => rule.accepts_future_offset_ms(offset_ms),
@@ -95,13 +111,17 @@ pub fn run_protocol_time_tolerance_suite() -> Result<SuiteExecutionResult> {
         let beyond = required_field(boundary_row, "beyond_limit_ms")?
             .as_i64()
             .ok_or_else(|| anyhow!("{case_id}: beyond_limit_ms must be an integer"))?;
+        let signed_boundary = limit.checked_add(beyond).and_then(|delta| match boundary {
+            "past" | "past_expiry" => delta.checked_neg(),
+            _ => Some(delta),
+        });
         ensure!(
-            offset_ms.unsigned_abs() == (tolerance + beyond).unsigned_abs(),
-            "{case_id}: offset is not tolerance plus its declared boundary delta"
+            signed_boundary == Some(offset_ms),
+            "{case_id}: offset disagrees with the signed boundary delta"
         );
         results.push(CaseExecutionResult {
             case_id: case_id.to_owned(),
-            assertions: 5,
+            assertions: 6,
         });
     }
 
