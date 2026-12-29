@@ -1617,13 +1617,7 @@ async fn verify_queued_history_loss(
                 "/_arkret/self/realm-state-snapshots/{}",
                 original.0.snapshot_id
             ))
-            .query(&[(
-                "stream_ref",
-                arkret_canonical::canonical::canonical_json_string(
-                    &serde_json::json!({"kind":"realm","realm_id":realm.as_str()}),
-                )
-                .expect("serializable Realm stream"),
-            )]),
+            .query(&[("include_authority_signatures", "true")]),
         StatusCode::SERVICE_UNAVAILABLE,
         arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
     )
@@ -1813,6 +1807,20 @@ async fn recover_on_new_device(
                 == arkret_canonical::canonical_json_string(&replay)?,
             "replay changed the issued challenge"
         );
+        if access.is_some() {
+            let rebound = KeysBackupsIssueUnlockChallengeRequestBody {
+                request_id: request.request_id.clone(),
+                content_history: None,
+            };
+            ensure!(
+                matches!(
+                    sdk.issue_key_backup_unlock_challenge(backup_id, &rebound).await,
+                    Err(arkret_http_client::Error::Api { status: 409, error, .. })
+                        if error.error_code() == Some(arkret_wire::ErrorCode::DuplicateConflict)
+                ),
+                "an issued history request cannot be rebound to direct deposit pickup"
+            );
+        }
     }
     challenge.validate_at(arkret_canonical::Timestamp::now())?;
     ensure!(
