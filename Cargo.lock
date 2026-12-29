@@ -398,6 +398,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "sha2 0.11.1",
+ "subtle",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4163,7 +4164,6 @@ dependencies = [
  "opentelemetry_sdk",
  "p256",
  "prometheus",
- "r2d2",
  "rand 0.10.2",
  "redis",
  "reqwest",
@@ -4185,6 +4185,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "x509-parser 0.18.1",
+ "zeroize",
 ]
 
 [[package]]
