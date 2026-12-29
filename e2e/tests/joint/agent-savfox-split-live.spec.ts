@@ -860,12 +860,18 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             const inspectAdd = (req: Request, body: Buffer) =>
               deviceAddEvidence(req, body, before, target, first, sha256CanonicalJson);
             const lostAdds: ReturnType<typeof inspectAdd>[] = [];
+            const progress = {
+              claimStatus: 0, addAttempts: 0, upstreamStatus: 0, retryStatus: 0, consumed: false,
+            };
             const dropAdd = async (route: Route) => {
               const req = route.request();
-              if (!isAdd(req) || lostAdds.length) return route.fallback();
+              if (!isAdd(req)) return route.fallback();
+              progress.addAttempts++;
+              if (lostAdds.length) return route.fallback();
               const upstream = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
                 .catch(() => { throw new Error("Owner device Add did not reach H"); });
               try {
+                progress.upstreamStatus = upstream.status();
                 expect(upstream.status()).toBe(200);
                 lostAdds.push(inspectAdd(req, await upstream.body()));
               } finally {
@@ -875,7 +881,8 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             };
             await inkson.route(isLocalSubmit, dropAdd);
             const [replayed, consumed, repeatedAdd] = await Promise.all([
-              inkson.waitForResponse(response => isDeviceClaim(response.request()), { timeout: 180_000 }),
+              inkson.waitForResponse(response => isDeviceClaim(response.request()), { timeout: 180_000 })
+                .then(response => { progress.claimStatus = response.status(); return response; }),
               secondCard.page().waitForResponse(response => {
                 const url = new URL(response.url());
                 if (url.origin !== station || url.pathname !== "/_arkret/self/keys/keypackages/consume" ||
@@ -883,11 +890,18 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
                 const receipt = response.request().postDataJSON();
                 return receipt?.effective_scope?.realm_id === sidecarId &&
                   receipt.recipient_endpoint?.device_id === target;
-              }, { timeout: 180_000 }),
-              inkson.waitForResponse(response => isAdd(response.request()), { timeout: 180_000 }),
+              }, { timeout: 180_000 }).then(response => { progress.consumed = true; return response; }),
+              inkson.waitForResponse(response => isAdd(response.request()), { timeout: 180_000 })
+                .then(response => { progress.retryStatus = response.status(); return response; }),
               inkson.waitForEvent("requestfailed", { predicate: isAdd, timeout: 180_000 }),
               panel.locator(".sidecar-device-confirm").click(),
-            ]).finally(() => inkson.unroute(isLocalSubmit, dropAdd));
+            ]).catch(async error => {
+              await testInfo.attach("sidecar-device-replay-progress", {
+                body: JSON.stringify({ claimCount, ...progress, droppedAdds: lostAdds.length }),
+                contentType: "application/json",
+              }).catch(() => {});
+              throw error;
+            }).finally(() => inkson.unroute(isLocalSubmit, dropAdd));
             expect(lostAdds.length).toBe(1);
             expect(repeatedAdd.status()).toBe(200);
             const retryAdd = inspectAdd(repeatedAdd.request(), await repeatedAdd.body());
