@@ -1,4 +1,5 @@
-import { decodeIngressEvents } from "../../helpers/event-ingress";
+import { assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
+import { decodeIngressEvents, eventIsInRealm } from "../../helpers/event-ingress";
 // Realm profile editing through the Inkson administration surface.
 // Contract: e2e/scenarios/spaces/realm-profile.md
 // Spec: models/realm-and-space.md, models/event-and-patch.md
@@ -45,19 +46,28 @@ test("@fully-implemented Realm owner changes title and summary, then explicitly 
     await profile.locator(".realm-name-input input, .realm-name-input textarea").fill(updatedTitle);
     await profile.locator(".realm-summary-input").locator("input, textarea").fill(summary);
 
-    const metadataWrite = page.page.waitForResponse(
-      (response) =>
-        response.url().includes("/_arkret/self/events") &&
+    const saveProfile = async () => {
+      const pending = page.page.waitForResponse(response =>
+        new URL(response.url()).pathname === "/_arkret/self/events" &&
         response.request().method() === "POST" &&
-        (response.request().postData() ?? "").includes("ak.realm.profile"),
-      { timeout: 90_000 },
-    );
-    await profile.locator(".update-metadata-button").click();
-    const written = await metadataWrite;
-    const writtenText = await written.text();
-    expect(written.status(), writtenText).toBeLessThan(400);
-    expect(written.request().postData() ?? "").toContain(updatedTitle);
-    expect(written.request().postData() ?? "").toContain(summary);
+        decodeIngressEvents(response.request().postData()).some(event =>
+          event.kind === "ak.realm.profile" && eventIsInRealm(event, realmId)),
+      { timeout: 90_000 });
+      await profile.locator(".update-metadata-button").click();
+      const response = await pending;
+      expect(response.status()).toBe(200);
+      const events = decodeIngressEvents(response.request().postData())
+        .filter(event => event.kind === "ak.realm.profile");
+      expect(events).toHaveLength(1);
+      const event = events[0]!;
+      const outcome = await response.json();
+      assertAuthoritySubmitOutcome(outcome, event, "Realm profile replacement");
+      expect(outcome.commit.commit_id).toEqual(expect.any(String));
+      return { payload: event.payload!, commitId: outcome.commit.commit_id as string };
+    };
+    const written = await saveProfile();
+    expect(written.payload.expected_commit_id).toEqual(expect.any(String));
+    expect(written.payload.profile).toMatchObject({ title: updatedTitle, summary });
     await expect(page.page.locator(".realm-settings .write-status")).toContainText(
       /profile updated/i,
       { timeout: 60_000 },
@@ -73,21 +83,10 @@ test("@fully-implemented Realm owner changes title and summary, then explicitly 
     );
 
     await profile.locator(".realm-summary-input").locator("input, textarea").fill("");
-    const clearWrite = page.page.waitForResponse(
-      (response) =>
-        response.url().includes("/_arkret/self/events") &&
-        response.request().method() === "POST" &&
-        (response.request().postData() ?? "").includes("ak.realm.profile"),
-      { timeout: 90_000 },
-    );
-    await profile.locator(".update-metadata-button").click();
-    const cleared = await clearWrite;
-    const clearedText = await cleared.text();
-    expect(cleared.status(), clearedText).toBeLessThan(400);
-    const profiles = decodeIngressEvents(cleared.request().postData())
-      .filter(event => event.kind === "ak.realm.profile");
-    expect(profiles).toHaveLength(1);
-    const clearedProfile = profiles[0].payload?.profile;
+    const cleared = await saveProfile();
+    expect(cleared.payload.expected_commit_id === written.commitId,
+      "clearing summary replaces the accepted profile revision").toBe(true);
+    const clearedProfile = cleared.payload.profile;
     expect(clearedProfile).toHaveProperty("title", updatedTitle);
     expect(clearedProfile).not.toHaveProperty("summary");
     await page.page.reload({ waitUntil: "domcontentloaded" });
