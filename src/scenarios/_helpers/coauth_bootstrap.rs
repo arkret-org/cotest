@@ -700,7 +700,11 @@ pub fn bootstrap_coauth_config(
             patched.push_str(pg_url);
             patched.push('\n');
             emitted = true;
+        } else if in_http && trimmed.starts_with("activity_flush_interval_ms:") {
+            // The test interval is written adjacent to the required public URL.
+            emitted = true;
         } else if in_http && trimmed.starts_with("public_base_url:") {
+            patched.push_str("  activity_flush_interval_ms: 150\n");
             patched.push_str("  public_base_url: ");
             patched.push_str(&public_base_url);
             patched.push('\n');

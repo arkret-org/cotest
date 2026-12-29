@@ -177,12 +177,14 @@ async fn await_verification_code(
 ) -> Result<String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut last_error = None;
+    let mut delay_ms = 20;
     while std::time::Instant::now() < deadline {
         match verification_code(http, inbox, email).await {
             Ok(code) => return Ok(code),
             Err(error) => last_error = Some(error),
         }
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+        delay_ms = (delay_ms * 2).min(250);
     }
     Err(last_error.unwrap_or_else(|| {
         anyhow::anyhow!("mock inbox produced no verification code for {email} within 30s")

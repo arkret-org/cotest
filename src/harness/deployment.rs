@@ -378,7 +378,7 @@ async fn wait_for_onboarding_activity(database_url: &str) -> Result<()> {
         }
         ensure!(
             std::time::Instant::now() < deadline,
-            "normal handoff activity did not reach the production minute flush"
+            "normal handoff activity did not reach the configured flush"
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
