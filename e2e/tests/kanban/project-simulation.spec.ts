@@ -18,6 +18,7 @@ import { stepShot } from "../../helpers/screenshots";
 import { colandBaseUrl, colandServiceId } from "../../helpers/env";
 import {
   accountActorId,
+  assertAuthoritySubmitOutcome,
   authHeaders,
   canonicalJson,
   canonicalTimestamp,
@@ -172,8 +173,28 @@ test.describe("project simulation", () => {
         seedMembers: [bob.id, carol.id],
       });
 
-      // Complete each original membership with its private receipt and delegation.
-      await acceptPrivateRealmInvitation(alicePage, bobPage, realmId);
+      // Membership acceptance precedes the committer's separate MLS Add.
+      // Observe the first Add reply before the next join can race that stream head.
+      const [addReply, membership] = await Promise.all([
+        alicePage.page.waitForResponse(reply => {
+          const outgoing = reply.request();
+          if (outgoing.method() !== "POST" || new URL(reply.url()).pathname !== "/_arkret/self/events") return false;
+          const submission = outgoing.postDataJSON();
+          return submission?.commit_event?.kind === "ak.mls.commit"
+            && submission.commit_event.scope_ref?.realm_id === realmId
+            && submission.welcomes?.[0]?.recipient_endpoint?.device_id === bob.deviceId;
+        }, { timeout: 90_000 }),
+        acceptPrivateRealmInvitation(alicePage, bobPage, realmId),
+      ]);
+      expect([200, 201], "first recipient Add HTTP status").toContain(addReply.status());
+      const { commit_event: add, welcomes } = addReply.request().postDataJSON();
+      expect(welcomes.length).toBe(1);
+      expect(canonicalJson(welcomes[0].recipient_actor_id) === canonicalJson(accountActorId(bob.id)),
+        "the Welcome is for the first recipient").toBe(true);
+      expect(welcomes[0].commit_event_id === add.event_id, "the Welcome names the Add").toBe(true);
+      const acceptedAdd = await addReply.json();
+      assertAuthoritySubmitOutcome(acceptedAdd, add, "first recipient MLS Add");
+      expect(acceptedAdd.commit.stream_position).toBeGreaterThan(membership.stream_position);
       await acceptPrivateRealmInvitation(alicePage, carolPage, realmId);
 
       // Sanity: alice's admin landing renders.
