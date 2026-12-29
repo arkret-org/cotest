@@ -461,18 +461,18 @@ export class JointUserPage {
       section === "members"
         ? `/realms/${encodeURIComponent(realmId)}/members`
         : `/realms/${encodeURIComponent(realmId)}/settings/${encodeURIComponent(section)}`;
+    if (section === "members") {
+      // The creation wizard can finish its own navigation after pushState.
+      // Re-enter through the shell before opening the invite modal, never
+      // after submitting an invitation.
+      await this.gotoAppPanel(destination, ".realm-members-panel");
+      await expect(this.page).toHaveURL(url => url.pathname === destination);
+      return;
+    }
     await this.navigateWithinApp(destination);
     await expect
       .poll(() => new URL(this.page.url()).pathname, { timeout: 120_000 })
       .toBe(destination);
-
-    if (section === "members") {
-      await expect(this.page.locator(".realm-members-panel")).toBeVisible({
-        timeout: 120_000,
-      });
-      await this.dismissDeviceAuthorizationPrompt();
-      return;
-    }
 
     await expect(this.page.locator(".realm-settings")).toBeVisible({
       timeout: 120_000,
@@ -1150,7 +1150,11 @@ export class JointUserPage {
     await target.fill(targetInput);
     await expect.poll(async () => await target.inputValue() === targetInput,
       { message: "invite target input must preserve the exact private material" }).toBe(true);
-    await invite.locator(".send-invite-button").click();
+    // Contact rows can still move the modal between pointer down and up.
+    // Activate the real button once and require its command receipt.
+    const send = invite.locator(".send-invite-button");
+    await expect(send).toBeEnabled();
+    await send.press("Enter");
     const status = members.locator(".member-command-status");
     const displayLabel = expectedDisplayLabel ?? targetId;
     const expected =

@@ -424,7 +424,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         // routes a source-card mention into the private backing scope. Savfox
         // consumes that accepted request and its reply is refolded by Inkson
         // back into the same hosted source card.
-        await addAgentToRealm(inkson, jointRealm.realmId, firstPairing.agentId);
+        await addAgentToRealm(jointRealm.alicePage, jointRealm.realmId, firstPairing.agentId);
         const sourceCard = await createSidecarSourceCard(
           inkson,
           jointRealm.realmId,
@@ -618,11 +618,25 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           secondController.page,
           sidecarId,
         );
-        await secondController.page.context().setOffline(false);
-        const pendingView = secondController.page.waitForResponse(response =>
-          response.request().method() === "GET" && response.ok() &&
-          decodeURIComponent(new URL(response.url()).pathname) === `/_arkret/self/sidecars/${sidecarId}`,
-          { timeout: 180_000 }).then(response => response.json() as Promise<SidecarView>);
+        const sibling = secondController.page;
+        await sibling.bringToFront();
+        // Reconnecting can start a GET in the previous document. Navigation
+        // may discard its body after the headers arrive. Require a complete
+        // response from the source card before inspecting the access state.
+        const pendingView = sibling.waitForResponse(async response => {
+          if (response.request().method() !== "GET" || !response.ok() ||
+              decodeURIComponent(new URL(response.url()).pathname) !== `/_arkret/self/sidecars/${sidecarId}` ||
+              new URL(sibling.url()).pathname !== new URL(sourceCardUrl).pathname) return false;
+          try {
+            await response.body();
+            return true;
+          } catch (error) {
+            if (/No data found for resource|No resource with given identifier|loading failed/i.test(String(error))) return false;
+            throw error;
+          }
+        }, { timeout: 180_000 }).then(response => response.json() as Promise<SidecarView>);
+        void pendingView.catch(() => undefined);
+        await sibling.context().setOffline(false);
         await secondController.page.goto(sourceCardUrl, {
           waitUntil: "domcontentloaded",
         });
@@ -758,12 +772,27 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           expect(before.mls_context.current_controller_device_ready).toBe(true);
           const inspect = (req: Request, bytes: Buffer) =>
             deviceClaimEvidence(req, bytes, before, jointRealm.alice.deviceId, target);
+          await inkson.bringToFront();
           await withDiscussionUsersPanel(inkson, async panel => {
             const review = async () => {
-              await panel.locator(".sidecar-devices-open").click();
-              await expect(panel.locator(".sidecar-device-id")).toHaveText(target, { timeout: 90_000 });
-              await panel.locator(".sidecar-device-review").click();
-              await expect(panel.locator(".sidecar-device-scope")).toContainText(sidecarId, { timeout: 90_000 });
+              // A refreshed audience retires the old review sheet. Reopen only
+              // the read-only steps and verify the exact device on every pass.
+              // Confirmation and fault injection stay outside this loop.
+              const open = panel.locator(".sidecar-devices-open");
+              const choice = panel.locator(".sidecar-device-id");
+              const preview = panel.locator(".sidecar-device-scope");
+              await expect.poll(async () => {
+                if (await preview.isVisible()) return true;
+                if (await open.isVisible() && await open.isEnabled()) {
+                  await open.press("Enter");
+                } else if (await choice.isVisible()) {
+                  await expect(choice).toHaveText(target);
+                  const select = panel.locator(".sidecar-device-review");
+                  if (await select.isEnabled()) await select.press("Enter");
+                }
+                return false;
+              }, { timeout: 90_000, intervals: [500, 1_000, 2_000] }).toBe(true);
+              await expect(preview).toContainText(sidecarId);
               await expect(panel.locator(".sidecar-device-reader")).toContainText(jointRealm.alice.deviceId);
               await expect(panel.locator(".sidecar-device-agent")).toContainText(firstPairing.agentId);
               await expect(panel.locator(".sidecar-device-runtime")).toContainText(firstPairing.agentId);
@@ -772,7 +801,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             };
             await review();
             await panel.locator(".sidecar-device-cancel").click();
-            await review();
+            await expect(panel.locator(".sidecar-devices-open")).toBeVisible();
             expect(claimCount).toBe(0);
             expect((await readSidecarCurrent(request, jointRealm, sidecarId)).mls_context).toEqual(before.mls_context);
             const cancelled = await deviceAllocationCounts(station, before, target);
@@ -795,6 +824,8 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
                 await upstream.dispose();
               }
             };
+            await review();
+            expect(claimCount).toBe(0);
             await inkson.route(isLocalClaim, dropReceipt);
             try {
               await Promise.all([
@@ -892,7 +923,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           true, // Equally authorized. Only the explicit address may select a runtime.
         );
         await addAgentToRealm(
-          inkson,
+          jointRealm.alicePage,
           jointRealm.realmId,
           unaddressedAgent.agentId,
         );
@@ -924,7 +955,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           project: jointRealm.realmId,
           sidecar: sidecarId,
           agent: accountActorId(unaddressedAgent.agentId).account_id,
-        }, [accountActorId(firstPairing.agentId).account_id]);
+        }, "save", [accountActorId(firstPairing.agentId).account_id]);
         await expect(inkson.locator(".sidecar-security-state")).toBeAttached({
           timeout: 120_000,
         });
@@ -932,6 +963,15 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           "E2EE",
           { timeout: 180_000 },
         );
+        // The permission receipt precedes the Add. The previous epoch can
+        // still show E2EE while the newly reviewed runtime is joining.
+        await expect.poll(async () => {
+          const view = await readSidecarCurrent(request, jointRealm, sidecarId);
+          return view.effective_endpoints.map(row => row.agent_account_id);
+        }, { timeout: 180_000, intervals: [500, 1_000, 2_000] }).toEqual(expect.arrayContaining([
+          accountActorId(firstPairing.agentId).account_id,
+          accountActorId(unaddressedAgent.agentId).account_id,
+        ]));
         const privacyPrompt = `only addressed runtime may execute ${Date.now()}`;
         await composeSourceAgentMention(
           privacyCard,
@@ -1042,6 +1082,26 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         // ── Phase 11: pause fails closed, then explicit publish is allowlisted ──
         // Retain the hosted Sidecar after pause and prove a new private request
         // cannot reach the runtime/model or become implicitly complete.
+        // A visible reply precedes the controller's signed terminal control.
+        // Finish both prior exchanges before measuring zero writes for the
+        // paused target. Never ignore a control emitted during that window.
+        const previousReplies = [
+          [evidence.request_event_id, evidence.response_event_id],
+          [privacyRequestId, privacyReplyId],
+        ] as const;
+        await expect.poll(async () => {
+          const { exchanges } = await readSidecarFoldEvidence(inkson, jointRealm.realmId);
+          return previousReplies.map(([requestId, replyId]) => {
+            const fold = exchanges.find(entry =>
+              entry.projection.private_request_event_id === requestId)?.projection;
+            return fold?.realm_id === sidecarId && fold.status === "complete"
+              && !!fold.terminal_event_id
+              && fold.user_facing_response_event_ids.length === 1
+              && fold.user_facing_response_event_ids[0] === replyId;
+          });
+        }, { timeout: 180_000, intervals: [500, 1_000, 2_000],
+          message: "both earlier private replies must have verified terminal controls before pause",
+        }).toEqual([true, true]);
         const receiptPath = addressedReceiptPath;
         const receiptsBeforePause = await receiptCount(receiptPath);
         await privacyCard.getByRole("button", { name: "Close card detail", exact: true }).click();
@@ -1126,6 +1186,8 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         const sharedBody = await retainedReply.locator(".content-block-text")
           .filter({ hasText: /^pong(?:\r?\n|$)/ }).last().innerText();
         expect(sharedBody.trim()).toBe("pong");
+        await resumedCard.getByRole("button", { name: "Close card detail", exact: true }).click();
+        await expect(resumedCard).toBeHidden();
         const publishCard = await createSidecarSourceCard(
           inkson, jointRealm.realmId, `Shared result ${Date.now().toString(36)}`,
         );
@@ -1795,7 +1857,12 @@ async function sidecarEchoProjection(
 }> {
   // Inspect the foreground surface a controller sees when switching devices.
   await card.page().bringToFront();
+  // Foreground activation can replace the conversation projection. Wait
+  // for this one exchange before enumerating and comparing the exact IDs.
+  await expect(card).toBeVisible();
   const messages = card.locator(".chat-message");
+  await expect(messages.filter({ has: card.page().locator(".message-private-sidecar-badge") }))
+    .toHaveCount(2, { timeout: 90_000 });
   const echoes: Array<{
     eventId: string;
     body: string;

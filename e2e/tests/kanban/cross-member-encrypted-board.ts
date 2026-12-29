@@ -42,7 +42,9 @@ export async function buildEncryptedBoardListCard(
   await page.locator(".board-create-dialog").getByRole("textbox").fill(boardTitle, { timeout: remaining() });
   await expect(page.locator(".create-board-space-button")).toBeEnabled({ timeout: remaining() });
   const previousBoardPath = decodeURIComponent(new URL(page.url()).pathname);
-  await page.locator(".create-board-space-button").click({ timeout: remaining() });
+  // Keep activation on the button while the initial projection lays out the dialog.
+  await expect(page.locator(".board-create-dialog").getByRole("textbox")).toHaveValue(boardTitle, { timeout: remaining() });
+  await page.locator(".create-board-space-button").press("Enter", { timeout: remaining() });
   await expect(page).toHaveURL(url => {
     const currentPath = decodeURIComponent(url.pathname);
     return currentPath !== previousBoardPath && currentPath.startsWith(`/kanban/${realmId}/board/ak:space:`);

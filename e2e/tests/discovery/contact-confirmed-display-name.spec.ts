@@ -249,6 +249,10 @@ test.describe("contact confirmed display name", () => {
 
       // The petname editor lives on the advanced Contacts settings surface.
       await alicePage.gotoAppPanel("/settings/contacts", ".settings-page");
+      // Opening the pair can cache profile_unavailable before Bob publishes.
+      // Start a fresh authorized read, just as for the rename below.
+      await alicePage.page.reload();
+      await expect(alicePage.page.locator(".settings-content-column")).toBeVisible({ timeout: 60_000 });
       const row = accountRow(alicePage.page, ".contact-row", accountActorId(bob.id).account_id);
       await expect(row).toBeVisible({ timeout: 60_000 });
       // The live verified Profile display arrives through the authorized

@@ -3,6 +3,7 @@ import { accountActorId, canonicalJson, retypeEventDerivedId } from "./coland-ap
 import { selectProductOptionByLabel, selectProductOptionByReference } from "./product-select";
 import { boardSwitcher, openBoardOptions, openNewBoard, addBoardList, prepareBoardTitle, submitBoardCardDraft } from "./kanban-product-ui";
 import { accountRow, actorRow, ownedAgentAuthorityCard } from "./product-locators";
+import type { JointUserPage } from "./users";
 import { enterSecretText } from "./secret-input";
 // Shared product UI actions; no session or protocol outcome is injected.
 import { expect, test, type Page, type Route, type Request, type TestInfo, type Locator } from './arkret-test';
@@ -279,7 +280,17 @@ export async function authorizeSavfoxRuntime(
   await field("Trusted Agent target").fill(canonicalJson(config));
   await savfox.getByRole("button", { name: "Generate key & sign AgentRuntimeEnrollmentPackage", exact: true }).click();
   const signed = savfox.locator(".arkret-pairing").getByText(/Signed AgentRuntimeEnrollmentPackage/);
-  await expect(signed).toBeVisible({ timeout: 120_000 });
+  const signError = savfox.locator(".error-message").filter({ hasText: /\S/ });
+  await expect.poll(async () => (await signed.isVisible()) || (await signError.count()) > 0,
+    { timeout: 120_000 }).toBe(true);
+  if (await signError.count()) {
+    // Only report the failure class. The channel form may contain private material.
+    const detail = (await signError.allTextContents()).join(" ");
+    const kind = /canonical (encoding|JSON)/i.test(detail) ? "canonical encoding"
+      : /Station|Account Authority/i.test(detail) ? "Station binding" : "channel sign action";
+    throw new Error("Savfox enrollment failed during " + kind);
+  }
+  await expect(signed).toBeVisible();
   const parts = (await signed.textContent())?.match(/Signed AgentRuntimeEnrollmentPackage \(digest (sha256:[a-f0-9]{64})\):\s*(\{[\s\S]*\})/);
   if (!parts) throw new Error("Savfox did not display the signed claim and key fingerprint");
   const enrollment = JSON.parse(parts[2]);
@@ -435,16 +446,18 @@ export async function verifySavfoxListener(savfox: Page): Promise<void> {
 
 
 export async function joinAgentToRealm(
-  page: Page,
+  controller: Page | JointUserPage,
   realmId: string,
   agentId: string,
 ): Promise<void> {
-  await page.goto(`/realms/${realmId}/members`, {
-    waitUntil: "domcontentloaded",
-  });
-  await expect(page.locator(".realm-members-panel")).toBeVisible({
-    timeout: 120_000,
-  });
+  const page = "gotoRealmAdminSection" in controller ? controller.page : controller;
+  await page.bringToFront();
+  if ("gotoRealmAdminSection" in controller) {
+    await controller.gotoRealmAdminSection(realmId, "members");
+  } else {
+    await page.goto(`/realms/${realmId}/members`, { waitUntil: "domcontentloaded" });
+    await expect(page.locator(".realm-members-panel")).toBeVisible({ timeout: 120_000 });
+  }
   await page.getByRole("button", { name: "My agents", exact: true }).click();
   const existing = actorRow(page, ".member-self-agent-row", accountActorId(agentId));
   if ((await existing.count()) === 0) {
@@ -477,8 +490,9 @@ export async function joinAgentToRealm(
   }
 }
 
-export async function addAgentToRealm(page: Page, realmId: string, agentId: string): Promise<void> {
-  await joinAgentToRealm(page, realmId, agentId);
+export async function addAgentToRealm(controller: Page | JointUserPage, realmId: string, agentId: string): Promise<void> {
+  await joinAgentToRealm(controller, realmId, agentId);
+  const page = "gotoRealmAdminSection" in controller ? controller.page : controller;
   const agentRow = actorRow(page, ".member-self-agent-row", accountActorId(agentId));
   await expect(agentRow).toBeVisible({ timeout: 120_000 });
   for (const name of ["Reply as agent", "Accept @mentions"]) {
@@ -491,7 +505,7 @@ export async function addAgentToRealm(page: Page, realmId: string, agentId: stri
 
 
 export async function approvePrivateAgentReply(
-  card: Locator, target: PrivateReplyTarget, existing: AccountId[] = [],
+  card: Locator, target: PrivateReplyTarget, action: "save" | "send", existing: AccountId[] = [],
 ): Promise<void> {
   const page = card.page();
   const editor = card.locator(".sidecar-permission-editor");
@@ -504,7 +518,12 @@ export async function approvePrivateAgentReply(
   const row = forAccount(target.agent);
   await row.getByRole("button", { name: "○ Reply", exact: true }).click();
   await expect(row.getByRole("button", { name: "✓ Reply", exact: true })).toBeVisible();
-  const consent = editor.getByRole("button", { name: /^Approve encrypted recipients / });
+  const consent = editor.getByRole("button", {
+    name: action === "send"
+      ? /^Approve encrypted recipients .+ and send to /
+      : /^Confirm encrypted recipients .+ and save permissions for /,
+  });
+  for (const agent of existing) await expect(consent).toContainText(agent.principal_id);
   await expect(consent).toContainText(target.agent.principal_id);
   const attempt = privateControlAttempt();
   const [response] = await Promise.all([
@@ -584,7 +603,7 @@ export async function submitSidecarComposerDraft(
       expect(messages, "the first private draft requires explicit owner review").toHaveLength(0);
       await expect(input).toHaveValue(original);
       if (beforeFirstPublication) await page.route(isEventsSubmit, cut);
-      await approvePrivateAgentReply(card, { ...target, sidecar });
+      await approvePrivateAgentReply(card, { ...target, sidecar }, "send");
       await expect.poll(() => messages.length, { timeout: 120_000 }).toBeGreaterThan(0);
     }
     if (firstDraft && beforeFirstPublication) {
