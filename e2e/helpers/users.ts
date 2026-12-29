@@ -479,21 +479,13 @@ export class JointUserPage {
       timeout: 120_000,
     });
     await this.dismissDeviceAuthorizationPrompt();
-    const sectionLabel: Record<string, string> = {
-      access: "Access",
-      security: "Security & MLS",
-      governance: "Governance",
-      federation: "Federation",
-      repair: "Repair & Danger",
-    };
-    const label = sectionLabel[section];
-    if (label) {
-      const tabs = this.page.locator(".settings-sidebar-column");
-      const tab = tabs.getByRole("button", { name: label, exact: true }).first();
-      if ((await tab.count()) > 0) {
-        await tab.click();
-      }
-    }
+    // The deep link selects the section. Check the rendered selection without
+    // navigating a second time while the current view is being installed.
+    const selected = this.page.locator(
+      ".realm-settings .settings-sidebar-column .settings-nav-item.active",
+    );
+    await expect(selected).toHaveCount(1);
+    await expect(selected).toContainClass(`realm-admin-nav-item-${section}`);
   }
 
   async navigateWithinApp(path: string) {

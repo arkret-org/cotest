@@ -334,7 +334,9 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
 const managementOperations = ["join", "authorize", "execute", "read", "deliver", "publish", "serve"] as const;
 
 async function policyEditor(user: JointUserPage, realm: string): Promise<Locator> {
+  await user.page.bringToFront();
   await user.gotoRealmAdminSection(realm, "access");
+  await user.dismissPassiveBlockingPrompts(false);
   const editor = user.page.locator(".realm-settings-content .event.content-card").filter({
     has: user.page.getByRole("heading", { name: "Agent management Policy", exact: true }),
   });
@@ -348,6 +350,8 @@ async function loadPolicyEditor(user: JointUserPage, realm: string, id?: string)
   await editor.locator(".agent-policy-read-current").click();
   await expect(editor.locator(".write-status"))
     .toContainText(/Accepted current|Authoritative never_written/, { timeout: 120_000 });
+  // A backup reminder can arrive while the authoritative read is in flight.
+  await user.dismissPassiveBlockingPrompts(false);
   return editor;
 }
 
