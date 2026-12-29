@@ -277,7 +277,7 @@ async function assertStructureBoundary(proof: DirectStructureProof, realm: strin
 }
 
 // Existing test-feature hook: actual Device/MLS sender; no private material crosses JS.
-async function realTyping(page: Page, realm: string, strand: string, typing: boolean) {
+async function realTyping(page: Page, receiver: Page, realm: string, strand: string, typing: boolean) {
   await page.bringToFront();
   await expect.poll(() => page.evaluate(() => typeof (window as any).__inkson_signal_sender_evidence),
     { timeout: 30_000 }).toBe("function");
@@ -286,6 +286,7 @@ async function realTyping(page: Page, realm: string, strand: string, typing: boo
     request_observed_at: number; response_observed_at?: number; status?: number;
     request_start_at?: number }> = [];
   const requests = new Map<Request, typeof transports>();
+  let receiverFocus: Promise<boolean> | undefined;
   const onRequest = (request: Request) => {
     if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/signals") return;
     try {
@@ -305,6 +306,9 @@ async function realTyping(page: Page, realm: string, strand: string, typing: boo
       if (rows.length === 0) return;
       requests.set(request, rows);
       transports.push(...rows);
+      // Once the sender has dispatched, let the real receiving renderer
+      // process the live frame in the foreground during its original TTL.
+      receiverFocus ??= receiver.bringToFront().then(() => true, () => false);
     } catch { /* A malformed request is not public Signal timing evidence. */ }
   };
   const onResponse = (response: Response) => {
@@ -341,6 +345,7 @@ async function realTyping(page: Page, realm: string, strand: string, typing: boo
       return false;
     }, { timeout: 90_000 }).toBe(true);
     if (!result) throw new Error("Signal producer did not return its actual result");
+    if (receiverFocus && !await receiverFocus) throw new Error("Could not foreground the Typing receiver");
     expect(result, "actual Signal producer must pass its local gates and complete the authenticated send")
       .toMatchObject({ accepted: true });
     return result;
@@ -404,7 +409,7 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
   let positiveDigest: string | null = null;
   let positive: Awaited<ReturnType<typeof realTyping>>;
   try {
-  positive = await realTyping(alice, realm, chat, true);
+  positive = await realTyping(alice, bob, realm, chat, true);
   positiveDigest = positive.envelope_digest;
   expect(positive.accepted, "same-group positive Typing must reach the actual Station").toBe(true);
   // A sender receipt proves admission only. Check delivery by the exact
@@ -463,7 +468,7 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
   const finishNegativeTransport = await observeSignalTransport(bob, realm);
   let negativeDigest: string | null = null;
   try {
-    const negative = await realTyping(alice, realm, target!, true);
+    const negative = await realTyping(alice, bob, realm, target!, true);
     negativeDigest = negative.envelope_digest;
     expect(negative.accepted, "wrong plaintext target must still have a legal encrypted outer Signal").toBe(true);
     expect(negative.envelope_digest).not.toBe(positive.envelope_digest);
@@ -495,7 +500,7 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
   const finishStoppedTransport = await observeSignalTransport(bob, realm);
   let stoppedDigest: string | null = null;
   try {
-    const stopped = await realTyping(alice, realm, chat, false);
+    const stopped = await realTyping(alice, bob, realm, chat, false);
     stoppedDigest = stopped.envelope_digest;
     expect(stopped.accepted).toBe(true);
     let stoppedRows: Array<Record<string, any>> = [];

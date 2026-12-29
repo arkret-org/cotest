@@ -165,31 +165,59 @@ async function scrollTimeline(page: Page, edge: "oldest" | "latest") {
   }, edge === "latest");
 }
 
-// History is applied in batches. A scroll before the first row arrives can
-// be superseded by tail-follow. Keep the original in view until its automatic
-// read finishes, without clicking the manual load control or reloading.
-async function showHistoricalImage(page: Page, expected: "verified" | "tampered") {
+// Sync applies timeline rows in batches. Keep the target in view through
+// layout changes without clicking the manual load control or reloading.
+async function showTimelineImage(
+  page: Page, expected: "verified" | "tampered", edge: "oldest" | "latest" = "oldest",
+) {
   const image = page.getByRole("img", {name: "private-image.png", exact: true});
   const load = page.getByRole("button", {name: "Load image: private-image.png", exact: true});
   const failure = page.locator(".attachment-verification-failed").first();
   await expect.poll(async () => {
     if (await image.isVisible()) return "verified";
     if (await failure.isVisible()) return "tampered";
-    await scrollTimeline(page, "oldest");
+    await scrollTimeline(page, edge);
     await load.evaluateAll(buttons => buttons[0]?.scrollIntoView({block: "center"}));
     return "loading";
   }, {timeout: 120_000, intervals: [250, 500, 1000]}).toBe(expected);
 }
 
-function recordBlobRanges(page: Page, reference: string): string[] {
+function recordBlobRanges(page: Page, reference: string) {
+  // Keep the assertion's synchronous capture and request order unchanged.
+  // Retain only numeric range coordinates and outcome classes on failure.
+  const requests: import("@playwright/test").Request[] = [];
+  const safeRange = (value: string | null | undefined) =>
+    !value ? "missing" : /^bytes=\d{1,12}-\d{1,12}$/.test(value) ? value : "invalid";
   const ranges: string[] = [];
   page.on("request", request => {
     const url = new URL(request.url());
     if (decodeURIComponent(url.pathname) === `/_arkret/self/blobs/${reference}`) {
+      requests.push(request);
       ranges.push(request.headers()["range"] ?? "missing");
     }
   });
-  return ranges;
+  const failureEvidence = async () => {
+    const observations = await Promise.all(requests.map(async (request, index) => {
+      const method = request.method();
+      const response = request.existingResponse();
+      const header = response ? await request.headerValue("range").catch(() => null) : null;
+      const returned = response?.headers()["content-range"];
+      return {
+        index,
+        method: ["GET", "HEAD", "OPTIONS"].includes(method) ? method : "other",
+        observed: safeRange(ranges[index]),
+        sent: safeRange(header),
+        status: response?.status() ?? null,
+        returned: !returned ? "missing" :
+          /^bytes \d{1,12}-\d{1,12}\/\d{1,12}$/.test(returned) ? returned : "invalid",
+        failed: request.failure() !== null,
+      };
+    }));
+    const path = test.info().outputPath("attachment-range-observations.json");
+    writeFileSync(path, JSON.stringify(observations));
+    await test.info().attach("attachment-range-observations", {path, contentType: "application/json"});
+  };
+  return {ranges, failureEvidence};
 }
 
 // Keep failure evidence free of message bodies, attachment names and credentials.
@@ -325,7 +353,7 @@ test("encrypted attachment demand on reopening a committed file @fully-implement
     })).json();
     const encryptedSize = bytes.length + Math.ceil(bytes.length / 262_144) * 16;
     expect(Number(stored.size_bytes)).toBe(encryptedSize);
-    const ranges = recordBlobRanges(reader.page, stored.blob_ref);
+    const {ranges, failureEvidence} = recordBlobRanges(reader.page, stored.blob_ref);
     const submission = reader.page.waitForRequest(req => {
       if (req.method() !== "POST" || new URL(req.url()).pathname !== "/_arkret/self/events") return false;
       const body = req.postDataJSON();
@@ -362,12 +390,13 @@ test("encrypted attachment demand on reopening a committed file @fully-implement
     await reader.page.unroute(target);
     await verifyDemandAndRemount(reader.page, filename, bytes, encryptedSize, ranges,
       reader.page.locator("button.attachment-retry")).catch(async error => {
+        await failureEvidence();
         await evidence();
         throw error;
       });
     await testInfo.attach("attachment-readback-ranges", {body: JSON.stringify({size: bytes.length, encryptedSize, ranges, sha256: sha(bytes)}), contentType: "application/json"});
   } finally {
-    await reader.page.context().close();
+    await reader.close();
   }
 });
 
@@ -531,8 +560,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     expect(JSON.stringify(create)).not.toContain("private-image.png");
     expect(JSON.stringify(create)).not.toContain(marker);
     const originalMessageId = create!.event_id as string;
-    await scrollTimeline(bob.page, "latest");
-    await expect(bob.page.getByRole("img", {name: "private-image.png", exact: true})).toBeVisible({timeout: 120_000}).catch(async error => {
+    await showTimelineImage(bob.page, "verified", "latest").catch(async error => {
       await receiverState();
       throw error;
     });
@@ -640,7 +668,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     expect(largeObject.descriptor).toMatchObject({
       encryption_profile: "ak.blob.stream_aead.v1", segment_bytes: 262_144, size_bytes: large.length,
     });
-    const receivedRanges = recordBlobRanges(bob.page, largeObject.blobRef);
+    const {ranges: receivedRanges, failureEvidence} = recordBlobRanges(bob.page, largeObject.blobRef);
     const segmentedBody = `${marker} fresh and segmented`;
     await alice.page.getByRole("textbox", {name: "Message", exact: true}).fill(segmentedBody);
     await expect(alice.page.locator(".send-chat-button")).toBeEnabled({timeout: 120_000});
@@ -662,7 +690,11 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
       });
     }
     await expect(bob.page.getByRole("img", {name: "fresh-private-image.png", exact: true})).toBeVisible({timeout: 120_000});
-    await verifyDemandAndRemount(bob.page, "large-private.bin", large, largeObject.ciphertext.length, receivedRanges);
+    await verifyDemandAndRemount(bob.page, "large-private.bin", large, largeObject.ciphertext.length, receivedRanges)
+      .catch(async error => {
+        await failureEvidence();
+        throw error;
+      });
 
     const longBody = `${marker} long text\n` + "segmented UTF-8 正文\n".repeat(20_000) + "long-text-final-验收";
     const longInput = alice.page.getByRole("textbox", { name: "Message", exact: true });
@@ -832,7 +864,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     await expect(late.page.locator(".verified-long-text")).toHaveCount(0);
     await bob.page.reload({waitUntil: "domcontentloaded"});
     await bob.gotoTimelineRealm(realm);
-    await showHistoricalImage(bob.page, "verified");
+    await showTimelineImage(bob.page, "verified");
     await verifyImage();
     const previousPreviewUrl = await bob.page.getByRole("img", {name: "private-image.png", exact: true}).getAttribute("src");
     expect(previousPreviewUrl).toMatch(/^blob:/);
@@ -842,13 +874,13 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     }, previousPreviewUrl)).toBe(false);
     await expect(bob.page.locator(".verified-attachment-image")).toHaveCount(0);
     await bob.gotoTimelineRealm(realm);
-    await showHistoricalImage(bob.page, "verified");
+    await showTimelineImage(bob.page, "verified");
     await scrollTimeline(bob.page, "latest");
     await bob.page.getByRole("button", {name: "Read full text", exact: true}).click();
     await expect(bob.page.locator(".verified-long-text-viewport")).toContainText(`${marker} long text`, {timeout: 120_000});
     await bob.page.reload({waitUntil: "domcontentloaded"});
     await bob.gotoTimelineRealm(realm);
-    await showHistoricalImage(bob.page, "verified");
+    await showTimelineImage(bob.page, "verified");
     await verifyImage();
 
     const base = colandBaseUrl();
@@ -868,7 +900,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     });
     await bob.page.reload({waitUntil: "domcontentloaded"});
     await bob.gotoTimelineRealm(realm);
-    await showHistoricalImage(bob.page, "tampered");
+    await showTimelineImage(bob.page, "tampered");
     await expect(bob.page.locator(".attachment-verification-failed").first()).toHaveText(
       "Could not load and verify this attachment.", {timeout: 120_000});
     expect(tampered).toBeGreaterThan(0);

@@ -2,6 +2,7 @@
 // Contract: e2e/scenarios/discovery/notifications.md
 // Spec: discovery/push-notifications.md §2-§4, discovery/client-preferences.md
 
+import type { Page } from "@playwright/test";
 import { enrollBackedPreferences } from "../../helpers/backed-account-data";
 import { expect, test } from "../../helpers/arkret-test";
 import { stepShot } from "../../helpers/screenshots";
@@ -38,6 +39,36 @@ import { selectProductOptionByLabel, selectProductOptionByReference } from "../.
 import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
 import { registerCoauthPasswordAccount } from "../../helpers/coauth-register";
 import { serverLoginViaCoauth, submitCoauthPasswordCredentials } from "../../helpers/real-oidc-login";
+
+// The private reporter discards DOM snapshots. Keep only actionability
+// categories on failure, never labels, message text or invitation material.
+async function notificationControlFailure(
+  page: Page, action: "realm" | "level" | "invite", error: unknown,
+): Promise<never> {
+  const state = await page.evaluate((action) => {
+    const selector = action === "invite" ? ".invite-member-modal .send-invite-button"
+      : action === "realm" ? ".realm-override-realm-select" : ".realm-override-level-select";
+    const control = document.querySelector(selector);
+    const r = control?.getBoundingClientRect();
+    const hit = r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    const status = document.querySelector(".member-command-status")?.textContent?.trim() ?? "";
+    return {
+      foreground: document.visibilityState === "visible", focused: document.hasFocus(),
+      modal: Array.from(document.querySelectorAll('[role="dialog"]')).some(d => d.getClientRects().length > 0),
+      present: Boolean(control), inert: Boolean(control?.closest("[inert]")),
+      disabled: control?.matches(':disabled, [aria-disabled="true"]'),
+      active: control?.contains(document.activeElement),
+      hit: !hit ? "outside" : control?.contains(hit) ? "control" : "covered",
+      invite: !status ? "none" : status.startsWith("submitting invite") ? "pending"
+        : status.startsWith("invite target resolve failed") ? "resolution-failed"
+        : status.startsWith("invite queued") ? "queued"
+        : status.startsWith("invite failed") ? "failed"
+        : status.startsWith("invited ") ? "accepted" : "other",
+    };
+  }, action).catch(() => ({ sampled: false }));
+  console.warn("[notification-controls] " + JSON.stringify({ action, ...state }));
+  throw error;
+}
 
 test.describe.configure({ mode: "default" });
 
@@ -156,6 +187,7 @@ test.describe("notifications", () => {
     const mentionSuffix = `muted direct mention ${stamp}`;
 
     try {
+      await alicePage.page.bringToFront();
       const realmId = await alicePage.createRealm({
         title: `S23 Muted ${stamp}`,
         discoverability: "listed",
@@ -163,6 +195,7 @@ test.describe("notifications", () => {
         mlsActivated: false,
         seedMembers: [bob.id],
       });
+      await bobPage.page.bringToFront();
       await bobPage.acceptInvite(realmId);
       const aliceToken = await issueUserSession(request, aliceSession.user);
       await resolveDefaultStrandId(request, aliceToken, realmId, {
@@ -176,6 +209,8 @@ test.describe("notifications", () => {
       });
 
       await bobPage.gotoNotificationSettings();
+      // The first post-join sync can surface a passive prompt over Settings.
+      await bobPage.dismissPassiveBlockingPrompts();
       await expect(
         bobPage.page.locator(".settings-page"),
       ).toBeVisible({
@@ -184,11 +219,11 @@ test.describe("notifications", () => {
       await selectProductOptionByReference(
         bobPage.page.locator(".realm-override-realm-select"),
         realmId,
-      );
+      ).catch(error => notificationControlFailure(bobPage.page, "realm", error));
       await selectProductOptionByLabel(
         bobPage.page.locator(".realm-override-level-select"),
         "Muted",
-      );
+      ).catch(error => notificationControlFailure(bobPage.page, "level", error));
       await bobPage.page.locator(".realm-override-add").click();
       await expect(
         bobPage.page.locator(".settings-muted-realm-row").filter({
@@ -196,6 +231,7 @@ test.describe("notifications", () => {
         }),
       ).toBeVisible({ timeout: 30_000 });
 
+      await alicePage.page.bringToFront();
       await alicePage.sendTimelineMessage(realmId, normalMsg);
       await bobPage.gotoNotifications();
       await expect(bobPage.page.locator(".workspace-list-rows")).toBeVisible(
@@ -267,6 +303,7 @@ test.describe("notifications", () => {
     try {
       // Private preferences require a backed core key even in a plaintext
       // Realm. Complete the holder's real enrollment before writing DND.
+      await bobDeviceA.page.bringToFront();
       const recoveryKey = bobDeviceASession.session.recoveryKey;
       if (!recoveryKey) throw new Error("DND setup requires Bob's accepted recovery key");
       if (!await bobDeviceA.completeMlsAccountBackupIfPrompted(recoveryKey, 3_000)) {
@@ -277,23 +314,28 @@ test.describe("notifications", () => {
         await bobDeviceA.completeMlsAccountRecoveryIfPrompted(recoveryKey);
       }
 
+      // The one invitation is a keyboard activation on the creator's page.
+      await alicePage.page.bringToFront();
       const realmId = await alicePage.createRealm({
         title: `S23 DND ${stamp}`,
         discoverability: "listed",
         joinRule: "invite",
         mlsActivated: false,
         seedMembers: [bob.id],
-      });
+      }).catch(error => notificationControlFailure(alicePage.page, "invite", error));
+      await bobDeviceA.page.bringToFront();
       await bobDeviceA.acceptInvite(realmId);
       // Membership and Realm ownership are not substitutes for an action
       // capability. Bind the API-authored mention writes to an accepted
       // ak.message.create grant before testing notification policy.
+      await alicePage.page.bringToFront();
       await alicePage.grantRealmCapability(
         realmId,
         aliceSession.session.accountId,
         "ak.message.create",
       );
 
+      await bobDeviceA.page.bringToFront();
       await bobDeviceA.gotoNotificationSettings();
       await expect(
         bobDeviceA.page.locator(".settings-page"),

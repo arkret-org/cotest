@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { acceptPrivateRealmInviteLink } from "../../helpers/private-realm-invitation";
 import { expect, test } from "../../helpers/arkret-test";
 import { openRegisteredUserPage } from "../../helpers/users";
@@ -15,12 +16,36 @@ for (const encrypted of [false, true]) {
         flows.push(await openRegisteredUserPage(browser, request, `link-sync-${actor}-${stamp}`));
       }
       const [alice, bob, carol] = flows;
+      await alice.page.page.bringToFront();
       const realm = await alice.page.createRealm({ title: `Link collaboration ${stamp}`, mlsActivated: encrypted });
       await alice.page.gotoRealmAdminSection(realm, "access");
       const panel = alice.page.page.locator(".realm-invite-links");
       await panel.getByLabel("Maximum different accounts", { exact: true }).fill("2");
-      await panel.getByRole("button", { name: "Prepare invitation", exact: true }).click();
-      await expect(panel.locator(".realm-invite-link-message")).toContainText("prepared locally", { timeout: 60_000 });
+      phase = "prepare";
+      try {
+        await panel.getByRole("button", { name: "Prepare invitation", exact: true }).click();
+        await expect(panel.locator(".realm-invite-link-message")).toContainText("prepared locally", { timeout: 60_000 });
+      } catch (error) {
+        // Export fixed categories only. Never re-press Prepare or collect a link.
+        const state = await alice.page.page.evaluate(() => {
+          const panel = document.querySelector(".realm-invite-links");
+          const prepare = panel?.querySelector<HTMLButtonElement>(".realm-invite-link-prepare");
+          const feedback = panel?.querySelector(".realm-invite-link-message")?.textContent?.trim();
+          return {
+            foreground: document.visibilityState === "visible",
+            panel: Boolean(panel),
+            prepare: prepare ? (prepare.disabled ? "disabled" : "enabled") : "absent",
+            pending: Boolean(panel?.querySelector(".realm-invite-link-pending")),
+            feedback: !feedback ? "empty" : feedback.includes("prepared locally") ? "ready" :
+              feedback.includes("Choose valid positive limits") ? "invalid_limits" : "other",
+          };
+        }).catch(() => ({ unavailable: true }));
+        const path = test.info().outputPath("invite-prepare-state.json");
+        writeFileSync(path, JSON.stringify(state));
+        await test.info().attach("invite-prepare-state", { path, contentType: "application/json" });
+        throw error;
+      }
+      phase = "publish";
       await panel.getByRole("button", { name: "Publish / retry same invitation", exact: true }).click();
       const shared = panel.locator("textarea.realm-invite-link-share");
       const shareReadyDeadline = performance.now() + 90_000;
@@ -37,6 +62,7 @@ for (const encrypted of [false, true]) {
       }).toBe(true);
       const link = await shared.inputValue();
       expect(link.includes("lt=invite"), "authority accepted the private share link").toBe(true);
+      phase = "join";
       for (const member of [bob, carol]) {
         if (encrypted) await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link);
         else {
@@ -47,6 +73,7 @@ for (const encrypted of [false, true]) {
         await expect(join.locator(".realm-invite-link-message")).toContainText("Joined. Membership is accepted", { timeout: 120_000 });
         }
       }
+      phase = "authorize";
       // realm-invite-links.md: joining grants no message-writing capability.
       for (const member of [bob, carol]) {
         await alice.page.gotoRealmAdminSection(realm, "security");
@@ -59,6 +86,7 @@ for (const encrypted of [false, true]) {
         await alice.page.page.locator(".cap-grant-submit-button").click();
         await expect(alice.page.page.locator(".realm-settings-content > .write-status")).toContainText("Permission granted. Grant ID:", { timeout: 120_000 });
       }
+      phase = "collaboration";
       for (const flow of flows) {
         await flow.page.page.goto(`/chat/${realm}`);
         await flow.page.page.reload({ waitUntil: "domcontentloaded" });

@@ -133,6 +133,8 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     foundingIds.push(ingressEvents(decodeEventIngressBody(request.postDataJSON())).map(event => event.event_id!));
   };
   const originalCommits: string[] = [];
+  const verifiedReplayStarts: number[] = [];
+  let coldDocumentStart: number | undefined;
   const lossRoutes: Array<{ page: Page; handler: (route: import("@playwright/test").Route) => Promise<void> }> = [];
   if (mode === "lost") {
     for (const page of [alice, bob]) {
@@ -146,13 +148,23 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         const events = ingressEvents(decodeEventIngressBody(route.request().postDataJSON()));
         if (originalUnit !== undefined) {
           expect(raw === originalUnit, "lost acceptance must replay the exact signed five-Event unit").toBe(true);
-          expect(key).toBe(originalKey);
-          const replay = await route.fetch();
-          expect(replay.ok()).toBe(true);
+          expect(key === originalKey, "the creator must reuse its original idempotency key").toBe(true);
+          expect(page === founder, "only the original creator may replay the signed unit").toBe(true);
+          // Only the first receipt is lost. Observe the browser's real replay
+          // through body completion, without proxying it through APIRequestContext.
+          const request = route.request();
+          const [finished] = await Promise.all([
+            page.waitForEvent("requestfinished", { predicate: candidate => candidate === request, timeout: 30_000 }),
+            route.continue(),
+          ]);
+          const replay = await finished.response();
+          if (!replay?.ok()) throw new Error("Direct founding replay did not return a successful response");
           const duplicate = await replay.json();
+          expect(duplicate.unit_kind).toBe("direct_conversation_founding");
           expect(duplicate.status).toBe("duplicate");
-          expect(canonicalJson(duplicate.commits)).toBe(originalChain);
-          await route.fulfill({ response: replay });
+          expect(canonicalJson(duplicate.commits) === originalChain,
+            "the duplicate must carry the originally committed chain").toBe(true);
+          verifiedReplayStarts.push(finished.timing().startTime);
           return;
         }
         originalKey = key!;
@@ -160,7 +172,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         founder = page;
         expect(route.request().postDataJSON().events).toHaveLength(directFoundingKinds.length);
         const response = await route.fetch();
-        expect(response.ok(), await response.text()).toBe(true);
+        expect(response.ok(), "Direct founding must commit before dropping its receipt").toBe(true);
         const outcome = await response.json() as { unit_kind: string; status: string; commits: Array<Record<string, unknown>> };
         expect(outcome.unit_kind).toBe("direct_conversation_founding");
         expect(outcome.status).toBe("committed");
@@ -297,8 +309,15 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
   const participants = [[alice, bobSession.user.id], [bob, aliceSession.user.id]] as const;
   for (const [page, peer] of bobFirst ? [...participants].reverse() : participants) {
     if (bobFirst && page === alice) {
-      if (mode === "lost") await lostAcceptance;
-      else await expect(bob).toHaveURL(/\/direct\/ak:realm:.*\/ak:strand:/, { timeout: 120_000 });
+      if (mode === "lost") {
+        // Reload immediately after the lost response. Opening the peer first
+        // lets the live creator enter its retry loop during the peer UI steps.
+        await lostAcceptance;
+        expect(founder === bob).toBe(true);
+        const navigation = await bob.reload();
+        expect(navigation?.ok(), "the creator must actually load a new document").toBe(true);
+        coldDocumentStart = await bob.evaluate(() => performance.timeOrigin);
+      } else await expect(bob).toHaveURL(/\/direct\/ak:realm:.*\/ak:strand:/, { timeout: 120_000 });
     }
     phase(page === alice ? "alice_direct_open_start" : "bob_direct_open_start");
     if (!remoteBob || page !== alice) {
@@ -326,11 +345,6 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         phase("bob_direct_recovery_finished");
       }),
     ]);
-  }
-  if (mode === "lost") {
-    await lostAcceptance;
-    expect(founder).toBeDefined();
-    await founder!.reload();
   }
   if (holdSecondResolve) {
     const acceptedResponse = await waitForFoundingAcceptance();
@@ -625,9 +639,12 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     await expect(page.locator(".send-chat-button")).toBeEnabled({ timeout: 180_000 }).catch(async error => {
       const realm = decodeURIComponent(new URL(page.url()).pathname.split("/")[2] ?? "");
       let currentReadFailed = false;
-      const token = page === alice ? await currentAliceToken() : await currentBobToken();
-      const current = await readScopeMlsGroupCurrentApi(request, token, realm,
-        { kind: "realm", realm_id: realm }, server).catch(() => { currentReadFailed = true; return undefined; });
+      // Teardown can already have closed this page after a routing failure.
+      // Keep the original assertion and never fall back to a stale credential.
+      if (page.isClosed()) throw error;
+      const current = await user.currentSessionGrant().then(token => readScopeMlsGroupCurrentApi(
+        request, token, realm, { kind: "realm", realm_id: realm }, server,
+      )).catch(() => { currentReadFailed = true; return undefined; });
       let creatorProbeFailed = false;
       const creatorRecords = await readCreatorRecords(page, true).catch(() => { creatorProbeFailed = true; return []; });
       await test.info().attach("safe-direct-preparation-readiness", {
@@ -938,6 +955,10 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
   }
   if (mode === "lost") {
     expect(unchangedUnit, "all founding submissions after restart preserve the original signed bytes").toBe(true);
+    expect(verifiedReplayStarts.length, "every repeat must have its own verified duplicate response")
+      .toBe(foundingIds.length - 1);
+    const coldReplays = verifiedReplayStarts.filter(start => coldDocumentStart !== undefined && start >= coldDocumentStart).length;
+    expect(coldReplays, "a retry from the original document is not cold recovery").toBeGreaterThan(0);
     expect(new Set(foundingIds.map(ids => canonicalJson(ids))).size).toBe(1);
     const realm = decodeURIComponent(path.split("/")[2]);
     const records = (await readCreatorRecords(founder!)).filter(record =>
@@ -947,7 +968,8 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     expect(records[0].receipt.accepted_genesis_event_id).toBe(records[0].genesis_event_id);
     await test.info().attach("founding-acceptance-lost-cold-resume", {
       body: Buffer.from(JSON.stringify({ submitted_event_ids: foundingIds, original_commit_ids: originalCommits,
-        first_response_lost_after_actual_commit: true, process_restarted: true, unique_founding_unit: true })),
+        first_response_lost_after_actual_commit: true, process_restarted: true, unique_founding_unit: true,
+        verified_duplicate_responses: verifiedReplayStarts.length, cold_document_replays: coldReplays })),
       contentType: "application/json",
     });
   }
