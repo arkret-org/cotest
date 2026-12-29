@@ -77,7 +77,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     let transcript = phase == "transcript";
     let capture_ms: usize = match phase.as_str() {
         "transcript" => 4000,
-        "full" => 30000,
+        "full" | "track-loss" => 30000,
         _ => 250,
     };
     let capture_samples = capture_ms * 48;
@@ -385,7 +385,8 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         .arg(std::env::var("COTEST_MEDIA_SERVER")?);
         cmd.arg(std::env::var("COTEST_MEDIA_PACKAGES").unwrap_or_default())
             .arg(std::env::var("CADRA_RECORDER")?)
-            .arg(std::env::var("COLAND_LEASE_CONTROL")?);
+            .arg(std::env::var("COLAND_LEASE_CONTROL")?)
+            .arg(coland_storage::RECORDING_SUBSCRIBER_LEASE_SECS.to_string());
         let mut peer = cmd
             .env_remove("COTEST_COLAND_DATABASE_URL")
             .env_remove("COTEST_COAUTH_DATABASE_URL")
@@ -399,6 +400,11 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         std::thread::spawn(move || {
             let _ = std::io::copy(&mut BufReader::new(diagnostic), &mut std::io::stderr());
         });
+        writeln!(
+            peer.stdin.as_mut().context("SFU setup")?,
+            "{}",
+            json!([live_key, live_secret])
+        )?;
         let mut stdout = BufReader::new(peer.stdout.take().context("track output")?);
         loop {
             let mut line = String::new();
@@ -765,7 +771,8 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 && lease["cut"] == json!(start.commit.commit_id)
                 && lease["service"] == json!(source)
                 && lease["until"].as_i64().is_some_and(|at| at
-                    <= start.commit.committed_at.as_second() + 45
+                    <= start.commit.committed_at.as_second()
+                        + coland_storage::RECORDING_SUBSCRIBER_LEASE_SECS
                     && at
                         >= arkret_canonical::Timestamp::now().as_second()
                             + (capture_ms / 1000 + 9) as i64),
@@ -878,9 +885,9 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             control,
             "{}",
             if let Some(sample) = speech {
-                json!([lease, live_secret, sample])
+                json!([lease, sample])
             } else {
-                json!([lease, live_secret])
+                json!([lease])
             }
         )?;
         let mut seq = 0;

@@ -104,7 +104,7 @@ def start_server(key, secret):
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                       creationflags=subprocess.CREATE_NO_WINDOW)
             try:
-                for _ in range(100):
+                for _ in range(1200):
                     if server.poll() is not None:
                         raise RuntimeError(f"SFU startup exit {server.returncode}")
                     if owns_listener(server.pid, config["port"]) and server.poll() is None:
@@ -122,7 +122,7 @@ def start_server(key, secret):
             server = subprocess.Popen([sys.argv[1], "--config", f"/proc/self/fd/{fd}"],
                                       pass_fds=(fd,), stdout=diag, stderr=diag)
             try:
-                for _ in range(100):
+                for _ in range(1200):
                     if server.poll() is not None:
                         diag.seek(0)
                         if b"address already in use" in diag.read(65536).lower():
@@ -149,23 +149,24 @@ def encode(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=")
 
 
-def publisher_ticket(key, secret, room):
+def publisher_ticket(key, secret, room, until):
     now = int(time.time())
     grant = {"roomJoin": True, "room": room, "canPublish": True,
              "canSubscribe": False, "canPublishData": False, "hidden": False, "recorder": False}
-    claims = {"iss": key, "sub": "publisher", "iat": now, "exp": now + 45, "nbf": now, "video": grant}
+    claims = {"iss": key, "sub": "publisher", "iat": now, "exp": until, "nbf": now, "video": grant}
     body = b".".join(encode(json.dumps(item).encode()) for item in
                      ({"alg": "HS256", "typ": "JWT"}, claims))
     return (body + b"." + encode(hmac.digest(secret.encode(), body, "sha256"))).decode()
 
 
-async def capture(worker, binding):
-    lease, secret = binding[:2]
-    speech = base64.urlsafe_b64decode(binding[2] + "==") if len(binding) == 3 else None
+async def capture(worker, binding, key, secret, server, config):
+    lease = binding[0]
+    if lease["issuer"] != key:
+        raise ValueError("unexpected issuer")
+    speech = base64.urlsafe_b64decode(binding[1] + "==") if len(binding) == 2 else None
     if speech is not None and len(speech) != 192000:
         raise ValueError("unexpected speech fixture length")
-    key, name = lease["issuer"], lease["room"]
-    server, config = await asyncio.to_thread(start_server, key, secret)
+    name = lease["room"]
     sender = rtc.Room()
 
     subscribed = asyncio.Event()
@@ -192,7 +193,7 @@ async def capture(worker, binding):
     try:
         url = "ws://127.0.0.1:" + str(config["port"])
         try:
-            await sender.connect(url, publisher_ticket(key, secret, name))
+            await sender.connect(url, publisher_ticket(key, secret, name, lease["until"]))
         except rtc.ConnectError:
             raise RuntimeError("RTC_PUBLISHER_CONNECT") from None
         source = rtc.AudioSource(48000, 1, queue_size_ms=150 if speech else 1000)
@@ -243,13 +244,18 @@ async def capture(worker, binding):
                 subscribed.set()
             print("CHECK", sequence, count, flush=True)
             response = await asyncio.to_thread(sys.stdin.readline)
+            if response.strip() == "stall":
+                # Performance probe: withhold a permit while publishing continues.
+                if count <= 0 or await asyncio.wait_for(worker.stdout.read(), 5) or await worker.wait() != 4:
+                    raise RuntimeError("pending overflow released media")
+                return "STALLED"
             if response.strip() == "unpublish":
                 if count <= 0:
                     raise RuntimeError("no media to interrupt")
                 # Leave the unrelated track live and withhold the current permit.
                 # Only loss of the selected publication should cancel the capture.
                 await sender.local_participant.unpublish_track(publication.sid)
-                if await asyncio.wait_for(worker.stdout.read(), 3) or await worker.wait() == 0:
+                if await asyncio.wait_for(worker.stdout.read(), 3) or await worker.wait() != 3:
                     raise RuntimeError("track loss did not cancel the pending frame")
                 return "TRACK_LOST"
             if response.strip() == "deny":
@@ -277,20 +283,10 @@ async def capture(worker, binding):
             print("RTC_SFU_NO_AVAILABLE_NODE", file=sys.stderr, flush=True)
         raise
     finally:
-        if os.name != "nt":
-            os.close(server.diagnostics)
         if task:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        try:
-            await asyncio.wait_for(sender.disconnect(), 3)
-        finally:
-            server.terminate()
-            try:
-                server.wait(3)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait()
+        await asyncio.wait_for(sender.disconnect(), 3)
 
 
 async def run():
@@ -300,12 +296,18 @@ async def run():
         "import sys,runpy;sys.path.insert(0,sys.argv[1]);runpy.run_path(sys.argv[2],run_name='__main__')",
         packages, sys.argv[3], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         limit=65536)
+    server = None
     try:
-        if (await child.stdout.readline()).strip() != b"ARMED":
-            raise RuntimeError("recorder unavailable")
+        limit = int(sys.argv[5])
+        if (await child.stdout.readline()).strip() != f"ARMED {limit}".encode():
+            raise RuntimeError("recorder unavailable or subscriber lease limit mismatch")
+        # Start the isolated SFU before the controller issues the short-lived
+        # subscriber ticket. The recorder never receives the signing secret.
+        key, secret = json.loads(await asyncio.to_thread(sys.stdin.readline))
+        server, config = await asyncio.to_thread(start_server, key, secret)
         print("ARMED", flush=True)
         binding = json.loads(await asyncio.to_thread(sys.stdin.readline))
-        result = await asyncio.wait_for(capture(child, binding), 45)
+        result = await asyncio.wait_for(capture(child, binding, key, secret, server, config), limit)
         if isinstance(result, bytes):
             print(f"PCM_BYTES={len(result)}", flush=True)
             sys.stdout.buffer.write(result)
@@ -313,6 +315,15 @@ async def run():
         else:
             print(result, flush=True)
     finally:
+        if server is not None:
+            if os.name != "nt":
+                os.close(server.diagnostics)
+            server.terminate()
+            try:
+                server.wait(3)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
         if child.returncode is None:
             child.kill()
             await child.communicate()
