@@ -1,6 +1,6 @@
 //! Production Station and issuer processes. The independent producer has no
 //! access to their configuration, databases, assertion keys or login sessions.
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
 
 use arkret_models_kernel::events_payloads::realm::RealmPolicyBundlePayload;
@@ -62,9 +62,25 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     };
     ensure!(matches!(
         phase.as_str(),
-        "transcript" | "publish" | "after" | "during" | "late" | "lease" | "rekey" | "track-loss"
+        "transcript"
+            | "publish"
+            | "after"
+            | "during"
+            | "late"
+            | "denied"
+            | "receipt-timeout"
+            | "full"
+            | "lease"
+            | "rekey"
+            | "track-loss"
     ));
     let transcript = phase == "transcript";
+    let capture_ms: usize = match phase.as_str() {
+        "transcript" => 4000,
+        "full" => 30000,
+        _ => 250,
+    };
+    let capture_samples = capture_ms * 48;
     let speech = if transcript {
         let output = Command::new("powershell.exe")
             .args([
@@ -205,11 +221,27 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         cfg!(windows) && phase == "publish" && std::env::var_os("CADRA_DEPLOYED").is_some();
     let job = private.path().canonicalize()?.join("job");
     std::fs::create_dir(&job)?;
+    let dedup = private.path().canonicalize()?.join("dedup");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(&dedup)?;
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir(&dedup)?;
     let outbox = job.join("outbox");
     std::fs::create_dir(&outbox)?;
     let product = matches!(
         phase.as_str(),
-        "transcript" | "publish" | "late" | "lease" | "rekey" | "track-loss"
+        "transcript"
+            | "publish"
+            | "late"
+            | "denied"
+            | "receipt-timeout"
+            | "full"
+            | "lease"
+            | "rekey"
+            | "track-loss"
     );
     let systemd = desktop && std::env::var_os("COTEST_CADRA_UNIT").is_some();
     let unit = |action: &str| -> Result<Command> {
@@ -261,6 +293,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             .env("CADRA_DOMAIN", station.trust_domain().as_str())
             .env("CADRA_SIGNING_METHOD", format!("{did}#capture"))
             .env("CADRA_FOCUS", "recording-focus")
+            .env("CADRA_DEDUP_DIR", &dedup)
             .env("CADRA_OUTBOX", &outbox)
             .env(
                 "CADRA_TRUST_ROOT",
@@ -322,6 +355,69 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 command.env(key, path);
             }
         }
+    }
+    // Importing native RTC libraries can exceed the registration budget.
+    // Warm the isolated recorder before spawning a time-bounded signer.
+    let track = if matches!(
+        phase.as_str(),
+        "transcript" | "publish" | "full" | "lease" | "rekey" | "track-loss"
+    ) {
+        let mut cmd = if let Some(python) = std::env::var_os("COTEST_MEDIA_PYTHON") {
+            Command::new(python)
+        } else if cfg!(windows) {
+            let mut wsl = Command::new("wsl.exe");
+            wsl.args([
+                "-d",
+                &std::env::var("COTEST_MEDIA_DISTRO")?,
+                "--exec",
+                "python3",
+            ]);
+            wsl
+        } else {
+            Command::new("python3")
+        };
+        cmd.args([
+            "-I",
+            "-B",
+            "-c",
+            include_str!("../../../scripts/cadra-audio-track.py"),
+        ])
+        .arg(std::env::var("COTEST_MEDIA_SERVER")?);
+        cmd.arg(std::env::var("COTEST_MEDIA_PACKAGES").unwrap_or_default())
+            .arg(std::env::var("CADRA_RECORDER")?)
+            .arg(std::env::var("COLAND_LEASE_CONTROL")?);
+        let mut peer = cmd
+            .env_remove("COTEST_COLAND_DATABASE_URL")
+            .env_remove("COTEST_COAUTH_DATABASE_URL")
+            .stderr(Stdio::piped())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        // WSL inherits a separate Windows file offset. Drain through the parent
+        // so its diagnostics cannot overwrite already verified phase markers.
+        let diagnostic = peer.stderr.take().context("RTC diagnostics")?;
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut BufReader::new(diagnostic), &mut std::io::stderr());
+        });
+        let mut stdout = BufReader::new(peer.stdout.take().context("track output")?);
+        loop {
+            let mut line = String::new();
+            ensure!(
+                stdout.read_line(&mut line)? != 0,
+                "LiveKit runtime unavailable"
+            );
+            if line.trim() == "ARMED" {
+                break;
+            }
+        }
+        peer.stdout = Some(stdout.into_inner());
+        Some(peer)
+    } else {
+        None
+    };
+
+    if phase == "denied" {
+        command.stderr(Stdio::piped());
     }
     let mut child = command
         .env(
@@ -538,64 +634,6 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         &mut start_event,
         member.key.to_bytes(),
     )?;
-    let track = if matches!(
-        phase.as_str(),
-        "transcript" | "publish" | "lease" | "rekey" | "track-loss"
-    ) {
-        let mut cmd = if let Some(python) = std::env::var_os("COTEST_MEDIA_PYTHON") {
-            Command::new(python)
-        } else if cfg!(windows) {
-            let mut wsl = Command::new("wsl.exe");
-            wsl.args([
-                "-d",
-                &std::env::var("COTEST_MEDIA_DISTRO")?,
-                "--exec",
-                "python3",
-            ]);
-            wsl
-        } else {
-            Command::new("python3")
-        };
-        cmd.args([
-            "-I",
-            "-B",
-            "-c",
-            include_str!("../../../scripts/cadra-audio-track.py"),
-        ])
-        .arg(std::env::var("COTEST_MEDIA_SERVER")?);
-        cmd.arg(std::env::var("COTEST_MEDIA_PACKAGES").unwrap_or_default())
-            .arg(std::env::var("CADRA_RECORDER")?)
-            .arg(std::env::var("COLAND_LEASE_CONTROL")?);
-        let mut peer = cmd
-            .env_remove("COTEST_COLAND_DATABASE_URL")
-            .env_remove("COTEST_COAUTH_DATABASE_URL")
-            .stderr(Stdio::piped())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        // WSL inherits a separate Windows file offset. Drain through the parent
-        // so its diagnostics cannot overwrite already verified phase markers.
-        let diagnostic = peer.stderr.take().context("RTC diagnostics")?;
-        std::thread::spawn(move || {
-            let _ = std::io::copy(&mut BufReader::new(diagnostic), &mut std::io::stderr());
-        });
-        let mut stdout = BufReader::new(peer.stdout.take().context("track output")?);
-        loop {
-            let mut line = String::new();
-            ensure!(
-                stdout.read_line(&mut line)? != 0,
-                "LiveKit runtime unavailable"
-            );
-            if line.trim() == "ARMED" {
-                break;
-            }
-        }
-        peer.stdout = Some(stdout.into_inner());
-        Some(peer)
-    } else {
-        None
-    };
-
     let sent = arkret_canonical::Timestamp::now();
     let start = submit(&member, &start_event).await?;
     let received = arkret_canonical::Timestamp::now();
@@ -719,22 +757,121 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     } {
         ensure!(snapshot.current_state_entries.iter().any(|row| matches!(row,CurrentState::Value{selector:s,revision,..} if s==&selector && revision.commit_id==start.commit.commit_id)),"Start current absent");
     }
-    let selection;
-    let audio = if let Some(mut peer) = track {
-        let mut control = peer.stdin.take().context("recorder control")?;
-        let mut frames = BufReader::new(peer.stdout.take().context("recorder output")?);
+    let lease = if track.is_some() {
         let lease = station_lease(&lease_dir, &start, &source).await?;
         ensure!(
             lease["issuer"] == live_key
                 && lease["start"] == json!(start.event.event_id)
                 && lease["cut"] == json!(start.commit.commit_id)
                 && lease["service"] == json!(source)
-                && lease["until"]
-                    .as_i64()
-                    .is_some_and(|at| at <= deadline.as_second()
-                        && at > arkret_canonical::Timestamp::now().as_second()),
+                && lease["until"].as_i64().is_some_and(|at| at
+                    <= start.commit.committed_at.as_second() + 45
+                    && at
+                        >= arkret_canonical::Timestamp::now().as_second()
+                            + (capture_ms / 1000 + 9) as i64),
             "governor refused the admitted recording lease"
         );
+        Some(lease)
+    } else {
+        None
+    };
+    let media_deadline = match &lease {
+        Some(lease) => arkret_canonical::Timestamp::from_second(
+            lease["until"].as_i64().context("lease expiry")?,
+        )?,
+        None => deadline,
+    };
+    let deadline = deadline.min(media_deadline);
+    let (sender_public_key_multibase, deadline_wire, handoff) = {
+        use ed25519_dalek::Signer as _;
+
+        #[derive(serde::Serialize)]
+        struct HandoffSigningTranscript<'a> {
+            context: &'static str,
+            binding: &'a arkret_crypto::call_recording::handoff::CaptureDekBinding,
+            sealed_dek: &'a str,
+            sender_actor_id: &'a arkret_wire::ActorId,
+            sender_verification_method: &'a arkret_wire::DidUrl,
+            #[serde(
+                serialize_with = "arkret_canonical::serde_helpers::serialize_canonical_timestamp"
+            )]
+            expires_at: arkret_canonical::Timestamp,
+        }
+
+        let secret = zeroize::Zeroizing::new(if transcript {
+            arkret_mls::derive_rtc_transcript_key(&group, &text_context)?
+        } else {
+            arkret_mls::derive_rtc_recording_key(&group, &context)?
+        });
+        ensure!(secret.len() == 32 && arkret_canonical::Timestamp::now() < deadline);
+        let dek = zeroize::Zeroizing::new(<[u8; 32]>::try_from(secret.as_slice())?);
+        let recipient_key_id =
+            arkret_wire::DidUrl::new(key_agreement_method.clone()).map_err(anyhow::Error::msg)?;
+        let dek_binding = arkret_crypto::call_recording::handoff::CaptureDekBinding {
+            service_id: source.clone(),
+            recipient_key_id,
+            capture_kind: start_payload.capture_kind,
+            scope_ref: start.event.scope_ref.clone(),
+            call_id: call.clone(),
+            focus_handle: "recording-focus".to_owned(),
+            recording_id: start_payload.recording_id.clone(),
+            start_event_id: start.event.event_id.clone(),
+            start_commit_id: start.commit.commit_id.clone(),
+            policy_revision,
+            mls_epoch: value.epoch,
+        };
+        let sealed_dek = dek_binding.seal(&recipient_hpke_public, &*dek)?;
+        let transcript_bytes = arkret_canonical::canonical_json_bytes(&HandoffSigningTranscript {
+            context: "ak.rtc_capture_dek_handoff.v1",
+            binding: &dek_binding,
+            sealed_dek: &sealed_dek,
+            sender_actor_id: &member.actor,
+            sender_verification_method: &member.method,
+            expires_at: deadline,
+        })?;
+        let handoff_sig = Base64UrlString::new(arkret_canonical::base64url_encode(
+            member.key.sign(&transcript_bytes).to_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)?;
+        let sender_public_key_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+            member.key.verifying_key().as_bytes(),
+        );
+        let deadline_wire = arkret_canonical::format_timestamp_canonical(deadline);
+        let handoff = json!({
+            "sender_actor_id": member.actor,
+            "sender_verification_method": member.method,
+            "sealed_dek": sealed_dek,
+            "expires_at": deadline_wire,
+            "signature": handoff_sig,
+        });
+        (sender_public_key_multibase, deadline_wire, handoff)
+    };
+    let admit = |pipe: &mut std::process::ChildStdin,
+                 output: &mut BufReader<std::process::ChildStdout>,
+                 selection: &Value|
+     -> Result<()> {
+        ensure!(arkret_canonical::Timestamp::now() < deadline);
+        writeln!(
+            pipe,
+            "{}",
+            json!({
+                "start":start, "policy":policy_original, "mls_state":genesis,
+                "sender_public_key_multibase":sender_public_key_multibase,
+                "delivery_deadline":deadline_wire,
+                "media_deadline":arkret_canonical::format_timestamp_canonical(media_deadline),
+                "duration_ms":capture_ms, "selection":selection
+            })
+        )?;
+        writeln!(pipe, "{handoff}")?;
+        receive(output, "CADRA_ADMITTED")?;
+        Ok(())
+    };
+    let selection;
+    let audio = if let Some(mut peer) = track {
+        let mut control = peer.stdin.take().context("recorder control")?;
+        let mut frames = BufReader::new(peer.stdout.take().context("recorder output")?);
+        let mut lease = lease.context("missing lease")?;
+        lease["samples"] = json!(capture_samples);
         let mut observed_track = None;
         eprintln!("Governor issued scoped subscriber lease at original Start");
         writeln!(
@@ -760,10 +897,13 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                         && track[1] == "publisher"
                         && !track[2].is_empty()
                 );
+                admit(&mut pipe, &mut output, &json!(track))?;
                 observed_track = Some(track);
                 continue;
             }
-            if line.starts_with("PCM=") || matches!(line.trim(), "EVICTED_DENIED" | "TRACK_LOST") {
+            if line.starts_with("PCM_BYTES=")
+                || matches!(line.trim(), "EVICTED_DENIED" | "TRACK_LOST")
+            {
                 selection = json!(observed_track.context("missing selected RTC track")?);
                 break;
             }
@@ -775,13 +915,9 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 .trim()
                 .split_once(' ')
                 .context("malformed recorder gate")?;
-            ensure!(
-                !revoked
-                    && number.parse::<usize>()? == seq
-                    && seq <= if transcript { 512 } else { 128 }
-            );
+            ensure!(!revoked && number.parse::<usize>()? == seq && seq <= 512);
             let samples = count.parse::<usize>()?;
-            ensure!(samples <= if transcript { 192000 } else { 12000 });
+            ensure!(samples <= capture_samples);
             if phase == "track-loss" && samples > 0 {
                 writeln!(control, "unpublish")?;
                 continue;
@@ -889,13 +1025,20 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 ensure!(
                     active
                         && mls_current(live.value()?, &scope)? == value
-                        && arkret_canonical::Timestamp::now() < deadline
+                        && arkret_canonical::Timestamp::now() < media_deadline
                 );
                 writeln!(control, "allow {seq}")?;
             }
             seq += 1;
         }
         drop(control);
+        let mut samples = zeroize::Zeroizing::new(Vec::new());
+        if line.starts_with("PCM_BYTES=") {
+            ensure!(line.trim() == format!("PCM_BYTES={}", capture_samples * 2));
+            samples.resize(capture_samples * 2, 0u8);
+            frames.read_exact(&mut samples)?;
+            ensure!(frames.read(&mut [0; 1])? == 0);
+        }
         ensure!(peer.wait()?.success());
         if matches!(phase.as_str(), "lease" | "rekey" | "track-loss") {
             if phase == "track-loss" {
@@ -922,13 +1065,8 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             return Ok(());
         }
         ensure!(!revoked && seq >= 3);
-        let data = line
-            .trim()
-            .strip_prefix("PCM=")
-            .context("missing subscriber audio")?;
-        let samples = arkret::base64url_decode(data.as_bytes())?;
         ensure!(
-            samples.len() == if transcript { 384000 } else { 24000 }
+            samples.len() == capture_samples * 2
                 && samples
                     .chunks_exact(2)
                     .any(|v| i16::from_le_bytes([v[0], v[1]]) > 500)
@@ -940,6 +1078,8 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                     "-NonInteractive",
                     "-File",
                     "../cadra/recorder/windows_transcribe.ps1",
+                    "-Language",
+                    "en-US",
                 ])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -965,7 +1105,9 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             eprintln!("LiveKit selected track recognized by Windows speech");
             result
         } else {
-            eprintln!("LiveKit subscriber captured 12000 samples of the selected audio track");
+            eprintln!(
+                "LiveKit subscriber captured {capture_samples} samples of the selected audio track"
+            );
             let mut encoder = Command::new("ffmpeg")
                 .args([
                     "-nostdin",
@@ -988,12 +1130,15 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()?;
-            encoder
-                .stdin
-                .take()
-                .context("encoder input")?
-                .write_all(&samples)?;
-            encoder.wait_with_output()?
+            // A full segment fills both OS pipes. Drain compressed output
+            // while feeding PCM or the encoder can block before consuming it.
+            let mut stdin = encoder.stdin.take().context("encoder input")?;
+            let feeder = std::thread::spawn(move || stdin.write_all(&samples));
+            let encoded = encoder.wait_with_output();
+            feeder
+                .join()
+                .map_err(|_| anyhow::anyhow!("encoder input thread failed"))??;
+            encoded?
         }
     } else {
         selection = json!([
@@ -1005,6 +1150,9 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 "fixture-sine"
             }
         ]);
+        if product {
+            admit(&mut pipe, &mut output, &selection)?;
+        }
         Command::new("ffmpeg")
             .args([
                 "-nostdin",
@@ -1027,114 +1175,26 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             .output()?
     };
     ensure!(audio.status.success() && (transcript || audio.stdout.starts_with(b"OggS")));
-    {
-        use ed25519_dalek::Signer as _;
-
-        #[derive(serde::Serialize)]
-        struct HandoffSigningTranscript<'a> {
-            context: &'static str,
-            binding: &'a arkret_crypto::call_recording::handoff::CaptureDekBinding,
-            sealed_dek: &'a str,
-            sender_actor_id: &'a arkret_wire::ActorId,
-            sender_verification_method: &'a arkret_wire::DidUrl,
-            #[serde(
-                serialize_with = "arkret_canonical::serde_helpers::serialize_canonical_timestamp"
-            )]
-            expires_at: arkret_canonical::Timestamp,
-        }
-
-        let secret = zeroize::Zeroizing::new(if transcript {
-            arkret_mls::derive_rtc_transcript_key(&group, &text_context)?
-        } else {
-            arkret_mls::derive_rtc_recording_key(&group, &context)?
-        });
-        ensure!(secret.len() == 32 && arkret_canonical::Timestamp::now() < deadline);
-        let dek = zeroize::Zeroizing::new(<[u8; 32]>::try_from(secret.as_slice())?);
-        let recipient_key_id =
-            arkret_wire::DidUrl::new(key_agreement_method.clone()).map_err(anyhow::Error::msg)?;
-        let dek_binding = arkret_crypto::call_recording::handoff::CaptureDekBinding {
-            service_id: source.clone(),
-            recipient_key_id,
-            capture_kind: start_payload.capture_kind,
-            scope_ref: start.event.scope_ref.clone(),
-            call_id: call.clone(),
-            focus_handle: "recording-focus".to_owned(),
-            recording_id: start_payload.recording_id.clone(),
-            start_event_id: start.event.event_id.clone(),
-            start_commit_id: start.commit.commit_id.clone(),
-            policy_revision,
-            mls_epoch: value.epoch,
-        };
-        let sealed_dek = dek_binding.seal(&recipient_hpke_public, &*dek)?;
-        let transcript_bytes = arkret_canonical::canonical_json_bytes(&HandoffSigningTranscript {
-            context: "ak.rtc_capture_dek_handoff.v1",
-            binding: &dek_binding,
-            sealed_dek: &sealed_dek,
-            sender_actor_id: &member.actor,
-            sender_verification_method: &member.method,
-            expires_at: deadline,
-        })?;
-        let handoff_sig = Base64UrlString::new(arkret_canonical::base64url_encode(
-            member.key.sign(&transcript_bytes).to_bytes(),
-        ))
-        .map_err(anyhow::Error::msg)?;
-        let sender_public_key_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-            member.key.verifying_key().as_bytes(),
-        );
-        let deadline_wire = arkret_canonical::format_timestamp_canonical(deadline);
+    if product {
+        writeln!(pipe, "{}", audio.stdout.len())?;
+    } else {
         writeln!(
             pipe,
             "{}",
-            if transcript {
-                json!([
-                    start,
-                    policy_original,
-                    genesis,
-                    sender_public_key_multibase,
-                    text_context,
-                    deadline_wire,
-                    audio.stdout.len(),
-                    4000,
-                    selection
-                ])
-            } else if product {
-                json!([
-                    start,
-                    policy_original,
-                    genesis,
-                    sender_public_key_multibase,
-                    context,
-                    deadline_wire,
-                    audio.stdout.len(),
-                    250,
-                    selection
-                ])
-            } else {
-                json!([
-                    start,
-                    policy_original,
-                    genesis,
-                    sender_public_key_multibase,
-                    context,
-                    deadline_wire,
-                    audio.stdout.len(),
-                    selection
-                ])
-            }
+            json!([
+                start,
+                policy_original,
+                genesis,
+                sender_public_key_multibase,
+                context,
+                deadline_wire,
+                audio.stdout.len(),
+                selection
+            ])
         )?;
-        writeln!(
-            pipe,
-            "{}",
-            json!({
-                "sender_actor_id": member.actor,
-                "sender_verification_method": member.method,
-                "sealed_dek": sealed_dek,
-                "expires_at": deadline_wire,
-                "signature": handoff_sig,
-            })
-        )?;
-        pipe.write_all(&audio.stdout)?;
+        writeln!(pipe, "{handoff}")?;
     }
+    pipe.write_all(&audio.stdout)?;
     receive(&mut output, "CADRA_SEALED")?;
     drop(authorized);
     let transition_key = if transcript {
@@ -1145,6 +1205,16 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     let stop=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,(transition_key):{"recording_id":start_payload.recording_id,"from":if transcript {"transcribing"}else{"recording"},"to":"stopped"}})).await?;
     verify_owned_originals(&member, &[&stop]).await?;
     ensure!(stop.commit.previous_commit_ref.as_ref() == Some(&start.commit.commit_id));
+    if phase == "denied" {
+        let revoke = owner_event(
+            &member,
+            &realm,
+            EventKind::CapabilityRevoke,
+            json!({"grant_id":initiator,"expected_commit_id":grant.commit.commit_id}),
+        )
+        .await?;
+        verify_owned_originals(&member, &[&revoke]).await?;
+    }
     writeln!(pipe, "{}", json!(stop))?;
     let db_check = db.clone();
     let event_id = start.event.event_id.to_string();
@@ -1166,7 +1236,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     } else {
         let intent = if product {
             let digest = receive(&mut output, "CADRA_INTENT=")?;
-            (phase == "publish").then_some(digest)
+            Some(digest)
         } else {
             None
         };
@@ -1179,10 +1249,53 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 )?)?);
             }
         }
+        if phase == "denied" {
+            let digest = intent.as_deref().context("missing intent")?;
+            let path = outbox.join(format!("{digest}.intent"));
+            let frozen = std::fs::read(&path)?;
+            ensure!(arkret_canonical::canonical::sha256_hex(&frozen) == digest);
+            for attempt in 0..2 {
+                if attempt > 0 {
+                    child = command.env("CADRA_RESUME_INTENT", digest).spawn()?;
+                    pipe = child.stdin.take().context("resume stdin")?;
+                    output = BufReader::new(child.stdout.take().context("resume stdout")?);
+                    pipe.write_all(&*seed)?;
+                    ensure!(receive(&mut output, "CADRA_PUBLIC=")? == public);
+                    writeln!(pipe, "go")?;
+                    receive(&mut output, "CADRA_WAITING")?;
+                    writeln!(pipe, "{}", json!(stop.commit.commit_id))?;
+                    ensure!(receive(&mut output, "CADRA_INTENT=")? == digest);
+                }
+                ensure!(!child.wait()?.success());
+                let mut reason = String::new();
+                BufReader::new(child.stderr.take().context("worker stderr")?)
+                    .read_line(&mut reason)?;
+                ensure!(reason.trim() == "Cadra upload rejected HTTP 403");
+                ensure!(
+                    std::fs::read(&path)? == frozen && std::fs::read_dir(&outbox)?.count() == 1
+                );
+            }
+            eprintln!("Rejected upload and resume preserved one frozen intent");
+            origin.abort();
+            return Ok(());
+        }
         let blob = receive(&mut output, "CADRA_RECEIPT=")?;
-        if let Some(intent) = intent {
+        if phase == "receipt-timeout" {
+            await_finalization_deadline(stop.commit.committed_at).await?;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            ensure!(
+                child
+                    .try_wait()?
+                    .is_some_and(|status| status.code() == Some(124))
+            );
+            ensure!(std::fs::read_dir(&outbox)?.count() == 1);
+            eprintln!("Stalled approval expired without Ready");
+            origin.abort();
+            return Ok(());
+        }
+        if let Some(intent) = intent.as_deref().filter(|_| phase == "publish") {
             if systemd {
-                ensure!(unit("crash")?.arg(&intent).status()?.success());
+                ensure!(unit("crash")?.arg(intent).status()?.success());
                 drop(pipe);
                 ensure!(!child.wait()?.success());
                 eprintln!("Supervisor killed before signing in isolated Linux worker");
@@ -1197,7 +1310,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                         "Supervisor killed before signing; only persistent job state and protected service credential retained"
                     );
                 } else {
-                    command.env("CADRA_RESUME_INTENT", &intent);
+                    command.env("CADRA_RESUME_INTENT", intent);
                 }
             }
             child = command.spawn()?;
@@ -1339,10 +1452,35 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             eprintln!("Unassigned hosting Station refused by governor");
         }
         std::fs::write(&governor_policy, &policy)?;
-        if transcript || phase == "publish" || phase == "late" {
+        if phase == "full" {
             writeln!(pipe, "complete")?;
-            drop(pipe);
             ensure!(child.wait()?.success());
+            eprintln!("Full-length selected track reached signed Ready");
+            origin.abort();
+            return Ok(());
+        }
+        if transcript || phase == "publish" || phase == "late" {
+            if phase == "late" {
+                tokio::time::sleep(std::time::Duration::from_secs(17)).await;
+                ensure!(
+                    child
+                        .try_wait()?
+                        .is_some_and(|status| status.code() == Some(124))
+                );
+                let restart = command
+                    .arg(intent.as_deref().context("missing intent")?)
+                    .arg(handle.as_deref().context("missing handle")?)
+                    .stdin(Stdio::null())
+                    .output()?;
+                ensure!(restart.status.success());
+                let original = arkret_canonical::canonical_json_bytes(&event)?;
+                ensure!(restart.stdout == [b"CADRA_READY=".as_slice(), &original, b"\n"].concat());
+                eprintln!("Stalled completion recovered exact Ready without seed");
+            } else {
+                writeln!(pipe, "complete")?;
+                ensure!(child.wait()?.success());
+            }
+            drop(pipe);
             if phase == "late" {
                 await_finalization_deadline(stop.commit.committed_at).await?;
                 ensure!(
@@ -1833,6 +1971,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                                     std::env::var_os("SystemRoot").unwrap_or_default(),
                                 )
                                 .env("CADRA_OUTBOX", &outbox)
+                                .arg(intent.as_deref().context("missing intent")?)
                                 .arg(digest)
                                 .output()?,
                         )

@@ -27,6 +27,11 @@ os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1,localhost"
 
 if len(sys.argv) > 2:
     sys.path.insert(0, sys.argv[2])
+# Reserve the inherited pipe for control records and exact-length PCM.
+# Native publisher diagnostics can otherwise split a binary frame.
+sys.stdout = os.fdopen(os.dup(1), "w", newline="\n")
+with open(os.devnull, "w") as sink:
+    os.dup2(sink.fileno(), 1)
 from livekit import rtc
 
 
@@ -148,7 +153,7 @@ def publisher_ticket(key, secret, room):
     now = int(time.time())
     grant = {"roomJoin": True, "room": room, "canPublish": True,
              "canSubscribe": False, "canPublishData": False, "hidden": False, "recorder": False}
-    claims = {"iss": key, "sub": "publisher", "iat": now, "exp": now + 30, "nbf": now, "video": grant}
+    claims = {"iss": key, "sub": "publisher", "iat": now, "exp": now + 45, "nbf": now, "video": grant}
     body = b".".join(encode(json.dumps(item).encode()) for item in
                      ({"alg": "HS256", "typ": "JWT"}, claims))
     return (body + b"." + encode(hmac.digest(secret.encode(), body, "sha256"))).decode()
@@ -203,7 +208,9 @@ async def capture(worker, binding):
         task = asyncio.create_task(send(source, other))
         # Only Coland signs the subscriber JWT. SFU credentials stay with the fixture.
         cut, start, service = lease["cut"], lease["start"], lease["service"]
-        lease.update(url=url, publisher="publisher", track=publication.sid, samples=192000 if speech else 12000)
+        if lease["samples"] not in ((192000,) if speech else (12000, 1440000)):
+            raise ValueError("unexpected sample budget")
+        lease.update(url=url, publisher="publisher", track=publication.sid)
         # A governor ahead of this host can issue a not-yet-active SFU token.
         # Delay delivery only. The recorder and SFU still validate the original
         # token, and the original lease deadline never moves.
@@ -221,10 +228,14 @@ async def capture(worker, binding):
             line = await worker.stdout.readline()
             if not line:
                 raise RuntimeError(f"recorder closed before PCM, exit {worker.returncode}")
-            if line.startswith(b"PCM="):
-                if await worker.wait() != 0:
-                    raise RuntimeError(f"recorder failed after PCM, exit {worker.returncode}")
-                return line.strip().decode()
+            if line.startswith(b"PCM_BYTES="):
+                size = 2 * lease["samples"]
+                if line != f"PCM_BYTES={size}\n".encode():
+                    raise RuntimeError("incorrect audio length")
+                data = await worker.stdout.readexactly(size)
+                if await worker.stdout.read(1) or await worker.wait() != 0 or time.time() >= lease["until"]:
+                    raise RuntimeError("failed or expired audio delivery")
+                return data
             actual_cut, opening, recording_service, sequence, count = json.loads(line)
             if (actual_cut, opening, recording_service) != (cut, start, service):
                 raise RuntimeError("changed capture binding")
@@ -288,13 +299,19 @@ async def run():
         sys.executable, "-I", "-B", "-c",
         "import sys,runpy;sys.path.insert(0,sys.argv[1]);runpy.run_path(sys.argv[2],run_name='__main__')",
         packages, sys.argv[3], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        limit=512_004)  # PCM= plus four seconds of base64 mono s16le
+        limit=65536)
     try:
         if (await child.stdout.readline()).strip() != b"ARMED":
             raise RuntimeError("recorder unavailable")
         print("ARMED", flush=True)
         binding = json.loads(await asyncio.to_thread(sys.stdin.readline))
-        print(await asyncio.wait_for(capture(child, binding), 22), flush=True)
+        result = await asyncio.wait_for(capture(child, binding), 45)
+        if isinstance(result, bytes):
+            print(f"PCM_BYTES={len(result)}", flush=True)
+            sys.stdout.buffer.write(result)
+            sys.stdout.buffer.flush()
+        else:
+            print(result, flush=True)
     finally:
         if child.returncode is None:
             child.kill()

@@ -168,7 +168,7 @@ def main() -> int:
         env["CADRA_RECORDER"] = runtime
     else:
         env["CADRA_RECORDER"] = str(recorder)
-    phases = ("publish",) if args.publish_only else ("publish", "rekey", "lease", "track-loss", "after", "during", "late")
+    phases = ("publish",) if args.publish_only else ("publish", "full", "rekey", "lease", "track-loss", "after", "during", "denied", "receipt-timeout", "late")
     if args.transcript_only:
         if os.name != "nt" or args.publish_only:
             parser.error("transcript-only requires the Windows speech harness alone")
@@ -201,9 +201,13 @@ def main() -> int:
         if result.returncode:
             return result.returncode
         evidence = logfile.read_bytes()
-        marker = {"track-loss": b"Lost track released no samples, reservation or Blob", "transcript": b"Authorized transcript matched recognized speech", "rekey": b"Installed new MLS epoch", "lease": b"Revoked recorder released no samples", "publish": b"Authorized recording decrypted", "after": b"Governor refused pre-signed",
-                  "during": b"In-flight revocation refused", "late": b"Late first Ready refused"}[phase]
+        marker = {"full": b"Full-length selected track reached signed Ready", "track-loss": b"Lost track released no samples, reservation or Blob", "transcript": b"Authorized transcript matched recognized speech", "rekey": b"Installed new MLS epoch", "lease": b"Revoked recorder released no samples", "publish": b"Authorized recording decrypted", "after": b"Governor refused pre-signed",
+                  "during": b"In-flight revocation refused", "late": b"Late first Ready refused",
+                  "denied": b"Rejected upload and resume preserved one frozen intent",
+                  "receipt-timeout": b"Stalled approval expired without Ready"}[phase]
         markers = [b"test result: ok. 1 passed", marker]
+        if phase == "late":
+            markers.append(b"Stalled completion recovered exact Ready without seed")
         if phase == "track-loss":
             markers.append(b"Selected track disappeared while its frame permit was pending")
         if phase in ("rekey", "lease"):
