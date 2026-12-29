@@ -90,9 +90,15 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
         expect(original.scope_ref).toEqual({ kind: "realm", realm_id: await ensure });
         expect(accepted.ok()).toBe(true);
         assertAuthoritySubmitOutcome(await accepted.json(), original, "real private UI accepted write");
-        const authored = card.locator(".chat-message").filter({ hasText: prompt }).last();
-        await expect(authored).toBeVisible({ timeout: 120_000 });
+        if (!original.event_id) throw new Error("The accepted private write has no Event reference");
+        // Switching from Members to Discussion can leave the virtual window
+        // above the new exchange. Locate only the admitted original in this feed.
+        const feed = card.locator(".card-discussion-panel .message-list:visible");
+        const authored = feed.locator("#" + renderedMessageId(original.event_id));
+        await revealTimelineEvent(page, authored.filter({ hasText: prompt }), 120_000, feed);
+        await expect(authored).toHaveCount(1);
         await expectPlaintextMessage(authored);
+        await expect(authored).toContainText(prompt);
         await expect(replies).toHaveCount(index + 1, { timeout: 180_000 });
         const reply = replies.last();
         await expectPlaintextMessage(reply);
