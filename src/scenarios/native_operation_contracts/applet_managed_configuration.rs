@@ -82,12 +82,18 @@ enum Checks {
 }
 
 async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)> {
+    // Both cases can run together. Station labels also select the signing
+    // material and the per-process log paths in the native harness.
+    let (governor_label, account_label) = match checks {
+        Checks::Full => ("native-managed-governor", "native-managed-account"),
+        Checks::SignedPreviews => ("native-preview-governor", "native-preview-account"),
+    };
     let mut governor = crate::harness::heap_future(|| {
-        crate::harness::deployment::actual_agent_deployment("native-managed-governor")
+        crate::harness::deployment::actual_agent_deployment(governor_label)
     })
     .await?;
     let mut account_station = crate::harness::heap_future(|| {
-        crate::harness::deployment::actual_agent_deployment("native-managed-account")
+        crate::harness::deployment::actual_agent_deployment(account_label)
     })
     .await?;
     ensure!(
