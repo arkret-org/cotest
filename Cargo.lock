@@ -2691,6 +2691,7 @@ dependencies = [
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-wire",
+ "cotest-suite-evidence",
  "serde",
  "serde_json",
 ]
@@ -2744,6 +2745,7 @@ dependencies = [
  "arkret-models-kernel",
  "arkret-wire",
  "coland-domain",
+ "cotest-suite-evidence",
  "ed25519-dalek",
  "jiff 1.1.1",
  "serde",
@@ -2955,6 +2957,7 @@ dependencies = [
  "anyhow",
  "arkret-models-collaboration",
  "arkret-wire",
+ "cotest-suite-evidence",
  "serde",
  "serde_json",
 ]
@@ -2996,6 +2999,7 @@ name = "cotest-suite-evidence"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "serde",
  "serde_json",
 ]
 

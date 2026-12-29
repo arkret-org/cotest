@@ -1,5 +1,5 @@
 {
-  "profile": "ak.vector_group.privacy_security.v1",
+  "profile": "cotest.vector_group.privacy_security.v1",
   "cases": [
     {
       "case_id": "bad_signature_correct_digest_forged_jws_rejects",

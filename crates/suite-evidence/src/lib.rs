@@ -4,7 +4,8 @@ pub mod ledger;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
 use serde_json::Value;
 
 /// Object steps use JSON Pointer escaping. Array steps must identify exactly one row.
@@ -39,6 +40,120 @@ pub fn resolve_evidence<'a>(fixture: &'a Value, path: &str) -> Option<&'a Value>
         };
     }
     Some(node)
+}
+
+/// One `security_evidence[]` row of a formal fixture: a normative clause and
+/// vector mapped to the decision points the fixture's own cases evidence.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityEvidenceRow {
+    #[serde(rename = "vector")]
+    pub vector_id: String,
+    pub clause_id: String,
+    pub decision_points: Vec<SecurityDecisionPoint>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityDecisionPoint {
+    pub id: String,
+    pub requirement: String,
+    pub evidence: Vec<String>,
+}
+
+/// Every evidence row names a vector the fixture covers and a clause, every
+/// decision point is unique and non-empty, and every evidence pointer resolves
+/// inside the same fixture document.
+pub fn verify_security_evidence(
+    file_name: &str,
+    fixture: &Value,
+    rows: &[SecurityEvidenceRow],
+    covers_vectors: &[String],
+) -> Result<()> {
+    if rows.is_empty() {
+        bail!("{file_name} security_evidence must not be empty");
+    }
+    for row in rows {
+        if !covers_vectors.iter().any(|vector| vector == &row.vector_id) {
+            bail!(
+                "{file_name} security_evidence vector {} is not in covers_vectors",
+                row.vector_id
+            );
+        }
+        if !row.clause_id.starts_with("AK-") {
+            bail!(
+                "{file_name} security_evidence {} has malformed clause_id {}",
+                row.vector_id,
+                row.clause_id
+            );
+        }
+        if row.decision_points.is_empty() {
+            bail!(
+                "{file_name} security_evidence {} has no decision points",
+                row.vector_id
+            );
+        }
+        let mut seen = BTreeSet::new();
+        for point in &row.decision_points {
+            ensure!(
+                !point.id.trim().is_empty(),
+                "{file_name} has an empty security decision id"
+            );
+            if !seen.insert(point.id.as_str()) {
+                bail!(
+                    "{file_name} security_evidence {} repeats decision point {}",
+                    row.vector_id,
+                    point.id
+                );
+            }
+            if point.requirement.trim().is_empty() || point.evidence.is_empty() {
+                bail!(
+                    "{file_name} decision point {} lacks a requirement or evidence",
+                    point.id
+                );
+            }
+            let mut paths = BTreeSet::new();
+            for pointer in &point.evidence {
+                ensure!(
+                    paths.insert(pointer),
+                    "{file_name} repeats evidence pointer {pointer}"
+                );
+                if resolve_evidence(fixture, pointer).is_none() {
+                    bail!(
+                        "{file_name} decision point {} evidence pointer {pointer} does not resolve",
+                        point.id
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Check the exact set of clause/vector bindings in addition to resolving
+/// their evidence. A covered vector alone does not establish clause coverage.
+pub fn verify_security_bindings(
+    file_name: &str,
+    fixture: &Value,
+    rows: &[SecurityEvidenceRow],
+    covers_vectors: &[String],
+    required: &[(&str, &str)],
+) -> Result<()> {
+    verify_security_evidence(file_name, fixture, rows, covers_vectors)?;
+    let mut missing = required.iter().copied().collect::<BTreeSet<_>>();
+    for row in rows {
+        ensure!(
+            missing.remove(&(row.clause_id.as_str(), row.vector_id.as_str())),
+            "{file_name} unexpected or duplicate security binding {}/{}",
+            row.clause_id,
+            row.vector_id
+        );
+    }
+    ensure!(
+        missing.is_empty(),
+        "{file_name} missing security bindings {missing:?}"
+    );
+    Ok(())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]

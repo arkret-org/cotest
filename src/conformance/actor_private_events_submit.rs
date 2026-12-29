@@ -30,10 +30,11 @@ use arkret_models_identity::device_push_route::{
     DevicePushRoutePayload, ServerRevisionCasDecision, decide_server_revision_cas,
 };
 use arkret_wire::events::kinds::{EventWireScope, event_wire_scope};
-use arkret_wire::generated::ServiceOperationId;
+use arkret_wire::generated::OperationSpecificError::{Code, Reason};
+use arkret_wire::generated::{OperationSpecificError, ServiceOperationId};
 use arkret_wire::{
     AccountId, ActorId, ActorPrivateEventSubmitRequestBody, ActorPrivateEventSubmitResponseBody,
-    DidCoreId, ErrorCode, Event, EventKind, RealmId, ScopeRef,
+    DidCoreId, ErrorCode, Event, EventKind, RealmId, ReasonCode, ScopeRef,
 };
 use jiff::SignedDuration;
 use serde::de::DeserializeOwned;
@@ -634,6 +635,10 @@ enum Observed {
     Replayed(ActorPrivateEventSubmitResponseBody),
 }
 
+// The vector records the precise refusal selector, before projecting a
+// reason such as param_invalid to its broader wire error code.
+type Submission = Result<Observed, OperationSpecificError>;
+
 enum Decoded {
     PushRoute(DevicePushRoutePayload),
     ActionRequest(AgentActionRequestPayload),
@@ -673,7 +678,7 @@ impl Station {
         operation: &str,
         caller: &AccountId,
         event: &Event,
-    ) -> Result<Result<Observed, ErrorCode>> {
+    ) -> Result<Submission> {
         match operation {
             ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1 => {
                 // The shared self submit and peer ingress accept only shared
@@ -682,7 +687,7 @@ impl Station {
                     event_wire_scope(event.kind.as_str()) == EventWireScope::ActorPrivateEvent,
                     "the model only executes the shared submit refusal of actor-private kinds"
                 );
-                Ok(Err(ErrorCode::Unsupported))
+                Ok(Err(Reason(ReasonCode::UnsupportedEventKind)))
             }
             ServiceOperationId::SELF_ACTOR_PRIVATE_EVENTS_COMMAND_SUBMIT_V1 => {
                 Ok(self.submit_actor_private(world, caller, event, false))
@@ -709,43 +714,44 @@ impl Station {
         caller: &AccountId,
         event: &Event,
         inline: bool,
-    ) -> Result<Observed, ErrorCode> {
+    ) -> Submission {
         // The published request schema closes both the kind set and, through
         // the envelope, each kind's payload; the SDK splits the same decision
         // between the request closure and the closed typed payload. Both
         // sides must reach the same verdict before either one is trusted.
         let body = ActorPrivateEventSubmitRequestBody::new(event.clone());
-        let wire = serde_json::to_value(&body).map_err(|_| ErrorCode::SchemaViolation)?;
+        let wire = serde_json::to_value(&body).map_err(|_| Code(ErrorCode::SchemaViolation))?;
         let schema_admits =
-            !schema_rejects(REQUEST_SCHEMA, &wire).map_err(|_| ErrorCode::InternalError)?;
+            !schema_rejects(REQUEST_SCHEMA, &wire).map_err(|_| Code(ErrorCode::InternalError))?;
         let decoded = body
             .validate()
             .ok()
             .and_then(|()| decode_payload(event).ok());
         if decoded.is_some() != schema_admits {
-            return Err(ErrorCode::InternalError);
+            return Err(Code(ErrorCode::InternalError));
         }
-        let decoded = decoded.ok_or(ErrorCode::SchemaViolation)?;
-        let owner = select_owner(world, event)?;
+        let decoded = decoded.ok_or(Code(ErrorCode::SchemaViolation))?;
+        let owner = select_owner(world, event).map_err(Code)?;
         if owner.station_id != world.local_station {
-            return Err(ErrorCode::InvalidRequest);
+            return Err(Reason(ReasonCode::ParamInvalid));
         }
         if event.actor_id.as_account_id() != Some(caller)
             || event
                 .validate_proof_bindings_with_digest_suite(DigestSuite::Sha256)
                 .is_err()
         {
-            return Err(ErrorCode::CapabilityDenied);
+            return Err(Code(ErrorCode::CapabilityDenied));
         }
-        admit_branch(world, event, &owner, &decoded)?;
-        let digest = canonical_digest(event).map_err(|_| ErrorCode::SchemaViolation)?;
+        admit_branch(world, event, &owner, &decoded).map_err(Code)?;
+        let digest = canonical_digest(event).map_err(|_| Code(ErrorCode::SchemaViolation))?;
         if matches!(&decoded, Decoded::PushRoute(_))
             && !inline
             && !self.ledger.contains_key(event.event_id.as_str())
         {
-            return Err(ErrorCode::FailedPrecondition);
+            return Err(Code(ErrorCode::FailedPrecondition));
         }
         self.transaction(world, event, &owner, &decoded, digest)
+            .map_err(Code)
     }
 
     fn transaction(
@@ -1176,7 +1182,7 @@ fn render(
     event: &Event,
     before: &Station,
     after: &Station,
-    observed: &Result<Observed, ErrorCode>,
+    observed: &Submission,
     first_outcomes: &FirstOutcomes,
 ) -> Result<Value> {
     let private_writes = after.private_transactions - before.private_transactions;
@@ -1223,14 +1229,18 @@ fn render(
             rendered.insert("decision".to_owned(), json!("replay"));
             rendered.insert("outcome_of".to_owned(), json!(first));
         }
-        Err(code) => {
+        Err(refusal) => {
             ensure!(
                 after == before,
                 "{name}: a refused submission changed the Station"
             );
             rendered.insert("decision".to_owned(), json!("reject"));
-            rendered.insert("rejected_as".to_owned(), json!(code.as_str()));
-            if matches!(code, ErrorCode::FailedPrecondition)
+            let selector = match refusal {
+                Code(code) => code.as_str(),
+                Reason(reason) => reason.as_str(),
+            };
+            rendered.insert("rejected_as".to_owned(), json!(selector));
+            if matches!(refusal, Code(ErrorCode::FailedPrecondition))
                 && event.kind == EventKind::DevicePushRoute
             {
                 rendered.insert(

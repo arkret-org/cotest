@@ -19,7 +19,7 @@ struct CanonicalVector {
 fn vectors() -> Vec<CanonicalVector> {
     vec![
         CanonicalVector {
-            vector_id: "ak.cotest_vector.canonical_hash.coauth_handle_claim.v1",
+            vector_id: "cotest.vector.canonical_hash.coauth_handle_claim.v1",
             label: "coauth handle_claim digest input",
             // Mirrors coauth's `HandleClaimDigestInput` shape from
             // `crates/backend/src/handlers/arkret.rs`. RFC 3339 UTC strings
@@ -47,7 +47,7 @@ fn vectors() -> Vec<CanonicalVector> {
             expected_digest: "sha256:d16c9427ace94189dfd45741a7fa22d69b4fb58989c4df362aded31c1893a4f5",
         },
         CanonicalVector {
-            vector_id: "ak.cotest_vector.canonical_hash.coland_event_envelope.v1",
+            vector_id: "cotest.vector.canonical_hash.coland_event_envelope.v1",
             label: "coland event envelope payload",
             // The shape coland hashes inside `validate_event_proofs` after
             // stripping `proofs` / `unsigned` from the on-wire envelope.
@@ -72,7 +72,7 @@ fn vectors() -> Vec<CanonicalVector> {
             expected_digest: "sha256:51cb96f097b2ae752e9bd35a7784014dcfabd82de2b0cf1bf6c86869acf47eb2",
         },
         CanonicalVector {
-            vector_id: "ak.cotest_vector.canonical_hash.webvh_log_update.v1",
+            vector_id: "cotest.vector.canonical_hash.webvh_log_update.v1",
             label: "did:webvh update entry (proofless)",
             // The shape a did:webvh provider feeds into the canonical proof
             // encoder after stripping `proof[]` from a webvh log entry.
@@ -93,7 +93,7 @@ fn vectors() -> Vec<CanonicalVector> {
             expected_digest: "sha256:cda74f4697a972c9bd6c70add695d13ddf6508dc737d629587e6de0644246a80",
         },
         CanonicalVector {
-            vector_id: "ak.cotest_vector.canonical_hash.webvh_default_handle_claim.v1",
+            vector_id: "cotest.vector.canonical_hash.webvh_default_handle_claim.v1",
             label: "coauth handle_claim digest input (did:webvh default subjects)",
             // identity-did.md §3: v1 core defaults BOTH principal and service
             // DIDs to `did:webvh`; `did:web` is reserved for explicit no-history

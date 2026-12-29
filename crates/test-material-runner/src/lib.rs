@@ -1,8 +1,8 @@
 //! Executable public-test-material rejection vectors.
 //!
 //! The runner uses production SDK matchers and Coauth's production binding
-//! constructor. The formal dispatcher additionally executes Coauth HTTP/PG
-//! transactions and Coland trust, durable ledger, binding, route and Station
+//! constructor. The formal dispatcher additionally executes Coauth admin
+//! binding transactions in PostgreSQL and Coland trust, durable ledger, binding, route and Station
 //! WebSocket consumers. The isolated runner reports its service evidence gaps.
 
 use std::path::PathBuf;
@@ -16,8 +16,6 @@ use arkret_identity::{DidBindingEvidenceReceiptExt, VerifiedDidBindingStore as _
 use arkret_signatures::proof::{PublicKeyMaterial, verify_detached_ed25519_signature};
 use base64::Engine as _;
 use ed25519_dalek::Signer as _;
-use p256::ecdsa::signature::Verifier as _;
-use p256::ecdsa::{Signature as P256Signature, VerifyingKey as P256VerifyingKey};
 use serde_json::Value;
 
 pub const TEST_MATERIAL_REJECTION_ENTRYPOINT: &str = "ak.suite.identity.test_material_rejection.v1";
@@ -170,8 +168,16 @@ fn assert_real_ed25519_fixture_signature(crypto: &Value) -> Result<[u8; 32]> {
     let material = PublicKeyMaterial::Ed25519Raw {
         bytes: public_key.clone(),
     };
+    let context = arkret_wire::ProofContextId::EVENT_PROOF_V1;
+    ensure!(crypto["vectors"][0]["binding_object"]["context"] == context);
+    let transcript = format!("{context}\n{signing_input}");
+    ensure!(!verify_detached_ed25519_signature(
+        &material,
+        signing_input.as_bytes(),
+        signature
+    ));
     ensure!(
-        verify_detached_ed25519_signature(&material, signing_input.as_bytes(), signature),
+        verify_detached_ed25519_signature(&material, transcript.as_bytes(), signature),
         "published Ed25519 fixture signature must be cryptographically valid before policy denial"
     );
     public_key
@@ -179,35 +185,22 @@ fn assert_real_ed25519_fixture_signature(crypto: &Value) -> Result<[u8; 32]> {
         .map_err(|value: Vec<u8>| anyhow::anyhow!("Ed25519 key is {} bytes", value.len()))
 }
 
-fn p256_fixture_bytes_and_verify(crypto: &Value) -> Result<Vec<u8>> {
-    let vector = &crypto["vectors"][1];
-    let x = b64u(
-        vector["did_document_fragment"]["publicKeyJwk"]["x"]
-            .as_str()
-            .context("P-256 x is absent")?,
-    )?;
-    let y = b64u(
-        vector["did_document_fragment"]["publicKeyJwk"]["y"]
-            .as_str()
-            .context("P-256 y is absent")?,
-    )?;
+fn denied_p256_material(crypto: &Value) -> Result<Vec<u8>> {
+    let jwk = &crypto["denied_public_keys"]["p256"];
+    ensure!(jwk["kty"] == "EC" && jwk["crv"] == "P-256");
     let mut point = Vec::with_capacity(65);
     point.push(0x04);
-    point.extend_from_slice(&x);
-    point.extend_from_slice(&y);
-    let verifying_key = P256VerifyingKey::from_sec1_bytes(&point)?;
-    let signature_b64u = vector["proof"]["jws"]
-        .as_str()
-        .and_then(|value| value.rsplit('.').next())
-        .context("P-256 detached JWS signature is absent")?;
-    let signature = P256Signature::from_slice(&b64u(signature_b64u)?)?;
-    verifying_key.verify(
-        vector["jws_signing_input"]
-            .as_str()
-            .context("P-256 signing input is absent")?
-            .as_bytes(),
-        &signature,
-    )?;
+    for coordinate in ["x", "y"] {
+        let bytes = b64u(
+            jwk[coordinate]
+                .as_str()
+                .context("missing P-256 coordinate")?,
+        )?;
+        ensure!(bytes.len() == 32);
+        point.extend_from_slice(&bytes);
+    }
+    let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(&point)?;
+    ensure!(key.to_sec1_point(false).as_bytes() == point.as_slice());
     Ok(point)
 }
 
@@ -676,10 +669,8 @@ pub fn run_test_material_rejection_suite_with_coverage() -> Result<TestMaterialR
     )));
     record(2, 4)?;
 
-    // 3: P-256 fixture signature verifies; both P-256 and ML-DSA use their
-    // algorithm-defined bytes for the shared denial. ML-DSA production
-    // signature verification is not applicable to the current-v1 profile.
-    let p256 = p256_fixture_bytes_and_verify(&crypto)?;
+    // The fixture publishes these keys only for the formal denial policy.
+    let p256 = denied_p256_material(&crypto)?;
     ensure!(denied(enforce_formal_test_material_policy(
         Some(&PublicKeyFingerprintInput::P256Sec1Uncompressed(&p256)),
         None,
@@ -687,10 +678,11 @@ pub fn run_test_material_rejection_suite_with_coverage() -> Result<TestMaterialR
         None,
     )));
     let mldsa = b64u(
-        crypto["vectors"][2]["public_key_base64url"]
+        crypto["denied_public_keys"]["ml_dsa_65"]
             .as_str()
             .context("ML-DSA key")?,
     )?;
+    ensure!(mldsa.len() == 1952);
     ensure!(denied(enforce_formal_test_material_policy(
         Some(&PublicKeyFingerprintInput::MlDsa65Fips204(&mldsa)),
         None,
@@ -886,8 +878,8 @@ pub fn run_test_material_rejection_suite_with_coverage() -> Result<TestMaterialR
     })
 }
 
-/// Dispatch the actual Coauth HTTP/PG route tests. No opt-out or skip is accepted.
-/// The database must be an independently migrated scratch database.
+/// Dispatch the actual Coauth admin binding tests against PostgreSQL. No opt-out or skip is
+/// accepted. The database must be an independently migrated scratch database.
 pub fn run_test_material_rejection_suite_with_pg_coverage() -> Result<TestMaterialRejectionCoverage>
 {
     let database_url = std::env::var("COTEST_COAUTH_ROUTE_DATABASE_URL")
@@ -895,15 +887,15 @@ pub fn run_test_material_rejection_suite_with_pg_coverage() -> Result<TestMateri
         .context("COTEST_COAUTH_ROUTE_DATABASE_URL or DATABASE_URL must name an independently migrated Coauth scratch database")?;
     ensure!(
         !database_url.trim().is_empty(),
-        "Coauth route evidence database is empty"
+        "Coauth binding evidence database is empty"
     );
     let mut coverage = run_test_material_rejection_suite_with_coverage()?;
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../coauth/Cargo.toml");
     for name in [
-        "reserved_did_and_key_id_roll_back_real_admin_binding_transaction",
-        "reserved_trust_domain_rolls_back_real_admin_binding_transaction",
+        "reserved_did_and_key_id_leave_no_durable_admin_binding",
+        "reserved_trust_domain_leaves_no_durable_admin_binding",
     ] {
-        let test = format!("handlers::admin::v1::account_dids::tests::{name}");
+        let test = format!("services::did_binding::tests::{name}");
         let output = std::process::Command::new("cargo")
             .args(["test", "--locked", "--manifest-path"])
             .arg(&manifest)
@@ -924,21 +916,21 @@ pub fn run_test_material_rejection_suite_with_pg_coverage() -> Result<TestMateri
             .env_remove("MAKEFLAGS")
             .env_remove("MFLAGS")
             .output()
-            .context("execute Coauth PG route evidence")?;
+            .context("execute Coauth PG binding evidence")?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         ensure!(
             output.status.success(),
-            "Coauth PG route {test} failed:\n{stdout}\n{stderr}"
+            "Coauth PG binding {test} failed:\n{stdout}\n{stderr}"
         );
         ensure!(
             !stdout.contains("SKIP(") && !stderr.contains("SKIP("),
-            "Coauth PG route {test} skipped"
+            "Coauth PG binding {test} skipped"
         );
         ensure!(
             stdout.contains(&format!("test {test} ... ok"))
                 && stdout.contains("1 passed; 0 failed; 0 ignored;"),
-            "Coauth PG route {test} did not execute exactly one passing test: {stdout}"
+            "Coauth PG binding {test} did not execute exactly one passing test: {stdout}"
         );
         println!("production trust evidence: coauth-backend::{test} passed");
     }

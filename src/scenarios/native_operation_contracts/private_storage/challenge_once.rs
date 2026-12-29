@@ -632,7 +632,7 @@ pub(super) async fn run(
     // body, not just its delete-intent transcript, signature or request ID.
     let request_hash = arkret_canonical::canonical_sha256(&delete)?;
     let expected_receipt = json!({"authenticated_actor":authenticated_actor,
-        "request_hash":request_hash,"operation":"ak.self.keys.backup.command.erase",
+        "request_hash":request_hash,"operation":arkret_wire::ServiceOperationId::SelfKeysBackupCommandEraseV1.endpoint_id(),
         "idempotency_key":key});
     ensure!(
         before["backups"] == json!([inactive])

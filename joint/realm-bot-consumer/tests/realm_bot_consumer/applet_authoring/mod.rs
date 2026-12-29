@@ -1642,7 +1642,7 @@ impl AppletAuthoringFactory {
             coland_storage::AppletAdmissionRequest::Install(body) => (
                 body.authoring_request_basis.install_actor_id.clone(),
                 Hash::new(arkret_canonical::canonical_sha256(body.as_ref()).unwrap()).unwrap(),
-                "ak.self.applet.command.install",
+                arkret_wire::ServiceOperationId::SelfAppletCommandInstallV1.endpoint_id(),
                 String::new(),
             ),
         };

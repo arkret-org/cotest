@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 arkret-models-kernel = { workspace = true }
 anyhow = { workspace = true }
+cotest-suite-evidence = { path = "../suite-evidence" }
 arkret = { workspace = true }
 arkret-canonical = { workspace = true }
 arkret-event-draft = { workspace = true, features = ["test-support"] }

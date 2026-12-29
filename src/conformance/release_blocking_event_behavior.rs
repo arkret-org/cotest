@@ -18,7 +18,7 @@ pub fn run_release_blocking_event_behavior_suite() -> Result<()> {
         .nth(5)
         .context("resolve the Spec checkout for the release-blocking Event fixture")?;
     ensure!(
-        spec.join("tools/checks/check_release_blocking_event_behavior.py")
+        spec.join("tools/tests/contracts/test_event_behavior.py")
             .is_file(),
         "Spec checkout does not include the release-blocking Event reference runner"
     );
@@ -28,7 +28,7 @@ pub fn run_release_blocking_event_behavior_suite() -> Result<()> {
             "-B",
             "-m",
             "unittest",
-            "tools.checks.check_release_blocking_event_behavior",
+            "tools.tests.contracts.test_event_behavior",
         ])
         .current_dir(spec)
         .output()

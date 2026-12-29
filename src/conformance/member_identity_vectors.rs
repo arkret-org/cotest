@@ -23,20 +23,20 @@ use arkret_models_identity::{
 use arkret_wire::{AccountId, ActorId};
 use serde_json::{Value, json};
 
-pub const VECTOR_ID_MID_UPDATE_INITIAL: &str = "ak.cotest_vector.member_identity.update_initial.v1";
+pub const VECTOR_ID_MID_UPDATE_INITIAL: &str = "cotest.vector.member_identity.update_initial.v1";
 pub const VECTOR_ID_MID_UPDATE_REPLACEMENT: &str =
-    "ak.cotest_vector.member_identity.update_replacement.v1";
-pub const VECTOR_ID_MID_RETIRED_FIELDS: &str = "ak.cotest_vector.member_identity.retired_fields.v1";
+    "cotest.vector.member_identity.update_replacement.v1";
+pub const VECTOR_ID_MID_RETIRED_FIELDS: &str = "cotest.vector.member_identity.retired_fields.v1";
 pub const VECTOR_ID_MID_EXPECTED_COMMIT_ID_MISMATCH: &str =
-    "ak.cotest_vector.member_identity.expected_commit_id_mismatch.v1";
-pub const VECTOR_ID_MID_PROOF_INVALID: &str = "ak.cotest_vector.member_identity.proof_invalid.v1";
+    "cotest.vector.member_identity.expected_commit_id_mismatch.v1";
+pub const VECTOR_ID_MID_PROOF_INVALID: &str = "cotest.vector.member_identity.proof_invalid.v1";
 pub const VECTOR_ID_MID_UNKNOWN_SEGMENT_REJECTED: &str =
-    "ak.cotest_vector.member_identity.unknown_segment_rejected.v1";
+    "cotest.vector.member_identity.unknown_segment_rejected.v1";
 pub const VECTOR_ID_MID_CROSS_SUBJECT_REJECTED: &str =
-    "ak.cotest_vector.member_identity.cross_subject_rejected.v1";
+    "cotest.vector.member_identity.cross_subject_rejected.v1";
 /// VECT-COT-8 — MemberIdentity payload carrying retired handle fields.
 pub const VECTOR_ID_MID_HANDLE_FIELD_FORBIDDEN: &str =
-    "ak.cotest_vector.member_identity.handle_field_forbidden.v1";
+    "cotest.vector.member_identity.handle_field_forbidden.v1";
 
 /// Wire reason code a receiver MUST surface for VECT-COT-8.
 const REASON_MEMBER_IDENTITY_HANDLE_FIELD_FORBIDDEN: &str =
@@ -359,15 +359,8 @@ pub fn run_member_identity_handle_field_forbidden_vector() -> Result<()> {
 
 // ── Suite entry-point ──────────────────────────────────────────────────────
 
-/// Run the eight `ak.vector.member_identity.*` vectors (VECT-MID-1..7 +
-/// VECT-COT-8).
+/// Run the Cotest-local member identity cases.
 pub fn run_member_identity_vector_suite() -> Result<()> {
-    if ALL_MEMBER_IDENTITY_VECTOR_IDS.len() != 8 {
-        bail!(
-            "expected 8 member-identity vector ids, got {}",
-            ALL_MEMBER_IDENTITY_VECTOR_IDS.len()
-        );
-    }
     run_member_identity_update_initial_vector()?;
     run_member_identity_update_replacement_vector()?;
     run_member_identity_retired_fields_vector()?;

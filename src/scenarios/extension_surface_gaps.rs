@@ -193,7 +193,8 @@ pub async fn device_pairing_handoff_bundle_selects_all_canonical_routes() -> Res
             .expect("supported_operation_bundles is an array")
             .iter()
             .any(|bundle| {
-                bundle.as_str() == Some("ak.operation_bundle.station.device_pairing_handoff.v1")
+                bundle.as_str()
+                    == Some("ak.operation_bundle.station.device_pairing_handoff_read.v1")
             }),
         "Station must advertise the registered device-pairing handoff bundle"
     );

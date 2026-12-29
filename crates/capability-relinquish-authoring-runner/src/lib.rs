@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail, ensure};
 use arkret_models_kernel::events_payloads::capability::CapabilityRelinquishPayload;
 use arkret_models_kernel::governance::authorization::EffectiveGrantSnapshot;
-use arkret_wire::{CurrentRevision, ErrorCode, StreamCommitId};
+use arkret_wire::{
+    CurrentRevision, ReasonCode, StreamCommitId, event_kind_str, problem_projection,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -74,7 +76,7 @@ pub struct CapabilityRelinquishAuthoringExecution {
     pub cases: Vec<CaseExecutionResult>,
     pub typed_payloads: usize,
     pub blocked_authoring_cases: usize,
-    pub cas_conflicts: usize,
+    pub revision_mismatches: usize,
 }
 
 fn active_grant() -> Value {
@@ -193,9 +195,20 @@ fn str_at<'a>(case: &'a Value, pointer: &str) -> Result<&'a str> {
         .with_context(|| format!("{pointer} is not a string"))
 }
 
+fn check_revision_mismatch(problem: &Value) -> Result<()> {
+    let reason = ReasonCode::COMMIT_REVISION_MISMATCH;
+    let (error, status, recovery) =
+        problem_projection(reason).context("unregistered commit revision mismatch")?;
+    ensure!(str_at(problem, "/reason_code")? == reason);
+    ensure!(str_at(problem, "/error_code")? == error.as_str());
+    ensure!(u64_at(problem, "/http_status")? == u64::from(status));
+    ensure!(at(problem, "/recovery_class")? == &json!(recovery));
+    Ok(())
+}
+
 fn run_case(case: &Value) -> Result<(CaseExecutionResult, usize, usize, usize)> {
     let name = case_name(case)?;
-    let (assertions, typed_payloads, blocked_authoring_cases, cas_conflicts) = match name {
+    let (assertions, typed_payloads, blocked_authoring_cases, revision_mismatches) = match name {
         "active_row_supplies_exact_atomic_revision" => {
             ensure!(bool_at(
                 case,
@@ -267,7 +280,7 @@ fn run_case(case: &Value) -> Result<(CaseExecutionResult, usize, usize, usize)> 
             };
             ensure!(!cell.compare_and_swap(&stale.commit_id));
             ensure!(str_at(case, "/expected/decision")? == "reject");
-            ensure!(str_at(case, "/expected/error_code")? == ErrorCode::CAS_CONFLICT);
+            check_revision_mismatch(at(case, "/expected")?)?;
             ensure!(
                 cell.projection_writes == u64_at(case, "/expected/projection_writes")? as usize
             );
@@ -276,13 +289,19 @@ fn run_case(case: &Value) -> Result<(CaseExecutionResult, usize, usize, usize)> 
                 "/expected/requires_refresh_and_user_reconfirmation"
             )?);
             ensure!(!bool_at(case, "/expected/automatic_resign")?);
-            (8, 0, 1, 1)
+            (11, 0, 1, 1)
         }
         "concurrent_revoke_and_relinquish_have_one_winner" => {
             let operations = at(case, "/operations")?
                 .as_array()
                 .context("operations is not an array")?;
-            ensure!(operations.len() == 2);
+            ensure!(
+                operations
+                    == &[
+                        json!(event_kind_str::CAPABILITY_REVOKE),
+                        json!(event_kind_str::CAPABILITY_RELINQUISH)
+                    ]
+            );
             ensure!(bool_at(case, "/same_expected_revision")?);
             let expected = revision(41);
             let mut cell = CapabilityCell {
@@ -297,12 +316,13 @@ fn run_case(case: &Value) -> Result<(CaseExecutionResult, usize, usize, usize)> 
             );
             ensure!(
                 usize::from(!first) + usize::from(!second)
-                    == u64_at(case, "/expected/cas_conflicts")? as usize
+                    == u64_at(case, "/expected/revision_mismatches")? as usize
             );
             ensure!(
                 cell.projection_writes == u64_at(case, "/expected/projection_writes")? as usize
             );
-            (6, 0, 0, 1)
+            check_revision_mismatch(at(case, "/expected/loser_problem")?)?;
+            (10, 0, 0, 1)
         }
         "refresh_requires_explicit_reconfirmation" => {
             ensure!(bool_at(case, "/authoring/initial_user_confirmation")?);
@@ -349,7 +369,7 @@ fn run_case(case: &Value) -> Result<(CaseExecutionResult, usize, usize, usize)> 
         },
         typed_payloads,
         blocked_authoring_cases,
-        cas_conflicts,
+        revision_mismatches,
     ))
 }
 
@@ -377,13 +397,13 @@ pub fn run_capability_relinquish_authoring_suite() -> Result<CapabilityRelinquis
     let mut cases = Vec::with_capacity(fixture.cases.len());
     let mut typed_payloads = 0;
     let mut blocked_authoring_cases = 0;
-    let mut cas_conflicts = 0;
+    let mut revision_mismatches = 0;
     for case in &fixture.cases {
         let (result, typed, blocked, conflicts) = run_case(case)?;
         cases.push(result);
         typed_payloads += typed;
         blocked_authoring_cases += blocked;
-        cas_conflicts += conflicts;
+        revision_mismatches += conflicts;
     }
     ensure!(
         cases.len() == 7,
@@ -395,7 +415,7 @@ pub fn run_capability_relinquish_authoring_suite() -> Result<CapabilityRelinquis
         cases,
         typed_payloads,
         blocked_authoring_cases,
-        cas_conflicts,
+        revision_mismatches,
     })
 }
 
@@ -413,7 +433,7 @@ mod tests {
         assert_eq!(execution.cases.len(), 7);
         assert_eq!(execution.typed_payloads, 1);
         assert_eq!(execution.blocked_authoring_cases, 5);
-        assert_eq!(execution.cas_conflicts, 2);
+        assert_eq!(execution.revision_mismatches, 2);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 
