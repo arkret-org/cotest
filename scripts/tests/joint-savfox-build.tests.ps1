@@ -69,7 +69,8 @@ try {
 $ErrorActionPreference='Stop'
 $script:steps=[Collections.Generic.List[object]]::new()
 function Invoke-FixtureWebBuild {
- param([switch]$NoProfile,[string]$File)
+ param([switch]$NoProfile,[string]$File,[switch]$Force)
+ if (-not $Force) { throw "A stale published bundle must be rebuilt" }
  $script:steps.Add(@{kind='web';file=$File;no_profile=[bool]$NoProfile})
  $global:LASTEXITCODE=__WEB_EXIT__
 }
@@ -95,7 +96,7 @@ __COMMAND__
             if ($steps.Count -ne 1) { throw 'Cargo ran after web build failed' }
         } else {
             if ($steps.Count -ne 2 -or $steps[1].kind -cne 'cargo') { throw 'Expected exactly web then Cargo' }
-            $expected = @('build','--manifest-path',$savfoxManifest,'--bin','savfox','--features','savfox-gateway-server/arkret-conformance')
+            $expected = @('build','--locked','--manifest-path',$savfoxManifest,'--bin','savfox','--features','savfox-gateway-server/arkret-conformance')
             if ($case.windows) { $expected += @('--config','profile.dev.package.savfox-cli.debug=0') }
             if ((ConvertTo-Json -InputObject @($steps[1].arguments) -Compress) -cne (ConvertTo-Json -InputObject $expected -Compress)) { throw 'Normal command arguments or narrow Windows override changed' }
         }

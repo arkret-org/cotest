@@ -100,7 +100,7 @@ try {
     Assert-True ($added.SourceSha256 -ne $changed.SourceSha256) 'editing untracked source at unchanged mtime must invalidate content identity'
 
     if ($IsWindows -and [System.IO.Path]::GetPathRoot($testRoot) -ne [System.IO.Path]::GetPathRoot($PSScriptRoot)) {
-        $otherVolumeRoot = Join-Path ([System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../.tmp'))) "0805-cross-volume-$([guid]::NewGuid().ToString('N'))"
+        $otherVolumeRoot = Join-Path ([System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../artifacts/build-freshness-tests'))) "0805-cross-volume-$([guid]::NewGuid().ToString('N'))"
         $null = New-Item -ItemType Directory -Path $otherVolumeRoot
         try {
             $externalBinary = Join-Path $otherVolumeRoot 'service.exe'
@@ -122,7 +122,7 @@ try {
             } finally { $env:CARGO_HOME = $savedCargoHome }
         } finally {
             $resolvedOtherVolumeRoot = (Resolve-Path -LiteralPath $otherVolumeRoot).Path
-            $expectedOtherVolumeParent = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../.tmp'))
+            $expectedOtherVolumeParent = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../artifacts/build-freshness-tests'))
             if ((Split-Path -Parent $resolvedOtherVolumeRoot) -ne $expectedOtherVolumeParent -or -not (Split-Path -Leaf $resolvedOtherVolumeRoot).StartsWith('0805-cross-volume-')) { throw 'Unexpected cross-volume fixture cleanup target' }
             Remove-Item -LiteralPath $resolvedOtherVolumeRoot -Recurse -Force
         }

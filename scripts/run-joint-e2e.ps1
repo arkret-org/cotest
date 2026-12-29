@@ -152,7 +152,8 @@ param(
     # The runner still exits with a failure.
     [switch]$ContinueAfterNativeFailure,
     # Opt-in A/B experiment. Keep the exact ignored selection and isolated TLS wrapper.
-    [switch]$PrebuildNativeApi,
+    [switch]$PrebuildNativeApi = $true,
+    [ValidateRange(1, 3)][int]$PreparationConcurrency = 1,
     [string]$NativeToolsEnvironmentFile,
     [switch]$RunnerSelfTest,
     [ValidateRange(1, 32)]
@@ -219,7 +220,7 @@ function Get-JointSavfoxBuildCommand {
     # The Windows final CLI link does not need a multi-gigabyte development
     # PDB. Keep the ordinary dev profile and every runtime/assertion setting.
     $debugOverride = if ($WindowsPlatform) { " --config 'profile.dev.package.savfox-cli.debug=0'" } else { "" }
-    return ("& {0} -NoProfile -File {1}; if (`$LASTEXITCODE -ne 0) {{ exit `$LASTEXITCODE }}; cargo build --manifest-path {2} --bin savfox --features savfox-gateway-server/arkret-conformance{3}" -f `
+    return ("& {0} -NoProfile -File {1} -Force; if (`$LASTEXITCODE -ne 0) {{ exit `$LASTEXITCODE }}; cargo build --locked --manifest-path {2} --bin savfox --features savfox-gateway-server/arkret-conformance{3}" -f `
         (Quote-PsLiteral $PowerShellPath), (Quote-PsLiteral $WebBuildPath), (Quote-PsLiteral $ManifestPath), $debugOverride)
 }
 
@@ -325,6 +326,7 @@ $multiServer = $ServerCount -ge 2
 
 . (Join-Path $PSScriptRoot "lib\artifacts.ps1")
 . (Join-Path $PSScriptRoot "lib\build-freshness.ps1")
+. (Join-Path $PSScriptRoot "lib\joint-preparation.ps1")
 . (Join-Path $PSScriptRoot "lib\joint-native-postgres.ps1")
 . (Join-Path $PSScriptRoot "lib\secret-scan.ps1")
 . (Join-Path $PSScriptRoot "lib\failure-fingerprint.ps1")
@@ -595,7 +597,8 @@ function Get-ArtifactFreshness {
         [Parameter(Mandatory = $true)][string]$ArtifactPath,
         [Parameter(Mandatory = $true)][string[]]$RepositoryRoots,
         [string]$ArtifactRoot,
-        [string[]]$RequiredArtifactPaths = @()
+        [string[]]$RequiredArtifactPaths = @(),
+        [string]$BundleEntry
     )
 
     if (-not (Test-Path -LiteralPath $ArtifactPath -PathType Leaf)) {
@@ -604,7 +607,7 @@ function Get-ArtifactFreshness {
     try {
         $states = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $ArtifactPath -RepositoryRoots $RepositoryRoots -ArtifactRoot $ArtifactRoot)
         $newest = $states | Sort-Object RequiredTimeUtc -Descending | Select-Object -First 1
-        $stamp = Test-ArtifactBuildStamp -ArtifactPath $ArtifactPath -RepositoryStates $states -ArtifactRoot $ArtifactRoot -RequiredArtifactPaths $RequiredArtifactPaths
+        $stamp = Test-ArtifactBuildStamp -ArtifactPath $ArtifactPath -RepositoryStates $states -ArtifactRoot $ArtifactRoot -RequiredArtifactPaths $RequiredArtifactPaths -BundleEntry $BundleEntry
         $fresh = Test-ArtifactSourceFreshness `
             -ArtifactTimeUtc $newest.BinaryTimeUtc `
             -RepositoryStates $states `
@@ -2270,7 +2273,8 @@ function Start-ManagedCommand {
         [Parameter(Mandatory = $true)][string]$Command,
         [Parameter(Mandatory = $true)][string]$WorkingDirectory,
         [Parameter(Mandatory = $true)][string]$LogDirectory,
-        [switch]$AllowFailedExit
+        [switch]$AllowFailedExit,
+        [string]$PreparationTarget
     )
 
     $stdout = Join-Path $LogDirectory "$Name.stdout.log"
@@ -2287,12 +2291,15 @@ function Start-ManagedCommand {
         PassThru = $true
     }
     if ($IsWindows) { $startArguments.WindowStyle = 'Hidden' }
+    if ($PreparationTarget) {
+        Wait-JointBuildSlot -Active $activeBuilds -Target $PreparationTarget -Workspace $WorkingDirectory -Limit $PreparationConcurrency
+    }
+    $launchedAt = Get-Date
     $process = Start-Process @startArguments
-
-    # Native and WASM targets can hold different Cargo locks while competing
-    # for the same memory. Prepare one workspace at a time; service processes
-    # remain asynchronous after preparation has completed.
-    if ($Name.StartsWith("prepare-", [System.StringComparison]::Ordinal)) {
+    if ($PreparationTarget) {
+        $activeBuilds.Add([pscustomobject]@{ Process = $process; Target = $PreparationTarget; Workspace = $WorkingDirectory; Name = $Name; Log = $stderr })
+    } elseif ($Name.StartsWith("prepare-", [System.StringComparison]::Ordinal)) {
+        # Provisioning and native API gates must finish before the next stage.
         $process.WaitForExit()
         $process.Refresh()
         if ($process.ExitCode -ne 0 -and -not $AllowFailedExit) {
@@ -2308,6 +2315,7 @@ function Start-ManagedCommand {
         Stdout = $stdout
         Stderr = $stderr
         CommandLog = $commandLog
+        Started = $launchedAt
     }
 }
 
@@ -2686,182 +2694,8 @@ function Open-ExclusiveRunnerLock {
     return $stream
 }
 
-function Invoke-RunnerSelfTest {
-    $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-    $tempBase = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
-    $tempRoot = Join-Path $tempBase "cotest-runner-self-test-$PID"
-    $null = New-Item -ItemType Directory -Path $tempRoot -Force
-    $binaryPath = Join-Path $tempRoot "fixture.exe"
-    $null = New-Item -ItemType File -Path $binaryPath -Force
-    $runningProcess = $null
-    $firstRunnerLock = $null
-
-    try {
-        $runnerLockPath = Join-Path $tempRoot "joint-e2e-run.lock"
-        $firstRunnerLock = Open-ExclusiveRunnerLock -Path $runnerLockPath
-        $secondRunnerRejected = $false
-        try {
-            $secondRunnerLock = Open-ExclusiveRunnerLock -Path $runnerLockPath
-            $secondRunnerLock.Dispose()
-        }
-        catch {
-            $secondRunnerRejected =
-                $_.Exception.Message -like "another joint-e2e runner owns*"
-        }
-        if (-not $secondRunnerRejected) {
-            throw "runner lock self-test allowed a second workspace owner"
-        }
-
-        $tlsAssets = New-JointTlsAssets `
-            -Directory (Join-Path $tempRoot "tls") `
-            -DnsNames @("self-test.localhost") `
-            -RunLabel "self-test"
-        if (-not (Test-Path -LiteralPath $tlsAssets.CaPemPath -PathType Leaf) -or
-            -not (Test-Path -LiteralPath $tlsAssets.ServerPemPath -PathType Leaf) -or
-            -not $tlsAssets.ServerSpkiSha256) {
-            throw "joint TLS asset self-test did not mint a CA and server certificate"
-        }
-
-        (Get-Item -LiteralPath $binaryPath).LastWriteTimeUtc = [DateTime]::UtcNow.AddYears(-10)
-        $staleResults = New-Object System.Collections.Generic.List[object]
-        Add-BinaryFreshnessPreflight `
-            -Results $staleResults `
-            -Name "fixture freshness" `
-            -BinaryPath $binaryPath `
-            -RepositoryRoots @($repositoryRoot)
-        if ($staleResults.Count -ne 1 -or $staleResults[0].status -ne "fail") {
-            throw "stale binary self-test did not fail"
-        }
-
-        (Get-Item -LiteralPath $binaryPath).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(1)
-        $freshRepositoryStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $binaryPath -RepositoryRoots @($repositoryRoot))
-        Write-ArtifactBuildStamp `
-            -ArtifactPath $binaryPath `
-            -RepositoryStates $freshRepositoryStates | Out-Null
-        $freshResults = New-Object System.Collections.Generic.List[object]
-        Add-BinaryFreshnessPreflight `
-            -Results $freshResults `
-            -Name "fixture freshness" `
-            -BinaryPath $binaryPath `
-            -RepositoryRoots @($repositoryRoot)
-        if ($freshResults.Count -ne 1 -or $freshResults[0].status -ne "pass") {
-            throw "fresh binary self-test did not pass: $($freshResults | ConvertTo-Json -Compress)"
-        }
-
-        $selfTestStartArguments = @{
-            FilePath = (Get-Process -Id $PID).Path
-            ArgumentList = @('-NoProfile', '-Command', 'exit 23')
-            PassThru = $true
-        }
-        if ($IsWindows) { $selfTestStartArguments.WindowStyle = 'Hidden' }
-        $exitedProcess = Start-Process @selfTestStartArguments
-        $exitedProcess.WaitForExit()
-        $exitedService = [pscustomobject]@{
-            Kind = "process"
-            Name = "self-test-exited"
-            Process = $exitedProcess
-            Stdout = Join-Path $tempRoot "exited.stdout.log"
-            Stderr = Join-Path $tempRoot "exited.stderr.log"
-        }
-        $failures = @(Get-ManagedServiceFailures -Services @($exitedService))
-        if ($failures.Count -ne 1 -or $failures[0].exit_code -ne 23) {
-            throw "managed service exit self-test did not preserve exit code 23"
-        }
-
-        $selfTestShell = Quote-PsLiteral ((Get-Process -Id $PID).Path)
-        $nativeFailureCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('exit 29'))
-        $wrappedFailure = Start-ManagedCommand `
-            -Name "self-test-native-failure" `
-            -Command "& $selfTestShell -NoProfile -EncodedCommand $nativeFailureCommand" `
-            -WorkingDirectory $tempRoot `
-            -LogDirectory $tempRoot
-        $preparedFailureMessage = $null
-        try {
-            Start-ManagedCommand `
-                -Name "prepare-self-test-failure" `
-                -Command "Start-Sleep -Milliseconds 30; exit 31" `
-                -WorkingDirectory $tempRoot `
-                -LogDirectory $tempRoot | Out-Null
-        } catch {
-            $preparedFailureMessage = $_.Exception.Message
-        }
-        if (-not $preparedFailureMessage -or $preparedFailureMessage -notmatch 'prepare-self-test-failure failed \(exit=31\)') {
-            throw "preparation failure did not stop before the next workspace or lost its exit code"
-        }
-        $wrappedFailure.Process.WaitForExit()
-        $wrappedFailure.Process.Refresh()
-        if ($wrappedFailure.Process.ExitCode -ne 29) {
-            throw "managed command wrapper lost native exit code 29"
-        }
-
-        $failureJson = Join-Path $tempRoot "managed-service-failures.json"
-        $failureMarkdown = Join-Path $tempRoot "managed-service-failures.md"
-        Write-ManagedServiceFailureReport `
-            -Failures $failures `
-            -JsonPath $failureJson `
-            -MarkdownPath $failureMarkdown
-        $reported = @(Get-Content -Raw -LiteralPath $failureJson | ConvertFrom-Json)
-        if ($reported.Count -ne 1 -or $reported[0].name -ne "self-test-exited" -or
-            $reported[0].exit_code -ne 23) {
-            throw "managed service failure report self-test failed"
-        }
-
-        $selfTestStartArguments.ArgumentList = @('-NoProfile', '-Command', 'Start-Sleep -Seconds 30')
-        $runningProcess = Start-Process @selfTestStartArguments
-        $runningService = [pscustomobject]@{
-            Kind = "process"
-            Name = "self-test-running"
-            Process = $runningProcess
-            Stdout = Join-Path $tempRoot "running.stdout.log"
-            Stderr = Join-Path $tempRoot "running.stderr.log"
-        }
-        if (@(Get-ManagedServiceFailures -Services @($runningService)).Count -ne 0) {
-            throw "running managed service was incorrectly classified as failed"
-        }
-        "thread 'tokio-rt-worker' panicked at fixture.rs:1:1:" |
-            Set-Content -LiteralPath $runningService.Stderr -Encoding UTF8
-        $panicFailures = @(Get-ManagedServiceFailures -Services @($runningService))
-        if ($panicFailures.Count -ne 1 -or
-            $panicFailures[0].detail -notmatch "runtime panic") {
-            throw "managed service runtime panic self-test was not classified as failed"
-        }
-        "thread 'tokio-runtime-worker' has overflowed its stack`nerror: process exited with 0xc00000fd, STATUS_STACK_OVERFLOW" |
-            Set-Content -LiteralPath $runningService.Stderr -Encoding UTF8
-        $stackFailures = @(Get-ManagedServiceFailures -Services @($runningService))
-        if ($stackFailures.Count -ne 1 -or
-            $stackFailures[0].detail -notmatch "overflowed its stack") {
-            throw "managed service stack overflow self-test was not classified as failed"
-        }
-
-        $eventPlaneGate = Join-Path $PSScriptRoot "tests\event-plane-classification.tests.ps1"
-        $gateWorkspaceRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
-        & (Get-Process -Id $PID).Path `
-            -NoProfile `
-            -ExecutionPolicy Bypass `
-            -File $eventPlaneGate `
-            -WorkspaceRoot $gateWorkspaceRoot
-        if ($LASTEXITCODE -ne 0) {
-            throw "Event plane classification gate failed"
-        }
-
-        Write-Host "Joint E2E runner self-test passed."
-    }
-    finally {
-        if ($firstRunnerLock) {
-            $firstRunnerLock.Dispose()
-        }
-        if ($runningProcess -and -not $runningProcess.HasExited) {
-            Stop-Process -Id $runningProcess.Id -Force -ErrorAction SilentlyContinue
-            $runningProcess.WaitForExit()
-        }
-        $resolvedTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
-        if ($resolvedTempRoot.StartsWith($tempBase, [System.StringComparison]::OrdinalIgnoreCase)) {
-            Remove-Item -LiteralPath $resolvedTempRoot -Recurse -Force -ErrorAction SilentlyContinue
-        }
-    }
-}
-
 if ($RunnerSelfTest) {
+    . (Join-Path $PSScriptRoot "tests/runner-selftest.ps1")
     Invoke-RunnerSelfTest
     exit 0
 }
@@ -2914,7 +2748,7 @@ $requiredScenarios = @(
         Where-Object { $_ } |
         ForEach-Object { ConvertTo-CanonicalScenarioKey -Scenario $_ }
 )
-$forbidRuntimeSkips = [bool]$ForbidSkippedTests -or $RunProfile -eq "joint-smoke"
+$forbidRuntimeSkips = [bool]$ForbidSkippedTests -or $RunProfile -in @("joint-smoke", "joint-full")
 $shardRequiredScenarios = @($requiredScenarios)
 if ($JointFullShard) {
     $shardControls = @(
@@ -3516,294 +3350,259 @@ try {
         Invoke-ColandImageBuild @imageBuildArgs
     }
 
-    $preparationTasks = New-Object System.Collections.Generic.List[object]
-    $preparationTimings = New-Object System.Collections.Generic.List[object]
-    $runNativeApiMigrations = $RunProfile -in @("joint-smoke", "joint-full", "joint-api") -and -not $Grep -and $JointFullShard -ne 2
-    $needsNativeColandBinary = ($willStartDefaultColand -and $ColandRuntime -eq "process") -or $runNativeApiMigrations
-    if (-not $SkipBuild -and $needsNativeColandBinary -and -not $ColandBin -and -not $env:COLAND_BIN) {
-        $defaultColandBinary = Join-Path $colandTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "coland"))
-        $colandBuildRoots = @($colandRepositoryRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"))
-        $colandTargets = @("coland", "coland-keystore-snapshot")
-        $colandArtifacts = foreach ($target in $colandTargets) {
-            $path = Join-Path $colandTargetDirectory ("debug/" + (Get-NativeExecutableName -Name $target))
-            [pscustomobject]@{
-                Name = $target
-                Artifact = $path
-                Freshness = Get-ArtifactFreshness -ArtifactPath $path -RepositoryRoots $colandBuildRoots
-                BuildInputsBefore = $null
+    $activeBuilds = [Collections.Generic.List[object]]::new()
+    try {
+        $preparationTasks = New-Object System.Collections.Generic.List[object]
+        $preparationTimings = New-Object System.Collections.Generic.List[object]
+        $runNativeApiMigrations = $RunProfile -in @("joint-smoke", "joint-full", "joint-api") -and -not $Grep -and $JointFullShard -ne 2
+        $needsNativeColandBinary = ($willStartDefaultColand -and $ColandRuntime -eq "process") -or $runNativeApiMigrations
+        if (-not $SkipBuild -and $needsNativeColandBinary -and -not $ColandBin -and -not $env:COLAND_BIN) {
+            $defaultColandBinary = Join-Path $colandTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "coland"))
+            $colandBuildRoots = @($colandRepositoryRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"))
+            $colandTargets = @("coland", "coland-keystore-snapshot")
+            $colandArtifacts = foreach ($target in $colandTargets) {
+                $path = Join-Path $colandTargetDirectory ("debug/" + (Get-NativeExecutableName -Name $target))
+                [pscustomobject]@{
+                    Name = $target
+                    Artifact = $path
+                    Freshness = Get-ArtifactFreshness -ArtifactPath $path -RepositoryRoots $colandBuildRoots
+                    BuildInputsBefore = $null
+                }
+            }
+            $colandConformanceHarnessPresent = Test-BinaryContainsAsciiMarker `
+                -Path $defaultColandBinary `
+                -Marker $colandConformanceHarnessMarker
+            if (($colandArtifacts | Where-Object { -not $_.Freshness.Fresh }) -or -not $colandConformanceHarnessPresent) {
+                Write-Host "Preparing Coland targets: $($colandTargets -join ', ')"
+                # `conformance-harness` compiles the development-only
+                # `/_arkret/_conformance/*` namespace into the SUT. It is off in
+                # coland's default (production) build, and the e2e conformance
+                # suites drive those endpoints, so the harness build must ask for it.
+                #
+                # Keep this comment ABOVE the call. A comment between a backtick
+                # continuation and the next argument ends the statement, so the
+                # earlier placement dispatched `Start-ManagedCommand -Name` alone
+                # and every stale-binary run died on "missing mandatory parameters:
+                # Command WorkingDirectory LogDirectory" instead of rebuilding.
+                foreach ($artifact in $colandArtifacts) {
+                    $artifact.BuildInputsBefore = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $artifact.Artifact -RepositoryRoots $colandBuildRoots)
+                }
+                $binArgs = ($colandTargets | ForEach-Object { "--bin $_" }) -join " "
+                $service = Start-ManagedCommand `
+                    -Name "prepare-coland" -PreparationTarget $colandTargetDirectory `
+                    -Command ("cargo build --manifest-path {0} -p coland {1} --features conformance-harness" -f (Quote-PsLiteral $SutManifest), $binArgs) `
+                    -WorkingDirectory (Split-Path -Parent $SutManifest) `
+                    -LogDirectory $serviceLogDir
+                foreach ($artifact in $colandArtifacts) {
+                    $preparationTasks.Add([pscustomobject]@{
+                        Name = $artifact.Name
+                        BuildInputsBefore = $artifact.BuildInputsBefore
+                        Service = $service
+                        Artifact = $artifact.Artifact
+                        AllowUnchangedArtifact = $true
+                        RepositoryRoots = $colandBuildRoots
+                    })
+                }
+            } else {
+                foreach ($artifact in $colandArtifacts) {
+                    $preparationTimings.Add([pscustomobject]@{ name = $artifact.Name; status = "cache-hit"; duration_seconds = 0; detail = $artifact.Freshness.Detail })
+                }
             }
         }
-        $colandConformanceHarnessPresent = Test-BinaryContainsAsciiMarker `
-            -Path $defaultColandBinary `
-            -Marker $colandConformanceHarnessMarker
-        if (($colandArtifacts | Where-Object { -not $_.Freshness.Fresh }) -or -not $colandConformanceHarnessPresent) {
-            Write-Host "Preparing Coland targets: $($colandTargets -join ', ')"
-            $started = Get-Date
-            # `conformance-harness` compiles the development-only
-            # `/_arkret/_conformance/*` namespace into the SUT. It is off in
-            # coland's default (production) build, and the e2e conformance
-            # suites drive those endpoints, so the harness build must ask for it.
-            #
-            # Keep this comment ABOVE the call. A comment between a backtick
-            # continuation and the next argument ends the statement, so the
-            # earlier placement dispatched `Start-ManagedCommand -Name` alone
-            # and every stale-binary run died on "missing mandatory parameters:
-            # Command WorkingDirectory LogDirectory" instead of rebuilding.
-            foreach ($artifact in $colandArtifacts) {
-                $artifact.BuildInputsBefore = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $artifact.Artifact -RepositoryRoots $colandBuildRoots)
+
+        # `cotest-wire` is the cross-language canonical oracle: the SDK's Rust
+        # implementation stays the single source of truth for canonical JSON, ids
+        # and digests, and TypeScript never reimplements them. But the helper used
+        # to shell out to `cargo run --bin cotest-wire` on EVERY assertion and
+        # fixture. Even with the binary already built, each call pays Cargo
+        # discovery and, with two Playwright workers, contends on the package-cache
+        # and build-directory locks -- a per-assertion cost across a 3357-second
+        # full run. Build it once here and let the helper exec the binary directly
+        # (`COTEST_WIRE_BIN`), which is what CI already does.
+        if (-not $SkipBuild -and -not $env:COTEST_WIRE_BIN) {
+            $cotestWireBinary = Join-Path $cotestTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "cotest-wire"))
+            $cotestProvisionBinary = Join-Path $cotestTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "cotest-provision"))
+            $buildInputRoots = @($repoRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"))
+            # One `cargo build` produces both bins, so both have to be checked. With
+            # only the wire binary gated, a tree whose `cotest-wire.exe` was built
+            # before `cotest-provision` existed reports a cache hit, skips the
+            # build, and leaves no bridge — which does not fail anything: the
+            # provisioning specs skip on the missing `COTEST_PROVISION_BIN` and the
+            # run goes green having tested none of the canonical chain.
+            $wireFreshness = Get-ArtifactFreshness `
+                -ArtifactPath $cotestWireBinary `
+                -RepositoryRoots $buildInputRoots
+            $provisionFreshness = Get-ArtifactFreshness `
+                -ArtifactPath $cotestProvisionBinary `
+                -RepositoryRoots $buildInputRoots
+            if ($wireFreshness.Fresh -and -not $provisionFreshness.Fresh) {
+                $wireFreshness = $provisionFreshness
             }
-            $binArgs = ($colandTargets | ForEach-Object { "--bin $_" }) -join " "
-            $service = Start-ManagedCommand `
-                -Name "prepare-coland" `
-                -Command ("cargo build --manifest-path {0} -p coland {1} --features conformance-harness" -f (Quote-PsLiteral $SutManifest), $binArgs) `
-                -WorkingDirectory (Split-Path -Parent $SutManifest) `
-                -LogDirectory $serviceLogDir
-            foreach ($artifact in $colandArtifacts) {
+            if (-not $wireFreshness.Fresh) {
+                Write-Host "Preparing cotest-wire binary: $($wireFreshness.Detail)"
+                # Build the package, not the workspace root. `cotest-wire` lives in
+                # `crates/test-support`, whose dependency graph is SDK + Garth and
+                # excludes Inkson and the coland implementation crates the root
+                # package pulls in — 486 crates instead of 952. Naming the root
+                # manifest without `-p` would resolve the bin through the root
+                # package again and rebuild all of it.
+                $cotestManifest = Join-Path $repoRoot "Cargo.toml"
+                $preBuildStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $cotestWireBinary -RepositoryRoots $buildInputRoots)
+                $provisionPreBuildStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $cotestProvisionBinary -RepositoryRoots $buildInputRoots)
+                $service = Start-ManagedCommand `
+                    -Name "prepare-cotest-wire" -PreparationTarget $cotestTargetDirectory `
+                    -Command ("cargo build --manifest-path {0} -p cotest-test-support --bin cotest-wire --bin cotest-provision" -f (Quote-PsLiteral $cotestManifest)) `
+                    -WorkingDirectory $repoRoot `
+                    -LogDirectory $serviceLogDir
+                $preparationTasks.Add([pscustomobject]@{ Name = "cotest-wire"; BuildInputsBefore = $preBuildStates; Service = $service; Artifact = $cotestWireBinary; AllowUnchangedArtifact = $true; RepositoryRoots = $buildInputRoots })
+                # Both executables come from this one successful Cargo command.
+                # Validate and stamp each output so provisioning does not force a
+                # fresh build on every run merely because its stamp is absent.
+                $preparationTasks.Add([pscustomobject]@{ Name = "cotest-provision"; BuildInputsBefore = $provisionPreBuildStates; Service = $service; Artifact = $cotestProvisionBinary; AllowUnchangedArtifact = $true; RepositoryRoots = $buildInputRoots })
+            } else {
+                $preparationTimings.Add([pscustomobject]@{ name = "cotest-wire"; status = "cache-hit"; duration_seconds = 0; detail = $wireFreshness.Detail })
+            }
+        }
+
+        # The local-search lane observes the real native Account host as well as
+        # WASM. Prepare it from the same checkout instead of failing late in tests.
+        if ($requiresInkson -and -not $SkipBuild -and -not $env:INKSON_WIRE_BIN) {
+            $observerRoots = @($InksonRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"),
+                (Join-Path $workspaceRoot "garth"), (Join-Path $workspaceRoot "chime"))
+            $observerFreshness = Get-ArtifactFreshness -ArtifactPath $selectedInksonWireBinary -RepositoryRoots $observerRoots
+            if (-not $observerFreshness.Fresh) {
+                $observerBefore = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $selectedInksonWireBinary -RepositoryRoots $observerRoots)
+                $service = Start-ManagedCommand -Name "prepare-inkson-wire" -PreparationTarget $inksonTargetDirectory `
+                    -Command ("cargo build --locked --manifest-path {0} --profile joint-e2e --config 'profile.joint-e2e.incremental=true' --package inkson-wire-tool --features spec-conformance --bin inkson-wire" -f (Quote-PsLiteral (Join-Path $InksonRoot "Cargo.toml"))) `
+                    -WorkingDirectory $InksonRoot -LogDirectory $serviceLogDir
+                $preparationTasks.Add([pscustomobject]@{ Name = "inkson-wire"; BuildInputsBefore = $observerBefore; Service = $service; Artifact = $selectedInksonWireBinary; AllowUnchangedArtifact = $true; RepositoryRoots = $observerRoots })
+            } else {
+                $preparationTimings.Add([pscustomobject]@{ name = "inkson-wire"; status = "cache-hit"; duration_seconds = 0; detail = $observerFreshness.Detail })
+            }
+        }
+
+        if (-not $SkipBuild -and $StartCoauth -and -not $CoauthBin) {
+            # Coauth serves its browser UI from ./dist. Building only the backend
+            # binary can therefore run current handlers behind a stale frontend
+            # bundle (for example, the Passkey API exists while /security still
+            # renders the pre-Passkey page). Keep the served Wasm bundle under the
+            # same source-freshness gate as the backend binary.
+            $coauthRoot = Join-Path $workspaceRoot "coauth"
+            $coauthFrontendRoot = Join-Path $coauthRoot "dist"
+            $coauthFrontendArtifact = Join-Path $coauthFrontendRoot "assets/pkg/coauth_frontend_bg.wasm"
+            $coauthFrontendFreshness = Get-ArtifactFreshness `
+                -ArtifactPath $coauthFrontendArtifact `
+                -ArtifactRoot $coauthFrontendRoot `
+                -RequiredArtifactPaths @(Get-JointCoauthRequiredArtifactPaths) `
+                -RepositoryRoots @(
+                    $coauthRoot,
+                    (Join-Path $workspaceRoot "arkret-rust-sdk")
+                )
+            if (-not $coauthFrontendFreshness.Fresh) {
+                Write-Host "Preparing coauth frontend: $($coauthFrontendFreshness.Detail)"
+                $preBuildStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $coauthFrontendArtifact -ArtifactRoot $coauthFrontendRoot -RepositoryRoots @($coauthRoot, (Join-Path $workspaceRoot "arkret-rust-sdk")))
+                $python = Get-PythonExecutable
+                $coauthFrontendCommand = "& {0} scripts/install-wasm-bindgen.py; if (`$LASTEXITCODE -ne 0) {{ exit `$LASTEXITCODE }}; & {0} scripts/build-frontend.py --out-dir dist" -f (Quote-PsLiteral $python)
+                $service = Start-ManagedCommand `
+                    -Name "prepare-coauth-frontend" -PreparationTarget $coauthTargetDirectory `
+                    -Command $coauthFrontendCommand `
+                    -WorkingDirectory $coauthRoot `
+                    -LogDirectory $serviceLogDir
+                $preparationTasks.Add([pscustomobject]@{ Name = "coauth-frontend"; BuildInputsBefore = $preBuildStates; ArtifactRoot = $coauthFrontendRoot; RequiredArtifactPaths = @(Get-JointCoauthRequiredArtifactPaths); Service = $service; Artifact = $coauthFrontendArtifact; AllowUnchangedArtifact = $true; RepositoryRoots = @($coauthRoot, (Join-Path $workspaceRoot "arkret-rust-sdk")) })
+            } else {
+                $preparationTimings.Add([pscustomobject]@{ name = "coauth-frontend"; status = "cache-hit"; duration_seconds = 0; detail = $coauthFrontendFreshness.Detail })
+            }
+
+            $defaultCoauthBinary = Join-Path $coauthTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "coauth"))
+            $coauthFreshness = Get-ArtifactFreshness `
+                -ArtifactPath $defaultCoauthBinary `
+                -RepositoryRoots @(
+                    (Join-Path $workspaceRoot "coauth"),
+                    (Join-Path $workspaceRoot "arkret-rust-sdk")
+                )
+            if (-not $coauthFreshness.Fresh) {
+                Write-Host "Preparing coauth binary: $($coauthFreshness.Detail)"
+                $coauthManifest = Join-Path $coauthRoot "Cargo.toml"
+                $preBuildStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $defaultCoauthBinary -RepositoryRoots @($coauthRoot, (Join-Path $workspaceRoot "arkret-rust-sdk")))
+                $service = Start-ManagedCommand `
+                    -Name "prepare-coauth" -PreparationTarget $coauthTargetDirectory `
+                    -Command ("cargo build --manifest-path {0} --bin coauth" -f (Quote-PsLiteral $coauthManifest)) `
+                    -WorkingDirectory (Split-Path -Parent $coauthManifest) `
+                    -LogDirectory $serviceLogDir
+                $preparationTasks.Add([pscustomobject]@{ Name = "coauth"; BuildInputsBefore = $preBuildStates; Service = $service; Artifact = $defaultCoauthBinary; AllowUnchangedArtifact = $true; RepositoryRoots = @((Join-Path $workspaceRoot "coauth"), (Join-Path $workspaceRoot "arkret-rust-sdk")) })
+            } else {
+                $preparationTimings.Add([pscustomobject]@{ name = "coauth"; status = "cache-hit"; duration_seconds = 0; detail = $coauthFreshness.Detail })
+            }
+        }
+
+        if (-not $SkipBuild -and $StartSavfox -and -not $SavfoxBin -and -not $env:SAVFOX_BIN) {
+            $savfoxTargetDirectory = Get-CargoTargetDirectory -RepositoryRoot $SavfoxRoot
+            $defaultSavfoxBinary = Join-Path $savfoxTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "savfox"))
+            $savfoxRoots = @($SavfoxRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"))
+            $savfoxWeb = Get-JointSavfoxBundle -Root $SavfoxRoot
+            $savfoxFreshness = Get-ArtifactFreshness -ArtifactPath $defaultSavfoxBinary -RepositoryRoots $savfoxRoots @savfoxWeb
+            if ($savfoxFreshness.Fresh) {
+                $preparationTimings.Add([pscustomobject]@{ name = "savfox"; status = "cache-hit"; duration_seconds = 0; detail = $savfoxFreshness.Detail })
+            } else {
+                Write-Host "Preparing savfox web bundle and binary: $($savfoxFreshness.Detail)"
+                $savfoxManifest = Join-Path $SavfoxRoot "Cargo.toml"
+                $savfoxWebBuild = Join-Path $SavfoxRoot "scripts/build-web.ps1"
+                $savfoxPowerShell = (Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+                $buildCommand = Get-JointSavfoxBuildCommand -PowerShellPath $savfoxPowerShell `
+                    -WebBuildPath $savfoxWebBuild -ManifestPath $savfoxManifest -WindowsPlatform ([bool]$IsWindows)
+                $preBuildStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $defaultSavfoxBinary -RepositoryRoots $savfoxRoots -ArtifactRoot $savfoxWeb.ArtifactRoot)
+                $service = Start-ManagedCommand -Name "prepare-savfox" -PreparationTarget $savfoxTargetDirectory -Command $buildCommand `
+                    -WorkingDirectory $SavfoxRoot -LogDirectory $serviceLogDir
                 $preparationTasks.Add([pscustomobject]@{
-                    Name = $artifact.Name
-                    BuildInputsBefore = $artifact.BuildInputsBefore
-                    Service = $service
-                    Started = $started
-                    Artifact = $artifact.Artifact
-                    AllowUnchangedArtifact = $true
-                    RepositoryRoots = $colandBuildRoots
+                    Name = "savfox"; Service = $service; Artifact = $defaultSavfoxBinary
+                    RepositoryRoots = $savfoxRoots; BuildInputsBefore = $preBuildStates; AllowUnchangedArtifact = $true
+                    ArtifactRoot = $savfoxWeb.ArtifactRoot; RequiredArtifactPaths = $savfoxWeb.RequiredArtifactPaths
+                    BundleEntry = $savfoxWeb.BundleEntry
                 })
             }
-        } else {
-            foreach ($artifact in $colandArtifacts) {
-                $preparationTimings.Add([pscustomobject]@{ name = $artifact.Name; status = "cache-hit"; duration_seconds = 0; detail = $artifact.Freshness.Detail })
+        }
+
+        if (-not $SkipBuild -and $willStartDefaultInkson) {
+            $inksonWasm = Join-Path $inksonStaticRoot "assets\pkg\inkson_bg.wasm"
+            $inksonFreshness = Get-ArtifactFreshness `
+                -ArtifactPath $inksonStaticIndex `
+                -ArtifactRoot $inksonStaticRoot `
+                -RequiredArtifactPaths @(Get-JointInksonRequiredArtifactPaths) `
+                -RepositoryRoots @(
+                    $InksonRoot,
+                    (Join-Path $workspaceRoot "arkret-rust-sdk"),
+                    (Join-Path $workspaceRoot "garth"),
+                    (Join-Path $workspaceRoot "chime")
+                )
+            $inksonTestFeaturePresent = Test-BinaryContainsAsciiMarker `
+                -Path $inksonWasm `
+                -Marker "inkson.test.session_injection.v1"
+            $inksonBuildPlan = Get-JointInksonBuildPlan `
+                -StartMockAppletRegistry ([bool]$StartMockAppletRegistry) `
+                -ArtifactFresh ([bool]$inksonFreshness.Fresh) `
+                -TestFeaturePresent ([bool]$inksonTestFeaturePresent) `
+                -PythonExecutable (Get-PythonExecutable) `
+                -BuildScript (Join-Path $InksonRoot "scripts/build_web.py")
+            if ($inksonBuildPlan.ShouldBuild) {
+                Write-Host "Preparing inkson web bundle: $($inksonFreshness.Detail)"
+                # The official builder selects the locked wasm-bindgen CLI and owns startup generation.
+                $buildCommand = $inksonBuildPlan.Command
+                $preBuildStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $inksonStaticIndex -RepositoryRoots @($InksonRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"), (Join-Path $workspaceRoot "garth"), (Join-Path $workspaceRoot "chime")) -ArtifactRoot $inksonStaticRoot)
+                $service = Start-ManagedCommand `
+                    -Name "prepare-inkson" -PreparationTarget $inksonTargetDirectory `
+                    -Command $buildCommand `
+                    -WorkingDirectory $InksonRoot `
+                    -LogDirectory $serviceLogDir
+                $preparationTasks.Add([pscustomobject]@{ Name = "inkson"; BuildInputsBefore = $preBuildStates; RequiredArtifactPaths = @(Get-JointInksonRequiredArtifactPaths); ArtifactRoot = $inksonStaticRoot; Service = $service; Artifact = $inksonStaticIndex; UpdatedArtifact = $inksonWasm; AllowUnchangedArtifact = $false; RepositoryRoots = @($InksonRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"), (Join-Path $workspaceRoot "garth"), (Join-Path $workspaceRoot "chime")) })
+            } else {
+                $preparationTimings.Add([pscustomobject]@{ name = "inkson"; status = "cache-hit"; duration_seconds = 0; detail = $inksonFreshness.Detail })
             }
         }
-    }
 
-    # `cotest-wire` is the cross-language canonical oracle: the SDK's Rust
-    # implementation stays the single source of truth for canonical JSON, ids
-    # and digests, and TypeScript never reimplements them. But the helper used
-    # to shell out to `cargo run --bin cotest-wire` on EVERY assertion and
-    # fixture. Even with the binary already built, each call pays Cargo
-    # discovery and, with two Playwright workers, contends on the package-cache
-    # and build-directory locks -- a per-assertion cost across a 3357-second
-    # full run. Build it once here and let the helper exec the binary directly
-    # (`COTEST_WIRE_BIN`), which is what CI already does.
-    if (-not $SkipBuild -and -not $env:COTEST_WIRE_BIN) {
-        $cotestWireBinary = Join-Path $cotestTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "cotest-wire"))
-        $cotestProvisionBinary = Join-Path $cotestTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "cotest-provision"))
-        $buildInputRoots = @($repoRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"))
-        # One `cargo build` produces both bins, so both have to be checked. With
-        # only the wire binary gated, a tree whose `cotest-wire.exe` was built
-        # before `cotest-provision` existed reports a cache hit, skips the
-        # build, and leaves no bridge — which does not fail anything: the
-        # provisioning specs skip on the missing `COTEST_PROVISION_BIN` and the
-        # run goes green having tested none of the canonical chain.
-        $wireFreshness = Get-ArtifactFreshness `
-            -ArtifactPath $cotestWireBinary `
-            -RepositoryRoots $buildInputRoots
-        $provisionFreshness = Get-ArtifactFreshness `
-            -ArtifactPath $cotestProvisionBinary `
-            -RepositoryRoots $buildInputRoots
-        if ($wireFreshness.Fresh -and -not $provisionFreshness.Fresh) {
-            $wireFreshness = $provisionFreshness
-        }
-        if (-not $wireFreshness.Fresh) {
-            Write-Host "Preparing cotest-wire binary: $($wireFreshness.Detail)"
-            $started = Get-Date
-            # Build the package, not the workspace root. `cotest-wire` lives in
-            # `crates/test-support`, whose dependency graph is SDK + Garth and
-            # excludes Inkson and the coland implementation crates the root
-            # package pulls in — 486 crates instead of 952. Naming the root
-            # manifest without `-p` would resolve the bin through the root
-            # package again and rebuild all of it.
-            $cotestManifest = Join-Path $repoRoot "Cargo.toml"
-            $preBuildStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $cotestWireBinary -RepositoryRoots $buildInputRoots)
-            $provisionPreBuildStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $cotestProvisionBinary -RepositoryRoots $buildInputRoots)
-            $service = Start-ManagedCommand `
-                -Name "prepare-cotest-wire" `
-                -Command ("cargo build --manifest-path {0} -p cotest-test-support --bin cotest-wire --bin cotest-provision" -f (Quote-PsLiteral $cotestManifest)) `
-                -WorkingDirectory $repoRoot `
-                -LogDirectory $serviceLogDir
-            $preparationTasks.Add([pscustomobject]@{ Name = "cotest-wire"; BuildInputsBefore = $preBuildStates; Service = $service; Started = $started; Artifact = $cotestWireBinary; AllowUnchangedArtifact = $true; RepositoryRoots = @($repoRoot, (Join-Path $workspaceRoot "arkret-rust-sdk")) })
-            # Both executables come from this one successful Cargo command.
-            # Validate and stamp each output so provisioning does not force a
-            # fresh build on every run merely because its stamp is absent.
-            $preparationTasks.Add([pscustomobject]@{ Name = "cotest-provision"; BuildInputsBefore = $provisionPreBuildStates; Service = $service; Started = $started; Artifact = $cotestProvisionBinary; AllowUnchangedArtifact = $true; RepositoryRoots = @($repoRoot, (Join-Path $workspaceRoot "arkret-rust-sdk")) })
-        } else {
-            $preparationTimings.Add([pscustomobject]@{ name = "cotest-wire"; status = "cache-hit"; duration_seconds = 0; detail = $wireFreshness.Detail })
-        }
+    } finally {
+        Wait-JointBuildSlot -Active $activeBuilds -Drain
     }
-
-    # The local-search lane observes the real native Account host as well as
-    # WASM. Prepare it from the same checkout instead of failing late in tests.
-    if ($requiresInkson -and -not $SkipBuild -and -not $env:INKSON_WIRE_BIN) {
-        $observerRoots = @($InksonRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"),
-            (Join-Path $workspaceRoot "garth"), (Join-Path $workspaceRoot "chime"))
-        $observerFreshness = Get-ArtifactFreshness -ArtifactPath $selectedInksonWireBinary -RepositoryRoots $observerRoots
-        if (-not $observerFreshness.Fresh) {
-            $observerBefore = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $selectedInksonWireBinary -RepositoryRoots $observerRoots)
-            $started = Get-Date
-            $service = Start-ManagedCommand -Name "prepare-inkson-wire" `
-                -Command ("cargo build --locked --manifest-path {0} --profile joint-e2e --package inkson-wire-tool --features spec-conformance --bin inkson-wire" -f (Quote-PsLiteral (Join-Path $InksonRoot "Cargo.toml"))) `
-                -WorkingDirectory $InksonRoot -LogDirectory $serviceLogDir
-            $preparationTasks.Add([pscustomobject]@{ Name = "inkson-wire"; BuildInputsBefore = $observerBefore; Service = $service; Started = $started; Artifact = $selectedInksonWireBinary; AllowUnchangedArtifact = $true; RepositoryRoots = $observerRoots })
-        } else {
-            $preparationTimings.Add([pscustomobject]@{ name = "inkson-wire"; status = "cache-hit"; duration_seconds = 0; detail = $observerFreshness.Detail })
-        }
-    }
-
-    if (-not $SkipBuild -and $StartCoauth -and -not $CoauthBin) {
-        # Coauth serves its browser UI from ./dist. Building only the backend
-        # binary can therefore run current handlers behind a stale frontend
-        # bundle (for example, the Passkey API exists while /security still
-        # renders the pre-Passkey page). Keep the served Wasm bundle under the
-        # same source-freshness gate as the backend binary.
-        $coauthRoot = Join-Path $workspaceRoot "coauth"
-        $coauthFrontendRoot = Join-Path $coauthRoot "dist"
-        $coauthFrontendArtifact = Join-Path $coauthFrontendRoot "assets/pkg/coauth_frontend_bg.wasm"
-        $coauthFrontendFreshness = Get-ArtifactFreshness `
-            -ArtifactPath $coauthFrontendArtifact `
-            -ArtifactRoot $coauthFrontendRoot `
-            -RequiredArtifactPaths @(Get-JointCoauthRequiredArtifactPaths) `
-            -RepositoryRoots @(
-                $coauthRoot,
-                (Join-Path $workspaceRoot "arkret-rust-sdk")
-            )
-        if (-not $coauthFrontendFreshness.Fresh) {
-            Write-Host "Preparing coauth frontend: $($coauthFrontendFreshness.Detail)"
-            $started = Get-Date
-            $preBuildStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $coauthFrontendArtifact -ArtifactRoot $coauthFrontendRoot -RepositoryRoots @($coauthRoot, (Join-Path $workspaceRoot "arkret-rust-sdk")))
-            $python = Get-PythonExecutable
-            $coauthFrontendCommand = "& {0} scripts/install-wasm-bindgen.py; if (`$LASTEXITCODE -ne 0) {{ exit `$LASTEXITCODE }}; & {0} scripts/build-frontend.py --out-dir dist" -f (Quote-PsLiteral $python)
-            $service = Start-ManagedCommand `
-                -Name "prepare-coauth-frontend" `
-                -Command $coauthFrontendCommand `
-                -WorkingDirectory $coauthRoot `
-                -LogDirectory $serviceLogDir
-            $preparationTasks.Add([pscustomobject]@{ Name = "coauth-frontend"; BuildInputsBefore = $preBuildStates; ArtifactRoot = $coauthFrontendRoot; RequiredArtifactPaths = @(Get-JointCoauthRequiredArtifactPaths); Service = $service; Started = $started; Artifact = $coauthFrontendArtifact; AllowUnchangedArtifact = $true; RepositoryRoots = @($coauthRoot, (Join-Path $workspaceRoot "arkret-rust-sdk")) })
-        } else {
-            $preparationTimings.Add([pscustomobject]@{ name = "coauth-frontend"; status = "cache-hit"; duration_seconds = 0; detail = $coauthFrontendFreshness.Detail })
-        }
-
-        $defaultCoauthBinary = Join-Path $coauthTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "coauth"))
-        $coauthFreshness = Get-ArtifactFreshness `
-            -ArtifactPath $defaultCoauthBinary `
-            -RepositoryRoots @(
-                (Join-Path $workspaceRoot "coauth"),
-                (Join-Path $workspaceRoot "arkret-rust-sdk")
-            )
-        if (-not $coauthFreshness.Fresh) {
-            Write-Host "Preparing coauth binary: $($coauthFreshness.Detail)"
-            $started = Get-Date
-            $coauthManifest = Join-Path $coauthRoot "Cargo.toml"
-            $preBuildStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $defaultCoauthBinary -RepositoryRoots @($coauthRoot, (Join-Path $workspaceRoot "arkret-rust-sdk")))
-            $service = Start-ManagedCommand `
-                -Name "prepare-coauth" `
-                -Command ("cargo build --manifest-path {0} --bin coauth" -f (Quote-PsLiteral $coauthManifest)) `
-                -WorkingDirectory (Split-Path -Parent $coauthManifest) `
-                -LogDirectory $serviceLogDir
-            $preparationTasks.Add([pscustomobject]@{ Name = "coauth"; BuildInputsBefore = $preBuildStates; Service = $service; Started = $started; Artifact = $defaultCoauthBinary; AllowUnchangedArtifact = $true; RepositoryRoots = @((Join-Path $workspaceRoot "coauth"), (Join-Path $workspaceRoot "arkret-rust-sdk")) })
-        } else {
-            $preparationTimings.Add([pscustomobject]@{ name = "coauth"; status = "cache-hit"; duration_seconds = 0; detail = $coauthFreshness.Detail })
-        }
-    }
-
-    if (-not $SkipBuild -and $StartSavfox -and -not $SavfoxBin -and -not $env:SAVFOX_BIN) {
-        $savfoxTargetDirectory = Get-CargoTargetDirectory -RepositoryRoot $SavfoxRoot
-        $defaultSavfoxBinary = Join-Path $savfoxTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "savfox"))
-        $savfoxFreshness = Get-ArtifactFreshness `
-            -ArtifactPath $defaultSavfoxBinary `
-            -RepositoryRoots @(
-                $SavfoxRoot,
-                (Join-Path $workspaceRoot "arkret-rust-sdk")
-            )
-        Write-Host "Preparing savfox web bundle and binary: $($savfoxFreshness.Detail)"
-        $started = Get-Date
-        $savfoxManifest = Join-Path $SavfoxRoot "Cargo.toml"
-        $savfoxWebBuild = Join-Path $SavfoxRoot "scripts\build-web.ps1"
-        $savfoxPowerShell = Find-CommandPath @("pwsh.exe", "pwsh")
-        if (-not $savfoxPowerShell) {
-            throw "Preparing the Savfox web bundle requires PowerShell 7 (pwsh)"
-        }
-        $buildCommand = Get-JointSavfoxBuildCommand -PowerShellPath $savfoxPowerShell `
-            -WebBuildPath $savfoxWebBuild -ManifestPath $savfoxManifest -WindowsPlatform ([bool]$IsWindows)
-        $preBuildStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $defaultSavfoxBinary -RepositoryRoots @($SavfoxRoot, (Join-Path $workspaceRoot "arkret-rust-sdk")))
-        $service = Start-ManagedCommand `
-            -Name "prepare-savfox" `
-            -Command $buildCommand `
-            -WorkingDirectory $SavfoxRoot `
-            -LogDirectory $serviceLogDir
-        $preparationTasks.Add([pscustomobject]@{ Name = "savfox"; BuildInputsBefore = $preBuildStates; Service = $service; Started = $started; Artifact = $defaultSavfoxBinary; AllowUnchangedArtifact = $true; RepositoryRoots = @($SavfoxRoot, (Join-Path $workspaceRoot "arkret-rust-sdk")) })
-    }
-
-    if (-not $SkipBuild -and $willStartDefaultInkson) {
-        $inksonWasm = Join-Path $inksonStaticRoot "assets\pkg\inkson_bg.wasm"
-        $inksonFreshness = Get-ArtifactFreshness `
-            -ArtifactPath $inksonStaticIndex `
-            -ArtifactRoot $inksonStaticRoot `
-            -RequiredArtifactPaths @(Get-JointInksonRequiredArtifactPaths) `
-            -RepositoryRoots @(
-                $InksonRoot,
-                (Join-Path $workspaceRoot "arkret-rust-sdk"),
-                (Join-Path $workspaceRoot "garth"),
-                (Join-Path $workspaceRoot "chime")
-            )
-        $inksonTestFeaturePresent = Test-BinaryContainsAsciiMarker `
-            -Path $inksonWasm `
-            -Marker "inkson.test.session_injection.v1"
-        $inksonBuildPlan = Get-JointInksonBuildPlan `
-            -StartMockAppletRegistry ([bool]$StartMockAppletRegistry) `
-            -ArtifactFresh ([bool]$inksonFreshness.Fresh) `
-            -TestFeaturePresent ([bool]$inksonTestFeaturePresent) `
-            -PythonExecutable (Get-PythonExecutable) `
-            -BuildScript (Join-Path $InksonRoot "scripts/build_web.py")
-        if ($inksonBuildPlan.ShouldBuild) {
-            Write-Host "Preparing inkson web bundle: $($inksonFreshness.Detail)"
-            $started = Get-Date
-            # The official builder selects the locked wasm-bindgen CLI and owns startup generation.
-            $buildCommand = $inksonBuildPlan.Command
-            $preBuildStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $inksonStaticIndex -RepositoryRoots @($InksonRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"), (Join-Path $workspaceRoot "garth"), (Join-Path $workspaceRoot "chime")) -ArtifactRoot $inksonStaticRoot)
-            $service = Start-ManagedCommand `
-                -Name "prepare-inkson" `
-                -Command $buildCommand `
-                -WorkingDirectory $InksonRoot `
-                -LogDirectory $serviceLogDir
-            $preparationTasks.Add([pscustomobject]@{ Name = "inkson"; BuildInputsBefore = $preBuildStates; RequiredArtifactPaths = @(Get-JointInksonRequiredArtifactPaths); ArtifactRoot = $inksonStaticRoot; Service = $service; Started = $started; Artifact = $inksonStaticIndex; UpdatedArtifact = $inksonWasm; AllowUnchangedArtifact = $false; RepositoryRoots = @($InksonRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"), (Join-Path $workspaceRoot "garth"), (Join-Path $workspaceRoot "chime")) })
-        } else {
-            $preparationTimings.Add([pscustomobject]@{ name = "inkson"; status = "cache-hit"; duration_seconds = 0; detail = $inksonFreshness.Detail })
-        }
-    }
-
-    foreach ($task in $preparationTasks) {
-        $task.Service.Process.WaitForExit()
-        $task.Service.Process.Refresh()
-    }
-    foreach ($task in $preparationTasks) {
-        $duration = [Math]::Round(($task.Service.Process.ExitTime - $task.Started).TotalSeconds, 3)
-        $exitCode = $task.Service.Process.ExitCode
-        $artifactExists = Test-Path -LiteralPath $task.Artifact -PathType Leaf
-        # Static HTML retains its source mtime. Check the generated WASM for
-        # a browser build, while the stamp below binds every required member.
-        $updatedArtifact = if ($task.PSObject.Properties["UpdatedArtifact"]) { $task.UpdatedArtifact } else { $task.Artifact }
-        $artifactUpdated = (Test-Path -LiteralPath $updatedArtifact -PathType Leaf) -and `
-            (Get-Item -LiteralPath $updatedArtifact -Force).LastWriteTimeUtc -ge $task.Started.ToUniversalTime().AddSeconds(-2)
-        if (($null -ne $exitCode -and $exitCode -ne 0) -or -not $artifactExists) {
-            throw "preparing $($task.Name) failed (exit=$exitCode, artifact_updated=$artifactUpdated); see $($task.Service.Stdout) and $($task.Service.Stderr)"
-        }
-        $status = "built"
-        if (-not $artifactUpdated) {
-            if (-not $task.AllowUnchangedArtifact) {
-                throw "preparing $($task.Name) failed (exit=$exitCode, artifact_updated=False); see $($task.Service.Stdout) and $($task.Service.Stderr)"
-            }
-            # Cargo may verify unchanged executable bytes without relinking.
-            # The content-bound stamp below records this actual successful
-            # build; preserve the executable's natural filesystem timestamp.
-            $status = "verified-cargo-cache-hit"
-        }
-        $artifactRoot = if ($task.PSObject.Properties["ArtifactRoot"]) { $task.ArtifactRoot } else { $null }
-        $repositoryStates = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $task.Artifact -RepositoryRoots $task.RepositoryRoots -ArtifactRoot $artifactRoot)
-        Assert-BuildInputStatesUnchanged -Before $task.BuildInputsBefore -After $repositoryStates -DiagnosticPath (Join-Path $jointDir ("preflight-build-input-mismatch-" + $task.Name + ".json"))
-        $requiredArtifactPaths = if ($task.PSObject.Properties["RequiredArtifactPaths"]) { $task.RequiredArtifactPaths } else { @() }
-        Write-ArtifactBuildStamp -ArtifactPath $task.Artifact -RepositoryStates $repositoryStates -ArtifactRoot $artifactRoot -RequiredArtifactPaths $requiredArtifactPaths | Out-Null
-        $preparationTimings.Add([pscustomobject]@{ name = $task.Name; status = $status; duration_seconds = $duration; detail = $task.Artifact })
-    }
+    Complete-JointPreparation -Tasks $preparationTasks -Timings $preparationTimings -RunDirectory $jointDir
     if ($willStartDefaultInkson) {
         $inksonWasm = Join-Path $inksonStaticRoot "assets\pkg\inkson_bg.wasm"
         if (-not (Test-BinaryContainsAsciiMarker -Path $inksonWasm -Marker "inkson.test.session_injection.v1")) {
@@ -5132,6 +4931,7 @@ try {
         # lifecycle specs. Keep these critical regressions in the default
         # joint-smoke gate instead of requiring a manual opt-in.
         $env:COTEST_REAL_OIDC_LOGIN = "1"
+        if ($RunProfile -eq "joint-full") { $env:COTEST_REAL_MLS_RESTORE_OIDC = "1" }
         if ($coauthSecondaryBaseUrl) {
             $env:COTEST_COAUTH_SECONDARY_BASE_URL = $coauthSecondaryBaseUrl
         } else {
@@ -5145,6 +4945,7 @@ try {
         Remove-Item Env:COTEST_CLIENT_KIND -ErrorAction SilentlyContinue
         Remove-Item Env:COTEST_REQUIRE_JOINT_STACK -ErrorAction SilentlyContinue
         Remove-Item Env:COTEST_REAL_OIDC_LOGIN -ErrorAction SilentlyContinue
+        Remove-Item Env:COTEST_REAL_MLS_RESTORE_OIDC -ErrorAction SilentlyContinue
         Remove-Item Env:COTEST_COAUTH_SECONDARY_BASE_URL -ErrorAction SilentlyContinue
     }
     if ($FlagonBaseUrl -and -not $StartFlagon) {
@@ -5392,6 +5193,12 @@ try {
         # first place; an explicit grep remains an opt-in fail-closed probe.
         if ($ServerCount -lt 3 -and -not ($effectiveGrep -and $effectiveGrep.Contains("@three-server-p0"))) {
             $grepInvertPatterns.Add("@three-server-p0")
+        }
+        if ($ServerCount -lt 2 -and -not ($effectiveGrep -and $effectiveGrep.Contains("@requires-two-stations"))) {
+            $grepInvertPatterns.Add("@requires-two-stations")
+        }
+        if ($ServerCount -lt 3 -and -not ($effectiveGrep -and $effectiveGrep.Contains("@requires-three-stations"))) {
+            $grepInvertPatterns.Add("@requires-three-stations")
         }
         if ($grepInvertPatterns.Count -gt 0) {
             $playwrightArgs += @("--grep-invert", ($grepInvertPatterns -join "|"))

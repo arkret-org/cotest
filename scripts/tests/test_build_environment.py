@@ -77,7 +77,8 @@ class BuildEnvironmentTests(unittest.TestCase):
                 env['CARGO_TARGET_DIR'] = str(self.fixture / 'caller-output')
                 env['WSL_DISTRO_NAME'] = 'caller-distribution'
                 scripts = WORKSPACE / repo / 'scripts'
-                with patch.dict(os.environ, env, clear=True), patch.dict(
+                # Restoring an empty environment value via putenv removes it on Windows.
+                with patch.object(os, 'environ', env.copy()), patch.dict(
                     sys.modules, {'ui_dependencies': self.helpers[repo]}
                 ), patch.object(sys, 'path', [str(scripts), *sys.path]):
                     builder = module_at(f'{repo}_web_builder', scripts / filename)

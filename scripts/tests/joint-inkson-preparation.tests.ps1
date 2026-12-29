@@ -12,12 +12,13 @@ Invoke-Expression $pathsFunction[0].Extent.Text
 $taskDefinition = @($ast.FindAll({param($node)
     $node -is [Management.Automation.Language.HashtableAst] -and $node.Extent.Text.Contains('Name = "inkson";')
 }, $true))
+if ($taskDefinition.Count -ne 1) { throw 'Expected actual Inkson preparation task' }
+. (Join-Path $PSScriptRoot '../lib/joint-preparation.ps1')
 $verification = @($ast.FindAll({param($node)
-    $node -is [Management.Automation.Language.ForEachStatementAst] -and
-    $node.Condition.Extent.Text -eq '$preparationTasks' -and
-    $node.Body.Extent.Text.Contains('artifact_updated=False')
+    $node -is [Management.Automation.Language.CommandAst] -and
+    $node.GetCommandName() -eq 'Complete-JointPreparation'
 }, $true))
-if ($taskDefinition.Count -ne 1 -or $verification.Count -ne 1) { throw 'Expected actual Inkson task and preparation verification loop' }
+if ($verification.Count -ne 1) { throw 'Runner must complete preparation through the shared verifier' }
 
 $parent = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../artifacts/inkson-preparation-tests'))
 $null = New-Item -ItemType Directory -Path $parent -Force
@@ -45,7 +46,7 @@ try {
     $started = (Get-Date).AddSeconds(-10)
     $old = $started.ToUniversalTime().AddDays(-1)
     [IO.File]::SetLastWriteTimeUtc($inksonStaticIndex, $old)
-    $service = [pscustomobject]@{Process=[pscustomobject]@{ExitCode=0;ExitTime=(Get-Date)};Stdout='fixture stdout';Stderr='fixture stderr'}
+    $service = [pscustomobject]@{Started=$started;Process=[pscustomobject]@{ExitCode=0;ExitTime=(Get-Date)};Stdout='fixture stdout';Stderr='fixture stderr'}
     $preparationTasks = @((Invoke-Expression ('[pscustomobject]' + $taskDefinition[0].Extent.Text)))
     $preparationTimings = [Collections.Generic.List[object]]::new()
     [IO.File]::SetLastWriteTimeUtc($inksonWasm, $old)

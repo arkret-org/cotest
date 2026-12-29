@@ -151,6 +151,8 @@ jobs:
       run: |
         ./scripts/tests/joint-coland-source-selection.tests.ps1
         ./scripts/tests/joint-early-failure.tests.ps1
+        ./scripts/tests/joint-preparation.tests.ps1
+        ./scripts/tests/joint-savfox-build.tests.ps1
         ./scripts/tests/server-conformance-browser-postgres.tests.ps1
         ./scripts/tests/log-parser.tests.ps1
         ./scripts/tests/native-conformance-stream-order.tests.ps1
@@ -1007,12 +1009,19 @@ jobs:
             cotest/fuzz
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked
+      # cargo-fuzz 0.13 does not forward --locked to Cargo.
+      - name: Verify standalone fuzz dependency resolution
+        working-directory: cotest/fuzz
+        run: cargo metadata --locked --format-version 1 > /dev/null
       - name: envelope_fuzz (60s)
         working-directory: cotest
         run: cargo fuzz run envelope_fuzz -- -max_total_time=60
       - name: realm_state_snapshot_fuzz (60s)
         working-directory: cotest
         run: cargo fuzz run realm_state_snapshot_fuzz -- -max_total_time=60
+      - name: Reject fuzz lockfile changes
+        working-directory: cotest
+        run: git diff --exit-code HEAD -- fuzz/Cargo.lock
 
   e2e:
     name: e2e (playwright / ${{ matrix.project }})

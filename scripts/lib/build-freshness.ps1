@@ -393,11 +393,12 @@ function Write-ArtifactBuildStamp {
         [Parameter(Mandatory = $true)][string]$ArtifactPath,
         [Parameter(Mandatory = $true)]$RepositoryStates,
         [string]$ArtifactRoot,
-        [string[]]$RequiredArtifactPaths = @()
+        [string[]]$RequiredArtifactPaths = @(),
+        [string]$BundleEntry
     )
 
     $stampPath = Get-ArtifactBuildStampPath -ArtifactPath $ArtifactPath
-    $identity = Get-ArtifactContentIdentity -ArtifactPath $ArtifactPath -ArtifactRoot $ArtifactRoot -RequiredArtifactPaths $RequiredArtifactPaths
+    $identity = Get-ArtifactContentIdentity -ArtifactPath $(if ($BundleEntry) { Join-Path $ArtifactRoot $BundleEntry } else { $ArtifactPath }) -ArtifactRoot $ArtifactRoot -RequiredArtifactPaths $RequiredArtifactPaths
     [pscustomobject]@{
 
         artifact = Resolve-BuildInputPath -Path $ArtifactPath
@@ -488,7 +489,8 @@ function Test-ArtifactBuildStamp {
         [Parameter(Mandatory = $true)][string]$ArtifactPath,
         [Parameter(Mandatory = $true)]$RepositoryStates,
         [string]$ArtifactRoot,
-        [string[]]$RequiredArtifactPaths = @()
+        [string[]]$RequiredArtifactPaths = @(),
+        [string]$BundleEntry
     )
 
     $stampPath = Get-ArtifactBuildStampPath -ArtifactPath $ArtifactPath
@@ -505,7 +507,7 @@ function Test-ArtifactBuildStamp {
         if ($stamp.artifact_sha256 -cne $artifactHash) {
             return [pscustomobject]@{ Matches = $false; Detail = "artifact bytes changed after the managed build: $ArtifactPath" }
         }
-        $identity = Get-ArtifactContentIdentity -ArtifactPath $ArtifactPath -ArtifactRoot $ArtifactRoot -RequiredArtifactPaths $RequiredArtifactPaths
+        $identity = Get-ArtifactContentIdentity -ArtifactPath $(if ($BundleEntry) { Join-Path $ArtifactRoot $BundleEntry } else { $ArtifactPath }) -ArtifactRoot $ArtifactRoot -RequiredArtifactPaths $RequiredArtifactPaths
         if (-not $stamp.PSObject.Properties["artifact_content_sha256"] -or
             -not $stamp.PSObject.Properties["artifact_root"] -or
             $stamp.artifact_root -cne $identity.Root -or

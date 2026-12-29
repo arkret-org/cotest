@@ -9,7 +9,7 @@ first machine, create one plan in a fresh artifact directory.
 
 ```powershell
 New-Item -ItemType Directory -Force artifacts/full-pair | Out-Null
-python scripts/joint_full_shards.py plan --output artifacts/full-pair/plan.json --network-shape full-mesh --required-scenarios= --forbid-skipped-tests true --native-api-prebuild false
+python scripts/joint_full_shards.py plan --output artifacts/full-pair/plan.json --network-shape full-mesh --required-scenarios= --forbid-skipped-tests true --native-api-prebuild true
 ```
 
 Specify all four settings when creating the plan. The example requires
@@ -43,11 +43,15 @@ Use a fresh output directory for each invocation. Both runners re-collect the
 unfiltered Chrome suite; each executes entire assigned files and the real
 Inkson build-id setup. Shard 1 also runs the full native API catalog. The
 shard owning the P0 file enforces the mandatory P0 gate. Both execute local
-service, cleanup, source and artifact checks. Use `-ForbidSkippedTests` on
-both machines for strict acceptance. Keep the entire native-api-migrations
-directory with its per-case logs and libtest ledgers. Use `-PrebuildNativeApi`
-on both machines only for a separate timed comparison. This changes how
-test binaries are prepared and preserves the individual symbol selections.
+service, cleanup, source and artifact checks. Full runs reject runtime skips. Keep the entire native-api-migrations
+directory with its per-case logs and libtest ledgers. Native API prebuilding
+is enabled by default. For per-case Cargo launches, plan with
+`--native-api-prebuild false` and pass `-PrebuildNativeApi:$false` on both machines.
+
+Managed preparation defaults to one build at a time to limit peak memory.
+On machines with enough memory for concurrent linkers, pass
+`-PreparationConcurrency 2` or `3`. Tasks sharing a workspace or a Cargo
+target directory stay sequential. Preparation finishes before provisioning.
 
 Bring both run directories together and run the coverage check.
 

@@ -62,6 +62,19 @@ publish = false
 [profile.dev.package.coland-storage-postgres]
 debug = "line-tables-only"
 
+# Keep debug assertions and incremental builds for local code. The joint
+# tools also run under this workspace's dev/test profiles.
+[profile.dev.package]
+argon2.opt-level = 3
+chacha20poly1305.opt-level = 3
+curve25519-dalek.opt-level = 3
+ed25519-dalek.opt-level = 3
+hpke.opt-level = 3
+jsonschema.opt-level = 3
+openmls.opt-level = 3
+sha2.opt-level = 3
+x25519-dalek.opt-level = 3
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 

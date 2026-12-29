@@ -19,12 +19,6 @@ $runner = $ast.Extent.Text
 Assert-True `
     ($runner -match 'org\.arkret\.coland\.conformance\.encode') `
     "runner must identify a feature-bearing Coland conformance harness binary"
-$conformanceHandlers = Get-Content -Raw -LiteralPath (
-    Join-Path $PSScriptRoot "..\..\..\coland\crates\http\src\routing\conformance\handlers.rs"
-)
-Assert-True `
-    ($conformanceHandlers -match 'operation_id = "org\.arkret\.coland\.conformance\.encode"') `
-    "the binary marker must name a surviving conformance endpoint"
 Assert-True `
     ($runner -match '-or\s+-not\s+\$colandConformanceHarnessPresent\)') `
     "a source-fresh production Coland binary must not bypass the conformance-harness build"
@@ -60,7 +54,7 @@ $handlers = Get-Content -Raw -LiteralPath (Join-Path $colandHttp "conformance\ha
 $routes = Get-Content -Raw -LiteralPath (Join-Path $colandHttp "conformance\mod.rs")
 Assert-True ($module -match '#\[cfg\(any\(test, feature = "conformance-harness"\)\)\]\s*(?:pub\([^)]*\)\s+)?mod conformance;') `
     "the discriminator module must be compiled only for the harness feature or tests"
-Assert-True ($handlers -match 'operation_id = "org\.arkret\.coland\.conformance\.encode"') `
+Assert-True ($handlers -match 'extension_endpoint!\s*\{\s*\[\s*"org\.arkret\.coland\.conformance\.encode"\s*,[^\]]*\];\s*(?:#\[[^\]]+\]\s*)*pub async fn encode\(') `
     "the selected marker must identify an actual current operation"
 Assert-True ($routes -match 'with_path\("encode"\)\.post\(handlers::encode\)') `
     "the selected operation must remain mounted in the conformance router"
