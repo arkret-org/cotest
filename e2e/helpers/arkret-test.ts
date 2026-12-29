@@ -9,6 +9,7 @@ import {
 
 export * from "@playwright/test";
 
+import { resetCaseState } from "./case-state.ts";
 import { publicRequestFailure } from "./secret-safe";
 
 type RegisteredHttpOperation = {
@@ -102,7 +103,14 @@ export function withArkretRequestDiagnostics(
   });
 }
 
-export const test = playwrightTest.extend({
+export const test = playwrightTest.extend<{ caseState: void }>({
+  caseState: [async ({}, use) => {
+    try {
+      await use();
+    } finally {
+      resetCaseState();
+    }
+  }, { auto: true }],
   request: async ({ request }, use) => {
     await use(withArkretRequestDiagnostics(request));
   },

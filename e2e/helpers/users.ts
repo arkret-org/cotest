@@ -1,3 +1,5 @@
+import { caseMap, registerCaseCleanup } from "./case-state.ts";
+import { optionalProbe, requireTransientProbeError } from "./optional-probe.ts";
 import fs from "node:fs";
 import { observeMessageReferences } from "./message-evidence";
 import { submitOrdinaryComposerDraft } from "./composer-handoff";
@@ -302,7 +304,7 @@ export class JointUserPage {
         await shell
           .waitFor({ state: "visible", timeout: 40_000 })
           .then(() => true)
-          .catch(() => false)
+          .catch(optionalProbe(false))
       ) {
         // Session injection can mount the authenticated shell while the URL
         // still names the transient `/login` route (whose authenticated
@@ -358,8 +360,8 @@ export class JointUserPage {
       if (opts.completeRecoveryKeySetup ?? true) {
         await this.completeRecoveryKeySetupIfPrompted(2_000);
       }
-      if (await setupLink.isVisible({ timeout: 2_000 }).catch(() => false)) {
-        await setupLink.click({ timeout: 10_000 }).catch(() => undefined);
+      if (await setupLink.isVisible({ timeout: 2_000 }).catch(optionalProbe(false))) {
+        await setupLink.click({ timeout: 10_000 }).catch(optionalProbe(undefined));
       } else {
         await this.navigateWithinApp("/setup/realms");
       }
@@ -370,7 +372,7 @@ export class JointUserPage {
         await lifecycle
           .waitFor({ state: "visible", timeout: 20_000 })
           .then(() => true)
-          .catch(() => false)
+          .catch(optionalProbe(false))
       ) {
         await this.dismissDeviceAuthorizationPrompt();
         return;
@@ -378,7 +380,7 @@ export class JointUserPage {
       if (
         !(await this.page.locator("html[data-inkson-app-shell] .shell.app")
           .isVisible({ timeout: 1_000 })
-          .catch(() => false))
+          .catch(optionalProbe(false)))
       ) {
         await this.gotoHome();
       }
@@ -508,7 +510,7 @@ export class JointUserPage {
         await panel
           .waitFor({ state: "visible", timeout: 20_000 })
           .then(() => true)
-          .catch(() => false)
+          .catch(optionalProbe(false))
       ) {
         await this.dismissDeviceAuthorizationPrompt();
         return;
@@ -618,7 +620,7 @@ export class JointUserPage {
     if (opts.completeRecoveryKeySetup) {
       const openRecoverySetup = this.page.locator(".recovery-setup-banner").getByRole("button", { name: "Configure recovery", exact: true });
       if (
-        await openRecoverySetup.isVisible({ timeout: 1_000 }).catch(() => false)
+        await openRecoverySetup.isVisible({ timeout: 1_000 }).catch(optionalProbe(false))
       ) {
         await openRecoverySetup.click();
         handled = true;
@@ -633,7 +635,7 @@ export class JointUserPage {
     ] as const) {
       const dialog = this.page.getByRole("dialog", { name: dialogName, exact: true });
       const button = dialog.getByRole("button", { name: buttonName, exact: true });
-      if (await button.isVisible({ timeout: 250 }).catch(() => false)) {
+      if (await button.isVisible({ timeout: 250 }).catch(optionalProbe(false))) {
         if (!opts.allowPassivePromptDismissal) {
           throw new Error(
             `${modalTestId} appeared; refusing an undeclared passive prompt dismissal`,
@@ -663,12 +665,9 @@ export class JointUserPage {
         await locator.click({ timeout: 5_000 });
         return;
       } catch (error) {
+        requireTransientProbeError(error);
         lastError = error;
-        const handled =
-          await this.dismissCreateRealmBlockingPrompts(promptHandling);
-        if (!handled) {
-          await this.page.waitForTimeout(250);
-        }
+        await this.dismissCreateRealmBlockingPrompts(promptHandling);
       }
     }
     throw lastError;
@@ -689,12 +688,9 @@ export class JointUserPage {
         await selectProductOptionByKey(locator, value);
         return;
       } catch (error) {
+        requireTransientProbeError(error);
         lastError = error;
-        const handled =
-          await this.dismissCreateRealmBlockingPrompts(promptHandling);
-        if (!handled) {
-          await this.page.waitForTimeout(250);
-        }
+        await this.dismissCreateRealmBlockingPrompts(promptHandling);
       }
     }
     throw lastError;
@@ -708,11 +704,9 @@ export class JointUserPage {
         await operation();
         return;
       } catch (error) {
+        requireTransientProbeError(error);
         lastError = error;
-        const handled = await this.dismissPassiveBlockingPrompts();
-        if (!handled) {
-          await this.page.waitForTimeout(250);
-        }
+        await this.dismissPassiveBlockingPrompts();
       }
     }
     throw lastError;
@@ -768,20 +762,20 @@ export class JointUserPage {
     const status = dialog.locator(".mls-recovery-modal-body > p").last();
     const closeRecoveryPrompt = async () => {
       const close = dialog.getByRole("button", { name: /^(Close|Not now)$/ });
-      if (await close.isVisible({ timeout: 2_000 }).catch(() => false)) {
+      if (await close.isVisible({ timeout: 2_000 }).catch(optionalProbe(false))) {
         await close.click({ timeout: 5_000 });
       } else {
         await this.page
           .getByRole("button", { name: /^(Close|Not now)$/ })
           .last()
           .click({ timeout: 2_000 })
-          .catch(() => undefined);
+          .catch(optionalProbe(undefined));
       }
       await expect(dialog).toBeHidden({ timeout: 10_000 });
     };
     const hasRecoverableGenerationError = async () => {
       const text = (
-        (await status.textContent({ timeout: 100 }).catch(() => "")) ?? ""
+        (await status.textContent({ timeout: 100 }).catch(optionalProbe(""))) ?? ""
       )
         .trim()
         .toLowerCase();
@@ -795,8 +789,8 @@ export class JointUserPage {
       );
     };
     if (
-      (await unauthorized.isVisible({ timeout: 1_000 }).catch(() => false)) ||
-      (await restore.isVisible({ timeout: 1_000 }).catch(() => false))
+      (await unauthorized.isVisible({ timeout: 1_000 }).catch(optionalProbe(false))) ||
+      (await restore.isVisible({ timeout: 1_000 }).catch(optionalProbe(false)))
     ) {
       await closeRecoveryPrompt();
       return undefined;
@@ -810,18 +804,18 @@ export class JointUserPage {
     const generatedKeyField = generatedRecoveryKey(this.page);
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
-      if (await dialog.isHidden({ timeout: 100 }).catch(() => false)) {
+      if (await dialog.isHidden({ timeout: 100 }).catch(optionalProbe(false))) {
         return undefined;
       }
       if (
-        (await unauthorized.isVisible({ timeout: 100 }).catch(() => false)) ||
-        (await restore.isVisible({ timeout: 100 }).catch(() => false))
+        (await unauthorized.isVisible({ timeout: 100 }).catch(optionalProbe(false))) ||
+        (await restore.isVisible({ timeout: 100 }).catch(optionalProbe(false)))
       ) {
         await closeRecoveryPrompt();
         return undefined;
       }
       if (
-        await generatedKeyField.isVisible({ timeout: 100 }).catch(() => false)
+        await generatedKeyField.isVisible({ timeout: 100 }).catch(optionalProbe(false))
       ) {
         break;
       }
@@ -831,11 +825,11 @@ export class JointUserPage {
       }
       await this.page.waitForTimeout(250);
     }
-    if (await dialog.isHidden({ timeout: 100 }).catch(() => false)) {
+    if (await dialog.isHidden({ timeout: 100 }).catch(optionalProbe(false))) {
       return undefined;
     }
     if (
-      !(await generatedKeyField.isVisible({ timeout: 100 }).catch(() => false))
+      !(await generatedKeyField.isVisible({ timeout: 100 }).catch(optionalProbe(false)))
     ) {
       if (await hasRecoverableGenerationError()) {
         await closeRecoveryPrompt();
@@ -843,12 +837,12 @@ export class JointUserPage {
       }
     }
     const recoveryKey = (
-      await generatedKeyField.inputValue({ timeout: 10_000 }).catch(() => "")
+      await generatedKeyField.inputValue({ timeout: 10_000 }).catch(optionalProbe(""))
     ).trim();
     const keyReadable = recoveryKey.split(/\s+/).filter(Boolean).length === 24;
     if (
       !keyReadable &&
-      !(await dialog.isHidden({ timeout: 100 }).catch(() => false))
+      !(await dialog.isHidden({ timeout: 100 }).catch(optionalProbe(false)))
     ) {
       expect(
         recoveryKey.split(/\s+/).filter(Boolean).length,
@@ -875,7 +869,7 @@ export class JointUserPage {
     await expect(unlockPrompt).toBeVisible({ timeout: 90_000 });
 
     const showRecoveryKey = unlockPrompt.getByRole("button", { name: "Use recovery key instead", exact: true });
-    if (await showRecoveryKey.isVisible().catch(() => false)) {
+    if (await showRecoveryKey.isVisible().catch(optionalProbe(false))) {
       await showRecoveryKey.click();
     }
     await enterSecretText(this.page, unlockPrompt.getByLabel("24-word recovery key", { exact: true }), recoveryKey);
@@ -889,7 +883,7 @@ export class JointUserPage {
   ): Promise<boolean> {
     const prompt = this.page.getByRole("dialog", { name: "Back up encrypted history", exact: true });
     if (!(await prompt.waitFor({ state: "visible", timeout: timeoutMs })
-      .then(() => true).catch(() => false))) return false;
+      .then(() => true).catch(optionalProbe(false)))) return false;
     expect(recoveryKey.trim().split(/\s+/).length === 24,
       "the account's confirmed Recovery Key is required for the MLS backup").toBe(true);
     const existingKey = prompt.getByRole("textbox", { name: "Recovery Key (24 words)", exact: true });
@@ -933,7 +927,7 @@ export class JointUserPage {
     const backup = this.page.getByRole("dialog", { name: "Back up encrypted history", exact: true });
     const prompt = unlock.or(backup).last();
     if (!(await prompt.waitFor({ state: "visible", timeout: 15_000 })
-      .then(() => true).catch(() => false))) return false;
+      .then(() => true).catch(optionalProbe(false)))) return false;
     if (await unlock.isVisible()) {
       await this.unlockMlsAccountSecret(recoveryKey);
       return true;
@@ -1478,9 +1472,10 @@ export function uniqueUser(prefix: string, server?: ColandKey): JointUser {
 // `provisioning-cache.ts` for the isolation rules and for why this memo is not
 // a substitute for the Authority's own duplicate handling.
 type ProvisionedPrincipal = ProvisionedIdentity & { session: DpopUserSession };
-const provisionedPrincipals = new Map<string, Promise<ProvisionedPrincipal>>();
-const canonicalSessionsByGrant = new Map<string, DpopUserSession>();
-const provisioningLedger = new ProvisioningLedger();
+const provisionedPrincipals = caseMap<string, Promise<ProvisionedPrincipal>>();
+const canonicalSessionsByGrant = caseMap<string, DpopUserSession>();
+let provisioningLedger = new ProvisioningLedger();
+registerCaseCleanup(() => { provisioningLedger = new ProvisioningLedger(); });
 
 // Test-owned native identity control is independent from the Event device key.
 // Recovery derivation and signing stay in the SDK oracle; no root seed is exposed.

@@ -1,3 +1,4 @@
+import type { KeyPackagesClaimRequestBody, RecipientMlsDurableReceipt } from "../../helpers/generated/spec-wire-objects";
 import { publicMlsRuntimeDiagnostic } from "../../helpers/mls-runtime-diagnostics";
 import { withDiscussionUsersPanel } from "../../helpers/product-locators";
 import { uint64Decimal, uint64Value } from "../../helpers/uint64-decimal";
@@ -62,23 +63,21 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
   const interruptedReceipts = new Map<string, Set<string>>();
   for (const page of interruptPreparation ? [alice, bob] : []) {
     await page.route(preparationPath, async (route) => {
-      const body = route.request().postDataJSON() as {
-        intended_scope?: { kind: string; realm_id: string };
-        effective_scope?: { kind: string; realm_id: string };
-        mls_epoch?: string;
-        claim_id?: string;
-      };
-      const scope = mode === "offline" ? body.intended_scope : body.effective_scope;
-      expect(scope?.kind).toBe("realm");
-      const realm = scope?.realm_id;
-      expect(typeof realm, "interrupted request must identify its exact Realm").toBe("string");
-      interruptedPreparationRequests.set(realm!, (interruptedPreparationRequests.get(realm!) ?? 0) + 1);
-      if (mode !== "offline") {
+      const body: KeyPackagesClaimRequestBody | RecipientMlsDurableReceipt = route.request().postDataJSON();
+      const isClaim = "intended_scope" in body;
+      expect(isClaim, "interrupted KeyPackage operation must match the selected fault").toBe(mode === "offline");
+      const scope = isClaim ? body.intended_scope : body.effective_scope;
+      if (scope.kind !== "realm" || typeof scope.realm_id !== "string" || !scope.realm_id) {
+        throw new Error("Interrupted KeyPackage request must identify its exact Realm");
+      }
+      const realm = scope.realm_id;
+      interruptedPreparationRequests.set(realm, (interruptedPreparationRequests.get(realm) ?? 0) + 1);
+      if (!isClaim) {
         expect(typeof body.claim_id).toBe("string");
-        interruptedWelcomeEpochs.set(realm!, uint64Decimal(body.mls_epoch));
-        const receipts = interruptedReceipts.get(realm!) ?? new Set<string>();
+        interruptedWelcomeEpochs.set(realm, uint64Decimal(body.mls_epoch));
+        const receipts = interruptedReceipts.get(realm) ?? new Set<string>();
         receipts.add(route.request().postData()!);
-        interruptedReceipts.set(realm!, receipts);
+        interruptedReceipts.set(realm, receipts);
       }
       await route.abort("failed");
     });

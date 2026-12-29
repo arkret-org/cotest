@@ -1,6 +1,7 @@
+import { caseMap } from "../case-state.ts";
 import { expect, type APIResponse } from "@playwright/test";
 
-const registeredRequestAuth = new Map<
+const registeredRequestAuth = caseMap<
   string,
   (method: string, url: string) => Record<string, string>
 >();

@@ -1,3 +1,4 @@
+import { caseMap } from "./case-state.ts";
 import { verifiedSnapshot } from "./snapshot-pages";
 import { isPendingSnapshotHead } from "./direct-current-snapshot";
 import { requireGrantAction } from "./generated/spec-wire-objects";
@@ -124,12 +125,12 @@ type RegisteredEventSigner = {
   explicitOnly: boolean;
 };
 
-const registeredEventSigners = new Map<
+const registeredEventSigners = caseMap<
   string,
   Map<string, RegisteredEventSigner>
 >();
-const realmAuthorityControllers = new Map<string, ActorId>();
-const principalControlEvents = new Map<
+const realmAuthorityControllers = caseMap<string, ActorId>();
+const principalControlEvents = caseMap<
   string,
   Array<Record<string, unknown>>
 >();
@@ -138,7 +139,7 @@ const principalControlEvents = new Map<
 // authorization may resolve against. It is now an ordinary reference to the
 // accepted Realm-genesis Event, so a Realm the harness did not author itself
 // simply has no entry here and its Events carry no root claim.
-const realmAuthorityRootEventIds = new Map<string, string>();
+const realmAuthorityRootEventIds = caseMap<string, string>();
 
 export function realmAuthorityRootRef(
   server: ColandKey | undefined,
@@ -376,7 +377,7 @@ export function retypeEventDerivedId(eventId: string, kind: string): string {
   return `ak:${kind}:${eventId.slice("ak:event:".length)}`;
 }
 
-const acceptedPrincipalControlRealms = new Map<string, string>();
+const acceptedPrincipalControlRealms = caseMap<string, string>();
 
 export function registerPrincipalControlRealm(
   principalId: string,
@@ -1172,7 +1173,7 @@ export async function revokeCapabilityApi(
 // join-policy.md §7.1 stage 1 — `ak.member.state{membership=knock}`. The
 // knock Control Move carries no application body (spec §8 keeps free text out
 // of the public knock event).
-const joinPolicyDigestCache = new Map<string, string>();
+const joinPolicyDigestCache = caseMap<string, string>();
 
 // Last `policy_revision` this process wrote per (server, realm).
 //
@@ -2250,7 +2251,7 @@ function parseJsonOrRaw(text: string): unknown {
 // Where each Event this process published was accepted. Federation reads the
 // exact accepted `(StreamCommit, Event)` pair back from that source Station
 // (`CommittedEventView`), so only the caller-scoped source is remembered.
-const publicationSourceByEventId = new Map<string, { token: string; server?: ColandKey }>();
+const publicationSourceByEventId = caseMap<string, { token: string; server?: ColandKey }>();
 
 function rememberPublicationEvidence(
   events: Array<Record<string, unknown>>,

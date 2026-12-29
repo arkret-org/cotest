@@ -8,6 +8,141 @@
 // literals with these types so an unregistered member is a `tsc` error rather
 // than a live-server rejection.
 
+/** `keypackage-operations.schema.json#/$defs/keypackages_claim_request_body` — closed object schema. */
+export type KeyPackagesClaimRequestBody = {
+  "claim_request_token": string;
+  "target_account_id"?: {
+    "principal_id": string;
+    "station_id": string;
+  };
+  "target_actor_id"?: {
+    "kind": "realm";
+    [key: string]: unknown;
+  };
+  "requester_account_id"?: {
+    "principal_id": string;
+    "station_id": string;
+  };
+  "requester_actor_id"?: {
+    "kind": "realm";
+    [key: string]: unknown;
+  };
+  "intended_scope": {
+    "kind": "realm";
+    "realm_id": string;
+  } | {
+    "kind": "call";
+    "parent_scope": {
+      "kind": "realm";
+      "realm_id": string;
+    };
+    "call_id": string;
+  };
+  "mls_group_id": string;
+  "target_membership_commit_id"?: string;
+  "claim_kind": "realm_membership" | "direct_conversation" | "call_participation";
+  "required_capabilities": string[];
+  "expires_at": string;
+  "target_device_ids"?: string[];
+  "target_keypackage_ref"?: string;
+  "target_agent_account_id"?: {
+    "principal_id": string;
+    "station_id": string;
+  };
+  "target_agent_verification_method"?: string;
+  "target_agent_key_authorize_event_id"?: string;
+  "timeout_ms"?: number;
+  "strand_id"?: string;
+  "pair_key"?: string;
+  "last_resort_allowed"?: boolean;
+  "service_binding": {
+    "source_id": string;
+    "destination_id": string;
+  };
+  "requester_authorization": {
+    "kind": "device";
+    "verification_method": string;
+    "requester_device_id": string;
+    "device_authorize_event_id": string;
+    "signed_at": string;
+    "signature": {
+      "verification_method": string;
+      "signature": string;
+    };
+  } | {
+    "kind": "agent";
+    "verification_method": string;
+    "agent_key_authorize_event_id": string;
+    "signed_at": string;
+    "signature": {
+      "verification_method": string;
+      "signature": string;
+    };
+  } | {
+    "kind": "realm_device";
+    "verification_method": string;
+    "requester_device_id": string;
+    "device_authorize_event_id": string;
+    "signed_at": string;
+    "signature": {
+      "verification_method": string;
+      "signature": string;
+    };
+  };
+  "leaf_allocation"?: unknown;
+  "sidecar_device_allocation"?: {
+    "device_generation": number;
+    "device_authorize_event_id": string;
+    "genesis_event_id": string;
+    "base_group_state_event_id": string;
+    "epoch": string;
+    "permission_commit_id"?: string;
+  };
+};
+
+/** `keypackage-operations.schema.json#/$defs/recipient_mls_durable_receipt` — closed object schema. */
+export type RecipientMlsDurableReceipt = {
+  "domain": "ak.mls.recipient_durable_receipt.v1";
+  "claim_id": string;
+  "claim_request_token": string;
+  "keypackage_ref": string;
+  "recipient_actor_id": {
+    "kind": "account";
+    [key: string]: unknown;
+  } | {
+    "kind": "realm";
+    [key: string]: unknown;
+  };
+  "recipient_endpoint": {
+    "kind": "device";
+    "device_id": string;
+  } | {
+    "kind": "agent_runtime";
+    "verification_method": string;
+  };
+  "authorization_event_id": string;
+  "recipient_id": string;
+  "effective_scope": {
+    "kind": "realm";
+    "realm_id": string;
+  } | {
+    "kind": "call";
+    "parent_scope": {
+      "kind": "realm";
+      "realm_id": string;
+    };
+    "call_id": string;
+  };
+  "mls_epoch": string;
+  "welcome_delivery_id": string;
+  "welcome_digest": string;
+  "durable_at": string;
+  "signature": {
+    "verification_method": string;
+    "signature": string;
+  };
+};
+
 /** `keypackage-operations.schema.json#/$defs/keypackages_upload_response_body` — closed object schema. */
 export type KeyPackagesUploadResponseBody = {
   "accepted_count": number;

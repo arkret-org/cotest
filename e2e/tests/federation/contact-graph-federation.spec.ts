@@ -25,7 +25,6 @@ import { contactMessage } from "../../helpers/contact-product-ui";
 import { captureDirectMainMessages, flatTopicChats } from "../../helpers/direct-structure";
 import { expect, test } from "../../helpers/arkret-test";
 import {
-  assertServerCountNotRequired,
   hasServerCount,
   colandBaseUrl,
   colandServiceId,
@@ -93,16 +92,10 @@ async function sendCrossStationEncrypted(user: JointUserPage, recoveryKey: strin
 }
 
 test.beforeEach(() => {
-  if (!hasServerCount(2)) {
-    assertServerCountNotRequired("contact graph federation", 2);
-    test.skip(
-      true,
-      "contact-graph federation requires two-server topology — pass -ServerCount 2 to scripts/run-joint-e2e.ps1",
-    );
-  }
+  if (!hasServerCount(2)) throw new Error("Selected federation case requires two Stations");
 });
 
-test.describe("contact graph federation (server1/server2)", () => {
+test.describe("contact graph federation (server1/server2)", { tag: "@requires-two-stations" }, () => {
   // S1-fed: cross-PS add friend (alice@server1 <-> bob@server2), full positive handshake.
   //
   // alice@server1 requests bob@server2 with recipient_id=server2 -> the signed
@@ -330,13 +323,7 @@ test.describe("contact graph federation (server1/server2)", () => {
         server: "server2",
       }),
     ]);
-    test.skip(
-      !aliceFlow || !bobFlow,
-      "coauth DPoP session-grant login is unavailable",
-    );
-    if (!aliceFlow || !bobFlow) {
-      return;
-    }
+    if (!aliceFlow || !bobFlow) throw new Error("coauth DPoP session-grant login is unavailable");
     const alice = aliceFlow.user;
     const bob = bobFlow.user;
     const [aliceToken, bobToken] = await Promise.all([

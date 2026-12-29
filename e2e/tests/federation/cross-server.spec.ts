@@ -22,7 +22,6 @@ import { verifiedSnapshot } from "../../helpers/snapshot-pages";
 
 import { expect, test, type APIRequestContext } from "../../helpers/arkret-test";
 import {
-  assertServerCountNotRequired,
   hasServerCount,
   colandBaseUrl,
   colandServiceId,
@@ -71,13 +70,7 @@ import {
 } from "../../helpers/users";
 
 test.beforeEach(() => {
-  if (!hasServerCount(2)) {
-    assertServerCountNotRequired("cross-server federation", 2);
-    test.skip(
-      true,
-      "S2 requires two-server topology — pass -ServerCount 2 to scripts/run-joint-e2e.ps1",
-    );
-  }
+  if (!hasServerCount(2)) throw new Error("Selected federation case requires two Stations");
 });
 
 function accountActorRoutesThrough(
@@ -186,7 +179,7 @@ async function waitForEventBody(
     .toBeTruthy();
 }
 
-test.describe("cross-server federation", () => {
+test.describe("cross-server federation", { tag: "@requires-two-stations" }, () => {
   test.describe.configure({ mode: "serial" });
   test("both coland instances expose the peer Event submit and peer stream scan endpoints", async ({
     request,
@@ -259,7 +252,7 @@ test.describe("cross-server federation", () => {
       expect(alicePage.serverUrl).toBe(colandBaseUrl("server1"));
 
       // Each principal context binds to its own server.
-      const aliceMeUrl = `${colandBaseUrl("server1")}/_coland/self/account/me`;
+      const aliceMeUrl = `${colandBaseUrl("server1")}/_arkret/self/account/viewer`;
       const aliceMeResp = await request.get(aliceMeUrl, {
         headers: selfPathHeadersForDpopSession(
           aliceSession!,
@@ -271,7 +264,7 @@ test.describe("cross-server federation", () => {
       const aliceMe = await aliceMeResp.json();
       expect(aliceMe.principal_id).toBe(aliceSession!.user.id);
 
-      const bobMeUrl = `${colandBaseUrl("server2")}/_coland/self/account/me`;
+      const bobMeUrl = `${colandBaseUrl("server2")}/_arkret/self/account/viewer`;
       const bobMeResp = await request.get(bobMeUrl, {
         headers: authHeaders(bobToken, "GET", bobMeUrl),
       });
@@ -305,7 +298,7 @@ test.describe("cross-server federation", () => {
         server: "server1",
       },
     );
-    test.skip(!alice, "canonical DPoP session requires managed Coauth");
+    if (!alice) throw new Error("canonical DPoP session requires managed Coauth");
     const alicePage = alice!.page;
 
     try {
@@ -474,10 +467,7 @@ test.describe("cross-server federation", () => {
         prepareMlsDevice: false,
       },
     );
-    test.skip(!aliceFlow, "canonical DPoP session requires managed Coauth");
-    if (!aliceFlow) {
-      return;
-    }
+    if (!aliceFlow) throw new Error("canonical DPoP session requires managed Coauth");
     const alicePage = aliceFlow.page;
 
     try {
@@ -757,11 +747,8 @@ test.describe("cross-server federation", () => {
     expect(text).toContain("federation request authentication failed");
   });
 
-  test("member-Station self publication replays through its explicit governance source to an authorized third Station", async ({ request }) => {
-    if (!hasServerCount(3)) {
-      assertServerCountNotRequired("member self publication governance route", 3);
-      test.skip(true, "this independent route regression requires three Stations");
-    }
+  test("member-Station self publication replays through its explicit governance source to an authorized third Station", { tag: "@requires-three-stations" }, async ({ request }) => {
+    if (!hasServerCount(3)) throw new Error("Selected publication route requires three Stations");
     test.setTimeout(180_000);
     const stamp = Date.now();
     const alice = uniqueUser(`s2-route-alice-${stamp}`, "server1");

@@ -130,3 +130,16 @@ test("line size remains bounded independently of the ring", () => {
   assert.equal(log.lines()[0], "a".repeat(4000));
   assert.equal(log.lines()[1], `${"b".repeat(4000)}... [truncated]`);
 });
+
+test("render bursts preserve the first timestamp and cannot consume an error", () => {
+  const log = new SessionDiagnostics();
+  const push = (type, ts) => log.push(JSON.stringify({ type, ts, text: "render" }));
+  for (let i = 0; i < 8000; i++) push("log", i);
+  push("error", 8000);
+  push("error", 8001);
+  push("log", 8002);
+  const rows = log.lines().map(line => JSON.parse(line));
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows[0], { type: "log", ts: 0, text: "render", repetitions: 8000 });
+  assert.deepEqual(rows.slice(1).map(row => row.ts), [8000, 8001, 8002]);
+});

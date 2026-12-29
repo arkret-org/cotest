@@ -274,9 +274,9 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
       await accountPage.getByRole("button", { name: "Sign in to another account", exact: true }).click();
       await expect(page.locator(".auth-panel")).toBeVisible();
       await expect(page.locator(".shell.app")).toHaveCount(0);
-      await page.waitForTimeout(500);
       const beforeSwitch = profileAttempts;
       holdProfile = false;
+      // Observe a complete retry interval while the original account is inactive.
       await page.waitForTimeout(6_000);
       expect(profileAttempts).toBe(beforeSwitch);
       await page.getByRole("button", { name: "Back to previous account", exact: true }).click();
@@ -341,6 +341,7 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
     expect(provisionBytes.size).toBe(1);
     expect(profileBytes.size).toBe(mode === "no-avatar" ? 0 : 1);
     const before = profileAttempts;
+    // A duplicate upload during the next retry interval is a failure.
     await page.waitForTimeout(6_000);
     expect(profileAttempts).toBe(before);
     const cold = await restart();

@@ -1,3 +1,4 @@
+import { optionalProbe } from "../../helpers/optional-probe";
 import { observeCardSaveAction } from "../../helpers/action-evidence";
 import { clickCardSave } from "../../helpers/card-save";
 import { boardSwitcher, openNewBoard, addBoardList, fillCardNarrative, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
@@ -120,7 +121,10 @@ export async function addEncryptedDescription(
   const strandUpdate = page.waitForResponse(
     (candidate) => descriptionUpdate(candidate.request()),
     { timeout: 120_000 },
-  ).catch(() => undefined);
+  ).then(
+    response => ({ response }),
+    (error: unknown) => ({ error }),
+  );
   let ingressObserved = false;
   let preAuthoringRetries = 0;
   let sawSaveProgress = false;
@@ -133,15 +137,19 @@ export async function addEncryptedDescription(
   try {
     await clickCardSave(form, Math.min(30_000, responseDeadline - Date.now()));
     while (Date.now() < responseDeadline) {
-      response = await Promise.race([
+      const update = await Promise.race([
         strandUpdate,
-        page.waitForTimeout(Math.min(10_000, responseDeadline - Date.now())).then(() => undefined),
+        page.waitForTimeout(Math.min(10_000, responseDeadline - Date.now())),
       ]);
-      if (response) break;
+      if (update) {
+        if ("error" in update) throw update.error;
+        response = update.response;
+        break;
+      }
 
       const status =
         (
-          await form.locator(".card-detail-edit-status").textContent({ timeout: 1_000 }).catch(() => null)
+          await form.locator(".card-detail-edit-status").textContent({ timeout: 1_000 }).catch(optionalProbe(null))
         )?.trim() ?? "";
       if (status === "Saving...") sawSaveProgress = true;
       if (status === "Waiting for the current card before saving...") sawCurrentCardWait = true;
@@ -280,13 +288,13 @@ export async function assertCardDecrypts(
 // any creator until they save a Recovery Key) is nagged by modal prompts — the
 // "Protect your encrypted history" backup modal and the MLS recovery/unlock
 // modals — whose dialog backdrop blocks board interaction and which re-appear on
-// navigation. Dismiss whichever is currently up. Best-effort; never throws.
+// navigation. An absent prompt is fine. Fail if a visible prompt cannot be handled.
 export async function dismissRecoveryNags(reader: JointUserPage): Promise<void> {
   const page = reader.page;
   // The "Set up your 24-word Recovery Key" modal (required before encryption) has
   // NO dismiss affordance — it must be COMPLETED (save the generated key + confirm
   // it back). An invitee hits it the moment they touch encrypted content.
-  await reader.completeRecoveryKeySetupIfPrompted(500).catch(() => undefined);
+  await reader.completeRecoveryKeySetupIfPrompted(500);
   for (const [dialogName, buttonName] of [
     ["Back up encrypted history", "Remind me later"],
     ["This device does not have the encryption key yet", "Dismiss"],
@@ -294,8 +302,8 @@ export async function dismissRecoveryNags(reader: JointUserPage): Promise<void> 
   ] as const) {
     const btn = page.getByRole("dialog", { name: dialogName, exact: true })
       .getByRole("button", { name: buttonName, exact: true });
-    if (await btn.isVisible({ timeout: 300 }).catch(() => false)) {
-      await btn.click({ timeout: 3_000 }).catch(() => {});
+    if (await btn.isVisible({ timeout: 300 }).catch(optionalProbe(false))) {
+      await btn.click({ timeout: 3_000 });
     }
   }
 }
@@ -315,10 +323,6 @@ export async function readyReaderBoard(
   });
   // Clear the recovery/backup nags whose modal backdrop blocks board interaction
   // and which re-appear on navigation.
-  for (let i = 0; i < 5; i += 1) {
-    await dismissRecoveryNags(reader);
-    await page.waitForTimeout(400);
-  }
   const trigger = boardSwitcher(page);
   await expect(async () => {
     await dismissRecoveryNags(reader);

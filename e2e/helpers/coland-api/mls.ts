@@ -1,3 +1,4 @@
+import { caseMap } from "../case-state.ts";
 import { verifiedSnapshot } from "../snapshot-pages";
 // MLS group lifecycle for API-level fixtures.
 //
@@ -83,11 +84,11 @@ type PendingJoin = {
   producerPublicKey: string;
 };
 
-const realmMlsCreators = new Map<string, RealmMlsCreator>();
-const pendingJoins = new Map<string, PendingJoin>();
-const memberDevices = new Map<string, MlsDevice>();
-const joinedMembers = new Map<string, MlsMemberGroup>();
-const privateAdmissions = new Map<string, { event: Record<string, any>; claimRequestId: string; membershipCommitId?: string }>();
+const realmMlsCreators = caseMap<string, RealmMlsCreator>();
+const pendingJoins = caseMap<string, PendingJoin>();
+const memberDevices = caseMap<string, MlsDevice>();
+const joinedMembers = caseMap<string, MlsMemberGroup>();
+const privateAdmissions = caseMap<string, { event: Record<string, any>; claimRequestId: string; membershipCommitId?: string }>();
 
 const admissionKey = (realm: string, actor: unknown) => `${realm}\0${canonicalJson(actor)}`;
 

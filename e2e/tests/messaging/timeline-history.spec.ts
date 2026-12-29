@@ -105,7 +105,7 @@ test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reac
         if (match) seen.add(Number(match[1]));
       }
       if (seen.size === count) break;
-      await page.waitForTimeout(75);
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     }
     const traversal = testInfo.outputPath("real-wasm-history-traversal.json");
     await writeFile(traversal, JSON.stringify({ positions, seen: [...seen].sort((a, b) => a - b),

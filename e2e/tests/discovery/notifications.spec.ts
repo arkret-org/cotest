@@ -121,7 +121,6 @@ test.describe("notifications", () => {
         .poll(
           async () => {
             await bobPage.refreshNotifications();
-            await bobPage.page.waitForTimeout(500);
             return await notification.count();
           },
           { timeout: 90_000, intervals: [500, 1_000, 2_000] },

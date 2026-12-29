@@ -76,6 +76,7 @@ export class SessionDiagnostics {
   private readonly critical = new DiagnosticRing(468);
   private readonly phases = new DiagnosticRing(500);
   private readonly exceptions = new DiagnosticRing(32);
+  private previous?: { key: string; row: DiagnosticRow; copies: number };
   private sequence = 0;
   private omitted = 0;
 
@@ -84,6 +85,25 @@ export class SessionDiagnostics {
       ? `${line.slice(0, 4000)}... [truncated]`
       : line;
     const row = { sequence: this.sequence++, value };
+    // Only fold consecutive routine console rows. Keep every error and
+    // milestone, and never reparse or copy a truncated payload.
+    if (priority === "normal" && line.length <= 3800 && line.startsWith("{")) {
+      let event;
+      try { event = JSON.parse(line); } catch { /* Keep the original line. */ }
+      if (["log", "debug", "info"].includes(event?.type) && typeof event.text === "string") {
+        const key = JSON.stringify({ ...event, ts: undefined });
+        if (this.previous?.key === key) {
+          const previous = this.previous;
+          previous.row.value = JSON.stringify({ ...JSON.parse(previous.row.value), repetitions: ++previous.copies });
+          return;
+        }
+        this.previous = { key, row, copies: 1 };
+      } else {
+        this.previous = undefined;
+      }
+    } else {
+      this.previous = undefined;
+    }
     if (this.head.length < 1000) {
       this.head.push(row);
     } else {
