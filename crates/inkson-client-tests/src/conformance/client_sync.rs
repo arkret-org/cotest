@@ -885,17 +885,20 @@ impl Probe {
         .await
         .context("open reconnect host")?;
         let record = creator_group.export_state_record()?;
-        let bytes = serde_json::to_vec(&record)?;
+        let bytes = zeroize::Zeroizing::new(serde_json::to_vec(&record)?);
         let secret = "cursor-recovery-fixture-checkpoint-secret";
-        let mut checkpoint = garth::mls::checkpoint::encrypt_state(
+        let checkpoint = garth::mls::checkpoint::CheckpointBinding::new(
+            record.epoch,
+            Some(genesis.event_id.clone()),
+        )
+        .seal_now(
             genesis.scope_ref.effective_scope_key()?,
             &record.group_id,
             record.epoch,
             &bytes,
             secret,
             b"cursor-recovery",
-        );
-        checkpoint.group_state_event_id = Some(genesis.event_id.clone());
+        )?;
         host.state_store_handle().write(|store| -> Result<()> {
             store
                 .save_mls_checkpoint_for_scope(&genesis.scope_ref, checkpoint.clone())

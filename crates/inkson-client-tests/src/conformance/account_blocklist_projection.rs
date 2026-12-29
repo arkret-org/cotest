@@ -2505,15 +2505,16 @@ async fn native_endpoint(
         .committed_event_get(accepted_group)
         .await?;
     ensure!(accepted.commit().event_ref == *accepted_group);
-    let mut checkpoint = garth::mls::checkpoint::encrypt_state(
-        realm.as_str(),
-        record.group_id.as_str(),
-        record.epoch,
-        &serde_json::to_vec(&record)?,
-        &secret,
-        &[44; 16],
-    );
-    checkpoint.group_state_event_id = Some(accepted_group.clone());
+    let checkpoint =
+        garth::mls::checkpoint::CheckpointBinding::new(record.epoch, Some(accepted_group.clone()))
+            .seal_now(
+                realm.as_str(),
+                record.group_id.as_str(),
+                record.epoch,
+                &zeroize::Zeroizing::new(serde_json::to_vec(&record)?),
+                &secret,
+                &[44; 16],
+            )?;
     let scope = arkret_wire::ScopeRef::Realm {
         realm_id: realm.clone(),
     };

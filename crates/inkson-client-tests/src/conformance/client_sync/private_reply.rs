@@ -301,15 +301,18 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             record.epoch == 1,
             "runtime join did not preserve the actual accepted Add epoch"
         );
-        let mut checkpoint = garth::mls::checkpoint::encrypt_state(
+        let checkpoint = garth::mls::checkpoint::CheckpointBinding::new(
+            record.epoch,
+            Some(accepted.event.event_id.clone()),
+        )
+        .seal_now(
             scope.effective_scope_key()?,
             &record.group_id,
             record.epoch,
-            &serde_json::to_vec(&record)?,
+            &zeroize::Zeroizing::new(serde_json::to_vec(&record)?),
             secret,
             b"private-sidecar-runtime",
-        );
-        checkpoint.group_state_event_id = Some(accepted.event.event_id.clone());
+        )?;
         host.state_store_handle().write(|store| -> Result<()> {
             store
                 .save_mls_checkpoint_for_scope(scope, checkpoint.clone())
