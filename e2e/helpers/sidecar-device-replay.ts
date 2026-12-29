@@ -133,3 +133,53 @@ export async function deviceAllocationCounts(
     throw new Error("Unable to verify Sidecar allocation in the managed Station database");
   }
 }
+
+// The Add and its one Welcome are atomic. Retain digests only, including on
+// a failed comparison: the signed submission and transport proofs are private.
+export function deviceAddEvidence(
+  request: Request, response: Buffer, view: SidecarView, target: string,
+  allocation: ReturnType<typeof deviceClaimEvidence>, canonicalDigest: (value: unknown) => string,
+) {
+  const bytes = request.postDataBuffer();
+  requireBinding(bytes, "Add body");
+  const headers = request.headers();
+  requireBinding(headers["idempotency-key"] && headers.dpop, "Add transport binding");
+  const submission = decode(bytes);
+  const event = submission?.commit_event;
+  const scope = { kind: "realm", realm_id: view.sidecar.id };
+  const actor = { kind: "account", account_id: view.sidecar.controller_account_id };
+  const endpoint = { kind: "device", device_id: target };
+  requireBinding(event?.kind === "ak.mls.commit" && event.event_id
+    && isDeepStrictEqual(event.scope_ref, scope) && isDeepStrictEqual(event.actor_id, actor)
+    && Array.isArray(submission.welcomes) && submission.welcomes.length === 1, "Add author and scope");
+  const welcome = submission.welcomes[0];
+  requireBinding(welcome?.welcome_id && welcome.commit_event_id === event.event_id
+    && isDeepStrictEqual(welcome.effective_scope, scope)
+    && isDeepStrictEqual(welcome.recipient_actor_id, actor)
+    && isDeepStrictEqual(welcome.recipient_endpoint, endpoint)
+    && hash(welcome.keypackage_claim_id) === allocation.claim
+    && welcome.ciphertext_base64url && welcome.producer_proof?.signature, "Add Welcome");
+  const outcome = decode(response);
+  const commit = outcome?.commit;
+  requireBinding((outcome?.status === "committed" || outcome?.status === "duplicate")
+    && commit?.event_id === event.event_id && commit.commit_id && commit.signature
+    && isDeepStrictEqual(commit.stream_ref, scope), "Add receipt");
+  return {
+    committed: outcome.status === "committed", command: hash(bytes),
+    key: hash(headers["idempotency-key"]), transport: hash(headers.dpop),
+    commit: canonicalDigest(commit), welcome: hash(welcome.welcome_id),
+    digest: `sha256:${canonicalDigest(welcome)}`,
+  };
+}
+
+export function verifyDeviceAddReplay(
+  first: ReturnType<typeof deviceAddEvidence>, retry: ReturnType<typeof deviceAddEvidence>, consume: Request,
+) {
+  requireBinding(first.committed && first.command === retry.command && first.key === retry.key
+    && first.transport !== retry.transport && first.commit === retry.commit, "Add exact replay and fresh DPoP");
+  const body = consume.postDataBuffer();
+  requireBinding(body, "Add consume body");
+  const receipt = decode(body);
+  requireBinding(receipt?.welcome_digest === first.digest && hash(receipt.welcome_delivery_id) === first.welcome,
+    "Add consumed Welcome");
+}

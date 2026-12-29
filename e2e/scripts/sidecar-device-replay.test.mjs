@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { deviceClaimEvidence, verifyDeviceClaimReplay } from "../helpers/sidecar-device-replay.ts";
+import { deviceAddEvidence, deviceClaimEvidence, verifyDeviceAddReplay, verifyDeviceClaimReplay } from "../helpers/sidecar-device-replay.ts";
 
 // Exercise only the observer's comparisons. The live case obtains both signed
 // outcomes from the real Station and leaves signature verification to Inkson.
@@ -57,6 +57,53 @@ test("exact original, receipt and recipient consumption require fresh transport 
 test("wrong idempotency or exposed allocation fields fail without logging originals", () => {
   for (const change of [{ wrongKey: true }, { leak: true }]) {
     assert.throws(() => exchange("one", change), error =>
+      error.message.startsWith("Sidecar device claim mismatch") && !error.message.includes(marker));
+  }
+});
+
+const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const welcome = {
+  welcome_id: "delivery", effective_scope: scope, commit_event_id: "event",
+  recipient_actor_id: actor, recipient_endpoint: endpoint, keypackage_claim_id: "claim",
+  ciphertext_base64url: marker, producer_proof: { signature: marker },
+};
+const installed = { welcome_delivery_id: welcome.welcome_id, welcome_digest: "sha256:" + digest(welcome) };
+
+function add(dpop, { status = "committed", key = "first-add", commit = {}, welcomes = [welcome] } = {}) {
+  const command = { commit_event: { event_id: "event", actor_id: actor, kind: "ak.mls.commit", scope_ref: scope },
+    welcomes };
+  const response = { status, commit: { commit_id: "winner", event_id: "event", stream_ref: scope,
+    signature: { signature: marker }, ...commit } };
+  return deviceAddEvidence({
+    postDataBuffer: () => Buffer.from(JSON.stringify(command)),
+    headers: () => ({ dpop, "idempotency-key": key }),
+  }, Buffer.from(JSON.stringify(response)), view, "second", exchange("claim"), digest);
+}
+
+test("one Add loss keeps the signed submission, winning Commit and consumed Welcome", () => {
+  const first = add("first");
+  const retry = add("second", { status: "duplicate" });
+  verifyDeviceAddReplay(first, retry, consume(installed));
+  verifyDeviceAddReplay(first, add("second"), consume(installed));
+  assert.ok(!JSON.stringify(first).includes(marker));
+  for (const changed of [first, add("second", { key: "replacement" }),
+    add("second", { commit: { signature: { signature: "replacement" } } }),
+    add("second", { welcomes: [{ ...welcome, ciphertext_base64url: "changed" }] })]) {
+    assert.throws(() => verifyDeviceAddReplay(first, changed, consume(installed)), /Add exact replay/);
+  }
+  assert.throws(() => verifyDeviceAddReplay(retry, add("third"), consume(installed)), /Add exact replay/);
+  for (const key of Object.keys(installed)) {
+    assert.throws(() => verifyDeviceAddReplay(first, retry, consume({ ...installed, [key]: "changed" })),
+      /Add consumed Welcome/);
+  }
+});
+
+test("a different private Add, another recipient or extra Welcome cannot prove recovery", () => {
+  for (const change of [{ status: "rejected" }, { commit: { event_id: "other" } },
+    { commit: { stream_ref: { ...scope, realm_id: "another" } } },
+    { welcomes: [welcome, welcome] }, { welcomes: [{ ...welcome, keypackage_claim_id: "other" }] },
+    { welcomes: [{ ...welcome, recipient_endpoint: { ...endpoint, device_id: "other" } }] }]) {
+    assert.throws(() => add("one", change), error =>
       error.message.startsWith("Sidecar device claim mismatch") && !error.message.includes(marker));
   }
 });
