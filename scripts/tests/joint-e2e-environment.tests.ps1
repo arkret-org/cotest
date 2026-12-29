@@ -93,6 +93,7 @@ $linuxAdvice = @(Get-CotestCaddyRepairAdvice -PlatformInfo $linuxPlatform)
 Assert-True (($linuxAdvice -join "`n") -match "APT") "Debian advice must reference official APT instructions"
 Assert-True (($linuxAdvice -join "`n") -notmatch "winget") "Linux advice must not contain winget"
 
+$coauthConfigScript = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "..\lib\joint-coauth-config.ps1")
 $runnerScript = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "..\run-joint-e2e.ps1")
 Assert-True ($runnerScript -match 'initialize-joint-e2e-environment\.ps1') "the sole test entry must invoke environment initialization"
 Assert-True ($runnerScript -notmatch '\[switch\]\$SkipPreflight') "the test entry must not expose a bootstrap bypass"
@@ -102,7 +103,8 @@ Assert-True ($runnerScript -match 'Get-CotestWindowsProcessPath -InheritedPath \
 Assert-True ($runnerScript -match 'playwright-runtime\.json') 'the actual executed Playwright runtime must be recorded independently of preflight'
 Assert-True ($runnerScript -match '\$allColandBaseUrls = @\(\$ColandBaseUrl, \$colandServer2BaseUrl\) \+ @\(\$additionalServers \| ForEach-Object \{ \$_.ColandBaseUrl \}\) \| Where-Object \{ \$_ \}' -and
     $runnerScript -match 'New-StationInternalChannelBindings\s+`\s*-StationBaseUrls \$allColandBaseUrls' -and
-    $runnerScript -match '\$resolvedInksonUrls = @\(if ') "single-server Station and Inkson URL collections must remain arrays and feed indexed Station bindings under strict mode"
+    $runnerScript.Contains('lib\joint-coauth-config.ps1') -and
+    $coauthConfigScript -match '\$resolvedInksonUrls = @\(if ') "single-server Station and Inkson URL collections must remain arrays and feed indexed Station bindings under strict mode"
 Assert-True ($runnerScript -match '\$ServerCount -lt 3.*@three-server-p0') "broad runs without three servers must not select the fail-closed three-server P0 block"
 Assert-True ($runnerScript -match 'System\.IO\.StreamWriter' -and $runnerScript -match 'Write-Host \$safeLine') "Playwright output must stream while the suite is running"
 Assert-True ($runnerScript -match 'authorization\\s\*.*\[redacted\\\]') "streamed Playwright output must redact authorization credentials before display and persistence"

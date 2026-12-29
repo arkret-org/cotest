@@ -1602,7 +1602,17 @@ function Install-JointLoopbackHosts {
     } catch {
         throw "joint TLS topology: cannot register loopback hosts in $hostsPath ($($_.Exception.Message)). Run initialize-joint-e2e-environment.ps1 from an elevated PowerShell."
     }
-    Assert-CotestLoopbackDns -Hosts $Hosts
+    # Windows may still return cached answers immediately after the write.
+    # No service may start until every address passes the original check.
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            Assert-CotestLoopbackDns -Hosts $Hosts
+            return
+        } catch {
+            if ($attempt -ge 20 -or [IO.File]::ReadAllText($hostsPath) -cne $patched) { throw }
+            Start-Sleep -Milliseconds 100
+        }
+    }
 }
 
 function Remove-JointLoopbackHosts {
