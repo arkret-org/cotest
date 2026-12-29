@@ -158,14 +158,12 @@ test("three browser-owned members deliver a community event through encrypted di
     const link = await shared.inputValue();
     for (const member of [bob, carol]) {
       await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link);
-      await alice.page.gotoRealmAdminSection(realm, "security");
-      await alice.page.page.locator(".advanced-access-toggle").click();
+      await alice.page.openRealmPermissionEditor(realm);
       await alice.page.page.locator(".cap-grant-tag-input input").fill("ak.message.create");
       await alice.page.page.locator(".cap-grant-subject-input input").fill(JSON.stringify({
         principal_id: member.user.id, station_id: colandServiceId(),
       }));
-      await alice.page.page.locator(".cap-grant-submit-button").click();
-      await expect(alice.page.page.locator(".realm-settings-content > .write-status")).toContainText("Permission granted. Grant ID:", { timeout: 120_000 });
+      await alice.page.submitRealmGrantInEditor();
     }
     checkpoint("two invitation uses accepted and explicit message permissions granted");
 

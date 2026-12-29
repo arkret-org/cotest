@@ -53,8 +53,7 @@ async function delivered(author: Flow, readers: Flow[], realm: string, text: str
 
 async function grantWriting(manager: Flow, member: Flow, realm: string): Promise<string> {
   const page = manager.page.page;
-  await manager.page.gotoRealmAdminSection(realm, "security");
-  await page.locator(".advanced-access-toggle").click();
+  await manager.page.openRealmPermissionEditor(realm);
   await page.locator(".cap-grant-tag-input input").fill("ak.message.create");
   await page.locator(".cap-grant-subject-input input").fill(canonicalJson({ principal_id: member.user.id, station_id: colandServiceId(member.server) }));
   const event = await admitted(page, "ak.capability.grant", realm, () => page.locator(".cap-grant-submit-button").click());
@@ -282,8 +281,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     await expect.poll(() => heldEvent !== undefined, { timeout: 120_000 }).toBe(true);
     await captured;
     expect(JSON.stringify(heldEvent).includes(forbiddenReport)).toBe(false);
-    await alice.page.gotoRealmAdminSection(realm, "security");
-    await alice.page.page.locator(".advanced-access-toggle").click();
+    await alice.page.openRealmPermissionEditor(realm);
     await alice.page.page.locator(".cap-grant-id-input input").fill(bobGrant);
     await alice.page.page.locator(".cap-grant-subject-input input").fill(canonicalJson({ principal_id: bob.user.id, station_id: colandServiceId("server2") }));
     const revoked = await admitted(alice.page.page, "ak.capability.revoke", realm, () => alice.page.page.locator(".cap-revoke-submit-button").click());

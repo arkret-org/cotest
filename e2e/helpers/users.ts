@@ -1,3 +1,4 @@
+import { ensurePermissionEditorOpen, submitGrantInEditor } from "./permission-editor";
 import { caseMap, registerCaseCleanup } from "./case-state.ts";
 import { optionalProbe, requireTransientProbeError } from "./optional-probe.ts";
 import fs from "node:fs";
@@ -547,6 +548,16 @@ export class JointUserPage {
     );
   }
 
+  async openRealmPermissionEditor(realmId: string) {
+    await this.page.bringToFront();
+    await this.gotoRealmAdminSection(realmId, "security");
+    await ensurePermissionEditorOpen(this.page);
+  }
+
+  async submitRealmGrantInEditor(): Promise<string> {
+    return submitGrantInEditor(this.page);
+  }
+
   // Membership is not an authorization source (capabilities.md §3.2).
   // Drive Inkson's canonical grant UI, then wait for the accepted Control Move
   // to become visible in the authoritative grant projection before a workflow
@@ -556,16 +567,10 @@ export class JointUserPage {
     subjectAccount: AccountId,
     action: string,
   ): Promise<string> {
-    await this.gotoRealmAdminSection(realmId, "security");
-    await this.page.locator(".advanced-access-toggle").click();
+    await this.openRealmPermissionEditor(realmId);
     await this.page.locator(".cap-grant-tag-input :is(input,textarea)").fill(action);
     await this.page.locator(".cap-grant-subject-input :is(input,textarea)").fill(canonicalJson(subjectAccount));
-    await this.page.locator(".cap-grant-submit-button").click();
-    const status = this.page.locator(".realm-settings-content > .write-status");
-    await expect(status).toContainText("Permission granted. Grant ID:", {
-      timeout: 120_000,
-    });
-    expect(await status.innerText()).not.toContain("failed");
+    const acceptedGrantId = await this.submitRealmGrantInEditor();
 
     const grantsUrl = new URL(
       `${this.serverUrl}/_arkret/self/authz/effective-grants/resolve`,
@@ -594,7 +599,8 @@ export class JointUserPage {
           };
           projectedGrantId = body.grants?.find(
             (row) =>
-              row.grant?.subject !== undefined &&
+              row.grant?.id === acceptedGrantId &&
+              row.grant.subject !== undefined &&
               canonicalJson(row.grant.subject) === canonicalJson(subject) &&
               row.grant.actions?.includes(action),
           )?.grant?.id;
