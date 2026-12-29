@@ -4,6 +4,7 @@ import { expect, test } from "../../helpers/arkret-test";
 import { createSharedRealmViaApi, sendPlaintextMessageViaApi } from "../../helpers/api";
 import { resolveDefaultStrandId } from "../../helpers/coland-api";
 import { ensureRegistered, issueUserSession, openDpopUserPage, uniqueUser } from "../../helpers/users";
+import { matchesRealmChatRoute } from "../../helpers/navigation";
 import { stepShot } from "../../helpers/screenshots";
 import { sampleAndAdvanceTimeline } from "../../helpers/timeline-visibility";
 import { observeRequestCost } from "../../helpers/request-cost";
@@ -45,7 +46,6 @@ test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reac
       };
       const rendered = new Set<number>();
       let previousWindow = "";
-      Object.assign(window, { timelineHistoryEvidence: evidence });
       new PerformanceObserver(list => {
         for (const entry of list.getEntries()) evidence.longTasks.push(entry.duration);
       }).observe({ type: "longtask", buffered: true });
@@ -80,11 +80,23 @@ test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reac
         const start = performance.now();
         requestAnimationFrame(() => evidence.inputFrames.push(performance.now() - start));
       }, true);
+      Object.assign(window, { timelineHistoryEvidence: evidence });
     });
     const started = Date.now();
     cost.mark("open-history");
-    await flow.page.gotoTimelineRealm(realmId);
+    // The initial signed-in document predates both the accepted history and
+    // the observer. Only a full navigation runs addInitScript before rendering.
+    await page.goto(`/chat/${encodeURIComponent(realmId)}`, { waitUntil: "domcontentloaded" });
+    expect(await page.evaluate(() => Object.hasOwn(window, "timelineHistoryEvidence")),
+      "the cold chat document installed its history observer").toBe(true);
+    await expect(page).toHaveURL(url => matchesRealmChatRoute(url, realmId), { timeout: 60_000 });
+    const chat = page.locator(".chat-panel");
+    await expect(chat).toBeVisible({ timeout: 120_000 });
+    await flow.page.dismissPassiveBlockingPrompts();
     const feed = page.locator(".message-list");
+    await expect(feed).toBeVisible({ timeout: 120_000 });
+    await expect(chat).toHaveAttribute("class", /(?:^|\s)initial-sync-complete(?:\s|$)/,
+      { timeout: 120_000 });
     await expect(feed.getByText("history-row-255", { exact: false })).toBeVisible({ timeout: 120_000 });
     const coldVisibleMs = Date.now() - started;
     cost.mark("history-visible");
