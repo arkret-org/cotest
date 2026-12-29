@@ -94,9 +94,8 @@ async function holderAttachments(page: Page) {
             const position = names.findIndex(name => String(name) === entryName);
             if (position < 0) throw new Error("prepared attachment lost its ciphertext part");
             const wrapped = entries[position] as {iv: Uint8Array;ct: Uint8Array};
-            const packed = await crypto.subtle.decrypt({name:"AES-GCM",iv:Uint8Array.from(wrapped.iv).buffer},key,Uint8Array.from(wrapped.ct).buffer);
-            const [boundName,encoded] = JSON.parse(new TextDecoder().decode(packed));
-            if (boundName !== entryName) throw new Error("attachment part binding differs");
+            const packed = await crypto.subtle.decrypt({name:"AES-GCM",iv:Uint8Array.from(wrapped.iv).buffer,additionalData:new TextEncoder().encode(entryName)},key,Uint8Array.from(wrapped.ct).buffer);
+            const encoded = new TextDecoder().decode(packed);
             const base64 = String(encoded).replace(/-/g,"+").replace(/_/g,"/");
             for (const char of atob(base64 + "=".repeat((4-base64.length%4)%4))) ciphertext.push(char.charCodeAt(0));
           }
