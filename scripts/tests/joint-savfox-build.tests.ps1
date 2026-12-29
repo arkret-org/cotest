@@ -51,7 +51,7 @@ $null = New-Item -ItemType Directory -Path $temporary
 $shell = (Get-Process -Id $PID).Path
 try {
     foreach ($case in @(
-        @{name='windows-cli-only-debug';windows=$true;webExit=0;exit=0},
+        @{name='windows-gateway-debug';windows=$true;webExit=0;exit=0},
         @{name='other-platform-unchanged';windows=$false;webExit=0;exit=0},
         @{name='web-failure-stops-cargo';windows=$true;webExit=37;exit=37}
     )) {
@@ -96,8 +96,8 @@ __COMMAND__
             if ($steps.Count -ne 1) { throw 'Cargo ran after web build failed' }
         } else {
             if ($steps.Count -ne 2 -or $steps[1].kind -cne 'cargo') { throw 'Expected exactly web then Cargo' }
-            $expected = @('build','--locked','--manifest-path',$savfoxManifest,'--bin','savfox','--features','savfox-gateway-server/arkret-conformance')
-            if ($case.windows) { $expected += @('--config','profile.dev.package.savfox-cli.debug=0') }
+            $expected = @('build','--locked','--manifest-path',$savfoxManifest,'-p','savfox-gateway-server','--bin','savfox-gateway','--no-default-features','--features','arkret-conformance')
+            if ($case.windows) { $expected += @('--config','profile.dev.package.savfox-gateway-server.debug=0') }
             if ((ConvertTo-Json -InputObject @($steps[1].arguments) -Compress) -cne (ConvertTo-Json -InputObject $expected -Compress)) { throw 'Normal command arguments or narrow Windows override changed' }
         }
         Write-Host "PASS $($case.name) (actual builder and mock process argv/exit)"

@@ -217,10 +217,10 @@ function Get-JointSavfoxBuildCommand {
         [Parameter(Mandatory = $true)][string]$ManifestPath,
         [Parameter(Mandatory = $true)][bool]$WindowsPlatform
     )
-    # The Windows final CLI link does not need a multi-gigabyte development
+    # The Windows gateway link does not need a multi-gigabyte development
     # PDB. Keep the ordinary dev profile and every runtime/assertion setting.
-    $debugOverride = if ($WindowsPlatform) { " --config 'profile.dev.package.savfox-cli.debug=0'" } else { "" }
-    return ("& {0} -NoProfile -File {1} -Force; if (`$LASTEXITCODE -ne 0) {{ exit `$LASTEXITCODE }}; cargo build --locked --manifest-path {2} --bin savfox --features savfox-gateway-server/arkret-conformance{3}" -f `
+    $debugOverride = if ($WindowsPlatform) { " --config 'profile.dev.package.savfox-gateway-server.debug=0'" } else { "" }
+    return ("& {0} -NoProfile -File {1} -Force; if (`$LASTEXITCODE -ne 0) {{ exit `$LASTEXITCODE }}; cargo build --locked --manifest-path {2} -p savfox-gateway-server --bin savfox-gateway --no-default-features --features arkret-conformance{3}" -f `
         (Quote-PsLiteral $PowerShellPath), (Quote-PsLiteral $WebBuildPath), (Quote-PsLiteral $ManifestPath), $debugOverride)
 }
 
@@ -3537,8 +3537,8 @@ try {
 
         if (-not $SkipBuild -and $StartSavfox -and -not $SavfoxBin -and -not $env:SAVFOX_BIN) {
             $savfoxTargetDirectory = Get-CargoTargetDirectory -RepositoryRoot $SavfoxRoot
-            $defaultSavfoxBinary = Join-Path $savfoxTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "savfox"))
-            $savfoxRoots = @($SavfoxRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"))
+            $defaultSavfoxBinary = Join-Path $savfoxTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "savfox-gateway"))
+            $savfoxRoots = @($SavfoxRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"), (Join-Path $workspaceRoot "garth"), (Join-Path $workspaceRoot "bridges"))
             $savfoxWeb = Get-JointSavfoxBundle -Root $SavfoxRoot
             $savfoxFreshness = Get-ArtifactFreshness -ArtifactPath $defaultSavfoxBinary -RepositoryRoots $savfoxRoots @savfoxWeb
             if ($savfoxFreshness.Fresh) {
@@ -4123,7 +4123,7 @@ try {
             $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:SAVFOX_BIN)
         } else {
             $savfoxTargetDirectory = Get-CargoTargetDirectory -RepositoryRoot $SavfoxRoot
-            Join-Path $savfoxTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "savfox"))
+            Join-Path $savfoxTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "savfox-gateway"))
         }
         if (-not (Test-Path -LiteralPath $savfoxBinary -PathType Leaf)) {
             throw "Savfox binary not found: $savfoxBinary"
