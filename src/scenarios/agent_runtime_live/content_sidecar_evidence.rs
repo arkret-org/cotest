@@ -1611,7 +1611,7 @@ async fn verify_queued_history_loss(
     ensure!(joined.commit_id != expected_membership);
     let after_rejoin = read_checkpoint().await??;
     ensure!(after_rejoin.0 == original.0);
-    crate::harness::expect_api_error(
+    let unavailable = crate::harness::expect_api_error(
         reader
             .get(&format!(
                 "/_arkret/self/realm-state-snapshots/{}",
@@ -1622,6 +1622,13 @@ async fn verify_queued_history_loss(
         arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
     )
     .await?;
+    ensure!(
+        unavailable.code() == arkret_wire::ErrorCode::TEMPORARILY_UNAVAILABLE
+            && unavailable.diagnostic_code()
+                == arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE
+            && unavailable.recovery_class == arkret_wire::RecoveryClass::RetryExactBackoff,
+        "the archived project generation must preserve its snapshot-specific retry reason"
+    );
     ensure!(
         read_checkpoint().await?? == after_rejoin,
         "old history changed accepted history or replication progress"
