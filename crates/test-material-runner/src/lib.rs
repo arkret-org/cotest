@@ -431,6 +431,7 @@ fn coauth_rejects_before_binding_state(public_key: &[u8]) -> Result<()> {
         async fn prune_expired(
             &mut self,
             _now: arkret_canonical::Timestamp,
+            _limit: u32,
         ) -> Result<usize, Self::Error> {
             Ok(0)
         }
