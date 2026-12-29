@@ -125,19 +125,23 @@ async function runHolderRevocation(
     const replacingPage = flows[0]!.page.page;
     const origin = await replacingPage.evaluate(() => performance.timeOrigin);
     await replacingPage.evaluate(() => {
+      const decrypt = SubtleCrypto.prototype.decrypt;
       const waiting: Array<() => void> = [];
       const barrier = { observed: 0, delivered: 0, armed: true, release: () => {
         barrier.armed = false;
+        SubtleCrypto.prototype.decrypt = decrypt;
         for (const resume of waiting.splice(0)) resume();
       } };
       Object.assign(window, { holderSearchReadBarrier: barrier });
-      const decrypt = SubtleCrypto.prototype.decrypt;
       SubtleCrypto.prototype.decrypt = function(this: SubtleCrypto, ...args: Parameters<SubtleCrypto["decrypt"]>) {
+        // The current index authenticates the row key as AES-GCM additional
+        // data. Hold only successfully authenticated search rows.
+        const algorithm = args[0];
+        const rowKey = typeof algorithm === "object" && algorithm.name === "AES-GCM"
+          ? (algorithm as AesGcmParams).additionalData : undefined;
+        const candidate = rowKey && new TextDecoder().decode(rowKey).includes("/search/");
         return decrypt.apply(this, args).then(value => {
-          let tuple: unknown;
-          try { tuple = JSON.parse(new TextDecoder().decode(value)); } catch { return value; }
-          if (barrier.armed && Array.isArray(tuple) && typeof tuple[0] === "string"
-              && tuple[0].includes("/search/")) {
+          if (barrier.armed && candidate) {
             barrier.observed++;
             return new Promise<ArrayBuffer>(resolve => waiting.push(() => {
               barrier.delivered++;
