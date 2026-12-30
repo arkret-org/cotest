@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 import tempfile
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -45,6 +46,42 @@ class NativeMigrationsTests(unittest.TestCase):
             for value in ("ok wrong", "ok sample\nok sample", "failed sample"):
                 ledger.write_text(value)
                 self.assertFalse(runner.passed_case(path, entry))
+
+    def test_frozen_test_catalog_rejects_mutation_and_selection_drift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out = root / "tests"
+            source = root / "input"
+            source.write_bytes(b"fixture")
+            entries = [{"target": "sample"}]
+
+            def build(group, environment, package_root):
+                return {group[0]["target"]: (source, runner.binary_digest(source))}, []
+
+            with patch.object(runner, "prebuild", side_effect=build) as compile_tests, patch.object(
+                    runner.subprocess, "check_output", return_value="fixture_a: test\nfixture_b: test\n"):
+                runner.prepare_tests(out, entries, {})
+                self.assertEqual(compile_tests.call_count, 2)
+            digest = runner.binary_digest(out / "tests.json")
+            binaries, _ = runner.frozen_tests(out, entries, digest)
+            self.assertEqual(set(binaries), {"sample", "provisioning_live"})
+            cases = ["fixture_a", "fixture_b"]
+            self.assertFalse(runner.provisioning_passed(root, cases))
+            for lines in ("", "ok fixture_a", "ok fixture_a\nok fixture_a", "ok fixture_a\nfailed fixture_b"):
+                (root / "provisioning.libtest").write_text(lines)
+                self.assertFalse(runner.provisioning_passed(root, cases))
+            (root / "provisioning.libtest").write_text("ok fixture_b\nok fixture_a\n")
+            self.assertTrue(runner.provisioning_passed(root, cases))
+            with patch.object(runner.subprocess, "check_output", return_value="0 tests, 0 benchmarks"):
+                with self.assertRaisesRegex(RuntimeError, "missing"):
+                    runner.provisioning_cases(source, [], {})
+            with self.assertRaisesRegex(RuntimeError, "manifest"):
+                runner.frozen_tests(out, entries, "0" * 64)
+            with self.assertRaisesRegex(RuntimeError, "selection"):
+                runner.frozen_tests(out, [], digest)
+            binaries["sample"][0].write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError, "changed frozen test binary"):
+                runner.frozen_tests(out, entries, digest)
 
     def test_prebuilt_canonical_and_isolated(self):
         binary = Path("/cargo/target/debug/deps/test")

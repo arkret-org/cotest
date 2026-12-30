@@ -22,6 +22,7 @@ MANIFEST_PATH = COTEST_ROOT / "config/api-test-selection.json"
 # this list in step with `e2e/helpers/users.ts`: a new page-opening export
 # belongs here.
 BROWSER_ENTRY_HELPERS = (
+    "directConversationCase",
     "openUser",
     "openUserPage",
     "openDpopUserPage",

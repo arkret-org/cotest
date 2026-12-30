@@ -229,7 +229,9 @@ Assert-SelectionFloor $deviceEntrySelection 3 2 "fresh-device entry selection sh
 
 Push-Location $e2eRoot
 try {
-    $kanbanListed = @(& node $playwrightCli test --config playwright.config.ts --project=joint-inkson --grep "@fully-implemented" tests/kanban/cross-member-encrypted.spec.ts --list 2>&1)
+    $kanbanFiles = @("cross-member-encrypted", "encrypted-board-delivery", "encrypted-board-history",
+        "encrypted-board-membership", "encrypted-board-transport") | ForEach-Object { "kanban/$_.spec.ts" }
+    $kanbanListed = @(& node $playwrightCli test --config playwright.config.ts --project=joint-inkson --grep "@fully-implemented" @kanbanFiles --list 2>&1)
     if ($LASTEXITCODE -ne 0) {
         throw "Playwright cross-member kanban selection failed:`n$($kanbanListed -join [Environment]::NewLine)"
     }
@@ -237,7 +239,9 @@ try {
     Pop-Location
 }
 $kanbanSelection = ($kanbanListed -join "`n") -replace '\\', '/'
-Assert-Contains $kanbanSelection "kanban/cross-member-encrypted.spec.ts" "joint-inkson did not discover cross-member encrypted kanban"
-Assert-SelectionFloor $kanbanSelection 7 2 "cross-member encrypted kanban smoke selection shrank"
+foreach ($file in $kanbanFiles) {
+    Assert-Contains $kanbanSelection $file "joint-inkson did not discover $file"
+}
+Assert-SelectionFloor $kanbanSelection 21 6 "cross-member encrypted kanban smoke selection shrank"
 
 Write-Host "Identity CI selection regression tests passed."

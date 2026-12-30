@@ -32,7 +32,7 @@ function Get-SpecRows {
         # Keep these expressions aligned with run-joint-e2e.ps1. A live test is
         # a test(...) definition. Conditional test.skip(...) calls are reported
         # separately and do not turn the definition into a promise placeholder.
-        $liveDefinitions = [regex]::Matches($source, '(?m)(^|[^.\w])test\s*\(\s*[''"]').Count
+        $liveDefinitions = [regex]::Matches($source, '(?m)(^|[^.\w])test\s*\(\s*(?:[''"]|encryptedBoardTitle\()').Count
         $skippedDefinitions = [regex]::Matches($source, '(?s)test\.skip\s*\(\s*[''"]').Count
         $live = $liveDefinitions + $skippedDefinitions
         $fixmePattern = '(?s)test\.fixme\s*\(\s*(?:(?://[^\r\n]*(?:\r?\n|\n|\r)\s*)*)(?:"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*'')'

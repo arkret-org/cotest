@@ -136,7 +136,7 @@ function Invoke-EarlyFailureCase([string]$Name, [bool]$OwnedFlagon, [bool]$Ident
 
 $testPreviousPython = $env:COTEST_PYTHON_EXECUTABLE
 $testPreviousTlsRoots = $env:SSL_CERT_FILE
-$tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$tempBase = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../artifacts/runner-self-test'))
 $temporary = Join-Path $tempBase ('cotest-early-failure-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $temporary
 try {

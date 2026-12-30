@@ -1,5 +1,6 @@
 {
   "specialized_api_lanes": [
+    "cotest/e2e/tests/messaging/chat-projection-api.spec.ts",
     "cotest/e2e/tests/extensions/platform-live.spec.ts",
     "cotest/e2e/tests/harness/mocks-selftest.spec.ts",
     "cotest/e2e/tests/sync/service-surface-contract.spec.ts",

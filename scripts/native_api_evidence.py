@@ -6,6 +6,20 @@ from pathlib import Path
 import re
 
 
+PROVISIONING = "provisioning_live"
+
+
+def provisioning_passed(directory, cases):
+    ledger = directory / "provisioning.libtest"
+    if not isinstance(cases, list) or not cases or not ledger.is_file():
+        return False
+    if not all(isinstance(case, str) and re.fullmatch(r"[\w:]+", case) for case in cases):
+        return False
+    return len(set(cases)) == len(cases) and sorted(ledger.read_text(encoding="utf8").splitlines()) == sorted(
+        f"ok {name}" for name in cases
+    )
+
+
 SELECTION = Path(__file__).resolve().parents[1] / "config/api-test-selection.json"
 
 

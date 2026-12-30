@@ -109,6 +109,77 @@ class MergeTests(unittest.TestCase):
                     select(args)
             collect.assert_not_called()
 
+    def test_exact_run_count_and_bundle(self):
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.verify(self.runs[:1])
+        path = self.runs[0] / "summary.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), frozen_inputs_sha256="a" * 64)))
+        with self.assertRaisesRegex(ValueError, "different frozen bundles"):
+            self.verify()
+
+    def test_merge_replays_frozen_evidence(self):
+        self.update_plan(native_api_prebuild=True)
+        native = json.loads(self.native.read_text())
+        native["prebuilt"] = True
+        catalog = {"provisioning_live": {"cases": ["account", "grant"]}}
+        for row in native["results"]:
+            row["binary_sha256"] = "a" * 64
+            catalog[row["target"]] = {"sha256": row["binary_sha256"]}
+        self.native.write_text(json.dumps(native))
+        content = json.dumps(catalog).encode()
+        identity = json.dumps({"tests_sha256": hashlib.sha256(content).hexdigest()}).encode()
+        for run in self.runs:
+            evidence = run / "build-evidence"
+            evidence.mkdir()
+            (evidence / "tests.json").write_bytes(content)
+            (evidence / "joint-inputs.json").write_bytes(identity)
+            (run / "provisioning.libtest").write_text("ok account\nok grant\n")
+            path = run / "summary.json"
+            path.write_text(json.dumps(dict(json.loads(path.read_text()),
+                                            frozen_inputs_sha256=hashlib.sha256(identity).hexdigest())))
+        self.verify()
+        (self.runs[1] / "provisioning.libtest").write_text("ok account\n")
+        with self.assertRaisesRegex(ValueError, "incomplete frozen provisioning"):
+            self.verify()
+        (self.runs[1] / "build-evidence/tests.json").write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "different frozen test catalog"):
+            self.verify()
+        native["results"][0]["binary_sha256"] = "b" * 64
+        self.native.write_text(json.dumps(native))
+        with self.assertRaisesRegex(ValueError, "binary differs"):
+            self.verify()
+
+    def test_zero_is_a_real_duration(self):
+        path = self.runs[0] / "junit.xml"
+        tree = ET.parse(path)
+        for i, case in enumerate(tree.getroot().find("testsuite").findall("testcase")):
+            case.set("time", "0.000" if not i else "10")
+        tree.write(path)
+        files = json.loads(self.plan.read_text())["files"]
+        _, estimate = allocate(files, [path], 1)
+        self.assertEqual(estimate["matched_cases"], 5)
+        self.assertEqual(estimate["predicted_loads"], [50])
+
+    def test_three_shards_and_nonprimary_native_gate(self):
+        from shutil import copytree
+        third = self.runs[1].with_name("three")
+        copytree(self.runs[1], third)
+        self.runs.append(third)
+        data = json.loads(self.plan.read_text())
+        data["files"]["extra.spec.ts"] = ["extra"]
+        data["parts"].append(["extra.spec.ts"])
+        self.plan.write_text(json.dumps(data))
+        self.update_plan()
+        path = third / "summary.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), joint_full_shard=3)))
+        path = third / "junit.xml"
+        path.write_text(path.read_text().replace("capacity", "extra"))
+        self.verify(self.runs[::-1])
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.verify(self.runs[:2])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.verify([third, third, self.runs[0]])
+
     def test_partition_and_duplicate(self):
         self.verify()
         with self.assertRaisesRegex(ValueError, "duplicate shard"):
@@ -299,6 +370,18 @@ class AllocationTests(unittest.TestCase):
                 self.assertIn("No comparable", output.call_args.args[0])
                 report_timing(serial, {1: 32, 2: 38}, {1: 1, 2: 2})
                 self.assertIn("No comparable", output.call_args.args[0])
+
+    def test_variable_partition(self):
+        files = {str(n): ["case"] for n in range(11)}
+        for count in (1, 2, 3, 7, 11):
+            parts, estimate = allocate(files, [], count)
+            self.assertEqual(len(parts), count)
+            self.assertTrue(all(parts))
+            self.assertCountEqual(sum(parts, []), files.keys())
+            self.assertEqual(sum(estimate["predicted_loads"]), 11)
+        for invalid in (0, -1, 12):
+            with self.assertRaises(ValueError):
+                allocate(files, [], invalid)
 
     def test_history(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -26,17 +26,17 @@ post-reload message, and both participants' encrypted presence to become online.
 
 No response is mocked as successful, no binding is inserted into storage, and no
 ordinary Realm capability grant is injected to authorize the Direct Conversation.
-The cross-Station case first renders the real outgoing pending Contact. Bob then
+The [cross-Station case](direct-cross-station.md) first renders the real outgoing pending Contact. Bob then
 accepts through his authenticated Station. Alice's same open Contacts document
 must expose the accepted Message action through the background projection refresh,
 with the complete Principal and Station identity verified before opening Direct.
-The fixture's ordinary Realm only prepares the test accounts; all message assertions
+The fixture prepares two accounts without creating an ordinary Realm. All message assertions
 target the separate `/direct/` route.
 
 Run through the supported entry with a required scenario and forbidden skips:
 
 ```powershell
-pwsh -NoProfile -File scripts/run-joint-e2e.ps1 -RunProfile joint-smoke -ServerCount 1 -StartCoauth -StartMocks -PlaywrightProject joint-inkson -Grep 'same-server Direct Conversation' -RequireScenario joint/direct-conversation-live -ForbidSkippedTests
+pwsh -NoProfile -File scripts/run-joint-e2e.ps1 -RunProfile joint-smoke -ServerCount 1 -StartCoauth -StartMocks -PlaywrightProject chrome -Grep 'same-server Direct Conversation' -RequireScenario joint/direct-conversation-live -ForbidSkippedTests
 ```
 
 This covers interrupted acknowledgement and reload recovery. Expired Welcome/claim

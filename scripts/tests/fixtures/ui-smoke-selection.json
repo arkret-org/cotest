@@ -25,6 +25,10 @@
     "joint/multi-profile-same-server.spec.ts",
     "kanban/calendar.spec.ts",
     "kanban/cross-member-encrypted.spec.ts",
+    "kanban/encrypted-board-delivery.spec.ts",
+    "kanban/encrypted-board-history.spec.ts",
+    "kanban/encrypted-board-membership.spec.ts",
+    "kanban/encrypted-board-transport.spec.ts",
     "spaces/realm-profile.spec.ts",
     "sync/service-surface-contract.spec.ts"
   ]

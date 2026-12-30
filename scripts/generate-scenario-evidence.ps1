@@ -22,6 +22,15 @@ function Test-UiEvidenceCall {
 
 foreach ($file in Get-ChildItem -LiteralPath $testsRoot -Recurse -File -Filter "*.spec.ts" | Sort-Object FullName) {
     $source = Get-Content -Raw -LiteralPath $file.FullName
+    # Include the concrete shared case body only for specs that invoke it.
+    foreach ($case in @(
+        @{ Module = 'direct-conversation-case'; Function = 'directConversationCase' },
+        @{ Module = 'encrypted-board-case'; Function = 'runEncryptedBoard' }
+    )) {
+        if ($source.Contains('from "./' + $case.Module + '"') -and $source.Contains($case.Function + '(')) {
+            $source += "`n" + (Get-Content -Raw -LiteralPath (Join-Path $file.DirectoryName ($case.Module + '.ts')))
+        }
+    }
     $relative = [IO.Path]::GetRelativePath($testsRoot, $file.FullName) -replace '\\', '/'
     $scenarioKey = $relative.Substring(0, $relative.Length - ".spec.ts".Length)
     # A TestClient Realm write is not an Inkson page action. Resolve the
@@ -59,7 +68,7 @@ foreach ($file in Get-ChildItem -LiteralPath $testsRoot -Recurse -File -Filter "
     $usesRawHttp = $usesCoauthAccountHttpFixture -or $source -match '\brequest\.(?:get|post|put|patch|delete|fetch)\('
     # Agent pairing consumes an existing accepted fixture; the bridge class
     # alone does not mean that this spec executes principal founding itself.
-    $usesCanonicalProvisioning = $garthClientNames.Count -gt 0 -or ($source -match '\.(?:provisionUnboundAccount|createAccountHandoff|foundPrincipal|recoverPrincipal)\s*\(|canonicalProvisioning|provisioning-fixture')
+    $usesCanonicalProvisioning = (Test-UiEvidenceCall $uiSource $uiCodeMask '\bawait\s+createTwoUserMessagingRealm\s*\(') -or $garthClientNames.Count -gt 0 -or ($source -match '\.(?:provisionUnboundAccount|createAccountHandoff|foundPrincipal|recoverPrincipal)\s*\(|canonicalProvisioning|provisioning-fixture')
     $usesRustBridge = $usesCanonicalProvisioning -or $usesAgentRuntime
     # The joint fixture injects the founding sessions before the spec body.
     # A later OAuth ceremony does not remove that earlier evidence boundary.

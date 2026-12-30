@@ -79,12 +79,6 @@
     "E16.1 unassign emits ak.relation.tombstone; assignment no longer shows in card projection",
     "alice archives the board; child lists and cards stay active and writable"
   ],
-  "cotest/e2e/tests/messaging/chat-advanced.spec.ts": [
-    "API reactions add/remove round-trip as projection events",
-    "API reply messages preserve reply_to and discussion track ordering",
-    "API mention payload persists canonical mention metadata",
-    "API sync timeline preserves canonical mentions, reactions, and reply events"
-  ],
   "cotest/e2e/tests/messaging/triad-collaboration.spec.ts": [
     "API create → revise → redact updates projection visibility",
     "API late-join triad member sees only post-join messages in joined history",

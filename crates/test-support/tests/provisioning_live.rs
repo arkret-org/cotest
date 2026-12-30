@@ -546,7 +546,8 @@ async fn the_stdio_bridge_keeps_one_session_across_requests() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     let endpoints = endpoints();
-    let bridge = env!("CARGO_BIN_EXE_cotest-provision");
+    let bridge = std::env::var_os("COTEST_PROVISION_BIN")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_cotest-provision").into());
     let mut child = tokio::process::Command::new(bridge)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

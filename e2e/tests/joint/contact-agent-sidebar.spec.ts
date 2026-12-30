@@ -21,52 +21,54 @@ jointTest.describe.configure({ mode: "serial" });
 jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
   jointTest(
     "pins self first, hides never-effective own agents, and hides non-receiving contact agents",
-    async ({ jointRealm, request }) => {
+    async ({ jointUsers, request }) => {
       jointTest.setTimeout(360_000);
       const stamp = Date.now();
       const slug = `contacts-${stamp.toString(36)}`;
-      await jointRealm.bobPage.completeRecoveryKeySetupIfPrompted(30_000);
+      // Both controllers start on Home without an unrelated ordinary Realm.
+      await jointUsers.alicePage.completeRecoveryKeySetupIfPrompted(30_000);
+      await jointUsers.bobPage.completeRecoveryKeySetupIfPrompted(30_000);
       const createdAgentId = await provisionAgent(
         request,
-        jointRealm.aliceSession,
-        jointRealm.alicePage,
+        jointUsers.aliceSession,
+        jointUsers.alicePage,
         slug,
       );
       await establishDirectMessageContact(
         request,
-        jointRealm.aliceSession,
-        jointRealm.bobSession,
+        jointUsers.aliceSession,
+        jointUsers.bobSession,
       );
       const realBobContacts = await listContacts(
         request,
-        jointRealm.bobSession,
+        jointUsers.bobSession,
       );
       const realAliceRow = realBobContacts.find(
         (row) =>
           canonicalJson(row.peer) ===
           canonicalJson({
             kind: "human",
-            account_id: jointRealm.aliceSession.accountId,
+            account_id: jointUsers.aliceSession.accountId,
           }),
       );
       expect(realAliceRow).toBeTruthy();
       expect(realAliceRow?.contact_agents ?? []).toHaveLength(0);
-      const realAliceContacts = await listContacts(request, jointRealm.aliceSession);
+      const realAliceContacts = await listContacts(request, jointUsers.aliceSession);
       expect(realAliceContacts.some((row) =>
         canonicalJson(row.peer) === canonicalJson({
-          kind: "human", account_id: jointRealm.bobSession.accountId,
+          kind: "human", account_id: jointUsers.bobSession.accountId,
         }) && row.state === "accepted",
       )).toBe(true);
 
-      const alicePage = jointRealm.alicePage.page;
-      const bobPage = jointRealm.bobPage.page;
+      const alicePage = jointUsers.alicePage.page;
+      const bobPage = jointUsers.bobPage.page;
       // Refresh both real accepted projections. The responder is still the
       // only eligible founder; either participant may need another user open
       // while the founding evidence converges.
       await Promise.all([bobPage, alicePage].map(page => page.reload({ waitUntil: "domcontentloaded" })));
       const participants = [
-        [jointRealm.bobPage, jointRealm.aliceSession.accountId],
-        [jointRealm.alicePage, jointRealm.bobSession.accountId],
+        [jointUsers.bobPage, jointUsers.aliceSession.accountId],
+        [jointUsers.alicePage, jointUsers.bobSession.accountId],
       ] as const;
       await Promise.all(participants.map(async ([user, peer]) => {
         const page = user.page;
@@ -85,7 +87,7 @@ jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
       const aliceGroups = alicePage.locator(".contact-sidebar-group");
       const aliceSelfGroup = alicePage.locator(".contact-sidebar-self-group");
       await expect(aliceGroups.first()).toHaveClass(/\bcontact-sidebar-self-group\b/);
-      await expect(accountRow(aliceSelfGroup, ".contact-sidebar-self-row", jointRealm.aliceSession.accountId)).toBeVisible();
+      await expect(accountRow(aliceSelfGroup, ".contact-sidebar-self-row", jointUsers.aliceSession.accountId)).toBeVisible();
       await expect(aliceSelfGroup).toContainText("ME");
 
       // The Contacts sidebar is a chat surface: only agents that ever became
@@ -95,19 +97,19 @@ jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
       // it remains manageable in My Agents. Wait for Bob's
       // contact row first — contacts and own agents land from the same
       // sidebar load, so this guards against asserting before data arrives.
-      const bobContact = accountRow(alicePage, ".direct-conversation-row", jointRealm.bobSession.accountId);
+      const bobContact = accountRow(alicePage, ".direct-conversation-row", jointUsers.bobSession.accountId);
       await expect(bobContact).toBeVisible({ timeout: 30_000 });
       await expect(bobContact).toHaveCount(1);
       await expect(
         aliceSelfGroup.locator(
           ".contact-sidebar-agent-row",
-        ).filter({ has: alicePage.getByText(`Agent: ${createdAgentId} · Controller: ${jointRealm.alice.id}`, { exact: true }) }),
+        ).filter({ has: alicePage.getByText(`Agent: ${createdAgentId} · Controller: ${jointUsers.alice.id}`, { exact: true }) }),
       ).toHaveCount(0);
       await expect(aliceSelfGroup).not.toContainText("Agents");
 
       const allowedAgent = {
         actor_id: accountActorId(`ak:did_core:web:agents.joint-e2e.local:${stamp}`),
-        controller_account_id: jointRealm.aliceSession.accountId,
+        controller_account_id: jointUsers.aliceSession.accountId,
         display_name: `Alice Allowed Agent ${stamp}`,
         agent_slug: `allowed-${stamp.toString(36)}`,
         direct_conversation: {
@@ -137,7 +139,7 @@ jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
             canonicalJson(row.peer) ===
             canonicalJson({
               kind: "human",
-              account_id: jointRealm.aliceSession.accountId,
+              account_id: jointUsers.aliceSession.accountId,
             })
               ? {
                   ...row,
@@ -157,7 +159,7 @@ jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
         await bobPage.goto("/direct/new", { waitUntil: "domcontentloaded" });
         const bobGroups = bobPage.locator(".contact-sidebar-group");
         await expect(bobGroups.first()).toHaveClass(/\bcontact-sidebar-self-group\b/);
-        const aliceContact = accountRow(bobPage, ".direct-conversation-row", jointRealm.aliceSession.accountId);
+        const aliceContact = accountRow(bobPage, ".direct-conversation-row", jointUsers.aliceSession.accountId);
         await expect(aliceContact).toBeVisible({ timeout: 30_000 });
         await expect(aliceContact).toHaveCount(1);
         const aliceGroup = bobPage
@@ -165,12 +167,12 @@ jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
           .filter({ has: aliceContact });
         const toggle = aliceGroup.locator(".contact-sidebar-agent-toggle");
         await expect(toggle).toContainText("Agents 1");
-        await jointRealm.bobPage.clickWithPassivePromptRetry(toggle);
+        await jointUsers.bobPage.clickWithPassivePromptRetry(toggle);
         const allowedAgentRow = aliceGroup
           .locator(".contact-sidebar-agent-row")
           .filter({ hasText: allowedAgent.display_name });
         await expect(allowedAgentRow).toBeVisible();
-        await expect(allowedAgentRow.getByText(`Agent: ${canonicalJson(allowedAgent.actor_id)} · Controller: ${canonicalJson(jointRealm.aliceSession.accountId)}`, { exact: true })).toHaveCount(1);
+        await expect(allowedAgentRow.getByText(`Agent: ${canonicalJson(allowedAgent.actor_id)} · Controller: ${canonicalJson(jointUsers.aliceSession.accountId)}`, { exact: true })).toHaveCount(1);
         await allowedAgentRow.click();
         await expect
           .poll(() => new URL(bobPage.url()).pathname)

@@ -1,67 +1,98 @@
 # Joint E2E test-machine environment
 
-## Running joint-full on two test machines
+## Running joint-full in independent shards
 
-Use two independent three-Station machines with the same frozen sources,
-checkout layout and Cargo configuration. Each machine owns its databases,
-services and a single Playwright worker. From the Cotest repository on the
-first machine, create one plan in a fresh artifact directory.
+Run the planner from Cotest. Choose one to as many shards as collected business
+files. The default is two. Use a fresh artifact directory for each plan.
 
 ```powershell
-New-Item -ItemType Directory -Force artifacts/full-pair | Out-Null
-python scripts/joint_full_shards.py plan --output artifacts/full-pair/plan.json --network-shape full-mesh --required-scenarios= --forbid-skipped-tests true --native-api-prebuild true
+$run = Join-Path $PWD ("artifacts/full-shards/" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $run | Out-Null
+$plan = Join-Path $run "plan.json"
+python -B scripts/joint_full_shards.py plan --output $plan --shards 2 --network-shape full-mesh --required-scenarios= --forbid-skipped-tests true --native-api-prebuild true
+if ($LASTEXITCODE) { throw "Plan creation failed" }
 ```
 
-Specify all four settings when creating the plan. The example requires
-`-ForbidSkippedTests` on both machines and has no additional required
-scenarios beyond mandatory P0. For additional scenarios, pass the same
-comma-separated keys to `--required-scenarios` and `-RequireScenario`. Match
-`-NetworkShape` and `-PrebuildNativeApi` on both machines. The runner validates
-the settings before deployment and again during selection. Merge verifies
-each summary against the plan independently.
+Regenerate after changes to the runner or selection. Match the network shape,
+required scenario keys, strict skip policy and native prebuild setting in every
+runner. The runner checks the planned controls before deployment and collects
+the full Chrome selection again before selecting its files. The shard owning
+`federation/three-server-p0.spec.ts` must execute all P0 cases. Each shard runs
+its own Inkson build check, source and secret audit, and managed service checks.
+Only shard 1 runs the native API catalog. Retain its logs and libtest ledgers.
 
-Repeat `--history PATH/TO/previous/run` for comparable successful three-Station
-run directories containing `summary.json` and `junit.xml`. The reporter records
-observed Chrome processes and parallel slots separately. Restarting a process
-in the same slot still counts as one slot. Use histories with the same slot
-count in each plan. The planner balances whole files by median passing durations.
+### Multiple machines
 
-- With one slot, `predicted_loads` includes preparation and native API costs
-  in elapsed seconds. Merge compares the predicted and observed slowest times
-  when both shards also used one slot and reported elapsed time.
-- With multiple slots or unknown concurrency (including standalone
-  `--history PATH/TO/junit.xml`), `worker_seconds` measures test workload.
-  Overlapping durations cannot establish elapsed time or startup costs.
-- Without usable timings, the planner balances case counts.
+Copy the same plan to all machines. Use the same frozen sources, checkout layout
+and Cargo configuration. On each machine add `-JointFullShardPlan $plan`,
+`-JointFullShard 1` (or the assigned one-based index), and a distinct, fresh
+`-JointDir` to the usual unfiltered three-Station joint-full Chrome command.
+For independent builds, omit both frozen-input options. To use per-case Cargo
+launches, set `--native-api-prebuild false` and `-PrebuildNativeApi:$false`
+everywhere. Use one worker per stack.
 
-Regenerate plans after changes to the selection or runner. Copy the same plan to the second
-machine. On each machine run the usual three-Station joint-full command with
-all its normal service, topology and acceptance arguments. Add
-`-JointFullShardPlan artifacts/full-pair/plan.json -JointFullShard 1 -JointDir artifacts/full-pair/part1`
-on the first machine and the corresponding `2` and `part2` on the second.
-Use a fresh output directory for each invocation. Both runners re-collect the
-unfiltered Chrome suite; each executes entire assigned files and the real
-Inkson build-id setup. Shard 1 also runs the full native API catalog. The
-shard owning the P0 file enforces the mandatory P0 gate. Both execute local
-service, cleanup, source and artifact checks. Full runs reject runtime skips. Keep the entire native-api-migrations
-directory with its per-case logs and libtest ledgers. Native API prebuilding
-is enabled by default. For per-case Cargo launches, plan with
-`--native-api-prebuild false` and pass `-PrebuildNativeApi:$false` on both machines.
+### Multiple stacks on one machine
 
-Managed preparation defaults to one build at a time to limit peak memory.
-On machines with enough memory for concurrent linkers, pass
-`-PreparationConcurrency 2` or `3`. Tasks sharing a workspace or a Cargo
-target directory stay sequential. Preparation finishes before provisioning.
-
-Bring both run directories together and run the coverage check.
+Use a dedicated native PostgreSQL test cluster with sufficient connection and
+lock capacity. Use the caller's existing environment and project build settings.
+On Windows ensure build outputs, temporary directories, database and browser
+data reside on D: without links to another drive. Supply the admin URL, tools
+directory and verified data directory through the variables below. Each runner
+owns only its newly created databases. Use separate PowerShell processes.
 
 ```powershell
-python scripts/joint_full_shards.py merge artifacts/full-pair/plan.json artifacts/full-pair/part1 artifacts/full-pair/part2
+$common = @("-NoProfile", "-File", "scripts/run-joint-e2e.ps1",
+    "-RunProfile", "joint-full", "-ServerCount", "3", "-DualCoauth",
+    "-StartCoauth", "-StartMocks", "-StartSavfox", "-DnsSuffix", "localhost",
+    "-ForbidSkippedTests", "-PostgresAdminUrl", $env:JF_PG_ADMIN,
+    "-PostgresToolsDirectory", $env:JF_PG_TOOLS, "-PostgresDataDirectory", $env:JF_PG_DATA)
+$prepared = Join-Path $run "prepared"
+pwsh @common -PreflightOnly -FreezeJointInputs -JointDir $prepared
+if ($LASTEXITCODE) { throw "Preparation failed" }
+$count = (Get-Content -Raw $plan | ConvertFrom-Json).parts.Count
+$parts = @(1..$count | ForEach-Object { Join-Path $run "part-$_" })
+$results = 1..$count | ForEach-Object -ThrottleLimit 2 -Parallel {
+    $arguments = $using:common
+    $directories = $using:parts
+    pwsh @arguments -FrozenJointInputs $using:prepared -JointFullShardPlan $using:plan `
+        -JointFullShard $_ -JointDir $directories[($_ - 1)] | Out-Host
+    $LASTEXITCODE
+}
+if ($results.Count -ne $count -or @($results | Where-Object { $_ -ne 0 }).Count) {
+    throw "One or more shards did not complete successfully"
+}
+python -B scripts/joint_full_shards.py merge $plan @parts
+if ($LASTEXITCODE) { throw "Shard reconciliation failed" }
 ```
 
-The merge checks both original runner verdicts, frozen source identities,
-setup, native coverage and the exact JUnit business case assignment. A single
-shard reports its profile as `joint-full-shard`.
+Preflight builds the exact Rust integration binaries before finalizing the
+ordinary tools. It writes `native-tests/tests.json` and `joint-inputs.json`
+under the prepared directory. Keep that directory and the verified workspace
+build outputs unchanged. This mode uses a local build manifest, not a portable
+installation. Frozen runners share a read lock against ordinary runner builds,
+reserve disjoint port ranges, and require native loopback DNS. Each verifies
+its own copies of native services and tools, checks the web bundles, and runs
+the frozen libtest executables without compiling. Changes to sources, artifacts
+or the native catalog fail the run. The merger rejects mixed frozen and
+independent runs or different frozen fingerprints.
+
+Merge all result directories together in any order. For example, with two
+machines use `python -B scripts/joint_full_shards.py merge $plan $part1 $part2`.
+A single shard reports `joint-full-shard`. Only the merged result establishes
+full coverage. The browserless `joint-api` selection includes the chat projection
+contracts for targeted runs. An ordinary full run already executes these once
+through Chrome, so do not append another API project to the full invocation.
+
+### Allocation
+
+Repeat `--history PATH` with comparable successful three-Station runs or
+standalone JUnit files. The planner balances whole files using median passing
+durations, including zero-valued samples. Use histories with matching worker
+counts. Serial runner directories include fixed phase costs and the native
+work on shard 1. Parallel and standalone histories describe worker effort only.
+Without history, the planner balances case counts. Preparation concurrency
+defaults to one. Use `-PreparationConcurrency 2` or `3` only on machines that
+can support concurrent linkers. Tasks sharing a workspace or target stay serial.
 
 ## Local topology
 

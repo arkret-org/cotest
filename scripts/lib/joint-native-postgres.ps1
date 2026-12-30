@@ -72,10 +72,36 @@ function Export-JointNativePostgresDump {
     if (-not (Test-JointNativePostgresHandle $Name)) { throw 'Not a native PostgreSQL ownership handle' }
     $record = $script:jointNativePostgresDatabases[$Name]
     if (-not $record.Active) { Write-Warning 'Native PostgreSQL database was removed before its durable-store scan'; return $null }
-    $dump = Invoke-NativeCapture -FilePath $record.PgDump -Arguments @('--dbname',$record.Url,'--column-inserts','--no-owner','--no-privileges')
-    if ($LASTEXITCODE -ne 0) { Write-Warning 'Native PostgreSQL dump failed; durable-store scan is incomplete'; return $null }
     $parent = Split-Path -Parent $OutputPath
     if ($parent) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-    $dump | Set-Content -LiteralPath $OutputPath -Encoding utf8
-    return $OutputPath
+    $start = [Diagnostics.ProcessStartInfo]::new($record.PgDump)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardError = $true
+    foreach ($argument in @('--dbname', $record.Url, '--column-inserts', '--no-owner', '--no-privileges', '--file', $OutputPath)) {
+        $start.ArgumentList.Add($argument)
+    }
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    try {
+        if (-not $process.Start()) { throw 'could not start pg_dump' }
+        $errors = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(300000)) {
+            $process.Kill($true)
+            $null = $process.WaitForExit(10000)
+            Write-Warning "Native PostgreSQL dump timed out for $Name"
+            return $null
+        }
+        if ($process.ExitCode -ne 0 -or -not $errors.Wait(5000) -or
+            -not (Test-Path -LiteralPath $OutputPath -PathType Leaf) -or (Get-Item -LiteralPath $OutputPath).Length -eq 0) {
+            throw 'missing or incomplete durable store'
+        }
+        return $OutputPath
+    } catch {
+        # Never echo process arguments or PostgreSQL diagnostics with connection secrets.
+        Write-Warning "Native PostgreSQL dump failed for $Name; durable-store scan is incomplete"
+        return $null
+    } finally {
+        $process.Dispose()
+    }
 }

@@ -148,6 +148,8 @@ param(
     # trust root and canonical bridge after provisioning gates and before the joint suite.
     [string]$PostProvisionCommand,
     [switch]$PreflightOnly,
+    [switch]$FreezeJointInputs,
+    [string]$FrozenJointInputs,
     # Collect browser and remaining native results after a native case fails.
     # The runner still exits with a failure.
     [switch]$ContinueAfterNativeFailure,
@@ -171,7 +173,7 @@ param(
     [string]$RunProfile,
     [string]$PlaywrightProject = "chrome",
     [string]$JointFullShardPlan,
-    [ValidateRange(1, 2)][int]$JointFullShard,
+    [ValidateRange(1, 2147483647)][int]$JointFullShard,
     [string]$Grep,
     # Comma-separated canonical scenario keys which must occur in junit.xml.
     # This turns a stale grep/project selector into a hard gate failure instead
@@ -317,9 +319,35 @@ $shardRequiresP0 = $true
 if ($JointFullShardPlan -or $JointFullShard) {
     if (-not ($JointFullShardPlan -and $JointFullShard -and $JointDir) -or $ServerCount -ne 3 -or
         $RunProfile -ne "joint-full" -or $PlaywrightProject -ne "chrome" -or $Grep) {
-        throw "Joint-full sharding requires a plan, shard 1 or 2, a separate JointDir and an unfiltered three-Station joint-full chrome run."
+        throw "Joint-full sharding requires a plan, a valid shard index, a separate JointDir and an unfiltered three-Station joint-full chrome run."
     }
     $JointFullShardPlan = (Resolve-Path -LiteralPath $JointFullShardPlan).Path
+}
+
+$frozenInputsDigest = $null
+if ($FreezeJointInputs -or $FrozenJointInputs) {
+    if ($FreezeJointInputs -and ($FrozenJointInputs -or -not $PreflightOnly -or $SkipBuild -or $JointFullShard)) {
+        throw 'FreezeJointInputs requires a single managed build with PreflightOnly'
+    }
+    if ($FrozenJointInputs -and ($PreflightOnly -or -not $JointFullShard)) {
+        throw 'FrozenJointInputs requires a planned execution shard'
+    }
+    if (-not ($JointDir -and $ServerCount -eq 3 -and $RunProfile -eq 'joint-full' -and $PlaywrightProject -eq 'chrome' -and
+            $StartCoauth -and $DualCoauth -and $StartSavfox -and $StartMocks -and $PostgresAdminUrl -and
+            $PrebuildNativeApi -and $ColandRuntime -eq 'process' -and $DnsSuffix -eq 'localhost') -or
+        $Grep -or $KeepServices -or $RunHarnessClientCheck -or $RunGarthClientCheck -or $PostProvisionCommand -or
+        $StartFlagon -or $FlagonBaseUrl -or $NativeToolsEnvironmentFile -or $SavfoxCodexCommand -or
+        $ColandDatabaseUrl -or $CoauthPostgresUrl -or $ColandCommand -or $CoauthCommand -or $InksonCommand -or
+        $InksonServer2Command -or $InksonServer2BaseUrl -or $ColandBaseUrl -or $InksonBaseUrl -or $CoauthBaseUrl -or
+        $SavfoxBaseUrl -or $SavfoxBin -or $ColandBin -or $CoauthBin -or $env:COLAND_BIN -or $env:COAUTH_BIN -or
+        $env:SAVFOX_BIN -or $env:COTEST_WIRE_BIN -or $env:INKSON_WIRE_BIN -or $env:COTEST_PROVISION_BIN) {
+        throw 'Frozen execution requires the managed three-Station joint-full Chrome topology with native PostgreSQL, dual Coauth, mocks, Savfox and no external overrides'
+    }
+    if ($FrozenJointInputs) {
+        $FrozenJointInputs = (Resolve-Path -LiteralPath $FrozenJointInputs).Path
+        $SkipBuild = $true
+        $env:COTEST_PW_WORKERS = '1'
+    }
 }
 
 $multiServer = $ServerCount -ge 2
@@ -328,6 +356,7 @@ $multiServer = $ServerCount -ge 2
 . (Join-Path $PSScriptRoot "lib\build-freshness.ps1")
 . (Join-Path $PSScriptRoot "lib\joint-preparation.ps1")
 . (Join-Path $PSScriptRoot "lib\joint-native-postgres.ps1")
+. (Join-Path $PSScriptRoot "lib/joint-frozen-inputs.ps1")
 . (Join-Path $PSScriptRoot "lib\secret-scan.ps1")
 . (Join-Path $PSScriptRoot "lib\failure-fingerprint.ps1")
 . (Join-Path $PSScriptRoot "lib\selection-gate.ps1")
@@ -683,7 +712,7 @@ requires_openai_auth = false
         -WorkingDirectory $MocksRoot `
         -LogDirectory $LogDirectory
     $ManagedServices.Add($modelService) | Out-Null
-    Wait-HttpReady -Url "$ModelBaseUrl/health" -TimeoutSeconds 30
+    Wait-HttpReady -Url "$ModelBaseUrl/health" -TimeoutSeconds 30 -ManagedService $modelService
 
     [pscustomobject]@{
         Name         = $Name
@@ -1067,7 +1096,7 @@ function Invoke-JointE2ePreflight {
                 Add-PreflightResult $results "playwright package" "fail" $playwrightVersion
             }
 
-            $listArgs = @("test", "--config", "playwright.config.ts", "--list")
+            $listArgs = @("test", "--config", "playwright.config.ts", "--list", "--reporter=list")
             foreach ($project in $PlaywrightProjects) {
                 $listArgs += @("--project", $project)
             }
@@ -2071,6 +2100,7 @@ function Export-EphemeralPostgresDump {
     )
 
     if (Test-JointNativePostgresHandle $ContainerName) {
+        Write-Host "Cleanup: export $ContainerName"
         return Export-JointNativePostgresDump $ContainerName $OutputPath
     }
     $parent = Split-Path -Parent $OutputPath
@@ -2207,10 +2237,15 @@ function Wait-HttpReady {
     }
 
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $firstError = $null
     $lastError = $null
     while ((Get-Date) -lt $deadline) {
         if ($ManagedService -and $ManagedService.Kind -eq "process" -and $ManagedService.Process.HasExited) {
             throw "Managed service $($ManagedService.Name) exited before readiness; see its service logs"
+        }
+        if ($ManagedService -and $ManagedService.Kind -eq "process") {
+            $panic = Get-ManagedServiceRuntimePanic -Service $ManagedService
+            if ($panic) { throw "Managed service $($ManagedService.Name) panicked before readiness at $($panic.path):$($panic.line_number)" }
         }
         try {
             $requestOptions = @{}
@@ -2229,9 +2264,10 @@ function Wait-HttpReady {
         } catch {
             $lastError = $_.Exception.Message
         }
+        if (-not $firstError) { $firstError = $lastError }
         Start-Sleep -Milliseconds 500
     }
-    throw "Timed out waiting for $Url. Last error: $lastError"
+    throw "Timed out waiting for $Url. First error: $firstError. Last error: $lastError"
 }
 
 function Get-DescribedServiceId {
@@ -2487,7 +2523,7 @@ function Stop-ManagedCommand {
 
     if (-not $Service.Process.HasExited) {
         Stop-CotestOwnedProcessTree -RootIdentity (Get-CotestProcessIdentity -Process $Service.Process)
-        $Service.Process.WaitForExit()
+        if (-not $Service.Process.WaitForExit(20000)) { throw "Managed service $($Service.Name) did not terminate" }
     }
 }
 
@@ -2534,7 +2570,6 @@ function Get-ManagedServiceFailures {
         } else {
             $service.Process.Refresh()
             if ($service.Process.HasExited) {
-                $service.Process.WaitForExit()
                 $failures.Add([pscustomobject]@{
                         name = $service.Name
                         kind = $service.Kind
@@ -2757,7 +2792,7 @@ if ($JointFullShard) {
         "--forbid-skipped-tests=$($forbidRuntimeSkips.ToString().ToLowerInvariant())"
         "--native-api-prebuild=$(([bool]$PrebuildNativeApi).ToString().ToLowerInvariant())"
     )
-    & $jointPython (Join-Path $PSScriptRoot "joint_full_shards.py") validate @shardControls $JointFullShardPlan
+    & $jointPython (Join-Path $PSScriptRoot "joint_full_shards.py") validate @shardControls --index $JointFullShard $JointFullShardPlan
     if ($LASTEXITCODE -ne 0) { throw "Joint-full settings do not match the shard plan" }
 }
 $apiOnlyGateOutput = & $jointPython (Join-Path $PSScriptRoot "check_api_test_selection.py") 2>&1
@@ -2790,8 +2825,14 @@ $runnerLockRoot = if ($IsWindows) {
 } else {
     [System.IO.Path]::GetTempPath()
 }
-$jointRunnerLock = Open-ExclusiveRunnerLock `
-    -Path (Join-Path $runnerLockRoot "cotest/joint-e2e-run.lock") -Wait
+$runnerLockPath = Join-Path $runnerLockRoot "cotest/joint-e2e-run.lock"
+$jointDirectoryLock = $null
+$portBlock = $null
+$jointRunnerLock = if ($FrozenJointInputs) {
+    [IO.File]::Open($runnerLockPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+} else {
+    Open-ExclusiveRunnerLock -Path $runnerLockPath -Wait
+}
 $jointRuntimeRoot = $null
 try {
 if (-not $OutputRoot) {
@@ -2818,6 +2859,17 @@ if (-not $isStandaloneJointRun) {
         -Timestamp $timestamp
     Remove-StaleArtifactRuns -OutputRoot $OutputRoot -Family "joint-e2e" -KeepRuns $KeepRuns
 }
+if ($FreezeJointInputs -or $FrozenJointInputs) {
+    $jointDirectoryLock = Open-ExclusiveRunnerLock -Path (Join-Path $jointDir 'runner.lock')
+    if (Get-ChildItem -LiteralPath $jointDir -Force | Where-Object Name -ne 'runner.lock') {
+        throw 'Frozen preparation and execution each require a fresh JointDir'
+    }
+    if ($FrozenJointInputs) {
+        $range = Get-HarnessTcpPortRange
+        $portBlock = Open-JointPortBlock (Split-Path -Parent $runnerLockPath) $range.Start $range.End
+        $script:TcpPortRange = $portBlock
+    }
+}
 $environmentOutputDirectory = Join-Path $jointDir "environment"
 $environmentArgs = @(
     "-NoProfile",
@@ -2834,8 +2886,11 @@ if ($StartMockAppletRegistry) { $environmentArgs += "-StartMockAppletRegistry" }
 if ($StartFlagon -and -not $FlagonBaseUrl) { $environmentArgs += "-StartFlagon" }
 if ($requiresInkson) { $environmentArgs += "-RequireBrowser" }
 if ($requiresDocker) { $environmentArgs += "-RequireDocker" }
-& (Get-Process -Id $PID).Path @environmentArgs
-$environmentExit = $LASTEXITCODE
+$environmentExit = 0
+if (-not $FrozenJointInputs) {
+    & (Get-Process -Id $PID).Path @environmentArgs
+    $environmentExit = $LASTEXITCODE
+}
 if ($environmentExit -ne 0) {
     Write-Host "Joint E2E stopped before preparation or service startup. Environment report: $environmentOutputDirectory"
     exit $environmentExit
@@ -3350,11 +3405,21 @@ try {
         Invoke-ColandImageBuild @imageBuildArgs
     }
 
+    if ($FreezeJointInputs -or $FrozenJointInputs) {
+        $frozenRoot = if ($FreezeJointInputs) { $jointDir } else { $FrozenJointInputs }
+        $frozenTests = Join-Path $frozenRoot 'native-tests'
+        $frozenManifest = Join-Path $frozenRoot 'joint-inputs.json'
+        if ($FreezeJointInputs) {
+            # Compile integration tests first. Cargo may replace ordinary tool executables.
+            & $jointPython -B (Join-Path $PSScriptRoot 'run-native-api-tests.py') --prepare-tests --output-dir $frozenTests
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare frozen native test executables' }
+        }
+    }
     $activeBuilds = [Collections.Generic.List[object]]::new()
     try {
         $preparationTasks = New-Object System.Collections.Generic.List[object]
         $preparationTimings = New-Object System.Collections.Generic.List[object]
-        $runNativeApiMigrations = $RunProfile -in @("joint-smoke", "joint-full", "joint-api") -and -not $Grep -and $JointFullShard -ne 2
+        $runNativeApiMigrations = $RunProfile -in @("joint-smoke", "joint-full", "joint-api") -and -not $Grep -and $JointFullShard -in @(0, 1)
         $needsNativeColandBinary = ($willStartDefaultColand -and $ColandRuntime -eq "process") -or $runNativeApiMigrations
         if (-not $SkipBuild -and $needsNativeColandBinary -and -not $ColandBin -and -not $env:COLAND_BIN) {
             $defaultColandBinary = Join-Path $colandTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "coland"))
@@ -3711,6 +3776,61 @@ try {
         if ($requiresInkson) { $toolPaths.INKSON_WIRE_BIN = $env:INKSON_WIRE_BIN }
         Write-RunScopedNativeToolEnvironment -Tools $toolPaths -Path $NativeToolsEnvironmentFile
     }
+    if ($FreezeJointInputs -or $FrozenJointInputs) {
+        $savfoxTarget = Get-CargoTargetDirectory -RepositoryRoot $SavfoxRoot
+        $managedBinaries = [ordered]@{
+            coland = Join-Path $colandTargetDirectory ("debug/" + (Get-NativeExecutableName 'coland'))
+            'coland-keystore-snapshot' = Join-Path $colandTargetDirectory ("debug/" + (Get-NativeExecutableName 'coland-keystore-snapshot'))
+            coauth = Join-Path $coauthTargetDirectory ("debug/" + (Get-NativeExecutableName 'coauth'))
+            'savfox-gateway' = Join-Path $savfoxTarget ("debug/" + (Get-NativeExecutableName 'savfox-gateway'))
+        }
+        $coauthRuntime = Join-Path $workspaceRoot 'coauth'
+        if ($FrozenJointInputs) {
+            # The Coauth web listener, template loader and translations use relative paths.
+            $coauthRuntime = Join-Path $jointRuntimeRoot 'coauth'
+            $null = New-Item -ItemType Directory -Path $coauthRuntime
+            foreach ($directory in 'dist', 'templates', 'translations') {
+                Copy-Item -LiteralPath (Join-Path $workspaceRoot "coauth/$directory") -Destination $coauthRuntime -Recurse -Force
+            }
+        }
+        $coauthDist = Join-Path $coauthRuntime 'dist'
+        $savfoxStatic = Get-JointSavfoxBundle -Root $SavfoxRoot
+        $managedBundles = [ordered]@{
+            'inkson-web' = @{ ArtifactRoot = $inksonStaticRoot; ArtifactPath = $inksonStaticIndex; RequiredArtifactPaths = @(Get-JointInksonRequiredArtifactPaths) }
+            'coauth-web' = @{ ArtifactRoot = $coauthDist; ArtifactPath = Join-Path $coauthDist 'assets/pkg/coauth_frontend_bg.wasm'; RequiredArtifactPaths = @(Get-JointCoauthRequiredArtifactPaths) }
+            'coauth-templates' = @{ ArtifactRoot = Join-Path $coauthRuntime 'templates'; ArtifactPath = Join-Path $coauthRuntime 'templates/app.html'; RequiredArtifactPaths = @('app.html') }
+            'coauth-translations' = @{ ArtifactRoot = Join-Path $coauthRuntime 'translations'; ArtifactPath = Join-Path $coauthRuntime 'translations/en.ftl'; RequiredArtifactPaths = @('en.ftl') }
+            'savfox-web' = @{ ArtifactRoot = $savfoxStatic.ArtifactRoot; ArtifactPath = Join-Path $savfoxStatic.ArtifactRoot $savfoxStatic.BundleEntry; RequiredArtifactPaths = $savfoxStatic.RequiredArtifactPaths }
+        }
+        if ($FrozenJointInputs) {
+            foreach ($name in @($managedBinaries.Keys)) {
+                $path = $managedBinaries[$name]
+                $copy = Join-Path $nativeRuntimeRoot (Split-Path -Leaf $path)
+                Copy-Item -LiteralPath $path -Destination $copy
+                $managedBinaries[$name] = $copy
+            }
+            $ColandBin = $managedBinaries.coland
+            $CoauthBin = $managedBinaries.coauth
+            $SavfoxBin = $managedBinaries['savfox-gateway']
+        }
+        $managedBinaries['cotest-wire'] = $env:COTEST_WIRE_BIN
+        $managedBinaries['cotest-provision'] = $runtimeProvisionBinary
+        $managedBinaries['inkson-wire'] = $env:INKSON_WIRE_BIN
+        $identity = Get-JointFrozenIdentity $sourceFreezeBefore $managedBinaries $managedBundles $frozenTests
+        if ($FreezeJointInputs) {
+            $check = Complete-JointSourceFreeze $sourceFreezeBefore $sourceFreezePaths $jointDir 0
+            if (-not $check.source_stable -or $check.source_coverage -ne 'complete') { throw 'Source changed during preparation' }
+        }
+        $frozenInputsDigest = Confirm-JointFrozenIdentity $frozenManifest $identity -Publish:$FreezeJointInputs
+        if ($FrozenJointInputs) {
+            Copy-Item -LiteralPath $frozenManifest, (Join-Path $frozenTests 'tests.json') -Destination $buildEvidenceDir
+            if ((Get-JointFrozenHash (Join-Path $buildEvidenceDir 'joint-inputs.json')) -cne $frozenInputsDigest -or
+                (Get-JointFrozenHash (Join-Path $buildEvidenceDir 'tests.json')) -cne $identity.tests_sha256) {
+                throw 'Frozen manifest changed while capturing build evidence'
+            }
+        }
+        $frozenArgs = " --frozen-tests {0} --tests-sha256 {1}" -f (Quote-PsLiteral $frozenTests), $identity.tests_sha256
+    }
     if ($PreflightOnly) {
         Write-Host "Preflight completed; verified native tools and did not start any services."
         exit 0
@@ -3744,6 +3864,11 @@ try {
         Copy-Item -LiteralPath (Join-Path $inksonRuntimeRoot "ui-build-info.json") `
             -Destination (Join-Path $buildEvidenceDir "inkson-ui-build-info.json")
         $inksonStaticRoot = $inksonRuntimeRoot
+        if ($FrozenJointInputs) {
+            if ($servedBundle.Sha256 -cne $identity.artifacts['inkson-web']) { throw 'Served Inkson differs from frozen input' }
+            $managedBundles['inkson-web'].ArtifactRoot = $inksonRuntimeRoot
+            $managedBundles['inkson-web'].ArtifactPath = Join-Path $inksonRuntimeRoot 'index.html'
+        }
     }
 
     if ($jointTlsFlagon) {
@@ -3772,7 +3897,10 @@ try {
             -DnsNames $jointTlsHostNames `
             -RunLabel $timestamp
         $loopbackHosts = @($jointTlsHostNames) + @($jointTlsUnregisteredProbeHost)
-        Install-JointLoopbackHosts -Hosts $loopbackHosts -Marker $jointTlsHostsMarker
+        if ($FrozenJointInputs -and -not (Test-CotestNativeLoopbackHosts -Hosts $loopbackHosts)) {
+            throw 'Frozen execution cannot modify system hosts'
+        }
+        if (-not $FrozenJointInputs) { Install-JointLoopbackHosts -Hosts $loopbackHosts -Marker $jointTlsHostsMarker }
         if ($IsWindows) {
             $settings = Get-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
             $proxy = Get-CotestChromiumManualProxy -Hosts $loopbackHosts -Settings $settings
@@ -3884,7 +4012,7 @@ try {
     if ($StartMockEmail) {
         $mockEmailCmd = "`$env:MOCK_EMAIL_PORT='$mockEmailPort'; node " + (Quote-PsLiteral (Join-Path $mocksRoot "mock-email.mjs"))
         $managedServices.Add((Start-ManagedCommand -Name "mock-email" -Command $mockEmailCmd -WorkingDirectory $mocksRoot -LogDirectory $serviceLogDir))
-        Wait-HttpReady -Url "$mockEmailBaseUrl/inspect" -TimeoutSeconds 30
+        Wait-HttpReady -Url "$mockEmailBaseUrl/inspect" -TimeoutSeconds 30 -ManagedService $managedServices[-1]
     }
     if ($StartSavfox) {
         $savfoxAddressedProbe = New-ManagedSavfoxProbe `
@@ -4307,22 +4435,22 @@ try {
         if (-not $CoauthBaseUrl -and -not $CoauthHealthUrl) {
             throw "CoauthCommand requires CoauthBaseUrl or CoauthHealthUrl"
         }
-        $coauthWorkingDirectory = if ($StartCoauth) { Join-Path $workspaceRoot "coauth" } else { $workspaceRoot }
+        $coauthWorkingDirectory = if ($FrozenJointInputs) { $coauthRuntime } elseif ($StartCoauth) { Join-Path $workspaceRoot "coauth" } else { $workspaceRoot }
         $managedServices.Add((Start-ManagedCommand -Name "coauth-server1" -Command $CoauthCommand -WorkingDirectory $coauthWorkingDirectory -LogDirectory $serverServiceLogDirs["server1"]))
         $health = if ($CoauthHealthUrl) { $CoauthHealthUrl } else { "$($CoauthBaseUrl.TrimEnd('/'))/health" }
-        Wait-HttpReady -Url $health -TimeoutSeconds $StartupTimeoutSeconds
+        Wait-HttpReady -Url $health -TimeoutSeconds $StartupTimeoutSeconds -ManagedService $managedServices[-1]
     }
     if ($CoauthSecondaryCommand) {
-        $managedServices.Add((Start-ManagedCommand -Name "coauth-secondary" -Command $CoauthSecondaryCommand -WorkingDirectory (Join-Path $workspaceRoot "coauth") -LogDirectory $serviceLogDir))
-        Wait-HttpReady -Url "$coauthSecondaryBaseUrl/health" -TimeoutSeconds $StartupTimeoutSeconds
+        $managedServices.Add((Start-ManagedCommand -Name "coauth-secondary" -Command $CoauthSecondaryCommand -WorkingDirectory $coauthWorkingDirectory -LogDirectory $serviceLogDir))
+        Wait-HttpReady -Url "$coauthSecondaryBaseUrl/health" -TimeoutSeconds $StartupTimeoutSeconds -ManagedService $managedServices[-1]
     }
     if ($CoauthServer2Command) {
-        $managedServices.Add((Start-ManagedCommand -Name "coauth-server2" -Command $CoauthServer2Command -WorkingDirectory (Join-Path $workspaceRoot "coauth") -LogDirectory $serverServiceLogDirs["server2"]))
-        Wait-HttpReady -Url "$coauthServer2BaseUrl/health" -TimeoutSeconds $StartupTimeoutSeconds
+        $managedServices.Add((Start-ManagedCommand -Name "coauth-server2" -Command $CoauthServer2Command -WorkingDirectory $coauthWorkingDirectory -LogDirectory $serverServiceLogDirs["server2"]))
+        Wait-HttpReady -Url "$coauthServer2BaseUrl/health" -TimeoutSeconds $StartupTimeoutSeconds -ManagedService $managedServices[-1]
     }
     foreach ($server in $additionalServers) {
         if ($server.CoauthCommand) {
-            $coauthService = Start-ManagedCommand -Name $server.CoauthName -Command $server.CoauthCommand -WorkingDirectory (Join-Path $workspaceRoot "coauth") -LogDirectory $serverServiceLogDirs[$server.Name]
+            $coauthService = Start-ManagedCommand -Name $server.CoauthName -Command $server.CoauthCommand -WorkingDirectory $coauthWorkingDirectory -LogDirectory $serverServiceLogDirs[$server.Name]
             $managedServices.Add($coauthService)
             $server | Add-Member -NotePropertyName CoauthService -NotePropertyValue $coauthService -Force
             Wait-HttpReady -Url "$($server.CoauthBaseUrl)/health" -TimeoutSeconds $StartupTimeoutSeconds -ManagedService $coauthService
@@ -4725,7 +4853,7 @@ try {
     # its configured signing material before starting the mock process.
     if ($StartMockAppletRegistry) {
         $mockAppletRegistryStateFile = Join-Path $serviceLogDir "mock-applet-registry-state.json"
-        $mockAppletRegistryStateKeyFile = Join-Path ([System.IO.Path]::GetTempPath()) "cotest-mock-applet-registry-$timestamp.key"
+        $mockAppletRegistryStateKeyFile = Join-Path ([System.IO.Path]::GetTempPath()) ("cotest-mock-applet-registry-" + [Guid]::NewGuid().ToString("N") + ".key")
         [System.IO.File]::WriteAllBytes(
             $mockAppletRegistryStateKeyFile,
             [System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
@@ -4737,7 +4865,7 @@ try {
         }
         $mockAppletRegistryCmd = "$envExpr; node " + (Quote-PsLiteral (Join-Path $mocksRoot "mock-applet-registry.mjs"))
         $managedServices.Add((Start-ManagedCommand -Name "mock-applet-registry" -Command $mockAppletRegistryCmd -WorkingDirectory $mocksRoot -LogDirectory $serviceLogDir))
-        Wait-HttpReady -Url "$mockAppletRegistryBaseUrl/identity" -TimeoutSeconds 30
+        Wait-HttpReady -Url "$mockAppletRegistryBaseUrl/identity" -TimeoutSeconds 30 -ManagedService $managedServices[-1]
     }
     # 0530-C: prove the HTTPS identity topology before any business test runs.
     # A failure here is a topology defect, not a product regression, so it must
@@ -5035,6 +5163,11 @@ try {
         # Keep both native output streams draining independently, as for builds.
         # Capturing merged Cargo output can fill child pipes before Cargo exits.
         $provisioningCommand = "cargo test --manifest-path {0} -p cotest-test-support --test provisioning_live -- --ignored --nocapture" -f (Quote-PsLiteral (Join-Path $repoRoot "Cargo.toml"))
+        if ($FrozenJointInputs) {
+            $provisioningCommand = "& {0} -B {1} --output-dir {2} --prebuild --provisioning{3}" -f
+                (Quote-PsLiteral $jointPython), (Quote-PsLiteral (Join-Path $PSScriptRoot 'run-native-api-tests.py')),
+                (Quote-PsLiteral $jointDir), $frozenArgs
+        }
         $provisioningService = Start-ManagedCommand `
             -Name "prepare-provisioning-check" `
             -Command $provisioningCommand `
@@ -5106,6 +5239,7 @@ try {
             (Quote-PsLiteral (Join-Path $repoRoot "scripts/run-native-api-tests.py")), `
             (Quote-PsLiteral (Join-Path $jointDir "native-api-migrations"))
         if ($PrebuildNativeApi) { $apiMigrationCommand += " --prebuild" }
+        if ($FrozenJointInputs) { $apiMigrationCommand += $frozenArgs }
         if ($ContinueAfterNativeFailure) {
             $apiMigrationCommand += " --keep-going"
         }
@@ -5122,7 +5256,7 @@ try {
     }
 
     Complete-JointPhase 'native_api'
-    if ($StartCoauth) {
+    if ($StartCoauth -and -not $FrozenJointInputs) {
         Write-Host ""
         Write-Host "=== Finalize canonical tools after Rust provisioning gates ==="
         $postNativeTools = @(Prepare-JointPostNativeTools `
@@ -5296,6 +5430,7 @@ catch {
 finally {
     if ($phaseSeconds.Contains('browser_prepare')) { Complete-JointPhase 'browser' }
     else { Complete-JointPhase 'incomplete' }
+    Write-Host "Cleanup: synchronize controlled services and check topology"
     $controlFailures = @(Sync-JointControlledServices -TopologyPath $topologyPath -ManagedServices $managedServices)
     if ($controlFailures.Count -gt 0) {
         $exitCode = 1
@@ -5312,7 +5447,18 @@ finally {
     $managedServiceFailures = @($managedServiceFailures; $topologyHealthFailures)
     if (-not $KeepServices) {
         for ($index = $managedServices.Count - 1; $index -ge 0; $index--) {
-            Stop-ManagedCommand -Service $managedServices[$index]
+            $stopping = $managedServices[$index]
+            Write-Host "Cleanup: stop $($stopping.Name)"
+            try {
+                Stop-ManagedCommand -Service $stopping
+            } catch {
+                $exitCode = 1
+                $managedServiceFailures += [pscustomobject]@{
+                    name = $stopping.Name; kind = $stopping.Kind; exit_code = $null
+                    detail = 'Failed to stop owned service tree'; stdout = $stopping.Stdout; stderr = $stopping.Stderr
+                }
+                Write-Warning "Failed to stop $($stopping.Name): $($_.Exception.Message)"
+            }
         }
         if ($ephemeralCoauthServer1Postgres) {
             # Dump before teardown: the durable protocol store is the one
@@ -5384,7 +5530,7 @@ finally {
             # 0530-C: revert the hosts entries and delete private keys.
             # Process-local trust disappears with the environment below.
             try {
-                Remove-JointLoopbackHosts -Marker $jointTlsHostsMarker
+                if (-not $FrozenJointInputs) { Remove-JointLoopbackHosts -Marker $jointTlsHostsMarker }
             } catch {
                 Write-Warning "joint TLS topology: failed to remove hosts entries ($jointTlsHostsMarker): $($_.Exception.Message)"
             }
@@ -5608,7 +5754,7 @@ function Get-StaticSpecStats {
         $ownerGaps = @($ownerGapSet.Keys | Sort-Object)
         # Count `test(` and `test.skip(` (but not `test.fixme`, `test.describe`,
         # `test.beforeAll`, etc.) as "live" definitions.
-        $liveMatches = [regex]::Matches($source, '(?m)(^|[^.\w])test\s*\(\s*[''"]')
+        $liveMatches = [regex]::Matches($source, '(?m)(^|[^.\w])test\s*\(\s*(?:[''"]|encryptedBoardTitle\()')
         $skipMatches = [regex]::Matches($source, '(?s)test\.skip\s*\(\s*[''"]')
         $live = $liveMatches.Count + $skipMatches.Count
         $result[$rel] = [pscustomobject]@{
@@ -5896,6 +6042,10 @@ if ($RunProfile -eq "joint-smoke" -and -not $Grep) {
         "identity/multi-device"
         "identity/recovery-key-to-encrypted-realm"
         "kanban/cross-member-encrypted"
+        "kanban/encrypted-board-delivery"
+        "kanban/encrypted-board-history"
+        "kanban/encrypted-board-membership"
+        "kanban/encrypted-board-transport"
     ) | Sort-Object -Unique)
 }
 $selectionGateFailures = @()
@@ -6178,6 +6328,17 @@ if ($secretScan.counts.findings -eq 0) {
 $secretScanLines | Set-Content -LiteralPath $secretScanMd -Encoding UTF8
 
 Complete-JointPhase 'scan'
+if ($FrozenJointInputs -and $frozenInputsDigest) {
+    try {
+        $finalIdentity = Get-JointFrozenIdentity $sourceFreezeBefore $managedBinaries $managedBundles $frozenTests
+        if ((Confirm-JointFrozenIdentity $frozenManifest $finalIdentity) -cne $frozenInputsDigest) {
+            throw 'Frozen input manifest was replaced during execution'
+        }
+    } catch {
+        Write-Warning $_.Exception.Message
+        $exitCode = 1
+    }
+}
 $sourceFreezeReport = Complete-JointSourceFreeze -Before $sourceFreezeBefore `
     -RepositoryPaths $sourceFreezePaths -ArtifactDirectory $jointDir -ExitCode $exitCode
 Complete-JointPhase 'freeze'
@@ -6192,6 +6353,7 @@ $summary = [pscustomobject]@{
     run_profile = if ($JointFullShard) { "joint-full-shard" } elseif ($RunProfile) { $RunProfile } else { "custom" }
     joint_full_shard = $JointFullShard
     shard_plan_sha256 = $shardPlanDigest
+    frozen_inputs_sha256 = $frozenInputsDigest
     shard_required_scenarios = $shardRequiredScenarios
     playwright_projects = $playwrightProjects -join ","
     # The single decision that governs whether this run probed Inkson sources,
@@ -6393,6 +6555,8 @@ finally {
         }
     }
     finally {
+        if ($portBlock) { $portBlock.Handle.Dispose() }
+        if ($jointDirectoryLock) { $jointDirectoryLock.Dispose() }
         $jointRunnerLock.Dispose()
     }
 }

@@ -1,4 +1,4 @@
-"""Plan and reconcile two file-disjoint browser runs on independent three-Station stacks."""
+"""Plan and reconcile file-disjoint browser runs on independent three-Station stacks."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -13,7 +13,7 @@ import sys
 import uuid
 import xml.etree.ElementTree as ET
 
-from native_api_evidence import passed_case, selection
+from native_api_evidence import PROVISIONING, passed_case, provisioning_passed, selection
 
 
 E2E = Path(__file__).resolve().parents[1] / "e2e"
@@ -75,9 +75,10 @@ def seconds(value):
     return value
 
 
-def allocate(files, history):
+def allocate(files, history, shards=2):
+    require(type(shards) is int and 1 <= shards <= len(files), "need one or more business files per shard")
     samples = defaultdict(list)
-    overhead = [[], []]
+    overhead = defaultdict(list)
     native = []
     ignored = 0
     shape = None
@@ -97,7 +98,7 @@ def allocate(files, history):
             require(shape in (None, key), "incompatible runner histories")
             shape = key
             index = summary["joint_full_shard"] or 1
-            require(index in (1, 2), "invalid history shard")
+            require(type(index) is int and index > 0, "invalid history shard")
             slots = summary.get("chrome_worker_slots")
             require(slots is None or (type(slots) is int and slots > 0), "invalid Chrome worker count")
             if slots == 1:
@@ -118,8 +119,7 @@ def allocate(files, history):
                 ignored += 1
                 continue
             duration = seconds(case.attrib["time"])
-            if duration:
-                samples[file, name].append(duration)
+            samples[file, name].append(duration)
         if timing is not None:
             # Browser wall time also includes launch, setup and teardown.
             residual = max(0, seconds(timing["browser"]) - business_seconds)
@@ -134,22 +134,21 @@ def allocate(files, history):
         weights[file] = sum(known.get((file, name), default) for name in names)
     # Missing overhead on one machine assumes equal preparation cost. Never
     # mix wall-clock seconds into an allocation based on case counts.
-    common = median(overhead[0] + overhead[1]) if any(overhead) else 0
-    fixed = [median(v) if v else common for v in overhead]
+    common = median(t for values in overhead.values() for t in values) if overhead else 0
+    fixed = [median(overhead[i]) if i in overhead else common for i in range(shards)]
     native_seconds = median(native) if native else 0
-    loads = [fixed[0] + native_seconds, fixed[1]] if known else [0, 0]
-    parts = [[], []]
-    for file in sorted(files, key=lambda f: (-weights[f], f)):
-        index = min(range(2), key=lambda i: (loads[i], len(parts[i]), i))
+    loads = fixed.copy() if known else [0] * shards
+    if known:
+        loads[0] += native_seconds
+    parts = [[] for _ in loads]
+    empty = set(range(shards))
+    for remaining, file in zip(range(len(files), 0, -1), sorted(files, key=lambda f: (-weights[f], f))):
+        # Reserve the last files for otherwise empty shards, even if native work dominates.
+        candidates = empty if remaining == len(empty) else range(shards)
+        index = min(candidates, key=lambda i: (loads[i], len(parts[i]), i))
         parts[index].append(file)
+        empty.discard(index)
         loads[index] += weights[file]
-    for i in range(2):
-        if not parts[i]:
-            require(len(parts[1-i]) > 1, "need two business files")
-            file = parts[1-i].pop()
-            parts[i].append(file)
-            loads[i] += weights[file]
-            loads[1-i] -= weights[file]
     slots = next(iter(slot_counts), None)
     unit = "cases" if not known else "seconds" if slots == 1 else "worker_seconds"
     return parts, dict(unit=unit, chrome_worker_slots=slots, history_inputs=len(history),
@@ -200,7 +199,7 @@ def plan(args):
                              "--config", "playwright.config.ts", "--project=chrome",
                              "--grep-invert", "@platform-live|@native-public-reply"])
     settings = controls(requested_controls(args), files)
-    parts, estimate = allocate(files, args.history)
+    parts, estimate = allocate(files, args.history, getattr(args, "shards", 2))
     selection_sha256, _ = selection()
     with args.output.open("x", encoding="utf8") as output:
         json.dump(dict(run_id=str(uuid.uuid4()), files=files, setup=setup, parts=parts,
@@ -217,14 +216,17 @@ def read_plan(path):
             "empty file or duplicate planned case")
     data["controls"] = controls(data.get("controls"), data["files"])
     parts = data["parts"]
-    require(len(parts) == 2 and all(parts), "expected two nonempty shards")
-    require(Counter(parts[0] + parts[1]) == Counter(data["files"].keys()), "invalid file partition")
+    require(isinstance(parts, list) and parts and all(isinstance(p, list) and p for p in parts),
+            "expected nonempty shards")
+    require(Counter(file for part in parts for file in part) == Counter(data["files"].keys()), "invalid file partition")
     return data
 
 
 def validate(args):
     data = read_plan(args.plan)
     check_controls(data, requested_controls(args))
+    if getattr(args, "index", None) is not None:
+        require(1 <= args.index <= len(data["parts"]), "shard index outside plan")
     return data
 
 
@@ -235,7 +237,19 @@ def select(args):
     print(json.dumps(data["parts"][args.index - 1]))
 
 
-def verify_native(directory, digest, prebuilt):
+def verify_frozen_run(run, digest):
+    evidence = run / "build-evidence"
+    manifest = (evidence / "joint-inputs.json").read_bytes()
+    require(hashlib.sha256(manifest).hexdigest() == digest, "different frozen input evidence")
+    content = (evidence / "tests.json").read_bytes()
+    require(hashlib.sha256(content).hexdigest() == json.loads(manifest)["tests_sha256"],
+            "different frozen test catalog")
+    catalog = json.loads(content)
+    require(provisioning_passed(run, catalog[PROVISIONING]["cases"]), "incomplete frozen provisioning")
+    return catalog
+
+
+def verify_native(directory, digest, prebuilt, catalog=None):
     native = load(directory / "summary.json")
     current, entries = selection()
     require(native["prebuilt"] is prebuilt and type(prebuilt) is bool, "different native API mode")
@@ -257,6 +271,8 @@ def verify_native(directory, digest, prebuilt):
             require(isinstance(binary, str) and re.fullmatch("[0-9a-f]{64}", binary)
                     and binaries.setdefault(entry["target"], binary) == binary,
                     "inconsistent native API binary digest")
+            if catalog is not None:
+                require(catalog[entry["target"]]["sha256"] == binary, "native API binary differs from frozen test")
         else:
             require(binary is None, "unexpected native API binary digest")
 
@@ -269,11 +285,11 @@ def verify_xml_counts(node, cases):
 
 
 def report_timing(estimate, elapsed, slots):
-    if not estimate or len(elapsed) != 2:
+    if not estimate or len(elapsed) != len(estimate["predicted_loads"]):
         return
     actual = max(elapsed.values())
     if (estimate.get("unit") == "seconds" and estimate.get("chrome_worker_slots") == 1
-            and all(slots[i] == 1 for i in (1, 2))):
+            and all(slots[i] == 1 for i in elapsed)):
         predicted = max(estimate["predicted_loads"])
         print(f"Slowest shard: predicted {predicted:.2f}s, observed {actual:.2f}s, "
               f"error {actual - predicted:+.2f}s")
@@ -289,11 +305,24 @@ def merge(args):
     slots = {}
     seen = set()
     skipped = 0
-    for run in args.runs:
-        summary = load(run / "summary.json")
+    count = len(data["parts"])
+    require(len(args.runs) == count, "missing or extra shard results")
+    runs = [(run, load(run / "summary.json")) for run in args.runs]
+    bundles = {summary.get("frozen_inputs_sha256") for _, summary in runs}
+    require(len(bundles) == 1, "different frozen bundles")
+    for run, summary in runs:
         index = summary["joint_full_shard"]
-        require(type(index) is int and index in (1, 2) and index not in seen, "missing or duplicate shard")
+        require(type(index) is int and 1 <= index <= count and index not in seen, "missing or duplicate shard")
         seen.add(index)
+        bundle = summary.get("frozen_inputs_sha256")
+        require(bundle is None or isinstance(bundle, str) and re.fullmatch("[0-9a-f]{64}", bundle),
+                "invalid frozen bundle fingerprint")
+        catalog = None
+        if bundle is not None:
+            require(summary["native_api_prebuild"] is True, "frozen execution requires prebuilt tests")
+            catalog = verify_frozen_run(run, bundle)
+        else:
+            require(not (run / "build-evidence/joint-inputs.json").exists(), "missing frozen bundle fingerprint")
         require(summary["run_profile"] == "joint-full-shard" and summary["shard_plan_sha256"] == digest
                 and summary["server_count"] == 3 and summary["playwright_projects"] == "chrome",
                 f"shard {index}: different plan or topology")
@@ -353,13 +382,13 @@ def merge(args):
         if index == 1:
             require(type(summary["native_api_migrations_exit_code"]) is int
                     and summary["native_api_migrations_exit_code"] == 0, "native API runner failed")
-            verify_native(directory, data["selection_sha256"], summary["native_api_prebuild"])
+            verify_native(directory, data["selection_sha256"], summary["native_api_prebuild"], catalog)
         else:
             require(summary["native_api_migrations_exit_code"] is None and not directory.exists(),
                     "unexpected duplicate native API run")
     report_timing(data.get("estimate"), elapsed, slots)
     total = sum(map(len, data["files"].values()))
-    print(f"Both shards passed runner gates. Business cases: {total - skipped} passed, {skipped} skipped (including fixme).")
+    print(f"{count} shards passed runner gates. Business cases: {total - skipped} passed, {skipped} skipped (including fixme).")
 
 
 def main():
@@ -367,6 +396,7 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     create = commands.add_parser("plan", allow_abbrev=False)
     add_controls(create)
+    create.add_argument("--shards", type=int, default=2)
     create.add_argument("--history", type=Path, action="append", default=[],
                         help="Repeat with comparable successful joint run directories or Chrome JUnit XML files")
     create.add_argument("--output", required=True, type=Path)
@@ -375,11 +405,12 @@ def main():
     for command in (preflight, select_files):
         add_controls(command)
         command.add_argument("plan", type=Path)
-    select_files.add_argument("index", type=int, choices=(1, 2))
+    preflight.add_argument("--index", type=int)
+    select_files.add_argument("index", type=int)
     select_files.add_argument("command", nargs=argparse.REMAINDER)
     verify = commands.add_parser("merge")
     verify.add_argument("plan", type=Path)
-    verify.add_argument("runs", nargs=2, type=Path)
+    verify.add_argument("runs", nargs="+", type=Path)
     args = parser.parse_args()
     {"plan": plan, "select": select, "validate": validate, "merge": merge}[args.action](args)
 
