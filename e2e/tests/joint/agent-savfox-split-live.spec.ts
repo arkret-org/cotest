@@ -99,7 +99,10 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
   privatePairingTest(
     "pairs, replaces the runtime key, resumes a crashed direct conversation, and answers a real message",
     async ({ browser, jointRealm, request }, testInfo) => {
-      jointTest.setTimeout(1_200_000);
+      // The two-device claim and Add replay now precede two further runtime
+      // phases. Budget for the entire sequence without extending any local
+      // readiness, delivery, or failure deadline.
+      jointTest.setTimeout(2_400_000);
 
       // The scenario can also be selected without the runner's `-StartSavfox`
       // switch, so only run when both endpoints are supplied by the managed
