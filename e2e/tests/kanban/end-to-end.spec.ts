@@ -1,8 +1,9 @@
+import { exactEventResponse } from "../../helpers/exact-event-response";
 import { revealTimelineEvent } from "../../helpers/timeline-visibility";
 import { expectPlaintextMessage } from "../../helpers/message-evidence";
 import { writeFile } from "node:fs/promises";
 import { createBoardWithCard, createCardStrandApi } from "../../helpers/kanban-card";
-import { openNewBoard, addBoardList, fillCardNarrative, openArchivedBoardItems, acceptBoardLifecycle } from "../../helpers/kanban-product-ui";
+import { createAcceptedBoard, openNewBoard, addBoardList, fillCardNarrative, openArchivedBoardItems, acceptBoardLifecycle } from "../../helpers/kanban-product-ui";
 import type { StrandTracksUpdatePayload } from "../../helpers/generated/spec-wire-objects";
 // Kanban end-to-end
 // Contract: e2e/scenarios/kanban/end-to-end.md
@@ -165,9 +166,7 @@ async function buildEncryptedBoardAndCard(
 ): Promise<void> {
   await page.goto(`/kanban/${realmId}`, { waitUntil: "domcontentloaded" });
   await expect(page.locator(".kanban-panel")).toBeVisible({ timeout: 120_000 });
-  await openNewBoard(page);
-  await page.locator(".new-board-title-input input, .new-board-title-input textarea").fill(`Enc Board ${stamp}`);
-  await page.locator(".create-board-space-button").click();
+  await createAcceptedBoard(page, realmId, `Enc Board ${stamp}`, 45_000);
   await expect(page.locator(".board-first-list")).toContainText(/No lists yet/, {
     timeout: 45_000,
   });
@@ -865,11 +864,13 @@ test.describe("kanban end-to-end", () => {
 
       // The encrypted ak.strand.update submit must reach coland and be accepted,
       // not bounced by the content-encryption floor.
+      const terminal = exactEventResponse();
       const strandUpdate = alicePage.page.waitForResponse(
         (response) =>
           response.url().includes("/_arkret/self/events") &&
           response.request().method() === "POST" &&
-          (response.request().postData() ?? "").includes("ak.strand.update"),
+          decodeIngressEvents(response.request().postData()).some(event =>
+            event.kind === "ak.strand.update" && eventIsInRealm(event, realmId)) && terminal(response),
         { timeout: 60_000 },
       );
       await alicePage.page.locator(".card-detail-save-button").click();
@@ -938,6 +939,11 @@ test.describe("kanban end-to-end", () => {
         historyAccess: "since_join",
         mlsActivated: true,
       });
+      // The first MLS checkpoint can start the account backup ceremony.
+      // Finish it in the creating session before the Board deep link reloads it.
+      const recoveryKey = aliceFlow.session.recoveryKey;
+      if (!recoveryKey) throw new Error("Encrypted synthesis needs the creator's confirmed recovery key");
+      await alicePage.completeMlsAccountRecoveryIfPrompted(recoveryKey);
       await buildEncryptedBoardAndCard(alicePage.page, realmId, stamp, cardTitle);
 
       await alicePage.page
@@ -950,11 +956,13 @@ test.describe("kanban end-to-end", () => {
       await alicePage.page.locator(".card-detail-new-synthesis-button").click();
       await fillCardNarrative(alicePage.page, "Synthesis", synthesis);
 
+      const terminal = exactEventResponse();
       const strandUpdate = alicePage.page.waitForResponse(
         (response) =>
           response.url().includes("/_arkret/self/events") &&
           response.request().method() === "POST" &&
-          (response.request().postData() ?? "").includes("ak.strand.update"),
+          decodeIngressEvents(response.request().postData()).some(event =>
+            event.kind === "ak.strand.update" && eventIsInRealm(event, realmId)) && terminal(response),
         { timeout: 60_000 },
       );
       await alicePage.page.locator(".card-detail-save-button").click();

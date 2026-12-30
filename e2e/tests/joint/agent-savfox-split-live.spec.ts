@@ -1,3 +1,4 @@
+import { exactEventResponse } from "../../helpers/exact-event-response";
 import { prepareAccountStreamOutage, cutAccountStream } from "../../helpers/account-stream-outage";
 import { saveSavfoxChannel, verifySavfoxListener } from "../../helpers/agent-sidecar-product-ui";
 import { accountRow, withDiscussionUsersPanel } from "../../helpers/product-locators";
@@ -608,6 +609,24 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           contentType: "application/json",
         });
 
+        // A visible reply can precede its signed control. Finish this exchange
+        // before reconnecting Device 2 and testing a lost Add receipt.
+        const waitForTerminalControls = (replies: readonly (readonly [string, string])[]) =>
+          expect.poll(async () => {
+            const { exchanges } = await readSidecarFoldEvidence(inkson, jointRealm.realmId);
+            return replies.map(([requestId, replyId]) => {
+              const fold = exchanges.find(entry =>
+                entry.projection.private_request_event_id === requestId)?.projection;
+              return fold?.realm_id === sidecarId && fold.status === "complete"
+                && !!fold.terminal_event_id
+                && fold.user_facing_response_event_ids.length === 1
+                && fold.user_facing_response_event_ids[0] === replyId;
+            });
+          }, { timeout: 180_000, intervals: [500, 1_000, 2_000],
+            message: "each private reply must have a verified terminal control",
+          }).toEqual(replies.map(() => true));
+        await waitForTerminalControls([[evidence.request_event_id, evidence.response_event_id]]);
+
         // Device 2 now opens the same source card for the first time. Force the
         // real accepted-Event query down to one item per page, so locator
         // discovery and exchange refold can only succeed by following every
@@ -867,8 +886,18 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             const attempts: Request[] = [];
             let dropped: Request | undefined;
             let countAtFailure = 0;
+            const addStarted = Date.now();
+            const timeline: { attempt: number; ms: number; status: number | string }[] = [];
+            const traceAdd = (req: Request, status: number | string) => {
+              const attempt = attempts.indexOf(req) + 1;
+              if (attempt) timeline.push({ attempt, ms: Date.now() - addStarted, status });
+            };
+            const addResponse = (res: Response) => traceAdd(res.request(), res.status());
+            const addFailed = (req: Request) => traceAdd(req, "failed");
             const observeAdd = (req: Request) => {
-              if (isAdd(req)) progress.addAttempts = attempts.push(req);
+              if (!isAdd(req)) return;
+              progress.addAttempts = attempts.push(req);
+              traceAdd(req, "started");
             };
             const dropAdd = async (route: Route) => {
               const req = route.request();
@@ -888,6 +917,8 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             };
             await inkson.route(isLocalSubmit, dropAdd);
             inkson.on("request", observeAdd);
+            inkson.on("response", addResponse);
+            inkson.on("requestfailed", addFailed);
             const [replayed, consumed, repeatedAdd, failedAdd] = await Promise.all([
               inkson.waitForResponse(response => isDeviceClaim(response.request()), { timeout: 180_000 })
                 .then(response => { progress.claimStatus = response.status(); return response; }),
@@ -913,8 +944,18 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
                 contentType: "application/json",
               }).catch(() => {});
               throw error;
-            }).finally(() => {
+            }).finally(async () => {
               inkson.off("request", observeAdd);
+              inkson.off("response", addResponse);
+              inkson.off("requestfailed", addFailed);
+              await testInfo.attach("sidecar-add-attempts", {
+                body: JSON.stringify({ timeline, countAtFailure,
+                  sameBody: attempts.every(req => req.postData() === dropped?.postData()),
+                  sameKey: attempts.every(req => req.headers()["idempotency-key"] === dropped?.headers()["idempotency-key"]),
+                  sameSession: attempts.every(req => req.headers().authorization === dropped?.headers().authorization),
+                  distinctProofs: new Set(attempts.map(req => req.headers().dpop)).size }),
+                contentType: "application/json",
+              });
               return inkson.unroute(isLocalSubmit, dropAdd);
             });
             verifyDeviceAddSequence(attempts, dropped, failedAdd, countAtFailure, repeatedAdd.request());
@@ -1095,19 +1136,19 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         // Scope readiness precedes encryption, backup and Event admission.
         // Observe acceptance of this exact private request before asserting
         // its rendered row; a normal click must still author it only once.
-        const privacyAdmission = inkson.waitForResponse(response =>
-          response.request().method() === "POST"
-          && new URL(response.url()).pathname === EVENTS_SUBMIT_PATH
-          && eventSubmissions(response.request().postData()).some(event => {
-            const scope = event.scope_ref as { kind?: string; realm_id?: string } | undefined;
-            return event.kind === "ak.message.create"
-              && scope?.kind === "realm" && scope.realm_id === sidecarId
-              && event.payload?.strand_id === readySidecar.main_strand_id;
-          }), { timeout: 120_000 }).then(response => response, () => null);
-        await privacyCard.locator(".send-chat-button").click();
-        const privacyResponse = await privacyAdmission;
-        expect(privacyResponse, "the addressed-only private request must reach Event admission").not.toBeNull();
-        if (!privacyResponse) throw new Error("the addressed-only private request did not reach Event admission");
+        const terminalPrivacy = exactEventResponse();
+        const [privacyResponse] = await Promise.all([
+          inkson.waitForResponse(response =>
+            response.request().method() === "POST"
+            && new URL(response.url()).pathname === EVENTS_SUBMIT_PATH
+            && eventSubmissions(response.request().postData()).some(event => {
+              const scope = event.scope_ref as { kind?: string; realm_id?: string } | undefined;
+              return event.kind === "ak.message.create"
+                && scope?.kind === "realm" && scope.realm_id === sidecarId
+                && event.payload?.strand_id === readySidecar.main_strand_id;
+            }) && terminalPrivacy(response), { timeout: 120_000 }),
+          privacyCard.locator(".send-chat-button").click(),
+        ]);
         const privacyEvent = eventSubmissions(privacyResponse.request().postData()).find(event =>
           event.kind === "ak.message.create" && event.payload?.strand_id === readySidecar.main_strand_id)!;
         expect(privacyResponse.status(), "addressed-only private admission response").toBe(200);
@@ -1187,19 +1228,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           [evidence.request_event_id, evidence.response_event_id],
           [privacyRequestId, privacyReplyId],
         ] as const;
-        await expect.poll(async () => {
-          const { exchanges } = await readSidecarFoldEvidence(inkson, jointRealm.realmId);
-          return previousReplies.map(([requestId, replyId]) => {
-            const fold = exchanges.find(entry =>
-              entry.projection.private_request_event_id === requestId)?.projection;
-            return fold?.realm_id === sidecarId && fold.status === "complete"
-              && !!fold.terminal_event_id
-              && fold.user_facing_response_event_ids.length === 1
-              && fold.user_facing_response_event_ids[0] === replyId;
-          });
-        }, { timeout: 180_000, intervals: [500, 1_000, 2_000],
-          message: "both earlier private replies must have verified terminal controls before pause",
-        }).toEqual([true, true]);
+        await waitForTerminalControls(previousReplies);
         expect(await receiptCount(addressedReceiptPath)).toBe(addressedReceiptsBefore + 1);
         expect(await receiptCount(unaddressedReceiptPath)).toBe(unaddressedReceiptsBefore);
         const receiptPath = addressedReceiptPath;
@@ -1303,11 +1332,12 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         await expect(publishCard.locator(".composer-send-scope")).toBeVisible();
         await expect(inkson.locator(".sidecar-security-state")).toHaveCount(0);
         await expect(publishCard.locator(".send-chat-button")).toBeEnabled({ timeout: 30_000 });
+        const terminalPublish = exactEventResponse();
         const publishResponsePromise = inkson.waitForResponse(
           (response) => response.request().method() === "POST"
             && new URL(response.url()).pathname === EVENTS_SUBMIT_PATH
             && eventSubmissions(response.request().postData()).some((event) =>
-              event.kind === "ak.message.create" && event.payload?.strand_id === publishStrandId),
+              event.kind === "ak.message.create" && event.payload?.strand_id === publishStrandId) && terminalPublish(response),
           { timeout: 120_000 },
         );
         await publishCard.locator(".send-chat-button").click();

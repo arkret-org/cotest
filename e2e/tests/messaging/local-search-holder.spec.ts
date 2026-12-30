@@ -1,13 +1,13 @@
 import { openManageAccounts } from "../../helpers/account-navigation";
 // Real accepted Device roots and issuer-backed holder sessions for both readers.
 import { expect, test } from "../../helpers/arkret-test";
-import type { PlaywrightTestArgs, PlaywrightWorkerArgs, TestInfo } from "@playwright/test";
+import type { Page, PlaywrightTestArgs, PlaywrightWorkerArgs, TestInfo } from "@playwright/test";
 import { createRealmViaApi, sendPlaintextMessageViaApi } from "../../helpers/api";
 import { authHeaders, resolveDefaultStrandId, typedId } from "../../helpers/coland-api";
 import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
 import { observeNativeSearch } from "../../helpers/native-search";
 import { nativeSearchEvidence } from "../../helpers/native-search-evidence";
-import { postponeSearchEncryptionPrompts } from "../../helpers/local-search";
+import { postponeSearchEncryptionPrompts, searchReminderHandler } from "../../helpers/local-search";
 import { createDpopUserSession, issueUserSession, openDpopUserPageFromSession,
   pairSiblingDeviceSession, selfPathHeadersForDpopSession, type DpopUserSession } from "../../helpers/users";
 
@@ -21,6 +21,19 @@ test("0540 real local search binds paired Devices and withdraws a revoked Device
 test("0540 real local search binds paired Devices and withdraws a revoked session holder", async ({ browser, request }, testInfo) => {
   await runHolderRevocation({ browser, request }, testInfo, "session");
 });
+
+async function openHolderSearch(page: Page) {
+  const input = page.locator(".global-search-panel .global-search-input");
+  // The shell ignores shortcuts in dialogs. An optional reminder can arrive
+  // between timeline readiness and keydown, even after its handler ran.
+  await expect.poll(async () => {
+    await searchReminderHandler(page, "Back up encrypted history")?.();
+    if (await input.isVisible()) return true;
+    if (!await page.getByRole("dialog").count()) await page.keyboard.press("Control+Shift+F");
+    return input.isVisible();
+  }, { timeout: 30_000, intervals: [250, 500, 1_000] }).toBe(true);
+  return input;
+}
 
 async function runHolderRevocation(
   { browser, request }: Pick<PlaywrightTestArgs & PlaywrightWorkerArgs, "browser" | "request">,
@@ -108,9 +121,9 @@ async function runHolderRevocation(
           device: session.user.deviceId }));
       await flow.page.gotoTimelineRealm(realm);
       await flow.page.completeRecoveryKeySetupIfPrompted(100);
-      await flow.page.page.keyboard.press("Control+F");
+      const input = await openHolderSearch(flow.page.page);
       const panel = flow.page.page.locator(".global-search-panel");
-      await panel.locator(".global-search-input").fill(body);
+      await input.fill(body);
       await panel.locator(".global-search-submit").click();
       const row = panel.locator(".global-search-result-item");
       await expect(row).toHaveCount(1);
@@ -183,10 +196,10 @@ async function runHolderRevocation(
     expect(await replacingPage.evaluate(() => JSON.parse(localStorage.getItem("inkson.config.v1") ?? "{}").active_account?.profile_id)).toBe(savedProfile);
     await flows[0]!.page.completeRecoveryKeySetupIfPrompted(100);
     expect(await replacingPage.evaluate(() => performance.timeOrigin)).toBe(origin);
-    await replacingPage.keyboard.press("Control+F");
+    const restoredInput = await openHolderSearch(replacingPage);
     await expect(replacingPage.locator(".global-search-results-empty")).toBeVisible();
     await expect(replacingPage.locator(".global-search-result-item")).toHaveCount(0);
-    await replacingPage.locator(".global-search-input").fill(body);
+    await restoredInput.fill(body);
     await replacingPage.locator(".global-search-submit").click();
     const freshRow = replacingPage.locator(".global-search-result-item");
     await expect(freshRow).toHaveCount(1);
@@ -225,8 +238,8 @@ async function runHolderRevocation(
         testInfo.outputPath("revoked-device-native.json"))).rejects.toThrow(/401|unauthorized|revok|not.*active|unavailable/i);
       await native("independent-holder-still-authorized", owner);
       await flows[0]!.page.gotoTimelineRealm(realm);
-      await ownerPage.keyboard.press("Control+F");
-      await ownerPage.locator(".global-search-input").fill(body);
+      const ownerInput = await openHolderSearch(ownerPage);
+      await ownerInput.fill(body);
       await ownerPage.locator(".global-search-submit").click();
       await expect(ownerPage.locator(".global-search-result-snippet")).toHaveText(body);
 

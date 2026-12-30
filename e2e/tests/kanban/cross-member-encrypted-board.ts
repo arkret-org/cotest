@@ -1,3 +1,4 @@
+import { exactEventResponse } from "../../helpers/exact-event-response";
 import { optionalProbe } from "../../helpers/optional-probe";
 import { observeCardSaveAction } from "../../helpers/action-evidence";
 import { clickCardSave } from "../../helpers/card-save";
@@ -120,8 +121,9 @@ export async function addEncryptedDescription(
       event.kind === "ak.strand.update" && event.payload?.strand_id === taskId);
   // Keep one observer through checkpoint recovery so an asynchronous save
   // cannot fall between short-lived response listeners.
+  const terminal = exactEventResponse();
   const strandUpdate = page.waitForResponse(
-    (candidate) => descriptionUpdate(candidate.request()),
+    (candidate) => descriptionUpdate(candidate.request()) && terminal(candidate),
     { timeout: 120_000 },
   ).then(
     response => ({ response }),

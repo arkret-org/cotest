@@ -205,8 +205,10 @@ export function deviceAddEvidence(
 export function verifyDeviceAddSequence(
   attempts: Request[], dropped: Request | undefined, failed: Request, countAtFailure: number, retry: Request,
 ) {
-  requireBinding(attempts.length === 2 && countAtFailure === 1 && attempts[0] === dropped
-    && failed === dropped && retry !== failed && attempts[1] === retry, "Add retry after the dropped response");
+  requireBinding(attempts[0] === dropped && failed === dropped, "Add retry did not lose the first request");
+  requireBinding(countAtFailure === 1, `Add retry overlapped the first request (started=${countAtFailure})`);
+  requireBinding(attempts.length === 2, `Add retry count (total=${attempts.length})`);
+  requireBinding(retry !== failed && attempts[1] === retry, "Add retry response did not bind the second request");
 }
 
 export function verifyDeviceAddReplay(

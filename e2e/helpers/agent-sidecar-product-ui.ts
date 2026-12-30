@@ -1,14 +1,13 @@
 import { frozenControlAttempt, privateLiveFilter, verifyInitialReplyGrant, type PrivateReplyTarget } from "./private-reply-evidence";
 import { accountActorId, canonicalJson, retypeEventDerivedId } from "./coland-api";
 import { selectProductOptionByLabel, selectProductOptionByReference } from "./product-select";
-import { retryPendingBoard } from "./board-create-retry";
-import { openBoardOptions, openNewBoard, addBoardList, prepareBoardTitle, submitBoardCardDraft } from "./kanban-product-ui";
+import { openBoardOptions, createAcceptedBoard, addBoardList, submitBoardCardDraft } from "./kanban-product-ui";
 import { accountRow, actorRow, ownedAgentAuthorityCard } from "./product-locators";
 import type { JointUserPage } from "./users";
 import { enterSecretText } from "./secret-input";
 // Shared product UI actions; no session or protocol outcome is injected.
 import { expect, test, type Page, type Route, type Request, type TestInfo, type Locator } from './arkret-test';
-import { assertAuthoritySubmitOutcome, sdkEventDerivedIds, wireErrCode } from './coland-api';
+import { assertAuthoritySubmitOutcome, wireErrCode } from './coland-api';
 import { eventIsInRealm, decodeIngressEvents, type IngressEvent as SubmittedEvent } from './event-ingress';
 import type { SidecarEnsureResponseBody, AccountId, ActorId } from './generated/spec-wire-objects';
 export type PairingHandle={agentId:string;pairingRequestId:string;pairingCode:string};
@@ -839,63 +838,7 @@ export async function createSidecarSourceCard(
   if (segments[2] !== realmId) {
     await page.goto(`/kanban/${realmId}`, { waitUntil: "domcontentloaded" });
   }
-  let acceptedBoardId: string | undefined;
-  let publicationError: unknown;
-  let frozenSubmission: string | undefined;
-  const boardAcceptance = page.waitForResponse(async response => {
-    const outgoing = response.request();
-    if (outgoing.method() !== "POST" || new URL(response.url()).pathname !== EVENTS_SUBMIT_PATH) return false;
-    const event = eventSubmissions(outgoing.postData()).find(event =>
-      event.kind === "ak.space.create" && eventIsInRealm(event, realmId)
-      && (event.payload?.object as Record<string, unknown> | undefined)?.kind === "board");
-    if (!event) return false;
-    const body = outgoing.postData()!;
-    if (frozenSubmission === undefined) frozenSubmission = body;
-    expect(body === frozenSubmission, "Board retry retains its original signed submission").toBe(true);
-    if (response.status() === 503) {
-      const problem = await response.json().catch(() => undefined);
-      if (wireErrCode(problem) === "temporarily_unavailable") return false;
-    }
-    return true;
-  }, { timeout: 120_000 }).then(async response => {
-    const event = eventSubmissions(response.request().postData()).find(event =>
-      event.kind === "ak.space.create" && eventIsInRealm(event, realmId))!;
-    expect(response.ok(), "the new source Board must have an actual accepted response").toBe(true);
-    assertAuthoritySubmitOutcome(await response.json(), event, "Sidecar source Board");
-    const id = sdkEventDerivedIds(event).object_id;
-    if (!id?.startsWith("ak:space:")) throw new Error("accepted source Board has no derived Space id");
-    acceptedBoardId = id;
-  });
-  void boardAcceptance.catch(error => { publicationError = error; });
-  await page.bringToFront();
-  await openNewBoard(page, { timeout: 120_000 });
-  await expect(page.locator(".kanban-panel")).toBeVisible({ timeout: 120_000 });
-  await prepareBoardTitle(page, title);
-  await page.locator(".create-board-space-button").click();
-  // The toolbar is visible while the Board is still a local pending create.
-  // Wait for its accepted canonical route before composing a child List.
-  const acceptedBoardRoute = (url: URL) => acceptedBoardId !== undefined
-    && decodeURIComponent(url.pathname) === `/kanban/${realmId}/board/${acceptedBoardId}`;
-  const deadline = Date.now() + 120_000;
-  while (Date.now() < deadline) {
-    if (publicationError) throw publicationError;
-    try {
-      await expect(page).toHaveURL(acceptedBoardRoute, {
-        timeout: Math.max(1, Math.min(2_000, deadline - Date.now())),
-      });
-      break;
-    } catch {
-      if (Date.now() >= deadline) break;
-      if (publicationError) throw publicationError;
-      // Route updates can lag the receipt. Do not open a menu over an
-      // in-flight or already accepted operation.
-      if (!frozenSubmission) {
-        await retryPendingBoard(page, title, deadline, () => !frozenSubmission && !publicationError);
-      }
-    }
-  }
-  await boardAcceptance;
-  await expect(page).toHaveURL(acceptedBoardRoute, { timeout: 1 });
+  await createAcceptedBoard(page, realmId, title);
   const column = await addBoardList(page, "Work");
   await submitBoardCardDraft(column, title);
   const card = page.locator(".kanban-card").filter({ hasText: title });
