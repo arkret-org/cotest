@@ -1,6 +1,7 @@
 import { prepareAccountStreamOutage, cutAccountStream } from "../../helpers/account-stream-outage";
 import { saveSavfoxChannel, verifySavfoxListener } from "../../helpers/agent-sidecar-product-ui";
 import { accountRow, withDiscussionUsersPanel } from "../../helpers/product-locators";
+import { advanceDeviceReview } from "../../helpers/sidecar-device-review";
 import { deviceAllocationCounts, deviceAddEvidence, deviceClaimEvidence, deviceFoldPair, type DeviceFoldEntry, verifyDeviceAddReplay, verifyDeviceAddSequence, verifyDeviceClaimReplay } from "../../helpers/sidecar-device-replay";
 import { publicScreenshot } from "../../helpers/screenshots";
 import { expectPlaintextMessage, renderedMessageId } from "../../helpers/message-evidence";
@@ -789,20 +790,10 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
               // A refreshed audience retires the old review sheet. Reopen only
               // the read-only steps and verify the exact device on every pass.
               // Confirmation and fault injection stay outside this loop.
-              const open = panel.locator(".sidecar-devices-open");
-              const choice = panel.locator(".sidecar-device-id");
               const preview = panel.locator(".sidecar-device-scope");
-              await expect.poll(async () => {
-                if (await preview.isVisible()) return true;
-                if (await open.isVisible() && await open.isEnabled()) {
-                  await open.press("Enter");
-                } else if (await choice.isVisible()) {
-                  await expect(choice).toHaveText(target);
-                  const select = panel.locator(".sidecar-device-review");
-                  if (await select.isEnabled()) await select.press("Enter");
-                }
-                return false;
-              }, { timeout: 90_000, intervals: [500, 1_000, 2_000] }).toBe(true);
+              await expect.poll(() => advanceDeviceReview(panel, target), {
+                timeout: 90_000, intervals: [500, 1_000, 2_000],
+              }).toBe(true);
               await expect(preview).toContainText(sidecarId);
               await expect(panel.locator(".sidecar-device-reader")).toContainText(jointRealm.alice.deviceId);
               await expect(panel.locator(".sidecar-device-agent")).toContainText(firstPairing.agentId);
