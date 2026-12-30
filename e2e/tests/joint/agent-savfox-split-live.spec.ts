@@ -1,7 +1,7 @@
 import { prepareAccountStreamOutage, cutAccountStream } from "../../helpers/account-stream-outage";
 import { saveSavfoxChannel, verifySavfoxListener } from "../../helpers/agent-sidecar-product-ui";
 import { accountRow, withDiscussionUsersPanel } from "../../helpers/product-locators";
-import { deviceAllocationCounts, deviceAddEvidence, deviceClaimEvidence, verifyDeviceAddReplay, verifyDeviceClaimReplay } from "../../helpers/sidecar-device-replay";
+import { deviceAllocationCounts, deviceAddEvidence, deviceClaimEvidence, deviceFoldPair, type DeviceFoldEntry, verifyDeviceAddReplay, verifyDeviceClaimReplay } from "../../helpers/sidecar-device-replay";
 import { publicScreenshot } from "../../helpers/screenshots";
 import { expectPlaintextMessage, renderedMessageId } from "../../helpers/message-evidence";
 import { openCardMembers } from "../../helpers/kanban-product-ui";
@@ -32,7 +32,6 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type {
   AccountId,
-  SidecarExchangeProjection,
   SidecarView,
 } from "../../helpers/generated/spec-wire-objects";
 import { colandBaseUrl } from "../../helpers/env";
@@ -703,16 +702,23 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         expect(device1Projection.responseOccurrences).toBe(1);
         expect(device2Projection.requestOccurrences).toBe(1);
         expect(device2Projection.responseOccurrences).toBe(1);
-        const device1Fold = await sidecarFoldProjection(
-          inkson,
-          jointRealm.realmId,
-          evidence.request_event_id,
-        );
-        const device2Fold = await sidecarFoldProjection(
-          secondController.page,
-          jointRealm.realmId,
-          evidence.request_event_id,
-        );
+        let pair: [DeviceFoldEntry, DeviceFoldEntry] | undefined;
+        await expect.poll(async () => {
+          const [first, second] = await Promise.all([
+            readSidecarFoldEvidence(inkson, jointRealm.realmId),
+            readSidecarFoldEvidence(secondCard.page(), jointRealm.realmId),
+          ]);
+          for (const fold of [first, second]) {
+            expect(fold.source_realm_id).toBe(jointRealm.realmId);
+            expect(fold.controller_account_id).toEqual(jointRealm.aliceSession.accountId);
+          }
+          const sample = deviceFoldPair(first.exchanges, second.exchanges,
+            evidence.request_event_id, evidence.response_event_id);
+          if (typeof sample === "string") return sample;
+          pair = sample;
+          return "same event set";
+        }, { timeout: 180_000, intervals: [500, 1_000, 2_000] }).toBe("same event set");
+        const [device1Fold, device2Fold] = pair!;
         // The canonical digest is the byte-identity claim; the checkpoint and the
         // full entry are compared as well so a digest that somehow matched a
         // different projection still fails.
@@ -1978,17 +1984,11 @@ async function sidecarEchoProjection(
 const SIDECAR_FOLD_EVIDENCE_HOOK = "__inkson_sidecar_fold_evidence_v1";
 const SIDECAR_FOLD_EVIDENCE_SCHEMA = "inkson.test.sidecar_fold_evidence.v1";
 
-type SidecarFoldEvidenceEntry = {
-  /// Canonical digest of `projection` — the byte-identity check.
-  projection_digest: string;
-  projection: SidecarExchangeProjection;
-};
-
 type SidecarFoldEvidence = {
   schema: string;
   controller_account_id: AccountId;
   source_realm_id: string;
-  exchanges: SidecarFoldEvidenceEntry[];
+  exchanges: DeviceFoldEntry[];
 };
 
 async function readSidecarFoldEvidence(
@@ -2025,8 +2025,8 @@ async function sidecarFoldProjection(
   page: Page,
   sourceRealmId: string,
   requestEventId: string,
-): Promise<SidecarFoldEvidenceEntry> {
-  let entry: SidecarFoldEvidenceEntry | undefined;
+): Promise<DeviceFoldEntry> {
+  let entry: DeviceFoldEntry | undefined;
   await expect
     .poll(
       async () => {

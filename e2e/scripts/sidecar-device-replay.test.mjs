@@ -1,7 +1,28 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { deviceAddEvidence, deviceClaimEvidence, verifyDeviceAddReplay, verifyDeviceClaimReplay } from "../helpers/sidecar-device-replay.ts";
+import { deviceAddEvidence, deviceClaimEvidence, deviceFoldPair, verifyDeviceAddReplay, verifyDeviceClaimReplay } from "../helpers/sidecar-device-replay.ts";
+
+test("two-device comparison waits only for the same contributing events and expected reply", () => {
+  const entry = (set, replies = ["reply"], digest = "projection") => ({
+    projection_digest: digest,
+    projection: {
+      private_request_event_id: "request", user_facing_response_event_ids: replies,
+      folded_checkpoint: { event_ids: ["head"], event_set_digest: set },
+    },
+  });
+  const pair = (first, second) => deviceFoldPair(first, second, "request", "reply");
+  const current = entry("a");
+  assert.equal(pair([], [current]), "request pending");
+  assert.equal(pair([entry("b")], [current]), "different event sets");
+  assert.equal(pair([entry("a", [])], [entry("a", [])]), "response pending");
+  assert.throws(() => pair([current, current], [current]), /Duplicate/);
+  assert.throws(() => pair([current], [entry("a", [])]), /disagree/);
+  const divergent = entry("a", ["reply"], "different");
+  // The strict byte comparisons in the live test must see this mismatch now.
+  assert.deepEqual(pair([current], [divergent]), [current, divergent]);
+  assert.deepEqual(pair([current], [current]), [current, current]);
+});
 
 // Exercise only the observer's comparisons. The live case obtains both signed
 // outcomes from the real Station and leaves signature verification to Inkson.

@@ -4,7 +4,35 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 import type { Request } from "./arkret-test";
-import type { SidecarView } from "./generated/spec-wire-objects";
+import type { SidecarExchangeProjection, SidecarView } from "./generated/spec-wire-objects";
+
+export type DeviceFoldEntry = {
+  projection_digest: string;
+  projection: SidecarExchangeProjection;
+};
+
+// A response can already be visible while one device still lacks a later
+// control event. Only the contributing Event set may be used as a read barrier.
+// Never poll away a disagreement in the projection of the same Events.
+export function deviceFoldPair(
+  first: DeviceFoldEntry[], second: DeviceFoldEntry[], requestId: string, responseId: string,
+): [DeviceFoldEntry, DeviceFoldEntry] | "request pending" | "response pending" | "different event sets" {
+  const select = (entries: DeviceFoldEntry[]) => {
+    const matches = entries.filter(e => e.projection.private_request_event_id === requestId);
+    if (matches.length > 1) throw new Error("Duplicate device exchange for the same request");
+    return matches[0];
+  };
+  const a = select(first), b = select(second);
+  if (!a || !b) return "request pending";
+  const left = a.projection.folded_checkpoint.event_set_digest;
+  const right = b.projection.folded_checkpoint.event_set_digest;
+  if (left !== right) return "different event sets";
+  const sawResponse = (entry: DeviceFoldEntry) =>
+    entry.projection.user_facing_response_event_ids.includes(responseId);
+  if (sawResponse(a) !== sawResponse(b)) throw new Error("Same Events disagree on the observed reply");
+  if (!sawResponse(a)) return "response pending";
+  return [a, b];
+}
 
 function hash(value: Buffer | string) {
   if (!Buffer.isBuffer(value) && typeof value !== "string") {
