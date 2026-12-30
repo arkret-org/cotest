@@ -45,12 +45,25 @@ pub fn actual_account_erasure_deployment(
     crate::harness::heap_future(|| actual_agent_deployment_configured(label, true, None, &[]))
 }
 
+const DEFAULT_ERASURE_WINDOW_MS: std::num::NonZeroU64 = std::num::NonZeroU64::new(100).unwrap();
+
 /// Use the issuer's real entry limit to exercise a continuation on a small cut.
 pub(crate) fn paged_account_erasure_deployment(
     label: &str,
     page_items: std::num::NonZeroUsize,
 ) -> impl std::future::Future<Output = Result<ActualAgentDeployment>> + '_ {
-    crate::harness::heap_future(|| deploy_agent(label, true, None, &[], None, Some(page_items)))
+    paged_account_erasure_deployment_with_window(label, page_items, DEFAULT_ERASURE_WINDOW_MS)
+}
+
+/// Give the native issuer time to serve an actual pre-deadline status read.
+pub(crate) fn paged_account_erasure_deployment_with_window(
+    label: &str,
+    page_items: std::num::NonZeroUsize,
+    window_ms: std::num::NonZeroU64,
+) -> impl std::future::Future<Output = Result<ActualAgentDeployment>> + '_ {
+    crate::harness::heap_future(|| {
+        deploy_agent(label, true, None, &[], None, Some((page_items, window_ms)))
+    })
 }
 
 pub(crate) async fn actual_agent_deployment_configured(
@@ -93,7 +106,7 @@ async fn deploy_agent(
     registration_burst: Option<u32>,
     extra_station_environment: &[(String, String)],
     historical_created_at: Option<arkret_canonical::Timestamp>,
-    erasure_status_page_items: Option<std::num::NonZeroUsize>,
+    erasure_status_policy: Option<(std::num::NonZeroUsize, std::num::NonZeroU64)>,
 ) -> Result<ActualAgentDeployment> {
     let mut port = reserve_port()?;
     let email_base = format!("http://127.0.0.1:{}", port.port());
@@ -196,8 +209,9 @@ async fn deploy_agent(
             "actual Coauth Arkret policy configuration is missing"
         );
         config["arkret"]["erasure_request_max_auth_age"] = json!(300);
-        config["arkret"]["erasure_propagation_window_ms"] = json!(100);
-        if let Some(items) = erasure_status_page_items {
+        let window = erasure_status_policy.map_or(DEFAULT_ERASURE_WINDOW_MS, |(_, window)| window);
+        config["arkret"]["erasure_propagation_window_ms"] = json!(window);
+        if let Some((items, _)) = erasure_status_policy {
             config["arkret"]["erasure_status_page_items"] = json!(items);
         }
     }

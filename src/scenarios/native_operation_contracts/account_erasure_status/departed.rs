@@ -16,6 +16,9 @@ use crate::scenarios::_helpers::native_issuer_binding;
 use crate::scenarios::human_device_producer_live as live;
 use crate::scenarios::native_operation_contracts::session_grants;
 
+mod inflight;
+pub use inflight::inflight_peer_status;
+
 const RESOLVE: &str = "ak.peer.account_status.read.resolve.v1";
 const SUBMIT: &str = "ak.peer.erasure_receipt.command.submit.v1";
 
@@ -207,6 +210,63 @@ async fn resolution(deployment: &Deployment) -> Result<AuthenticatedServiceResol
     Ok(serde_json::from_value(binding["resolution"].clone())?)
 }
 
+async fn verify_status_chain(
+    home: &Deployment,
+    peer: &Deployment,
+    ledger: &[AccountStatusRecord],
+    issuer: &AuthenticatedServiceResolution,
+    receiver: &AuthenticatedServiceResolution,
+) -> Result<()> {
+    let terminal = ledger.last().context("missing terminal")?;
+    let mut request = first_request(home);
+    // Confirm durable automatic publication before directing any manual
+    // historical reads. The harness never inserts or republishes an ancestor.
+    receipts::verified_receiver_trigger(peer, terminal, receiver).await?;
+    let mut previous: Option<AccountStatusRecord> = None;
+    for row in ledger {
+        let page = read(home, peer, &request).await?;
+        page.validate_for_erasure(&request, terminal)?;
+        let [record] = page.records.as_slice() else {
+            anyhow::bail!("expected one signed record per bounded page")
+        };
+        ensure!(
+            record == row
+                && record.principal_control_realm_id == terminal.principal_control_realm_id
+        );
+        if let Some(prior) = &previous {
+            ensure!(
+                record.previous_account_status_record_id.as_ref()
+                    == Some(&prior.account_status_record_id)
+                    && record.binding_revision >= prior.binding_revision
+                    && !prior.status.is_terminal()
+                    && prior.status.can_transition_to(record.status),
+                "broken inter-page predecessor chain"
+            );
+        }
+        transport::verify_object_signature(
+            issuer,
+            &record.proof.verification_method,
+            record.issued_at,
+            &record.canonical_proof_binding_bytes()?,
+            record
+                .proof
+                .signature
+                .as_deref()
+                .context("unsigned status record")?,
+        )?;
+        receipts::verified_receiver_trigger(peer, record, receiver).await?;
+        previous = Some(record.clone());
+        request.from_status_sequence = page
+            .next_status_sequence
+            .unwrap_or(terminal.status_sequence + 1);
+    }
+    ensure!(previous.as_ref() == Some(terminal));
+    let beyond = read(home, peer, &request).await?;
+    beyond.validate_for_erasure(&request, terminal)?;
+    ensure!(beyond.records.is_empty() && !beyond.has_more);
+    Ok(())
+}
+
 async fn exercise() -> Result<()> {
     let mut home =
         crate::harness::deployment::actual_account_erasure_deployment("departed-home").await?;
@@ -220,7 +280,7 @@ async fn exercise() -> Result<()> {
         .await?;
     let issuer = resolution(&home).await?;
     let receiver = resolution(&peer).await?;
-    let mut request = first_request(&home);
+    let request = first_request(&home);
     let unrelated = hidden(&home, &peer, &request).await?;
     let active = heap_future(|| leave(&home, &peer)).await?;
     ensure!(
@@ -257,51 +317,7 @@ async fn exercise() -> Result<()> {
         &seal.manifest.canonical_proof_input()?,
         &seal.manifest.proof.signature,
     )?;
-    // Confirm durable automatic publication before directing any manual
-    // historical reads. The harness never inserts or republishes an ancestor.
-    receipts::verified_receiver_trigger(&peer, terminal, &receiver).await?;
-    let mut previous: Option<AccountStatusRecord> = None;
-    for row in &ledger {
-        let page = read(&home, &peer, &request).await?;
-        page.validate_for_erasure(&request, terminal)?;
-        let [record] = page.records.as_slice() else {
-            anyhow::bail!("expected one signed record per bounded page")
-        };
-        ensure!(
-            record == row
-                && record.principal_control_realm_id == terminal.principal_control_realm_id
-        );
-        if let Some(prior) = &previous {
-            ensure!(
-                record.previous_account_status_record_id.as_ref()
-                    == Some(&prior.account_status_record_id)
-                    && record.binding_revision >= prior.binding_revision
-                    && !prior.status.is_terminal()
-                    && prior.status.can_transition_to(record.status),
-                "broken inter-page predecessor chain"
-            );
-        }
-        transport::verify_object_signature(
-            &issuer,
-            &record.proof.verification_method,
-            record.issued_at,
-            &record.canonical_proof_binding_bytes()?,
-            record
-                .proof
-                .signature
-                .as_deref()
-                .context("unsigned status record")?,
-        )?;
-        receipts::verified_receiver_trigger(&peer, record, &receiver).await?;
-        previous = Some(record.clone());
-        request.from_status_sequence = page
-            .next_status_sequence
-            .unwrap_or(terminal.status_sequence + 1);
-    }
-    ensure!(previous.as_ref() == Some(terminal));
-    let beyond = read(&home, &peer, &request).await?;
-    beyond.validate_for_erasure(&request, terminal)?;
-    ensure!(beyond.records.is_empty() && !beyond.has_more);
+    heap_future(|| verify_status_chain(&home, &peer, &ledger, &issuer, &receiver)).await?;
     let mut alternate = first_request(&home);
     alternate.account_id.station_id = receiver.service_id.clone();
     ensure!(hidden(&home, &peer, &alternate).await? == unrelated);
