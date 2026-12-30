@@ -1,3 +1,4 @@
+import { searchReminderHandler } from "./local-search";
 import { ensurePermissionEditorOpen, submitGrantInEditor } from "./permission-editor";
 import { clickEnabledButton } from "./button-activation";
 import { caseMap, registerCaseCleanup } from "./case-state.ts";
@@ -640,7 +641,9 @@ export class JointUserPage {
             `${modalTestId} appeared; refusing an undeclared passive prompt dismissal`,
           );
         }
-        await button.click();
+        const postpone = searchReminderHandler(this.page, dialogName);
+        if (postpone) await postpone();
+        else await button.click();
         await expect(dialog).toBeHidden({
           timeout: 10_000,
         });

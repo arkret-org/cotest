@@ -30,10 +30,21 @@ type Cut = AdmissionCut & { members: Set<string> };
 
 
 async function admitted(page: Page, kind: string, realm: string, action: () => Promise<unknown>) {
-  const pending = page.waitForResponse(response => response.request().method() === "POST"
-    && new URL(response.url()).pathname === "/_arkret/self/events"
-    && decodeIngressEvents(response.request().postData()).some(event => event.kind === kind && eventIsInRealm(event, realm)),
-  { timeout: 240_000 });
+  let signedDigest: string | undefined;
+  const pending = page.waitForResponse(async response => {
+    const request = response.request();
+    if (request.method() !== "POST" || new URL(response.url()).pathname !== "/_arkret/self/events") return false;
+    const event = decodeIngressEvents(request.postData()).find(event => event.kind === kind && eventIsInRealm(event, realm));
+    if (!event) return false;
+    const digest = createHash("sha256").update(canonicalJson(event)).digest("hex");
+    signedDigest ??= digest;
+    expect(digest, "a retry must keep the original signed Event").toBe(signedDigest);
+    if (response.status() !== 503) return true;
+    // Observe the product's own exact replay. A transient response is
+    // neither acceptance nor permission to reissue the UI command.
+    const problem = await response.json();
+    return wireErrCode(problem) !== "temporarily_unavailable" || problem.recovery_class !== "retry_exact_backoff";
+  }, { timeout: 240_000 });
   const [response] = await Promise.all([pending, action()]);
   const outcome = await response.json();
   expect(response.status(), `${kind} refusal=${wireErrCode(outcome) || "none"}`).toBe(200);
@@ -226,12 +237,25 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     await carol.page.gotoTimelineRealm(realm);
     checkpoint("auditor creates an independent encrypted audit Realm at Station three");
 
+    await bob.page.page.bringToFront();
+    if (admission === "late-welcome") {
+      // After the first outage the current document may stay on canonical
+      // HTTP (websocket-binding §8). The three deliveries above prove live
+      // catch-up. Start the separate socket outage with a fresh transport.
+      await bob.page.page.reload({ waitUntil: "domcontentloaded" });
+      await bob.page.expectTimelineEventVisible(kickoff, 120_000);
+      await expect(bob.page.page.locator(".chat-panel.initial-sync-complete")).toBeVisible({ timeout: 120_000 });
+      await expect(bob.page.page.locator(".connection-status .status-label")).toHaveText("Online", { timeout: 120_000 });
+      // A readable history does not establish a current MLS authoring cut.
+      // Prove that the restored sender can still write before cutting HTTP.
+      const ready = `Logistics verifies dispatch readiness after recovery. ${stamp}`;
+      await observedDelivery(bob, flows, realm, ready);
+      await bob.page.waitForTimelineEventSettled(ready, 120_000);
+      checkpoint("restored logistics can author an encrypted report before the independent offline test");
+    }
     const beforeOffline = bobMessages.length;
     const queued = `Offline logistics report: truck 2 loaded and awaiting dispatch. ${stamp}`;
     const missed = `Coordinator update during logistics outage: use gate B. ${stamp}`;
-    // The late-Welcome path already cut one connection. Require a live
-    // replacement before injecting the next outage, even after backgrounding.
-    await bob.page.page.bringToFront();
     await expect.poll(() => outage!.stats().active_sockets, {
       timeout: 120_000, message: "logistics has an active WebSocket before the report outage",
     }).toBeGreaterThan(0);
@@ -239,7 +263,6 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
       const retiredBefore = outage!.stats().retired_sockets;
       await outage!.disconnect();
       expect(outage!.stats().retired_sockets, "this outage retires its established WebSockets too").toBeGreaterThan(retiredBefore);
-      await bob.page.page.bringToFront();
       await bob.page.page.locator(".chat-input").fill(queued);
       await submitOrdinaryComposerDraft(bob.page.page, queued);
       await expect(bob.page.page.locator(".chat-input")).toHaveValue("");

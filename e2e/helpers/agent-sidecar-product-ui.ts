@@ -232,7 +232,12 @@ export async function authorizeSavfoxRuntime(
   await expect(importForm.getByRole("checkbox", { checked: true })).toHaveCount(0);
   for (const name of capabilities) {
     const option = importForm.getByRole("checkbox", { name, exact: true });
-    await option.check();
+    // The controller view can reflow as verification completes. Use the
+    // focused checkbox and verify each explicit choice before continuing.
+    await expect(option).toBeVisible();
+    await expect(option).toBeEnabled();
+    await expect(option).not.toBeChecked();
+    await option.press("Space");
     await expect(option).toBeChecked();
   }
   await expect(importForm.getByRole("checkbox", { checked: true })).toHaveCount(capabilities.length);

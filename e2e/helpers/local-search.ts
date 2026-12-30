@@ -1,5 +1,13 @@
 import { errors, expect, type Page } from "@playwright/test";
 
+// The page's locator handler must own the click even when navigation
+// explicitly dismisses the same reminder.
+const reminderHandlers = new WeakMap<Page, Map<string, () => Promise<void>>>();
+
+export function searchReminderHandler(page: Page, dialogName: string) {
+  return reminderHandlers.get(page)?.get(dialogName);
+}
+
 // Search fixtures may keep encryption keys unavailable. Postpone only these
 // ordinary prompts; leave foreground security workflows and all keys intact.
 export async function postponeSearchEncryptionPrompts(
@@ -97,6 +105,7 @@ export async function postponeSearchEncryptionPrompts(
   };
   // A covered reminder must not hold up the foreground security workflow.
   await installHandlers();
+  reminderHandlers.set(page, new Map(prompts.map(([name]) => [name, postpone])));
   await postpone();
   return postpone;
 }

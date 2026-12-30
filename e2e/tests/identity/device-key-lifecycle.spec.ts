@@ -596,6 +596,11 @@ async function assertCardDescription(
   );
   await expect(page.locator(".card-detail-body-locked")).toHaveCount(0);
   await page.locator(".card-detail-close-button").click();
+  // Closing details replaces the route. Finish that transition before
+  // opening chat so the board cannot supersede the post-login send.
+  await expect(page.locator(".card-detail-modal")).toHaveCount(0);
+  await expect(page).toHaveURL(url =>
+    decodeURIComponent(url.pathname) === `/kanban/${realmId}/board/${boardId}` && !url.search);
 }
 
 async function dismissBlockingEncryptedPrompts(

@@ -82,7 +82,13 @@ test("@fully-implemented Realm owner changes title and summary, then explicitly 
       summary,
     );
 
-    await profile.locator(".realm-summary-input").locator("input, textarea").fill("");
+    // The cached profile can appear before the current projection is ready.
+    // Edit the accepted revision and check the control before submitting it.
+    await expect(profile.locator(".update-metadata-button")).toBeEnabled({ timeout: 90_000 });
+    const summaryInput = profile.locator(".realm-summary-input").locator("input, textarea");
+    await expect(summaryInput).toHaveValue(summary);
+    await summaryInput.clear();
+    await expect(summaryInput).toHaveValue("");
     const cleared = await saveProfile();
     expect(cleared.payload.expected_commit_id === written.commitId,
       "clearing summary replaces the accepted profile revision").toBe(true);
