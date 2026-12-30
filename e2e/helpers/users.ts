@@ -1,4 +1,5 @@
 import { ensurePermissionEditorOpen, submitGrantInEditor } from "./permission-editor";
+import { clickEnabledButton } from "./button-activation";
 import { caseMap, registerCaseCleanup } from "./case-state.ts";
 import { optionalProbe, requireTransientProbeError } from "./optional-probe.ts";
 import fs from "node:fs";
@@ -1133,7 +1134,9 @@ export class JointUserPage {
     // rather than unbounded back/forward waits immediately after the wizard's
     // Open Realm link has replaced its own browser-history entry.
     const membersPath = `/realms/${realmId}/members`;
+    await this.page.bringToFront();
     await this.gotoRealmAdminSection(realmId, "members");
+    await this.dismissPassiveBlockingPrompts(false);
     await expect
       .poll(() => decodeURIComponent(new URL(this.page.url()).pathname), { timeout: 30_000 })
       .toBe(membersPath);
@@ -1144,16 +1147,17 @@ export class JointUserPage {
     // The dialog recenters when the asynchronous contact list is populated.
     // Let it settle before pressing Send once, and keep the receipt assertion below.
     await expect(invite.locator(".invite-contacts-status")).toHaveText("", { timeout: 30_000 });
-    const target = invite.locator(".invite-target-input :is(input,textarea)");
+    const inputSelector = ".invite-target-input :is(input,textarea)";
+    const target = invite.locator(inputSelector);
     await target.fill(targetInput);
     await expect.poll(async () => await target.inputValue() === targetInput,
       { message: "invite target input must preserve the exact private material" }).toBe(true);
-    // Contact rows can still move the modal between pointer down and up.
-    // Activate the real button once and require its command receipt.
-    await this.page.bringToFront();
-    const send = invite.locator(".send-invite-button");
-    await expect(send).toBeEnabled();
-    await send.press("Enter");
+    // A changing contact list or Realm readiness can interrupt the first
+    // pointer gesture. A delivered activation must never be sent twice.
+    await clickEnabledButton(invite, ".send-invite-button", {
+      action: "send invitation", owner: "invitation dialog",
+      draft: { selector: inputSelector, value: targetInput },
+    });
     const status = members.locator(".member-command-status");
     const displayLabel = expectedDisplayLabel ?? targetId;
     const expected =

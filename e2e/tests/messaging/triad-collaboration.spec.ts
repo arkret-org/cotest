@@ -5,6 +5,7 @@
 //   - models/strand-and-message.md §8, §8.4, §8.5
 
 import { expect, test } from "../../helpers/arkret-test";
+import { clickEnabledButton } from "../../helpers/button-activation";
 import type { Response } from "@playwright/test";
 import {
   createRealmViaApi,
@@ -266,16 +267,17 @@ test.describe("single-server triad collaboration", () => {
 
       await bobPage.acceptInvite(realmId);
       await bobPage.gotoTimelineRealm(realmId);
+      await bobPage.page.bringToFront();
       await bobPage.page.getByRole("textbox", { name: "Message", exact: true }).fill(refusedBody);
-      await expect(bobPage.page.locator(".send-chat-button")).toBeEnabled({
-        timeout: 90_000,
+      await clickEnabledButton(bobPage.page.locator(".chat-composer"), ".send-chat-button", {
+        action: "send before grant", owner: "chat composer", timeout: 90_000,
+        draft: { selector: ".chat-input", value: refusedBody },
       });
-      await bobPage.page.locator(".send-chat-button").click();
       const refusedEvent = bobPage.timelineEvent(refusedBody);
       await expect(refusedEvent.locator(".message-send-status")).toHaveClass(/\bis-failed\b/, { timeout: 90_000 });
       await expect(bobPage.page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(refusedBody);
-      // This helper performs a full document navigation, retaining only the
-      // durable account store rather than the optimistic component state.
+      // Route selection alone reuses the optimistic component state.
+      await bobPage.page.reload({ waitUntil: "domcontentloaded" });
       await bobPage.gotoTimelineRealm(realmId);
       await expect(refusedEvent.locator(".message-send-status")).toHaveClass(/\bis-failed\b/, { timeout: 90_000 });
       await expect(refusedEvent.locator(".message-send-status.is-pending")).toHaveCount(0);

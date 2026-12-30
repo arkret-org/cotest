@@ -67,6 +67,42 @@ test("continuous denial remains a failure with no activation", async () => {
   });
 });
 
+test("an interrupted gesture cannot submit a different draft on the same form", async () => {
+  await fixture(async (page, form) => {
+    await form.evaluate(form => {
+      form.insertAdjacentHTML("afterbegin", '<input value="original">');
+      form.querySelector("button").addEventListener("pointerdown", event => {
+        event.currentTarget.disabled = true;
+        form.querySelector("input").value = "replacement";
+        setTimeout(() => { form.querySelector("button").disabled = false; }, 50);
+      }, { once: true });
+    });
+    await assert.rejects(clickEnabledButton(form, "button", {
+      action: "send", owner: "composer", timeout: 3_000,
+      draft: { selector: "input", value: "original" },
+    }), /draft changed/);
+    assert.equal(await page.evaluate(() => window.activations), 0);
+  });
+});
+
+test("a retained draft after refusal is never activated twice", async () => {
+  await fixture(async (page, form) => {
+    await form.evaluate(form => {
+      form.insertAdjacentHTML("afterbegin", '<textarea>original</textarea>');
+      form.querySelector("button").addEventListener("pointerdown", event => {
+        event.currentTarget.disabled = true;
+        setTimeout(() => { form.querySelector("button").disabled = false; }, 100);
+      }, { once: true });
+    });
+    await clickEnabledButton(form, "button", {
+      action: "send", owner: "composer", timeout: 3_000,
+      draft: { selector: "textarea", value: "original" },
+    });
+    assert.equal(await page.evaluate(() => window.activations), 1);
+    assert.equal(await form.locator("textarea").inputValue(), "original");
+  });
+});
+
 test("a replacement editor never receives the previous editor's Save", async () => {
   await fixture(async (page, form) => {
     await page.evaluate(() => {

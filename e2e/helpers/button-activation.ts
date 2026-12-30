@@ -1,4 +1,4 @@
-import { expect, type Locator } from "@playwright/test";
+import { type Locator } from "@playwright/test";
 
 // A readiness update can disable a control between Playwright's actionability
 // check and pointerdown. Retry only an activation the browser never delivered.
@@ -7,7 +7,10 @@ import { expect, type Locator } from "@playwright/test";
 export async function clickEnabledButton(
   form: Locator,
   selector: string,
-  options: { action: string; owner: string; timeout?: number },
+  options: {
+    action: string; owner: string; timeout?: number;
+    draft?: { selector: string; value: string };
+  },
 ): Promise<void> {
   const timeout = options.timeout ?? 30_000;
   const owner = await form.elementHandle({ timeout });
@@ -37,13 +40,21 @@ export async function clickEnabledButton(
       const button = await owner.$(selector);
       if (!button) throw new Error(`original ${options.owner} has no ${options.action} control`);
       try {
-        await expect.poll(() => button.isEnabled(), {
-          timeout: Math.max(1, Math.min(1_000, deadline - Date.now())),
-        }).toBe(true);
-        await button.click({ timeout: Math.max(1, Math.min(1_000, deadline - Date.now())) });
-      } catch (error) {
-        if (await observed.evaluate(state => state.activated)) return;
-        if (Date.now() >= deadline) throw error;
+        if (options.draft && !await owner.evaluate((element, draft) => {
+          const fields = element.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(draft.selector);
+          return fields.length === 1 && fields[0]?.value === draft.value;
+        }, options.draft)) {
+          throw new Error(`${options.action} draft changed before activation`);
+        }
+        if (await button.isEnabled()) {
+          if (await observed.evaluate(state => state.activated)) return;
+          try {
+            await button.click({ timeout: Math.max(1, Math.min(1_000, deadline - Date.now())) });
+          } catch (error) {
+            if (await observed.evaluate(state => state.activated)) return;
+            if (Date.now() >= deadline) throw error;
+          }
+        }
       } finally {
         await button.dispose();
       }
