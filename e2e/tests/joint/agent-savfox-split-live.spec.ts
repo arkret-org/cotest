@@ -1067,8 +1067,15 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           firstPairing.agentId,
           privacyPrompt,
         );
-        // The browser must independently install the new epoch and
-        // authenticate the live private audience before Send can open.
+        // The old single-reader session can still display E2EE and allow
+        // Send while the station has already installed the second reader.
+        // Check the effective audience rendered by this private draft.
+        const approvedReaders = [firstPairing.agentId, unaddressedAgent.agentId]
+          .map(agent => JSON.stringify(accountActorId(agent).account_id))
+          .sort().join(", ");
+        const actualReaders = privacyCard.locator(".sidecar-actual-readers");
+        await expect(actualReaders).toBeVisible({ timeout: 180_000 });
+        await expect(actualReaders).toContainText(approvedReaders, { timeout: 180_000 });
         await expect(privacyCard.locator(".send-chat-button")).toBeEnabled({
           timeout: 180_000,
         });
@@ -1089,6 +1096,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         await expect(privacyCard.locator(".send-chat-button")).toBeEnabled({
           timeout: 30_000,
         });
+        await expect(actualReaders).toContainText(approvedReaders);
         const privacyPongs = privacyCard
           .locator(".content-block-text")
           .filter({ hasText: /^pong(?:\r?\n|$)/ });
