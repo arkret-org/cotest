@@ -9,7 +9,7 @@ mod receipts;
 mod transport;
 mod uploads;
 
-pub use departed::inflight_peer_status;
+pub use departed::{inflight_peer_status, retained_peer_status};
 
 use super::*;
 use crate::harness::{expect_json, expect_response};

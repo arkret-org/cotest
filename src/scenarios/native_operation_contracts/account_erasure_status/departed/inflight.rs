@@ -1,6 +1,6 @@
 //! The home registers a real outbound audience. The relay loses the only
 //! preview before admission, so the peer has no business or status history.
-use arkret_models_kernel::governance::erasure::ErasureAttemptOutcome;
+use arkret_models_kernel::governance::erasure::{ErasureAttemptOutcome, ErasureStorageBoundary};
 use arkret_models_kernel::governance::realm_join_intake::{
     AuthorityLocatorSource, RealmJoinCandidate, RealmJoinCandidateServiceKind, RealmJoinTarget,
     SelfRealmJoinPreviewRequestBody,
@@ -16,9 +16,23 @@ const FEEDBACK: &str = "/_arkret/peer/erasure-receipts";
 const WINDOW_MS: u64 = 30_000;
 const PREVIEW: &str = "/_arkret/peer/realm-joins/preview";
 
+#[derive(Clone, Copy, PartialEq)]
+enum Inventory {
+    Empty,
+    HeldBlob,
+}
+
 pub async fn inflight_peer_status() -> Result<()> {
+    observed_status(Inventory::Empty).await
+}
+
+pub async fn retained_peer_status() -> Result<()> {
+    observed_status(Inventory::HeldBlob).await
+}
+
+async fn observed_status(inventory: Inventory) -> Result<()> {
     validate_registered_schema_bindings()?;
-    let (result, observations) = observe(heap_future(exercise)).await;
+    let (result, observations) = observe(heap_future(|| exercise(inventory))).await;
     result?;
     validate_registered_exchange_schemas(&observations, &[STATUS, RESOLVE, SUBMIT])?;
     for exchange in &observations.exchanges {
@@ -71,6 +85,8 @@ async fn issued_original(
     let receiver = feedback::database(peer)?;
     let trigger = terminal.account_status_record_id.to_string();
     let issuer = peer.station.service_id().to_string();
+    let has_hold = held.package.receipt.outcome == ErasureAttemptOutcome::BlockedByLegalHold;
+    let owner = arkret_wire::ActorId::account(terminal.account_id.clone()).to_string();
     let original = tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db = postgres::Client::connect(&receiver, postgres::NoTls)?;
         // Select by issuer and trigger, not by the expected receipt ID. Any
@@ -86,10 +102,17 @@ async fn issued_original(
              AND response_body#>>'{package,issuer_id}'=$2",
             &[&trigger, &issuer],
         )?;
-        ensure!(
-            !row.get::<_, bool>(1),
-            "an empty proof also caused a physical deletion job"
-        );
+        ensure!(row.get::<_,bool>(1)==has_hold,"execution custody differs from the receiver inventory");
+        if has_hold {
+            let retained:bool=db.query_one("SELECT EXISTS(SELECT 1 FROM blobs WHERE uploaded_by=$2 AND id='retained-peer-blob' AND legal_hold)
+                AND (SELECT COUNT(*) FROM idempotency_keys WHERE response_body->>'triggering_status_record_id'=$1
+                     AND response_body ? 'storage_boundary')=1
+                AND EXISTS(SELECT 1 FROM idempotency_keys WHERE idempotency_key=$1||':blob_store:intent'
+                     AND response_body->>'storage_boundary'='blob_store' AND response_body->>'state'='pending')
+                AND EXISTS(SELECT 1 FROM idempotency_keys WHERE idempotency_key=$1||':legal_holds'
+                     AND response_body->'boundaries'=jsonb_build_array('blob_store'::text))",&[&trigger,&owner])?.get(0);
+            ensure!(retained,"held Blob, frozen inventory or execution intent changed");
+        }
         Ok(row.get(0))
     })
     .await??;
@@ -108,7 +131,7 @@ async fn issued_original(
             && body["package"] == json!(held.package)
             && body["acceptance"] == json!({"status":"accepted","receipt_id":receipt.receipt_id})
             && body["authorized_requester_id"] == json!(terminal.account_authority_id),
-        "empty proof custody differs from the signed outbox original"
+        "issuer custody differs from the signed outbox original"
     );
     Ok(original)
 }
@@ -242,7 +265,20 @@ fn check_submissions(relay: &ServiceRouteRelay, home: &Deployment, expected: usi
     Ok(())
 }
 
-async fn exercise() -> Result<()> {
+// The protocol does not provide a peer hold command. Supply the local
+// storage precondition only. Neither an intent nor any proof is seeded.
+async fn retain_blob(home: &Deployment, peer: &Deployment) -> Result<()> {
+    let database = feedback::database(peer)?;
+    let actor = arkret_wire::ActorId::account(home.account.clone()).to_string();
+    tokio::task::spawn_blocking(move || ->Result<()>{
+        let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
+        ensure!(db.execute("INSERT INTO blobs(id,sha256,media_type,uploaded_by,size_bytes,storage_backend,storage_key,legal_hold,visibility)
+            VALUES('retained-peer-blob',repeat('a',64),'application/octet-stream',$1,2,'local','retained-peer-key',TRUE,'actor_private')",&[&actor])?==1);
+        Ok(())
+    }).await?
+}
+
+async fn exercise(inventory: Inventory) -> Result<()> {
     let mut home = crate::harness::deployment::paged_account_erasure_deployment_with_window(
         "inflight-home",
         std::num::NonZeroUsize::new(2).unwrap(),
@@ -271,6 +307,9 @@ async fn exercise() -> Result<()> {
     let unrelated = hidden(&home, &peer, &request).await?;
     heap_future(|| miss_preview(&home, &peer, &relay)).await?;
     ensure!(hidden(&home, &peer, &request).await? == unrelated);
+    if inventory == Inventory::HeldBlob {
+        retain_blob(&home, &peer).await?;
+    }
     feedback::defer_delivery(&peer).await?;
     let cut = heap_future(|| erase(&home)).await?;
     cut.seal.validate()?;
@@ -316,17 +355,35 @@ async fn exercise() -> Result<()> {
     let routes = feedback::routes(&home, &peer, &cut.primary, &held).await?;
     check_submissions(&origin_relay, &home, 0)?;
     ensure!(feedback::origin_rows(&home, &held).await? == json!([]));
-    let empty = &held.package.receipt;
-    ensure!(
-        empty.outcome == ErasureAttemptOutcome::NoApplicableBoundaries
-            && empty.scope.is_none()
-            && empty.applicable_storage_boundaries.is_empty()
-            && empty.erased_classes.is_none()
-            && empty.supersedes_receipt_id.is_none()
-            && empty.legal_hold_ref.is_none()
-            && empty.verification_linkage.is_none(),
-        "the receiver issued an execution receipt for an undelivered preview"
-    );
+    let proof = &held.package.receipt;
+    ensure!(proof.supersedes_receipt_id.is_none() && proof.verification_linkage.is_none());
+    match inventory {
+        Inventory::Empty => ensure!(
+            proof.outcome == ErasureAttemptOutcome::NoApplicableBoundaries
+                && proof.scope.is_none()
+                && proof.applicable_storage_boundaries.is_empty()
+                && proof.erased_classes.is_none()
+                && proof.legal_hold_ref.is_none(),
+            "the receiver issued an execution receipt for an undelivered preview"
+        ),
+        Inventory::HeldBlob => {
+            ensure!(
+                proof.outcome == ErasureAttemptOutcome::BlockedByLegalHold
+                    && proof
+                        .scope
+                        .as_ref()
+                        .is_some_and(|s| s.storage_boundary == ErasureStorageBoundary::BlobStore)
+                    && proof.applicable_storage_boundaries == [ErasureStorageBoundary::BlobStore]
+                    && proof.erased_classes.as_ref().is_some_and(Vec::is_empty)
+                    && proof
+                        .legal_hold_ref
+                        .as_ref()
+                        .is_some_and(|r| r.starts_with("sha256:")),
+                "receiver failed to disclose a blocked Blob boundary"
+            );
+            ensure!(!serde_json::to_string(proof)?.contains("retained-peer-"));
+        }
+    }
     let original = issued_original(&peer, terminal, &held).await?;
     // The durable deferral remains in force while the process is down and
     // through cold startup. Only the new process may send the original.
@@ -350,14 +407,23 @@ async fn exercise() -> Result<()> {
     ensure!(held == delivered);
     check_submissions(&origin_relay, &home, 1)?;
     let complete = heap_future(|| holder_status(&home, &cut, &histories)).await?;
-    ensure!(
-        complete.feedback_complete()
-            && complete.is_complete()
-            && complete.status().erasure_state == ErasureState::Completed
-            && complete.status().receipts.len() == 2
-            && complete.empty_peer_proofs().eq(std::iter::once(empty)),
-        "the holder did not receive the unique signed empty proof after the deadline"
-    );
+    ensure!(complete.feedback_complete() && complete.status().receipts.len() == 2);
+    match inventory {
+        Inventory::Empty => ensure!(
+            complete.is_complete()
+                && complete.status().erasure_state == ErasureState::Completed
+                && complete.empty_peer_proofs().eq(std::iter::once(proof))
+                && complete.legal_holds().next().is_none(),
+            "the holder did not receive the unique signed empty proof after the deadline"
+        ),
+        Inventory::HeldBlob => ensure!(
+            !complete.is_complete()
+                && complete.status().erasure_state == ErasureState::ErasurePending
+                && complete.empty_peer_proofs().next().is_none()
+                && complete.legal_holds().eq(std::iter::once(proof)),
+            "the holder conflated blocked erasure with absent feedback or completion"
+        ),
+    }
     let accepted = heap_future(|| feedback::replay(&home, &peer, &delivered)).await?;
     check_submissions(&origin_relay, &home, 3)?;
     heap_future(|| restart(&mut peer)).await?;
@@ -369,8 +435,12 @@ async fn exercise() -> Result<()> {
     ensure!(issued_original(&peer, terminal, &held).await? == original);
     check_submissions(&origin_relay, &home, 5)?;
     ensure!(relay.forwarded_requests(&peer.station, PREVIEW)? == 0);
+    let result = match inventory {
+        Inventory::Empty => "late_verified_empty",
+        Inventory::HeldBlob => "late_verified_hold",
+    };
     println!(
-        "[erasure-empty] preview_forwarded=0 backfilled={} missing_before_deadline=1 missing_after_deadline=1 held_over_restart=1 late_verified_empty=1 worker_sends=1 explicit_replays=4 duplicate_outbox=0 holder_pages=2",
+        "[erasure-feedback] preview_forwarded=0 backfilled={} missing_before_deadline=1 missing_after_deadline=1 held_over_restart=1 {result}=1 worker_sends=1 explicit_replays=4 duplicate_outbox=0 holder_pages=2",
         cut.ledger.len()
     );
     Ok(())
