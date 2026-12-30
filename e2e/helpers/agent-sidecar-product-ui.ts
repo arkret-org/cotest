@@ -212,6 +212,12 @@ export async function authorizeSavfoxRuntime(
   await expect(toggle).toBeVisible();
   await expect(toggle).toBeEnabled();
   const importForm = inkson.locator(".agent-key-import-form");
+  const approved = inkson.locator(".agent-runtime-connection");
+  if (previous) {
+    // A cold directory refresh can replace the key section. Bind the exact
+    // incumbent before selecting scopes, then recheck it with the export.
+    await expect(approved).toContainText(previous.authorized_event_id, { timeout: 90_000 });
+  }
   // Replacement can leave the previous export mounted until the refreshed
   // directory arrives. Close that form before requesting a fresh key.
   if (previous && await importForm.isVisible()) {
@@ -244,7 +250,6 @@ export async function authorizeSavfoxRuntime(
   const {controller_device_generation, key_id, proposed_key_scope, ...connectionTarget}=config;
   expect(controller_device_generation).toBeGreaterThan(0);
   expect(key_id).toMatch(/^agent-key-/);
-  const approved = inkson.locator(".agent-runtime-connection");
   if (previous) {
     await expect(approved).toContainText(previous.authorized_event_id, { timeout: 90_000 });
     expect(JSON.parse(await approved.innerText())).toEqual({

@@ -61,6 +61,8 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
     await controller.locator(".agent-admin-row").filter({ hasText: slug }).click();
     const newGateway = await context.newPage();
     await openSavfoxArkretChannel(newGateway, newBase!, newToken!);
+    await controller.bringToFront();
+    await jointUsers.alicePage.dismissPassiveBlockingPrompts(false);
     const replacement = await pairManagedSavfoxAgent(controller, newGateway, first, previous);
     const agent = accountActorId(first.agentId, undefined, jointUsers.aliceSession.accountId.station_id);
     await expect.poll(async () => {
