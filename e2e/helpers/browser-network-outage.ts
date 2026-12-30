@@ -54,8 +54,13 @@ export async function prepareBrowserNetworkOutage(page: Page) {
     async disconnect() {
       if (offline) throw new Error("browser is already offline");
       offline = true;
-      await page.context().setOffline(true);
-      await Promise.all([...connections].map(connection => connection.retire()));
+      // Closing the network can itself fire onClose. Retire the sockets
+      // present at the cut before those callbacks can remove them.
+      const active = [...connections];
+      await Promise.all([
+        page.context().setOffline(true),
+        ...active.map(connection => connection.retire()),
+      ]);
     },
     async reconnect() {
       offline = false;

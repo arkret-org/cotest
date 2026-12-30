@@ -229,6 +229,12 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     const beforeOffline = bobMessages.length;
     const queued = `Offline logistics report: truck 2 loaded and awaiting dispatch. ${stamp}`;
     const missed = `Coordinator update during logistics outage: use gate B. ${stamp}`;
+    // The late-Welcome path already cut one connection. Require a live
+    // replacement before injecting the next outage, even after backgrounding.
+    await bob.page.page.bringToFront();
+    await expect.poll(() => outage!.stats().active_sockets, {
+      timeout: 120_000, message: "logistics has an active WebSocket before the report outage",
+    }).toBeGreaterThan(0);
     const offlineEvent = await admitted(bob.page.page, "ak.message.create", realm, async () => {
       const retiredBefore = outage!.stats().retired_sockets;
       await outage!.disconnect();

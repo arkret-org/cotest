@@ -55,6 +55,15 @@ connect();
     assert.equal(await page.evaluate(() => fetch('/probe').then(response => response.text())), 'online');
     await expect.poll(() => page.evaluate(() => window.received)).toBeGreaterThan(before);
     assert.ok(outage.stats().active_sockets > 0);
+    const previous = outage.stats().retired_sockets;
+    const delivered = await page.evaluate(() => window.received);
+    await outage.disconnect();
+    assert.ok(outage.stats().retired_sockets > previous);
+    await expect.poll(() => outage.stats().active_sockets).toBe(0);
+    assert.equal(await page.evaluate(() => fetch('/probe').then(() => 'online').catch(() => 'offline')), 'offline');
+    assert.equal(probeRequests, 1);
+    await outage.reconnect();
+    await expect.poll(() => page.evaluate(() => window.received)).toBeGreaterThan(delivered);
     assert.equal(await page.evaluate(() => window.loads), 1);
   } finally {
     clearInterval(timer);
