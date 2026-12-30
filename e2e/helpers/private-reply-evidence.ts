@@ -71,3 +71,24 @@ export function frozenControlAttempt() {
     return false;
   };
 }
+
+// Managed runtime requests can include prior turns. Keep provider input
+// and parse failures out of Playwright diagnostics and attachments.
+export function addressedModelReceipt(lines: string[], before: number, marker: string): boolean {
+  if (!marker || lines.length !== before + 1) return false;
+  try {
+    return lines.every((line, index) => {
+      const input = JSON.parse(line)?.request?.input;
+      if (!Array.isArray(input)) return false;
+      const turns = input.filter(row => row?.role === "user");
+      const matches = turns.filter(row => Array.isArray(row.content) && row.content.some(
+        (part: { type?: string; text?: string }) => part?.type === "input_text"
+          && typeof part.text === "string" && part.text.includes(marker)));
+      return index === before
+        ? matches.length === 1 && matches[0] === turns.at(-1)
+        : matches.length === 0;
+    });
+  } catch {
+    return false;
+  }
+}

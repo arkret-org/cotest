@@ -28,6 +28,7 @@ import {
   type TestInfo,
 } from "../../helpers/arkret-test";
 import { readFile } from "node:fs/promises";
+import { addressedModelReceipt } from "../../helpers/private-reply-evidence";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type {
@@ -1128,21 +1129,29 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         expect(privacyFold.projection.addressed_agent_ids).toEqual([
           firstPairing.agentId,
         ]);
-        await expect
-          .poll(() => receiptCount(addressedReceiptPath), {
-            timeout: 180_000,
-            intervals: [1_000, 2_000, 5_000],
-          })
+        // Model dispatch and the visible response share their original
+        // combined budget. Never accept a late unrelated invocation.
+        const responseDeadline = Date.now() + 360_000;
+        const remainingResponseTime = () => Math.max(1, responseDeadline - Date.now());
+        await expect.poll(async () => {
+          const [addressed, unaddressed] = await Promise.all([
+            receiptCount(addressedReceiptPath), receiptCount(unaddressedReceiptPath),
+          ]);
+          if (unaddressed !== unaddressedReceiptsBefore || addressed > addressedReceiptsBefore + 1) {
+            throw new Error("Unexpected private runtime invocation");
+          }
+          return addressed;
+        }, { timeout: remainingResponseTime(), intervals: [1_000, 2_000, 5_000] })
           .toBe(addressedReceiptsBefore + 1);
-        await expect
-          .poll(() => receiptCount(unaddressedReceiptPath), {
-            timeout: 15_000,
-            intervals: [1_000, 2_000, 3_000],
-          })
-          .toBe(unaddressedReceiptsBefore);
+        const receiptLines = (await readFile(addressedReceiptPath, "utf8"))
+          .split(/\r?\n/).filter(line => line.trim());
+        expect(addressedModelReceipt(receiptLines, addressedReceiptsBefore, privacyPrompt),
+          "Only the new addressed invocation may carry the private prompt").toBe(true);
         await expect(privacyPongs).toHaveCount(privacyPongsBefore + 1, {
-          timeout: 180_000,
+          timeout: remainingResponseTime(),
         });
+        expect(await receiptCount(addressedReceiptPath)).toBe(addressedReceiptsBefore + 1);
+        expect(await receiptCount(unaddressedReceiptPath)).toBe(unaddressedReceiptsBefore);
         const privacyPong = privacyPongs.last();
         await expect(privacyPong).toBeVisible({ timeout: 180_000 });
         const privacyReplyId = await eventIdFromMessage(
@@ -1192,6 +1201,8 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         }, { timeout: 180_000, intervals: [500, 1_000, 2_000],
           message: "both earlier private replies must have verified terminal controls before pause",
         }).toEqual([true, true]);
+        expect(await receiptCount(addressedReceiptPath)).toBe(addressedReceiptsBefore + 1);
+        expect(await receiptCount(unaddressedReceiptPath)).toBe(unaddressedReceiptsBefore);
         const receiptPath = addressedReceiptPath;
         const receiptsBeforePause = await receiptCount(receiptPath);
         await privacyCard.getByRole("button", { name: "Close card detail", exact: true }).click();
@@ -2190,8 +2201,9 @@ async function receiptCount(path: string): Promise<number> {
     return (await readFile(path, "utf8"))
       .split(/\r?\n/)
       .filter((line) => line.trim() !== "").length;
-  } catch {
-    return 0;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw new Error("Could not read managed model receipt count");
   }
 }
 

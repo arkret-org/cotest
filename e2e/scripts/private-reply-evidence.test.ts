@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { frozenControlAttempt, privateLiveFilter, verifyInitialReplyGrant } from "../helpers/private-reply-evidence.ts";
+import { addressedModelReceipt, frozenControlAttempt, privateLiveFilter, verifyInitialReplyGrant } from "../helpers/private-reply-evidence.ts";
 
 function grant() {
   const controller = { principal_id: "owner", station_id: "station" };
@@ -77,4 +77,17 @@ test("membership and permission controls await unchanged retries only after a ze
   assert.equal(attempt("first", 403, "capability_denied"), true);
   assert.equal(attempt("first", 503, "other"), true);
   assert.equal(frozenControlAttempt()("independent", 200), true);
+});
+
+test("only the next invocation's last user turn may match the private prompt", () => {
+  const user = (text: string) => ({ role: "user", content: [{ type: "input_text", text }] });
+  const line = (...input: unknown[]) => JSON.stringify({ request: { input } });
+  const earlier = line(user("earlier"));
+  const addressed = line({ role: "developer" }, user("context"), user("target"));
+  assert.equal(addressedModelReceipt([earlier, addressed], 1, "target"), true);
+  for (const lines of [
+    [earlier], [earlier, earlier], [addressed, addressed], [earlier, addressed, addressed],
+    [earlier, line(user("target"), user("later"))], [earlier, "{"],
+    [earlier, line({ ...user("target"), role: "developer" })],
+  ]) assert.equal(addressedModelReceipt(lines, 1, "target"), false);
 });
