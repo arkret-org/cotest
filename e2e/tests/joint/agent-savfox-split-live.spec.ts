@@ -1026,6 +1026,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         const review = privacyCard.locator(".sidecar-review");
         await expect(review).toBeVisible({ timeout: 120_000 });
         await review.click();
+        const beforeApproval = await readSidecarCurrent(request, jointRealm, sidecarId);
         await approvePrivateAgentReply(privacyCard, {
           controller: jointRealm.aliceSession.accountId,
           project: jointRealm.realmId,
@@ -1039,15 +1040,25 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           "E2EE",
           { timeout: 180_000 },
         );
-        // The permission receipt precedes the Add. The previous epoch can
-        // still show E2EE while the newly reviewed runtime is joining.
+        // The previous epoch can still show E2EE after the permission
+        // receipt. Check both authorized runtimes on a later committed cut.
         await expect.poll(async () => {
           const view = await readSidecarCurrent(request, jointRealm, sidecarId);
-          return view.effective_endpoints.map(row => row.agent_account_id);
-        }, { timeout: 180_000, intervals: [500, 1_000, 2_000] }).toEqual(expect.arrayContaining([
-          accountActorId(firstPairing.agentId).account_id,
-          accountActorId(unaddressedAgent.agentId).account_id,
-        ]));
+          return {
+            sameGroup: view.mls_context.genesis_event_id === beforeApproval.mls_context.genesis_event_id,
+            advanced: BigInt(view.mls_context.epoch) > BigInt(beforeApproval.mls_context.epoch),
+            access: view.access_readiness,
+            agents: view.effective_endpoints.map(row => row.agent_account_id),
+          };
+        }, { timeout: 180_000, intervals: [500, 1_000, 2_000] }).toEqual({
+          sameGroup: true,
+          advanced: true,
+          access: "ready",
+          agents: expect.arrayContaining([
+            accountActorId(firstPairing.agentId).account_id,
+            accountActorId(unaddressedAgent.agentId).account_id,
+          ]),
+        });
         const privacyPrompt = `only addressed runtime may execute ${Date.now()}`;
         await composeSourceAgentMention(
           privacyCard,
@@ -1055,9 +1066,12 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           firstPairing.agentId,
           privacyPrompt,
         );
+        // The browser must independently install the new epoch and
+        // authenticate the live private audience before Send can open.
         await expect(privacyCard.locator(".send-chat-button")).toBeEnabled({
-          timeout: 30_000,
+          timeout: 180_000,
         });
+        await expect(inkson.locator(".sidecar-security-state")).toHaveText("E2EE");
         const privacySidecar = await readSidecarCurrent(
           request,
           jointRealm,
