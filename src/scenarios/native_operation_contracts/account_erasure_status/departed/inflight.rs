@@ -11,6 +11,8 @@ use garth::account_erasure::{VerifiedErasureStatus, verify_account_erasure_statu
 use super::*;
 use crate::harness::{CanonicalJsonBody, ServiceRouteRelay};
 
+mod mixed;
+
 const STATUS: &str = arkret_wire::ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_RESOURCE_GET_V1;
 const FEEDBACK: &str = "/_arkret/peer/erasure-receipts";
 const WINDOW_MS: u64 = 30_000;
@@ -20,6 +22,7 @@ const PREVIEW: &str = "/_arkret/peer/realm-joins/preview";
 enum Inventory {
     Empty,
     HeldBlob,
+    HeldBlobAndSearch,
 }
 
 pub async fn inflight_peer_status() -> Result<()> {
@@ -28,6 +31,10 @@ pub async fn inflight_peer_status() -> Result<()> {
 
 pub async fn retained_peer_status() -> Result<()> {
     observed_status(Inventory::HeldBlob).await
+}
+
+pub async fn mixed_peer_status() -> Result<()> {
+    observed_status(Inventory::HeldBlobAndSearch).await
 }
 
 async fn observed_status(inventory: Inventory) -> Result<()> {
@@ -222,7 +229,7 @@ async fn holder_status(
     let mut pages = vec![first];
     if let Some(cursor) = pages[0].next_cursor.as_ref() {
         let last = page(Some(cursor)).await?;
-        ensure!(last.peers.is_empty() && last.receipts.len() == 1 && !last.has_more);
+        ensure!(last.peers.is_empty() && (1..=2).contains(&last.receipts.len()) && !last.has_more);
         pages.push(last);
     }
     let result = verify_account_erasure_status(
@@ -307,8 +314,11 @@ async fn exercise(inventory: Inventory) -> Result<()> {
     let unrelated = hidden(&home, &peer, &request).await?;
     heap_future(|| miss_preview(&home, &peer, &relay)).await?;
     ensure!(hidden(&home, &peer, &request).await? == unrelated);
-    if inventory == Inventory::HeldBlob {
+    if inventory != Inventory::Empty {
         retain_blob(&home, &peer).await?;
+    }
+    if inventory == Inventory::HeldBlobAndSearch {
+        mixed::seed(&home, &peer).await?;
     }
     feedback::defer_delivery(&peer).await?;
     let cut = heap_future(|| erase(&home)).await?;
@@ -356,6 +366,10 @@ async fn exercise(inventory: Inventory) -> Result<()> {
         "no feedback was mistaken for an empty peer proof"
     );
     heap_future(|| verify_status_chain(&home, &peer, &cut.ledger, &issuer, &receiver)).await?;
+    if inventory == Inventory::HeldBlobAndSearch {
+        return heap_future(|| mixed::verify(&home, &mut peer, &cut, &histories, &origin_relay))
+            .await;
+    }
     let held = feedback::wait_for_delivery(&peer, terminal, false).await?;
     transport::verify_package(&held.package, &receiver)?;
     let routes = feedback::routes(&home, &peer, &cut.primary, &held).await?;
@@ -372,7 +386,7 @@ async fn exercise(inventory: Inventory) -> Result<()> {
                 && proof.legal_hold_ref.is_none(),
             "the receiver issued an execution receipt for an undelivered preview"
         ),
-        Inventory::HeldBlob => {
+        Inventory::HeldBlob | Inventory::HeldBlobAndSearch => {
             ensure!(
                 proof.outcome == ErasureAttemptOutcome::BlockedByLegalHold
                     && proof
@@ -431,7 +445,7 @@ async fn exercise(inventory: Inventory) -> Result<()> {
                 && complete.legal_holds().next().is_none(),
             "the holder did not receive the unique signed empty proof after the deadline"
         ),
-        Inventory::HeldBlob => ensure!(
+        Inventory::HeldBlob | Inventory::HeldBlobAndSearch => ensure!(
             !complete.is_complete()
                 && complete.status().erasure_state == ErasureState::ErasurePending
                 && complete.empty_peer_proofs().next().is_none()
@@ -452,7 +466,7 @@ async fn exercise(inventory: Inventory) -> Result<()> {
     ensure!(relay.forwarded_requests(&peer.station, PREVIEW)? == 0);
     let result = match inventory {
         Inventory::Empty => "late_verified_empty",
-        Inventory::HeldBlob => "late_verified_hold",
+        Inventory::HeldBlob | Inventory::HeldBlobAndSearch => "late_verified_hold",
     };
     println!(
         "[erasure-feedback] preview_forwarded=0 backfilled={} missing_before_deadline=1 missing_after_deadline=1 held_over_restart=1 {result}=1 worker_sends=1 explicit_replays=4 duplicate_outbox=0 holder_pages=2",

@@ -25,7 +25,7 @@ pub async fn call_invitation() -> Result<()> {
 mod account_erasure_status;
 mod account_logout;
 pub use account_erasure_status::{
-    departed_peer_status, inflight_peer_status, retained_peer_status,
+    departed_peer_status, inflight_peer_status, mixed_peer_status, retained_peer_status,
 };
 
 pub async fn account_erasure_status() -> Result<()> {

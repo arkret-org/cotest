@@ -17,7 +17,7 @@ use crate::scenarios::human_device_producer_live as live;
 use crate::scenarios::native_operation_contracts::session_grants;
 
 mod inflight;
-pub use inflight::{inflight_peer_status, retained_peer_status};
+pub use inflight::{inflight_peer_status, mixed_peer_status, retained_peer_status};
 
 const RESOLVE: &str = "ak.peer.account_status.read.resolve.v1";
 const SUBMIT: &str = "ak.peer.erasure_receipt.command.submit.v1";

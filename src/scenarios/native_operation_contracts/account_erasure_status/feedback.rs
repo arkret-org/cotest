@@ -54,6 +54,16 @@ pub(super) async fn wait_for_delivery(
     terminal: &AccountStatusRecord,
     delivered: bool,
 ) -> Result<Delivery> {
+    wait_for_boundary(target, terminal, delivered, None).await
+}
+
+pub(super) async fn wait_for_boundary(
+    target: &Deployment,
+    terminal: &AccountStatusRecord,
+    delivered: bool,
+    boundary: Option<arkret_models_kernel::governance::erasure::ErasureStorageBoundary>,
+) -> Result<Delivery> {
+    let scope = boundary.map(|b| b.as_str());
     let url = database(target)?;
     let trigger = terminal.account_status_record_id.to_string();
     let origin = terminal.account_authority_id.to_string();
@@ -67,8 +77,9 @@ pub(super) async fn wait_for_delivery(
                 "SELECT id, idempotency_key, payload_json, state, peer_id, attempts,
                     next_attempt_at, last_http_status, last_error_code FROM federation_outbox
                  WHERE endpoint='/_arkret/peer/erasure-receipts'
-                   AND payload_json::jsonb#>>'{trigger,account_status_record_id}'=$1",
-                &[&trigger],
+                   AND payload_json::jsonb#>>'{trigger,account_status_record_id}'=$1
+                   AND ($2::text IS NULL OR payload_json::jsonb#>>'{scope,storage_boundary}'=$2)",
+                &[&trigger, &scope],
             )? {
                 let state: String = row.get(3);
                 let peer: String = row.get(4);
@@ -116,8 +127,8 @@ pub(super) async fn resume_delivery(target: &Deployment, held: &Delivery) -> Res
         let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
         let mut tx = db.transaction()?;
         tx.batch_execute(
-            "DROP TRIGGER defer_account_feedback ON federation_outbox;
-                          DROP FUNCTION defer_account_feedback()",
+            "DROP TRIGGER IF EXISTS defer_account_feedback ON federation_outbox;
+                          DROP FUNCTION IF EXISTS defer_account_feedback()",
         )?;
         ensure!(
             tx.execute(
