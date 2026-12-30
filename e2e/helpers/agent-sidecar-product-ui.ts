@@ -1,4 +1,4 @@
-import { privateControlAttempt, privateLiveFilter, verifyInitialReplyGrant, type PrivateReplyTarget } from "./private-reply-evidence";
+import { frozenControlAttempt, privateLiveFilter, verifyInitialReplyGrant, type PrivateReplyTarget } from "./private-reply-evidence";
 import { accountActorId, canonicalJson, retypeEventDerivedId } from "./coland-api";
 import { selectProductOptionByLabel, selectProductOptionByReference } from "./product-select";
 import { retryPendingBoard } from "./board-create-retry";
@@ -481,13 +481,18 @@ export async function joinAgentToRealm(
         && event.payload?.membership === "join" && member?.kind === "account"
         && member.account_id?.principal_id === agentId;
     };
-    const submittedJoin = page.waitForResponse(response => {
-      const outgoing = response.request();
-      return outgoing.method() === "POST" && new URL(response.url()).pathname === EVENTS_SUBMIT_PATH
-        && eventSubmissions(outgoing.postData()).some(isTargetJoin);
-    }, { timeout: 180_000 });
-    await available.locator(".member-agent-add-to-realm").click();
-    const joinResponse = await submittedJoin;
+    const attempt = frozenControlAttempt();
+    const [joinResponse] = await Promise.all([
+      page.waitForResponse(async response => {
+        const outgoing = response.request();
+        if (outgoing.method() !== "POST" || new URL(response.url()).pathname !== EVENTS_SUBMIT_PATH) return false;
+        const body = outgoing.postData();
+        if (!body || !eventSubmissions(body).some(isTargetJoin)) return false;
+        const problem = response.status() === 503 ? await response.json() : undefined;
+        return attempt(body, response.status(), wireErrCode(problem), problem);
+      }, { timeout: 180_000 }),
+      available.locator(".member-agent-add-to-realm").click(),
+    ]);
     const joinOutcome = await joinResponse.json() as Record<string, unknown>;
     expect(joinResponse.ok(), `Agent join HTTP ${joinResponse.status()}: ${String(joinOutcome.detail ?? "missing Problem detail")}`)
       .toBe(true);
@@ -536,7 +541,7 @@ export async function approvePrivateAgentReply(
   });
   for (const agent of existing) await expect(consent).toContainText(agent.principal_id);
   await expect(consent).toContainText(target.agent.principal_id);
-  const attempt = privateControlAttempt();
+  const attempt = frozenControlAttempt();
   const [response] = await Promise.all([
     page.waitForResponse(async candidate => {
       const outgoing = candidate.request();

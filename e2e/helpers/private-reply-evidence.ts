@@ -58,13 +58,13 @@ export function privateLiveFilter() {
   };
 }
 
-// Each signed permission change has its own frozen submission. A transport
+// Each signed membership or permission change has its own frozen submission. A transport
 // retry is not an admission receipt and cannot replace the original bytes.
-export function privateControlAttempt() {
+export function frozenControlAttempt() {
   let original: string | undefined;
   return (body: string, status: number, code?: string, outcome?: unknown): boolean => {
     original ??= body;
-    assert.ok(original === body, "private control retry changed its signed submission");
+    assert.ok(original === body, "control retry changed its signed submission");
     if (status !== 503 || code !== "temporarily_unavailable") return true;
     assert.ok(outcome && typeof outcome === "object"
       && !("commit" in outcome) && !("commits" in outcome), "temporary refusal included a commit");
