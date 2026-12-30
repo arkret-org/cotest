@@ -5,7 +5,7 @@ use arkret_wire::{
 };
 
 use super::*;
-use crate::harness::{ArkretServer, CanonicalJsonBody as _, expect_json};
+use crate::harness::{ArkretServer, CanonicalJsonBody as _, send_recorded};
 use crate::scenarios::mls_lifecycle_live::{Member, accepted_full_view};
 
 mod effects;
@@ -56,23 +56,102 @@ fn verify_preview(
     Ok(())
 }
 
+fn configuration_retry_delay(
+    problem: &arkret_wire::Problem,
+    headers: &reqwest::header::HeaderMap,
+    attempt: usize,
+) -> Option<std::time::Duration> {
+    use arkret_http_client::RetryHint;
+    let backoff = *[250, 500, 1_000, 2_000].get(attempt)?;
+    if problem.status != 503
+        || problem.code() != arkret_wire::ErrorCode::TEMPORARILY_UNAVAILABLE
+        || problem.recovery_class != arkret_wire::RecoveryClass::RetryExactBackoff
+        || problem.validate().is_err()
+    {
+        return None;
+    }
+    let floor = match RetryHint::from_http(
+        problem.status,
+        headers
+            .get_all(reqwest::header::RETRY_AFTER)
+            .iter()
+            .map(|v| v.as_bytes()),
+        Some(problem),
+        arkret_canonical::Timestamp::now(),
+    ) {
+        RetryHint::Absent => 0,
+        RetryHint::FloorMs(ms) if ms <= 10_000 => ms,
+        _ => return None,
+    };
+    Some(std::time::Duration::from_millis(floor.max(backoff)))
+}
+
+#[cfg(test)]
+#[test]
+fn configuration_retry_preserves_server_floor_and_refuses_invalid_or_exhausted_retries() {
+    use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
+    let mut headers = HeaderMap::new();
+    let problem =
+        arkret_wire::Problem::new("temporarily_unavailable", 503, "Authority unavailable");
+    let delay = |headers: &HeaderMap, attempt| {
+        configuration_retry_delay(&problem, headers, attempt).map(|d| d.as_millis())
+    };
+    assert_eq!(delay(&headers, 0), Some(250));
+    assert_eq!(delay(&headers, 3), Some(2_000));
+    assert_eq!(delay(&headers, 4), None);
+    headers.insert(RETRY_AFTER, HeaderValue::from_static("3"));
+    assert_eq!(delay(&headers, 1), Some(3_000));
+    headers.append(RETRY_AFTER, HeaderValue::from_static("2"));
+    assert_eq!(delay(&headers, 1), None);
+    headers.insert(RETRY_AFTER, HeaderValue::from_static("60"));
+    assert_eq!(delay(&headers, 1), None);
+    let mut invalid = problem.clone();
+    invalid.status = 409;
+    assert!(configuration_retry_delay(&invalid, &HeaderMap::new(), 0).is_none());
+}
+
 async fn configure(
     member: &Member,
     service: &ManagedService,
     body: &AppletConfigurationRequestBody,
 ) -> Result<Value> {
-    expect_json(
-        member
-            .client
-            .post(&format!(
-                "/_arkret/self/applets/{}/configurations",
-                service.package.applet_id
-            ))
-            .header("idempotency-key", body.intent.request_id.as_str())
-            .canonical_json(body)?,
-        reqwest::StatusCode::OK,
-    )
-    .await
+    let path = format!(
+        "/_arkret/self/applets/{}/configurations",
+        service.package.applet_id
+    );
+    let mut attempt = 0;
+    loop {
+        // Rebuild the transport proof while preserving the exact original
+        // command, RequestId and idempotency key across an authority outage.
+        let response = send_recorded(
+            member
+                .client
+                .post(&path)
+                .header("idempotency-key", body.intent.request_id.as_str())
+                .canonical_json(body)?,
+        )
+        .await?;
+        if response.status == reqwest::StatusCode::OK {
+            return response.json();
+        }
+        let media_type = response
+            .headers
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .map(str::trim);
+        ensure!(
+            response.status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+                && media_type == Some("application/problem+json"),
+            "unexpected Applet configuration response: {}",
+            response.status
+        );
+        let problem: arkret_wire::Problem = serde_json::from_slice(&response.body)?;
+        let delay = configuration_retry_delay(&problem, &response.headers, attempt)
+            .context("Applet configuration unavailable without a valid retry within budget")?;
+        attempt += 1;
+        tokio::time::sleep(delay).await;
+    }
 }
 
 #[derive(Clone, Copy)]
