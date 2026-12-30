@@ -346,6 +346,12 @@ async fn exercise(inventory: Inventory) -> Result<()> {
             && !waiting.is_complete()
             && waiting.status().erasure_state == ErasureState::ErasurePending
             && waiting.status().receipts.len() == 1
+            && waiting
+                .missing_issuers()
+                .is_some_and(|ids| ids.eq([peer.station.service_id()]))
+            && waiting
+                .missing_boundaries()
+                .is_some_and(|mut slots| slots.next().is_none())
             && waiting.empty_peer_proofs().next().is_none(),
         "no feedback was mistaken for an empty peer proof"
     );
@@ -407,7 +413,16 @@ async fn exercise(inventory: Inventory) -> Result<()> {
     ensure!(held == delivered);
     check_submissions(&origin_relay, &home, 1)?;
     let complete = heap_future(|| holder_status(&home, &cut, &histories)).await?;
-    ensure!(complete.feedback_complete() && complete.status().receipts.len() == 2);
+    ensure!(
+        complete.feedback_complete()
+            && complete.status().receipts.len() == 2
+            && complete
+                .missing_issuers()
+                .is_some_and(|mut ids| ids.next().is_none())
+            && complete
+                .missing_boundaries()
+                .is_some_and(|mut slots| slots.next().is_none())
+    );
     match inventory {
         Inventory::Empty => ensure!(
             complete.is_complete()
