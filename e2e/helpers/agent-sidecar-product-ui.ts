@@ -1,7 +1,8 @@
 import { privateControlAttempt, privateLiveFilter, verifyInitialReplyGrant, type PrivateReplyTarget } from "./private-reply-evidence";
 import { accountActorId, canonicalJson, retypeEventDerivedId } from "./coland-api";
 import { selectProductOptionByLabel, selectProductOptionByReference } from "./product-select";
-import { boardSwitcher, openBoardOptions, openNewBoard, addBoardList, prepareBoardTitle, submitBoardCardDraft } from "./kanban-product-ui";
+import { retryPendingBoard } from "./board-create-retry";
+import { openBoardOptions, openNewBoard, addBoardList, prepareBoardTitle, submitBoardCardDraft } from "./kanban-product-ui";
 import { accountRow, actorRow, ownedAgentAuthorityCard } from "./product-locators";
 import type { JointUserPage } from "./users";
 import { enterSecretText } from "./secret-input";
@@ -880,29 +881,16 @@ export async function createSidecarSourceCard(
       break;
     } catch {
       if (Date.now() >= deadline) break;
-      const picker = boardSwitcher(page);
-      if (!(await picker.isVisible())) continue;
-      if (await picker.getAttribute("aria-expanded") !== "true") {
-        await picker.click({ timeout: Math.max(1, Math.min(3_000, deadline - Date.now())) });
+      if (publicationError) throw publicationError;
+      // Route updates can lag the receipt. Do not open a menu over an
+      // in-flight or already accepted operation.
+      if (!frozenSubmission) {
+        await retryPendingBoard(page, title, deadline, () => !frozenSubmission && !publicationError);
       }
-      const retry = page.locator(".board-select-menu-panel")
-        .getByRole("button", { name: `${title} (create failed)`, exact: true });
-      if (await retry.count() !== 1 || !(await retry.isVisible()) || !(await retry.isEnabled())) continue;
-      // Drive the existing same-operation retry only for the observed local
-      // pre-authoring encryption transition, never an authority rejection.
-      const reason = await retry.getAttribute("title");
-      if (!reason?.includes("MLS state is not converged yet: encryption transition")) continue;
-      if (Date.now() >= deadline) break;
-      await retry.click({ timeout: Math.max(1, Math.min(3_000, deadline - Date.now())) });
     }
   }
   await boardAcceptance;
   await expect(page).toHaveURL(acceptedBoardRoute, { timeout: 1 });
-  // The accepted route can converge while the retry picker is open. Close
-  // that ordinary product popover before interacting with the Board below it.
-  const boardPicker = boardSwitcher(page);
-  if (await boardPicker.getAttribute("aria-expanded") === "true") await boardPicker.click();
-  await expect(boardPicker).toHaveAttribute("aria-expanded", "false");
   const column = await addBoardList(page, "Work");
   await submitBoardCardDraft(column, title);
   const card = page.locator(".kanban-card").filter({ hasText: title });
