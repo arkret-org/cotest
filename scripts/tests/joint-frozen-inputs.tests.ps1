@@ -30,6 +30,16 @@ try {
     (Open-ExclusiveRunnerLock $lock).Dispose()
     foreach ($i in 1..2) { $handles.Add([IO.File]::Open($lock, 'Open', 'Read', 'Read')) }
     Assert-Rejected { Open-ExclusiveRunnerLock $lock } 'another joint-e2e runner'
+    $script:simulateBusyPorts = $true
+    function Test-TcpPortExcluded($Port) { return $script:simulateBusyPorts -and $Port -lt 20100 }
+    function Test-TcpPortBindable($Port) {
+        if (Test-TcpPortExcluded $Port) { throw 'Probed an excluded port' }
+        return -not $script:simulateBusyPorts -or $Port -ge 20105
+    }
+    $busy = Open-JointPortBlock $root 20000 20255
+    if ($busy.Start -ne 20128) { throw 'Port lease must skip blocks with insufficient usable ports' }
+    $busy.Handle.Dispose()
+    $script:simulateBusyPorts = $false
     $first = Open-JointPortBlock $root 20000 20255
     $handles.Add($first.Handle)
     $second = Open-JointPortBlock $root 20000 20255

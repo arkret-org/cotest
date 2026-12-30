@@ -76,6 +76,13 @@ the frozen libtest executables without compiling. Changes to sources, artifacts
 or the native catalog fail the run. The merger rejects mixed frozen and
 independent runs or different frozen fingerprints.
 
+Before accepting a 128-port block the runner checks for at least 24 usable
+loopback ports. Each allocation rechecks availability. At shutdown each managed
+database is exported before removal. The native runner bounds both operations
+and continues with other stores on failure. A missing dump fails durable-store
+coverage. A removal failure also fails the run and names the affected database
+in `managed-service-failures.json`.
+
 Merge all result directories together in any order. For example, with two
 machines use `python -B scripts/joint_full_shards.py merge $plan $part1 $part2`.
 A single shard reports `joint-full-shard`. Only the merged result establishes

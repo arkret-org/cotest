@@ -2078,6 +2078,7 @@ function Stop-EphemeralPostgres {
         return
     }
     & docker rm -f $ContainerName 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not remove the owned PostgreSQL container' }
 }
 
 # Dump the ephemeral database so the secret scan can read the durable protocol
@@ -2116,7 +2117,8 @@ function Export-EphemeralPostgresDump {
         Write-Warning "pg_dump of $ContainerName failed; the durable store is not covered by this run's secret scan"
         return $null
     }
-    $dump -join [Environment]::NewLine | Set-Content -LiteralPath $OutputPath -Encoding UTF8
+    if (-not $dump) { return $null }
+    $dump -join [Environment]::NewLine | Set-Content -LiteralPath $OutputPath -Encoding UTF8 -ErrorAction Stop
     return $OutputPath
 }
 
@@ -5460,69 +5462,36 @@ finally {
                 Write-Warning "Failed to stop $($stopping.Name): $($_.Exception.Message)"
             }
         }
-        if ($ephemeralCoauthServer1Postgres) {
-            # Dump before teardown: the durable protocol store is the one
-            # artifact the secret scan cannot reconstruct afterwards, and it is
-            # where a recovery-material leak would be most damaging and least
-            # visible. Scanned as `durable_protocol_store`, so the signed
-            # evidence the spec requires the server to persist does not drown
-            # the finding.
-            $postgresDump = Export-EphemeralPostgresDump `
-                -ContainerName $ephemeralCoauthServer1Postgres.ContainerName `
-                -OutputPath (Join-Path $storeDumpDir $serverArtifactLayouts["server1"].CoauthStoreDumpName)
-            if ($postgresDump) {
-                Write-Host "postgres dump: $postgresDump"
-            } else {
-                $storeDumpFailures.Add($ephemeralCoauthServer1Postgres.ContainerName) | Out-Null
-            }
-            Stop-EphemeralPostgres -ContainerName $ephemeralCoauthServer1Postgres.ContainerName
-        }
-        if ($ephemeralCoauthServer2Postgres) {
-            $postgresDump = Export-EphemeralPostgresDump `
-                -ContainerName $ephemeralCoauthServer2Postgres.ContainerName `
-                -OutputPath (Join-Path $storeDumpDir $serverArtifactLayouts["server2"].CoauthStoreDumpName)
-            if ($postgresDump) {
-                Write-Host "postgres dump: $postgresDump"
-            } else {
-                $storeDumpFailures.Add($ephemeralCoauthServer2Postgres.ContainerName) | Out-Null
-            }
-            Stop-EphemeralPostgres -ContainerName $ephemeralCoauthServer2Postgres.ContainerName
-        }
-        if ($ephemeralColandPostgres) {
-            $postgresDump = Export-EphemeralPostgresDump `
-                -ContainerName $ephemeralColandPostgres.ContainerName `
-                -OutputPath (Join-Path $storeDumpDir $serverArtifactLayouts["server1"].ColandStoreDumpName)
-            if ($postgresDump) {
-                Write-Host "postgres dump: $postgresDump"
-            } else {
-                $storeDumpFailures.Add($ephemeralColandPostgres.ContainerName) | Out-Null
-            }
-            Stop-EphemeralPostgres -ContainerName $ephemeralColandPostgres.ContainerName
-        }
-        if ($ephemeralColandServer2Postgres) {
-            $postgresDump = Export-EphemeralPostgresDump `
-                -ContainerName $ephemeralColandServer2Postgres.ContainerName `
-                -OutputPath (Join-Path $storeDumpDir $serverArtifactLayouts["server2"].ColandStoreDumpName)
-            if ($postgresDump) {
-                Write-Host "postgres dump: $postgresDump"
-            } else {
-                $storeDumpFailures.Add($ephemeralColandServer2Postgres.ContainerName) | Out-Null
-            }
-            Stop-EphemeralPostgres -ContainerName $ephemeralColandServer2Postgres.ContainerName
-        }
-        foreach ($server in $additionalServers) {
-            foreach ($store in @(
-                [pscustomobject]@{ Database = $server.CoauthDatabase; File = $serverArtifactLayouts[$server.Name].CoauthStoreDumpName },
-                [pscustomobject]@{ Database = $server.ColandDatabase; File = $serverArtifactLayouts[$server.Name].ColandStoreDumpName }
-            )) {
-                if ($store.Database) {
-                    $postgresDump = Export-EphemeralPostgresDump -ContainerName $store.Database.ContainerName -OutputPath (Join-Path $storeDumpDir $store.File)
-                    if ($postgresDump) {
-                        Write-Host "postgres dump: $postgresDump"
-                    } else {
-                        $storeDumpFailures.Add($store.Database.ContainerName) | Out-Null
+        # Each durable store is independent. A failed export must fail coverage,
+        # but must not prevent cleanup or scanning of the remaining stores.
+        $storeServers = @(
+            [pscustomobject]@{ Name = 'server1'; CoauthDatabase = $ephemeralCoauthServer1Postgres; ColandDatabase = $ephemeralColandPostgres }
+            [pscustomobject]@{ Name = 'server2'; CoauthDatabase = $ephemeralCoauthServer2Postgres; ColandDatabase = $ephemeralColandServer2Postgres }
+            $additionalServers
+        )
+        foreach ($server in $storeServers) {
+            foreach ($kind in 'Coauth', 'Coland') {
+                $database = $server."${kind}Database"
+                if (-not $database) { continue }
+                $containerName = $database.ContainerName
+                try {
+                    $file = $serverArtifactLayouts[$server.Name]."${kind}StoreDumpName"
+                    $postgresDump = Export-EphemeralPostgresDump -ContainerName $containerName -OutputPath (Join-Path $storeDumpDir $file)
+                    if (-not $postgresDump) { throw 'Missing durable store' }
+                    Write-Host "postgres dump: $postgresDump"
+                } catch {
+                    $storeDumpFailures.Add($containerName) | Out-Null
+                } finally {
+                    try {
+                        Stop-EphemeralPostgres -ContainerName $containerName
+                    } catch {
+                        $managedServiceFailures += [pscustomobject]@{
+                            name = $containerName; kind = 'postgres'; exit_code = $null
+                            detail = if ($_.Exception -is [TimeoutException]) { 'Timed out removing owned PostgreSQL database' }
+                                     else { 'Failed to remove owned PostgreSQL database or container' }
+                            stdout = $null; stderr = $null
+                        }
                     }
-                    Stop-EphemeralPostgres -ContainerName $store.Database.ContainerName
                 }
             }
         }

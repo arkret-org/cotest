@@ -54,7 +54,20 @@ function Get-ManagedServiceFailures { param($Services) return @() }
 function Get-JointTopologyHealthFailures { param($TopologyPath, $ManagedServices) return @() }
 function Stop-ManagedCommand { param($Service) $script:stoppedNames += $Service.Name }
 
-function Invoke-EarlyFailureCase([string]$Name, [bool]$OwnedFlagon, [bool]$IdentityReady) {
+function Export-EphemeralPostgresDump {
+    param($ContainerName, $OutputPath)
+    $script:storeEvents.Add("export $(Split-Path -Leaf $OutputPath)")
+    if ($ContainerName -eq 'auth1') { throw 'private-export-diagnostic' }
+    if ($ContainerName -eq 'station2') { return $null }
+    return $OutputPath
+}
+function Stop-EphemeralPostgres {
+    param($ContainerName)
+    $script:storeEvents.Add("stop $ContainerName")
+    if ($ContainerName -eq 'auth1') { throw 'private-drop-diagnostic' }
+}
+
+function Invoke-EarlyFailureCase([string]$Name, [bool]$OwnedFlagon, [bool]$IdentityReady, [switch]$WithStores) {
     $env:COTEST_PYTHON_EXECUTABLE = if ($OwnedFlagon) { "fixture-python-$Name" } else { $null }
     $env:SSL_CERT_FILE = if ($IdentityReady) { "fixture-ca-$Name" } else { $null }
     $expectedPython = $env:COTEST_PYTHON_EXECUTABLE
@@ -84,7 +97,21 @@ function Invoke-EarlyFailureCase([string]$Name, [bool]$OwnedFlagon, [bool]$Ident
     $KeepServices = $false
     $ephemeralCoauthServer1Postgres = $null; $ephemeralCoauthServer2Postgres = $null
     $ephemeralColandPostgres = $null; $ephemeralColandServer2Postgres = $null
-    $additionalServers = @(); $storeDumpFailures = @()
+    $additionalServers = @()
+    $storeDumpFailures = [Collections.Generic.List[string]]::new()
+    if ($WithStores) {
+        $script:storeEvents = [Collections.Generic.List[string]]::new()
+        $storeDumpDir = $jointDir
+        $serverArtifactLayouts = @{}
+        foreach ($i in 1..3) {
+            $serverArtifactLayouts["server$i"] = @{CoauthStoreDumpName="auth$i.sql"; ColandStoreDumpName="station$i.sql"}
+        }
+        $ephemeralCoauthServer1Postgres = @{ContainerName='auth1'}
+        $ephemeralColandServer2Postgres = @{ContainerName='station2'}
+        $additionalServers = @([pscustomobject]@{
+            Name='server3'; CoauthDatabase=@{ContainerName='auth3'}; ColandDatabase=@{ContainerName='station3'}
+        })
+    }
     $jointTlsEnabled = $false; $mockAppletRegistryStateKeyFile = $null
     $mockAppletRegistryArchiveKeyFile = $null
     $provisionCustodyRoot = $null
@@ -99,6 +126,16 @@ function Invoke-EarlyFailureCase([string]$Name, [bool]$OwnedFlagon, [bool]$Ident
     $env:COTEST_PYTHON_EXECUTABLE = 'temporary-run-python'
     $failure = "try { Start-ManagedCommand -Name 'prepare-savfox' } catch $($lifecycle.CatchClauses[0].Body.Extent.Text) finally $($lifecycle.Finally.Extent.Text)"
     Invoke-Expression $failure
+    if ($WithStores) {
+        $expected = 'export auth1.sql,stop auth1,export station2.sql,stop station2,export auth3.sql,stop auth3,export station3.sql,stop station3'
+        if (($script:storeEvents -join ',') -cne $expected) { throw 'Every owned store must be exported before cleanup, even after a failure' }
+        $raw = Get-Content -LiteralPath $managedServiceFailuresJson -Raw
+        $failures = $raw | ConvertFrom-Json
+        if (($storeDumpFailures -join ',') -cne 'auth1,station2' -or ($failures.name -join ',') -cne 'auth1,auth1,station2' -or
+            $raw -match 'private-' -or $failures[0].detail -notmatch 'remove owned') {
+            throw 'Store cleanup and coverage failures must be separate and redact diagnostics'
+        }
+    }
     if ($env:COTEST_PYTHON_EXECUTABLE -cne $expectedPython -or $env:SSL_CERT_FILE -cne $expectedTlsRoots) {
         throw 'Early failure must restore the actual prior Python and TLS environment'
     }
@@ -143,7 +180,8 @@ try {
     Invoke-EarlyFailureCase 'managed-directory-before-identity' $true $false
     Invoke-EarlyFailureCase 'attached-directory-before-identity' $false $false
     Invoke-EarlyFailureCase 'retains-already-obtained-identity' $true $true
-    Write-Host 'joint-early-failure.tests.ps1: PASS (3 lifecycle cases; no real services)'
+    Invoke-EarlyFailureCase 'partial-store-cleanup' $true $true -WithStores
+    Write-Host 'joint-early-failure.tests.ps1: PASS (4 lifecycle cases; no real services)'
 } finally {
     $env:COTEST_PYTHON_EXECUTABLE = $testPreviousPython
     $env:SSL_CERT_FILE = $testPreviousTlsRoots

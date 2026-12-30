@@ -57,13 +57,45 @@ function Test-JointNativePostgresHandle {
     return $false
 }
 
+# Cleanup commands have no useful stdout. Drain both pipes without retaining
+# connection diagnostics or allowing a child process to block the runner.
+function Invoke-JointPostgresCleanupTool {
+    param([string]$Tool, [string[]]$Arguments, [int]$TimeoutMilliseconds)
+    $start = [Diagnostics.ProcessStartInfo]::new($Tool)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    try {
+        if (-not $process.Start()) { throw 'PostgreSQL cleanup tool could not start' }
+        $stdout = $process.StandardOutput.BaseStream.CopyToAsync([IO.Stream]::Null)
+        $stderr = $process.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+        if (-not $process.WaitForExit($TimeoutMilliseconds)) {
+            $process.Kill($true)
+            $null = $process.WaitForExit(10000)
+            throw [TimeoutException]::new('PostgreSQL cleanup timed out')
+        }
+        if ($process.ExitCode -ne 0 -or -not $stdout.Wait(5000) -or -not $stderr.Wait(5000)) {
+            throw 'PostgreSQL cleanup tool failed'
+        }
+    } finally {
+        $process.Dispose()
+    }
+}
+
 function Remove-JointNativePostgresDatabase {
     param([string]$Name)
     if (-not (Test-JointNativePostgresHandle $Name)) { throw 'Not a native PostgreSQL ownership handle' }
     $record = $script:jointNativePostgresDatabases[$Name]
     if (-not $record.Active) { return }
     # Only a successful CREATE from this run can populate this ownership table.
-    Invoke-JointPostgresSql $record.Psql $record.AdminUrl "DROP DATABASE `"$($record.Database)`" WITH (FORCE)" | Out-Null
+    Invoke-JointPostgresCleanupTool -Tool $record.Psql -TimeoutMilliseconds 60000 -Arguments @(
+        '--dbname', $record.AdminUrl, '-X', '--no-password', '-v', 'ON_ERROR_STOP=1',
+        '-c', "DROP DATABASE `"$($record.Database)`" WITH (FORCE)"
+    )
     $record.Active = $false
 }
 
@@ -74,34 +106,20 @@ function Export-JointNativePostgresDump {
     if (-not $record.Active) { Write-Warning 'Native PostgreSQL database was removed before its durable-store scan'; return $null }
     $parent = Split-Path -Parent $OutputPath
     if ($parent) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-    $start = [Diagnostics.ProcessStartInfo]::new($record.PgDump)
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardError = $true
-    foreach ($argument in @('--dbname', $record.Url, '--column-inserts', '--no-owner', '--no-privileges', '--file', $OutputPath)) {
-        $start.ArgumentList.Add($argument)
-    }
-    $process = [Diagnostics.Process]::new()
-    $process.StartInfo = $start
     try {
-        if (-not $process.Start()) { throw 'could not start pg_dump' }
-        $errors = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit(300000)) {
-            $process.Kill($true)
-            $null = $process.WaitForExit(10000)
-            Write-Warning "Native PostgreSQL dump timed out for $Name"
-            return $null
-        }
-        if ($process.ExitCode -ne 0 -or -not $errors.Wait(5000) -or
-            -not (Test-Path -LiteralPath $OutputPath -PathType Leaf) -or (Get-Item -LiteralPath $OutputPath).Length -eq 0) {
+        Invoke-JointPostgresCleanupTool -Tool $record.PgDump -TimeoutMilliseconds 300000 -Arguments @(
+            '--dbname', $record.Url, '--no-password', '--column-inserts', '--no-owner', '--no-privileges', '--file', $OutputPath
+        )
+        if (-not (Test-Path -LiteralPath $OutputPath -PathType Leaf) -or (Get-Item -LiteralPath $OutputPath).Length -eq 0) {
             throw 'missing or incomplete durable store'
         }
         return $OutputPath
+    } catch [TimeoutException] {
+        Write-Warning "Native PostgreSQL dump timed out for $Name"
+        return $null
     } catch {
         # Never echo process arguments or PostgreSQL diagnostics with connection secrets.
         Write-Warning "Native PostgreSQL dump failed for $Name; durable-store scan is incomplete"
         return $null
-    } finally {
-        $process.Dispose()
     }
 }

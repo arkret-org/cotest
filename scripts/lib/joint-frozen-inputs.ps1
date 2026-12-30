@@ -6,9 +6,23 @@ function Open-JointPortBlock {
         try {
             $handle = [IO.File]::Open((Join-Path $Root "ports-$first.lock"),
                 [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-            return [pscustomobject]@{ Start = $first; End = $first + 127; Handle = $handle }
         } catch [IO.IOException] {
             if (($_.Exception.HResult -band 0xffff) -notin @(11, 32, 33, 35)) { throw }
+            continue
+        }
+        # Leave room for the managed three-Station stack including metrics and
+        # mocks. Get-FreeTcpPort still checks each port again at allocation.
+        $required = 24
+        $available = 0
+        try {
+            for ($port = $first; $port -lt $first + 128; $port++) {
+                if ((Test-TcpPortExcluded $port) -or -not (Test-TcpPortBindable $port)) { continue }
+                if (++$available -ge $required) {
+                    return [pscustomobject]@{ Start = $first; End = $first + 127; Handle = $handle }
+                }
+            }
+        } finally {
+            if ($available -lt $required) { $handle.Dispose() }
         }
     }
     throw 'No free joint runner TCP port block'
