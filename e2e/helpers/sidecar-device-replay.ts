@@ -200,6 +200,15 @@ export function deviceAddEvidence(
   };
 }
 
+// A simultaneous second submission is not recovery from a dropped response.
+// Use Playwright object identity only in memory, never in the failure report.
+export function verifyDeviceAddSequence(
+  attempts: Request[], dropped: Request | undefined, failed: Request, countAtFailure: number, retry: Request,
+) {
+  requireBinding(attempts.length === 2 && countAtFailure === 1 && attempts[0] === dropped
+    && failed === dropped && retry !== failed && attempts[1] === retry, "Add retry after the dropped response");
+}
+
 export function verifyDeviceAddReplay(
   first: ReturnType<typeof deviceAddEvidence>, retry: ReturnType<typeof deviceAddEvidence>, consume: Request,
 ) {

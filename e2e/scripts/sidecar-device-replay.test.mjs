@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { deviceAddEvidence, deviceClaimEvidence, deviceFoldPair, verifyDeviceAddReplay, verifyDeviceClaimReplay } from "../helpers/sidecar-device-replay.ts";
+import { deviceAddEvidence, deviceClaimEvidence, deviceFoldPair, verifyDeviceAddReplay, verifyDeviceAddSequence, verifyDeviceClaimReplay } from "../helpers/sidecar-device-replay.ts";
 
 test("two-device comparison waits only for the same contributing events and expected reply", () => {
   const entry = (set, replies = ["reply"], digest = "projection") => ({
@@ -22,6 +22,18 @@ test("two-device comparison waits only for the same contributing events and expe
   // The strict byte comparisons in the live test must see this mismatch now.
   assert.deepEqual(pair([current], [divergent]), [current, divergent]);
   assert.deepEqual(pair([current], [current]), [current, current]);
+});
+
+test("the second Add starts after the intercepted request failed", () => {
+  const first = {}, second = {}, other = {};
+  verifyDeviceAddSequence([first, second], first, first, 1, second);
+  for (const args of [
+    [[first, second], first, first, 2, second],
+    [[first, second], first, other, 1, second],
+    [[first, second], other, other, 1, second],
+    [[first, second], first, first, 1, other],
+    [[first, second, other], first, first, 1, second],
+  ]) assert.throws(() => verifyDeviceAddSequence(...args), /Add retry/);
 });
 
 // Exercise only the observer's comparisons. The live case obtains both signed

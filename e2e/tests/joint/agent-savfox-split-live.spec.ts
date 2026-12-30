@@ -1,7 +1,7 @@
 import { prepareAccountStreamOutage, cutAccountStream } from "../../helpers/account-stream-outage";
 import { saveSavfoxChannel, verifySavfoxListener } from "../../helpers/agent-sidecar-product-ui";
 import { accountRow, withDiscussionUsersPanel } from "../../helpers/product-locators";
-import { deviceAllocationCounts, deviceAddEvidence, deviceClaimEvidence, deviceFoldPair, type DeviceFoldEntry, verifyDeviceAddReplay, verifyDeviceClaimReplay } from "../../helpers/sidecar-device-replay";
+import { deviceAllocationCounts, deviceAddEvidence, deviceClaimEvidence, deviceFoldPair, type DeviceFoldEntry, verifyDeviceAddReplay, verifyDeviceAddSequence, verifyDeviceClaimReplay } from "../../helpers/sidecar-device-replay";
 import { publicScreenshot } from "../../helpers/screenshots";
 import { expectPlaintextMessage, renderedMessageId } from "../../helpers/message-evidence";
 import { openCardMembers } from "../../helpers/kanban-product-ui";
@@ -869,11 +869,17 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             const progress = {
               claimStatus: 0, addAttempts: 0, upstreamStatus: 0, retryStatus: 0, consumed: false,
             };
+            const attempts: Request[] = [];
+            let dropped: Request | undefined;
+            let countAtFailure = 0;
+            const observeAdd = (req: Request) => {
+              if (isAdd(req)) progress.addAttempts = attempts.push(req);
+            };
             const dropAdd = async (route: Route) => {
               const req = route.request();
               if (!isAdd(req)) return route.fallback();
-              progress.addAttempts++;
-              if (lostAdds.length) return route.fallback();
+              if (dropped) return route.fallback();
+              dropped = req;
               const upstream = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
                 .catch(() => { throw new Error("Owner device Add did not reach H"); });
               try {
@@ -886,7 +892,8 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
               }
             };
             await inkson.route(isLocalSubmit, dropAdd);
-            const [replayed, consumed, repeatedAdd] = await Promise.all([
+            inkson.on("request", observeAdd);
+            const [replayed, consumed, repeatedAdd, failedAdd] = await Promise.all([
               inkson.waitForResponse(response => isDeviceClaim(response.request()), { timeout: 180_000 })
                 .then(response => { progress.claimStatus = response.status(); return response; }),
               secondCard.page().waitForResponse(response => {
@@ -899,7 +906,11 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
               }, { timeout: 180_000 }).then(response => { progress.consumed = true; return response; }),
               inkson.waitForResponse(response => isAdd(response.request()), { timeout: 180_000 })
                 .then(response => { progress.retryStatus = response.status(); return response; }),
-              inkson.waitForEvent("requestfailed", { predicate: isAdd, timeout: 180_000 }),
+              inkson.waitForEvent("requestfailed", { predicate: req => {
+                if (req !== dropped) return false;
+                countAtFailure = attempts.length;
+                return true;
+              }, timeout: 180_000 }),
               panel.locator(".sidecar-device-confirm").click(),
             ]).catch(async error => {
               await testInfo.attach("sidecar-device-replay-progress", {
@@ -907,7 +918,11 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
                 contentType: "application/json",
               }).catch(() => {});
               throw error;
-            }).finally(() => inkson.unroute(isLocalSubmit, dropAdd));
+            }).finally(() => {
+              inkson.off("request", observeAdd);
+              return inkson.unroute(isLocalSubmit, dropAdd);
+            });
+            verifyDeviceAddSequence(attempts, dropped, failedAdd, countAtFailure, repeatedAdd.request());
             expect(lostAdds.length).toBe(1);
             expect(repeatedAdd.status()).toBe(200);
             const retryAdd = inspectAdd(repeatedAdd.request(), await repeatedAdd.body());
@@ -930,7 +945,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
                 sameRequest: first.command === retry.command,
                 sameResponse: first.outcome === retry.outcome,
                 freshTransportProof: first.transport !== retry.transport,
-                addResponsesLost: lostAdds.length,
+                addResponsesLost: lostAdds.length, addAttempts: attempts.length, addAttemptsAtFailure: countAtFailure,
                 sameAdd: lostAdds[0].command === retryAdd.command,
                 sameCommit: lostAdds[0].commit === retryAdd.commit,
                 freshAddProof: lostAdds[0].transport !== retryAdd.transport,
