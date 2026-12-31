@@ -129,13 +129,12 @@ async fn marker_privacy(ctx: &mut MlsApiContext<'_>) -> Result<()> {
                     !serialized.contains(secret),
                     "notification leaked encrypted content"
                 );
-                match &delta.data {
-                    Some(NotificationData::OrdinaryProjection(content)) => ensure!(
+                if let Some(NotificationData::OrdinaryProjection(content)) = &delta.data {
+                    ensure!(
                         content.source_event_id != message.event_ref
                             || content.notification_kind != OrdinaryNotificationKind::Mention,
                         "Station classified an encrypted mention without the plaintext"
-                    ),
-                    _ => {}
+                    )
                 }
             }
         }

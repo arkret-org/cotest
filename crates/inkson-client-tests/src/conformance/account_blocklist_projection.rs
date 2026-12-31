@@ -2411,7 +2411,7 @@ fn verify_security_evidence_mapping(fixture: &Value) -> Result<()> {
                 .eq(expected_pointers.iter().map(|value| Some(*value))),
             "{id}: evidence pointers drifted: {actual:?}"
         );
-        for pointer in expected_pointers.iter().copied() {
+        for pointer in expected_pointers.iter() {
             ensure!(
                 pointer.strip_prefix("/cases/@name=").is_some_and(|name| {
                     fixture["cases"].as_array().is_some_and(|rows| {

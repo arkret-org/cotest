@@ -160,7 +160,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     verify_live_station_snapshot(author, &genesis_typed).await?;
     // The head was issued at its cut: the exact original object is now
     // readable by reference, byte-for-byte, and never re-signed.
-    let genesis_by_ref = read_by_ref(&author, &genesis_typed.snapshot_id, realm_id).await?;
+    let genesis_by_ref = read_by_ref(author, &genesis_typed.snapshot_id, realm_id).await?;
     ensure_same_object(&genesis_typed, &genesis_by_ref)?;
     author.create_default_strand(realm_id).await?;
     let snapshot = expect_json(
@@ -210,15 +210,15 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     );
     ensure_same_object(
         &genesis_typed,
-        &read_by_ref(&author, &genesis_typed.snapshot_id, realm_id).await?,
+        &read_by_ref(author, &genesis_typed.snapshot_id, realm_id).await?,
     )?;
     ensure_same_object(
         &typed,
-        &read_by_ref(&author, &typed.snapshot_id, realm_id).await?,
+        &read_by_ref(author, &typed.snapshot_id, realm_id).await?,
     )?;
     let never_issued = arkret_wire::RealmSnapshotId::from_digest([0x5a; 32]);
     expect_status(
-        by_ref_request(&author, &never_issued, realm_id),
+        by_ref_request(author, &never_issued, realm_id),
         StatusCode::SERVICE_UNAVAILABLE,
     )
     .await?;
@@ -318,7 +318,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     verify_live_station_snapshot(author, &with_message).await?;
     ensure_same_object(
         &with_message,
-        &read_by_ref(&author, &with_message.snapshot_id, with_plaintext_id).await?,
+        &read_by_ref(author, &with_message.snapshot_id, with_plaintext_id).await?,
     )?;
     // The current HTTP ref resource has no caller-supplied stream selector.
     // The typed consumer must still reject the same ref under another Realm.
@@ -588,7 +588,7 @@ pub async fn limited_account_window_is_independent_of_snapshot_issuance() -> Res
     author.create_default_strand(&realm_id).await?;
 
     let frame = account_detail_frame(
-        &author,
+        author,
         json!({"realm_ids": [realm_id], "max_window_event_count": 2}),
     )
     .await?;
@@ -629,7 +629,7 @@ pub async fn limited_account_window_is_independent_of_snapshot_issuance() -> Res
     );
     let by_ref: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
-            by_ref_request(&author, &issued.snapshot_id, &realm_id),
+            by_ref_request(author, &issued.snapshot_id, &realm_id),
             StatusCode::OK,
         )
         .await?,
@@ -646,7 +646,7 @@ pub async fn limited_account_window_is_independent_of_snapshot_issuance() -> Res
     by_ref.validate_coverage()?;
     let reread: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
-            by_ref_request(&author, &issued.snapshot_id, &realm_id),
+            by_ref_request(author, &issued.snapshot_id, &realm_id),
             StatusCode::OK,
         )
         .await?,
@@ -668,7 +668,7 @@ pub async fn limited_account_window_is_independent_of_snapshot_issuance() -> Res
 
     // The whole readable history fits in the requested window.
     let whole = realm_detail(
-        &account_detail_frame(&author, json!({"realm_ids": [realm_id]})).await?,
+        &account_detail_frame(author, json!({"realm_ids": [realm_id]})).await?,
         &realm_id,
     )?;
     let whole_window = &whole.streams.as_deref().context("window")?[0];
@@ -694,7 +694,7 @@ pub async fn limited_account_window_is_independent_of_snapshot_issuance() -> Res
     author.create_strand(&unissued_id, "Second").await?;
     let tail = realm_detail(
         &account_detail_frame(
-            &author,
+            author,
             json!({
                 "realm_ids": [unissued_id],
                 "stream_refs": [{"kind": "realm", "realm_id": unissued_id}],

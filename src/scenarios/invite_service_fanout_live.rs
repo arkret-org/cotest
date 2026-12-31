@@ -477,7 +477,7 @@ pub(super) async fn grant_scoped_consent(
         consent_scope: scope,
         not_before: None,
         expires_at: Some(arkret_canonical::normalize_timestamp_canonical(
-            arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 1),
+            arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24),
         )),
         constraints: None,
         evidence_ref: None,

@@ -298,7 +298,7 @@ pub async fn prepare(
     ))?;
     std::fs::create_dir_all(directory)?;
     let file_path = directory.join(format!("{operation}.json"));
-    let mut frozen: FrozenContent = if file_path.exists() {
+    let frozen: FrozenContent = if file_path.exists() {
         let metadata = std::fs::symlink_metadata(&file_path)?;
         ensure!(
             metadata.is_file() && !metadata.file_type().is_symlink(),

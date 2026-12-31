@@ -51,7 +51,7 @@ pub(super) async fn run(
     let first = accepted_full_view(&other.client, &before.event_id).await?;
     ensure!(body["commit"] == json!(first.commit));
     let (policy_ref, recipient_ref, keys) = recipient(authority)?;
-    let (root, backup) = super::super::rekey::put_and_open_root(
+    let (root, _backup) = super::super::rekey::put_and_open_root(
         member,
         group,
         &entry.genesis_event_ref,

@@ -128,7 +128,7 @@ enum Runner {
 #[derive(Debug)]
 enum RunnerExecution {
     Cases(SuiteExecutionResult),
-    Corpus(CorpusExecutionResult),
+    Corpus(Box<CorpusExecutionResult>),
     Diagnostic,
 }
 
@@ -842,7 +842,7 @@ pub fn run_registered_production_corpus(entrypoint: &str) -> Result<Vec<CorpusEx
                 execution.fixture == *file_name,
                 "corpus executor names another fixture"
             );
-            Ok(execution)
+            Ok(*execution)
         })
         .collect()
 }
@@ -1124,7 +1124,7 @@ pub fn inspect_named_suite_execution_with_clients(
                     }));
                 }
                 RunnerExecution::Corpus(result) => {
-                    production_corpus_executions.push(result);
+                    production_corpus_executions.push(*result);
                 }
                 _ => {}
             }
@@ -1235,7 +1235,7 @@ fn execute_runner(entrypoint: &str, runner: Runner, fixture: &Value) -> Result<R
                 "corpus executor returned another entrypoint"
             );
             result.assert_complete_against(fixture)?;
-            Ok(RunnerExecution::Corpus(result))
+            Ok(RunnerExecution::Corpus(Box::new(result)))
         }
         Runner::Cases(run) => {
             let result = run()?;

@@ -26,7 +26,7 @@
 use anyhow::{Result, bail};
 use arkret_canonical::Timestamp;
 use arkret_identifiers::{
-    BlobRef, CallId, DidCoreId, EventId, GrantId, Hash, PolicyId, RealmId, StreamCommitId,
+    BlobRef, CallId, DidCoreId, EventId, GrantId, PolicyId, RealmId, StreamCommitId,
 };
 use arkret_models_collaboration::events_payloads::call::{
     CallRecordingArtifact, CallRecordingDeletionAudit, CallRecordingDeletionStatus,
@@ -222,10 +222,6 @@ fn pending_artifact_commit_id() -> StreamCommitId {
 
 fn stop_event_id() -> EventId {
     EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [0x72; 32])
-}
-
-fn hash(ch: char) -> Hash {
-    Hash::new(format!("sha256:{}", ch.to_string().repeat(64))).unwrap()
 }
 
 fn valid_recording_artifact() -> CallRecordingArtifact {

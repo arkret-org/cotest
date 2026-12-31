@@ -27,7 +27,7 @@ pub(crate) async fn current_group(
 ) -> Result<arkret_wire::MlsGroupValue> {
     let snapshot = client
         .sdk()
-        .realm_state_snapshot_head(&arkret_wire::StreamRef::from_scope(&scope, None).unwrap())
+        .realm_state_snapshot_head(&arkret_wire::StreamRef::from_scope(scope, None).unwrap())
         .await?;
     snapshot
         .current_state_entries

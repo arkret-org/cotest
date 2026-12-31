@@ -106,12 +106,13 @@ pub fn run_push_registration_handoff_lifecycle_with_database_url(
         table: table.clone(),
     };
     let gateway = core(GATEWAY_DID)?;
-    let mut config = RegistrationHandoffConfig::default();
-    config.postgres_url = Some(url.to_owned());
-    config.table = table.clone();
-    config.encryption_key_hex = Some(hex::encode([11_u8; 32]));
-    config.receipt_signing_key_seed_hex = Some(hex::encode(RECEIPT_SEED));
-    config.receipt_verification_method = Some(METHOD.to_owned());
+    let config = RegistrationHandoffConfig {
+        postgres_url: Some(url.to_owned()),
+        table: table.clone(),
+        encryption_key_hex: Some(hex::encode([11_u8; 32])),
+        receipt_signing_key_seed_hex: Some(hex::encode(RECEIPT_SEED)),
+        receipt_verification_method: Some(METHOD.to_owned()),
+    };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -436,17 +437,21 @@ async fn signed_http_response(
     signing: &SigningKey,
 ) -> Result<salvo::Response> {
     let expected = SigningKey::from_bytes(&SOURCE_SEED);
-    let mut principal = NotifyServicePrincipalConfig::default();
-    principal.signature_verification_method = Some(format!(
-        "{}#push",
-        source.as_str().replacen("ak:did_core:", "did:", 1)
-    ));
-    principal.service_kind = Some("station".to_owned());
-    principal.signature_public_key_hex = Some(hex::encode(expected.verifying_key().to_bytes()));
-    let mut auth = NotifyAuthConfig::default();
-    auth.gateway_service_did = Some(GATEWAY_DID.to_owned());
-    auth.replay_window_seconds = 300;
-    auth.service_principals = HashMap::from([(source.as_str().to_owned(), principal)]);
+    let principal = NotifyServicePrincipalConfig {
+        signature_verification_method: Some(format!(
+            "{}#push",
+            source.as_str().replacen("ak:did_core:", "did:", 1)
+        )),
+        service_kind: Some("station".to_owned()),
+        signature_public_key_hex: Some(hex::encode(expected.verifying_key().to_bytes())),
+        ..Default::default()
+    };
+    let auth = NotifyAuthConfig {
+        gateway_service_did: Some(GATEWAY_DID.to_owned()),
+        replay_window_seconds: 300,
+        service_principals: HashMap::from([(source.as_str().to_owned(), principal)]),
+        ..Default::default()
+    };
     let mut state = AppState::new(Arc::new(PushkinRegistry::new(HashMap::new())));
     state.notify_auth = auth;
     let resolution = gateway_resolution();

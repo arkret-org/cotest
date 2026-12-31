@@ -23,7 +23,6 @@ fn instant(value: &Value) -> Result<arkret_canonical::Timestamp, String> {
         .as_str()
         .ok_or("timestamp required")?
         .parse::<arkret_canonical::Timestamp>()
-        .map(|value| value)
         .map_err(|error| error.to_string())
 }
 fn unsigned(value: &Value, excluded: &[&str]) -> Result<Value, String> {

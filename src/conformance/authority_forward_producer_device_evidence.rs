@@ -1299,9 +1299,8 @@ pub(super) fn sign(
 
 fn timestamp(value: &Value) -> Result<Timestamp> {
     let text = value.as_str().context("timestamp must be a string")?;
-    Ok(text
-        .parse::<arkret_canonical::Timestamp>()
-        .with_context(|| format!("parse timestamp {text}"))?)
+    text.parse::<arkret_canonical::Timestamp>()
+        .with_context(|| format!("parse timestamp {text}"))
 }
 
 fn event_forward_body(

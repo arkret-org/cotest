@@ -536,9 +536,8 @@ async fn exercise() -> Result<Value> {
         ),
         signature: String::new(),
     };
-    recovery.signature = arkret_canonical::base64url_encode(
-        &signing_key.sign(&recovery.signing_bytes()?).to_bytes(),
-    );
+    recovery.signature =
+        arkret_canonical::base64url_encode(signing_key.sign(&recovery.signing_bytes()?).to_bytes());
     let recovered: arkret_models_identity::AccountRequestErasureResponseBody =
         serde_json::from_value(
             send_json_exchange(

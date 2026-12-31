@@ -97,7 +97,7 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
         .push(serde_json::json!({
             "constraint_kind":"temporal",
             "effect":"allow",
-            "expires_at": (issued_at + jiff::SignedDuration::from_hours((1) * 24))
+            "expires_at": (issued_at + jiff::SignedDuration::from_hours(24))
                 .utc_datetime().strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
         }));
     let broadcast = alice

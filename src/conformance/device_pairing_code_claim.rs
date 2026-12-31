@@ -80,16 +80,6 @@ enum PairingState {
     Expired,
 }
 
-impl PairingState {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::ReadyForClaim => "ready_for_claim",
-            Self::Authorized => "authorized",
-            Self::Expired => "expired",
-        }
-    }
-}
-
 /// The single refusal every anti-enumeration path produces.
 ///
 /// It is deliberately a unit-like value: there is no place to record which

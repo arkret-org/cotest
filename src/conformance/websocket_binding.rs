@@ -1667,7 +1667,7 @@ fn run_reauth_trace(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> Result<
             bail!("the refreshed proof must not reuse the old ath");
         }
         let verified = verify_websocket_auth_proof(&WebSocketAuthVerificationRequest {
-            challenge_elapsed: std::time::Duration::from_millis(within_ms as u64),
+            challenge_elapsed: std::time::Duration::from_millis(within_ms),
             compact_jws: &proof.compact_jws,
             connection_nonce: &kat.connection_nonce,
             session_grant: reauth_grant,

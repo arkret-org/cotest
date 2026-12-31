@@ -832,10 +832,10 @@ impl ProvisionEvidence {
             let send = |body: &AgentProvisionRequestBody| -> Result<reqwest::RequestBuilder> {
                 body.validate()?;
                 arkret_signatures::agent::verify_agent_provision(body)?;
-                Ok(controller
+                controller
                     .post("/_arkret/self/agents")
                     .header("Idempotency-Key", unique_uuid7())
-                    .canonical_json(body)?)
+                    .canonical_json(body)
             };
             let before = self.snapshot().await?;
             let first = send(&left)?;
@@ -1164,12 +1164,11 @@ impl ProvisionEvidence {
             original.provision_event.event.payload["requested_scope_digest"] == json!(scope_digest)
                 && original.genesis_event.event.payload["birth_anchor_assertion"]["requested_scope_digest"]
                     == json!(scope_digest)
-                && original
+                && !original
                     .provision_event
                     .event
                     .payload
-                    .get("controller_authorization_ref")
-                    .is_none()
+                    .contains_key("controller_authorization_ref")
                 && view.key_state.principal_control_realm_id == outcome.principal_control_realm_id,
             "controller scope or Agent PCR differs from the provision"
         );

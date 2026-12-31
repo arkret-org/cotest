@@ -1161,7 +1161,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
     )?)?;
     let material = crate::harness::content::original_material(
         &dave.client,
-        &mut dave_group,
+        &dave_group,
         &accepted.event,
         &envelope,
     )

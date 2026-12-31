@@ -921,7 +921,7 @@ async fn bootstrap_test_device_authorization(
         &device_signer,
     )?;
     let unit = build_pcr_genesis_unit(create.into_event(), authorize.into_event(), initial)?;
-    let principal_registration_anchor = test_registration_anchor(&prepared)?;
+    let principal_registration_anchor = test_registration_anchor(prepared)?;
     let validated_anchor =
         arkret_identity::validate_principal_registration_anchor(&principal_registration_anchor)?;
     // This harness stands in for the Account Authority and therefore owns the

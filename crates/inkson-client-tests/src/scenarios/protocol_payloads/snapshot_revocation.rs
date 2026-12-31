@@ -1,15 +1,11 @@
 //! Isolate a revoked history stream and durably checkpoint independent Account work.
 
-use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, ensure};
 use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
-use arkret_wire::{
-    ActorId, CurrentSelector, CurrentState, Event, EventKind, RealmId, RealmStateSnapshot,
-    StreamRef,
-};
+use arkret_wire::{ActorId, Event, EventKind, RealmId, RealmStateSnapshot, StreamRef};
 use cotest::harness::TestActorClient;
 use cotest::scenarios::human_device_producer_live::{
     create_realm_with_join_rule, membership_payload, prepare_join, submit_and_expect_commit,

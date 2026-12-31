@@ -223,18 +223,18 @@ pub async fn run_agent_key_replacement_production()
         )
     })
     .await?;
-    lifecycle(&controller, &agent, "pause").await?;
+    lifecycle(controller, &agent, "pause").await?;
     let paused = authority_facts(&database_url).await?;
     let _first =
-        claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
+        claim_expiry_evidence::replacement_material(station, controller, account, &agent).await?;
     ensure!(
         authority_facts(&database_url).await? == paused,
         "paused claim preparation changed lifecycle, keys, grants or accepted Events"
     );
-    lifecycle(&controller, &agent, "resume").await?;
+    lifecycle(controller, &agent, "resume").await?;
     let active = authority_facts(&database_url).await?;
     let pending =
-        claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
+        claim_expiry_evidence::replacement_material(station, controller, account, &agent).await?;
     let wait = std::time::Duration::try_from(
         pending
             .claim
@@ -245,7 +245,7 @@ pub async fn run_agent_key_replacement_production()
     .unwrap_or_default();
     ensure!(wait <= Duration::from_secs(9), "unexpected long claim TTL");
     tokio::time::sleep(wait + Duration::from_millis(50)).await;
-    let after_expiry = view(&controller, &agent).await?;
+    let after_expiry = view(controller, &agent).await?;
     ensure!(
         after_expiry.agent.lifecycle == AgentLifecycleState::Active
             && after_expiry.agent.readiness.blockers.is_empty()
@@ -272,16 +272,16 @@ pub async fn run_agent_key_replacement_production()
     );
 
     let replacement =
-        claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
+        claim_expiry_evidence::replacement_material(station, controller, account, &agent).await?;
     let original = AgentKeyAuthorizePayload::try_from(&replacement.submission.event)?
         .expected_control_commit_id;
     let invalid = revision_request(
         &replacement,
-        &controller,
+        controller,
         &agent,
         arkret_wire::StreamCommitId::from_digest([43; 32]),
     )?;
-    refused_revision(&controller, &database_url, &invalid, "wrong_control_commit").await?;
+    refused_revision(controller, &database_url, &invalid, "wrong_control_commit").await?;
     let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             controller
@@ -321,7 +321,7 @@ pub async fn run_agent_key_replacement_production()
         replay_commit.event_ref == authorize_event_ref,
         "exact replacement retry did not recover the same committed authorization"
     );
-    let replaced = view(&controller, &agent).await?;
+    let replaced = view(controller, &agent).await?;
     let dots = &replaced.key_state.active_authorizations;
     ensure!(
         dots.len() == 1
@@ -436,13 +436,13 @@ pub async fn run_agent_key_replacement_production()
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let stale =
-        claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
+        claim_expiry_evidence::replacement_material(station, controller, account, &agent).await?;
     // Keep the original control revision and sign a new operation after replacement.
     let stale_request = revision_request(&stale, controller, &agent, original.clone())?;
-    refused_revision(&controller, &database_url, &stale_request, "stale").await?;
-    lifecycle(&controller, &agent, "deactivate").await?;
+    refused_revision(controller, &database_url, &stale_request, "stale").await?;
+    lifecycle(controller, &agent, "deactivate").await?;
     let deactivated =
-        claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
+        claim_expiry_evidence::replacement_material(station, controller, account, &agent).await?;
     let before = acceptance_rows_with_agent_stores(&database_url, true).await?;
     let response = controller
         .post("/_arkret/self/events")

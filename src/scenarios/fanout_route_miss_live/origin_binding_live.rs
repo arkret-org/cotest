@@ -309,7 +309,7 @@ async fn activate_successor_from_material(
                 key: &ed25519_dalek::SigningKey| {
         arkret_signatures::detached_object::sign_detached_object(value, context, method, at, key)
     };
-    let private_state = management.clone().into();
+    let private_state = management.clone();
     let mut handoff = RealmAuthorityHandoff {
         private_state_digest: arkret_canonical::canonical_sha256(&private_state)?,
         mls_admission_floor_at,

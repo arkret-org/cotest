@@ -161,9 +161,10 @@ fn run_window_case(name: &str, case: &Value) -> Result<()> {
         }
     }
 
-    let allowed = if finite_required && child.expires_at.is_none() {
-        false
-    } else if deadline_overflow || effective_windows.is_empty() {
+    let allowed = if (finite_required && child.expires_at.is_none())
+        || deadline_overflow
+        || effective_windows.is_empty()
+    {
         false
     } else {
         window_union_covers(child, &effective_windows)

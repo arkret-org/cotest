@@ -172,8 +172,7 @@ pub(super) async fn run(
                 key: &ed25519_dalek::SigningKey| {
         arkret_signatures::detached_object::sign_detached_object(value, context, method, at, key)
     };
-    let private_state =
-        arkret_models_kernel::authority_commit::PrivateHandoffManifest::from(management.clone());
+    let private_state = management.clone();
     let mut handoff = RealmAuthorityHandoff {
         private_state_digest: arkret_canonical::canonical_sha256(&private_state)?,
         mls_admission_floor_at: None,

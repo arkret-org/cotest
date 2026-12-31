@@ -501,7 +501,7 @@ async fn publish_root(
     generation: u64,
     database: &str,
 ) -> Result<(Value, ContentRootBackupEntry)> {
-    let (root, packet) = put_and_open_root(
+    let (root, _packet) = put_and_open_root(
         member,
         group,
         genesis_ref,

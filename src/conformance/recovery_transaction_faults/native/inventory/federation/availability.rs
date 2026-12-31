@@ -168,7 +168,7 @@ pub(super) async fn add_with_join(
     crate::scenarios::direct_conversation_founding_live::consume_member_welcome(
         target,
         &intent.claim_request_token,
-        &record,
+        record,
         &welcome,
         &base.effective_scope,
         joined.epoch(),

@@ -8,7 +8,7 @@ pub(crate) fn seal(
     event: &mut Event,
     producer: ContentEndpoint,
     root: &ContentRootBackupEntry,
-    packet: &KeyBackup,
+    _packet: &KeyBackup,
     plain: &[u8],
     sender: String,
 ) -> Result<EventContentPreEncryptionHeader> {

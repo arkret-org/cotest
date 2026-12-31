@@ -202,7 +202,9 @@ pub async fn register_account_with_localpart_via_dev_login(
     };
     use crate::harness::CanonicalJsonBody as _;
     expect_json(
-        server.account_registration_request().canonical_json(&body)?,
+        server
+            .account_registration_request()
+            .canonical_json(&body)?,
         StatusCode::OK,
     )
     .await?;
@@ -713,7 +715,6 @@ pub(crate) fn event_envelope_with_signing_identity(
             .and_then(Value::as_str)
             .filter(|value| arkret_canonical::validate_timestamp_canonical(value).is_ok())
             .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
-            .map(|value| value)
             .unwrap_or_else(harness_event_created_at)
     } else {
         harness_event_created_at()

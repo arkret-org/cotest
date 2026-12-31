@@ -230,7 +230,7 @@ async fn other_controller_content(
         authorize_event_id: principal.founding_authorize_event_id.clone(),
     };
     let (unit, sidecar, _, mut group) =
-        ensure_private_group(&client, &account, &realm, &strand).await?;
+        ensure_private_group(&client, &account, realm, strand).await?;
     let source_realm = realm;
     let realm = &source_realm;
     let view = client.sdk().sidecar_get(&sidecar).await?;
@@ -342,7 +342,7 @@ async fn other_controller_content(
         }
     ));
     let fresh = client
-        .sidecar_unit(&source_realm, &format!("departed-{}", unique_uuid7()))
+        .sidecar_unit(source_realm, &format!("departed-{}", unique_uuid7()))
         .await?;
     // A second creation for this exact owner and project is a losing
     // proposal, even after departure. It cannot replace the existing group.

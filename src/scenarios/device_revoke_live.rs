@@ -44,16 +44,13 @@ use crate::scenarios::identity_test_support::{
     spawn_with_harness_account_authority_at,
 };
 
-const SERVER_NAME: &str = "device-revoke-fixture";
 pub(crate) const DEVICE_A: &str = "ak:device:01904100-0000-7000-8000-0000000000a1";
 const DEVICE_B: &str = "ak:device:01904100-0000-7000-8000-0000000000b2";
 pub(crate) const DEVICE_C: &str = "ak:device:01904100-0000-7000-8000-0000000000c3";
 const DEVICE_B_SEED: [u8; 32] = [0xb2; 32];
 pub(crate) const DEVICE_C_SEED: [u8; 32] = [0xc3; 32];
-const FORGED_SEED: [u8; 32] = [0x66; 32];
 const SERIES_ONE: &str = "ak:backup_series:01904100-0000-7000-8000-0000000000e1";
 const OLD_BACKUP: &str = "ak:backup:01904100-0000-7000-8000-0000000000e2";
-const OLD_SUCCESSOR: &str = "ak:backup:01904100-0000-7000-8000-0000000000e3";
 const INACTIVE_SERIES: &str = "ak:backup_series:01904100-0000-7000-8000-0000000000e4";
 const INACTIVE_BACKUP: &str = "ak:backup:01904100-0000-7000-8000-0000000000e5";
 
@@ -902,7 +899,7 @@ pub async fn erase_requires_successful_series_switch() -> Result<()> {
             Some(switch_commit),
             &before_erase.authority_commit_id,
         )?;
-        Ok(crate::publication::initial_submission(event, "")?)
+        crate::publication::initial_submission(event, "")
     };
     let omitted = next_submission(vec![series.clone()])?;
     let stale = next_submission(vec![old.clone(), series.clone()])?;

@@ -22,7 +22,6 @@ use arkret_wire::{
     AccountId, Audience, AuthoredEvent, DidUrl, Discoverability, Event, HistoryAccess, JoinRule,
     NonEmptyString, RecoverySessionId,
 };
-use base64::Engine as _;
 use ed25519_dalek::{Signer as _, SigningKey};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -247,7 +246,7 @@ pub fn run_pcr_genesis_fixture_suite() -> Result<()> {
     compare_text(
         "founding_authorize",
         "payload_digest",
-        &computed_authorize_digest.to_string(),
+        computed_authorize_digest.as_ref(),
         required_str(authorize_section, "payload_digest")?,
     )?;
 

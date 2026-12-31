@@ -14,7 +14,6 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::Deserialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 pub const VECTOR_ID_FILE_TRANSFER_STREAM_AEAD_BYTE_EXACT: &str =
     "ak.vector.file_transfer.stream_aead_byte_exact.v1";

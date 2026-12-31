@@ -367,7 +367,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
         anyhow::bail!("native Contact response has no full actual authority material")
     };
     ensure!(
-        serde_json::to_value(status)? == serde_json::to_value(&control_receipt.outcome)?
+        serde_json::to_value(status)? == serde_json::to_value(control_receipt.outcome)?
             && control_receipt.control_material_digest.is_some(),
         "peer Contact CurrentRefresh receipt outcome or control_material_digest drifted"
     );

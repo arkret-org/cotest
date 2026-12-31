@@ -13,8 +13,6 @@
 //! body `{proof: ak.schema.key_backup_unlock_proof.v1}` bound to the envelope;
 //! a bearer token without that body proof MUST be refused.
 
-use std::collections::BTreeMap;
-
 use anyhow::{Context as _, Result, anyhow};
 use arkret_canonical::Timestamp;
 use arkret_canonical::multibase::ed25519_pubkey_to_did_key_multibase;

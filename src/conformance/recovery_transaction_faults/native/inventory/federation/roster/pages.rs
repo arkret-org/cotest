@@ -283,14 +283,12 @@ pub(in super::super) async fn run(
             let mut extended = pair[0].roster.clone();
             extended.records.push(pair[1].roster.records[0].clone());
             let mut originals = peer_pages[index].service_resolutions.clone();
-            if let Some(digest) = pair[1].roster.records[0].resolution_digest() {
-                if !peer_pages[index]
+            if let Some(digest) = pair[1].roster.records[0].resolution_digest()
+                && !peer_pages[index]
                     .resolution_index()?
                     .contains_key(digest.as_str())
-                {
-                    originals
-                        .push(peer_pages[index + 1].resolution_index()?[digest.as_str()].clone());
-                }
+            {
+                originals.push(peer_pages[index + 1].resolution_index()?[digest.as_str()].clone());
             }
             let id = match &pair[1].roster.records[0] {
                 MlsRosterRecord::Add {

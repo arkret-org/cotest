@@ -666,7 +666,7 @@ fn evaluate_calendar_occurrence(occurrence: &Value, timezone: &str) -> Result<Va
             .ok_or_else(|| anyhow!("all-day local_start must include local date"))?;
         let parsed = jiff::civil::Date::strptime("%Y-%m-%d", date)
             .map_err(|error| anyhow!("all-day local_start invalid: {error}"))?;
-        let next = parsed + jiff::SignedDuration::from_hours((1) * 24);
+        let next = parsed + jiff::SignedDuration::from_hours(24);
         (
             date.to_owned(),
             next.strftime("%Y-%m-%d").to_string(),
@@ -1288,7 +1288,7 @@ fn sign_and_verify_device_revision(
                 created_at: "2026-12-12T02:00:00.000Z".parse()?,
             },
             "expected_commit_id": arkret_wire::StreamCommitId::from_digest([0x61; 32]),
-            "content": ContentBlock::text(&format!("revise-{pos}")),
+            "content": ContentBlock::text(format!("revise-{pos}")),
         }),
         created_at,
     )?;

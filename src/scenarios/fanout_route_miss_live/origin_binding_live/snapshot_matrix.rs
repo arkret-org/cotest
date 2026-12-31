@@ -89,7 +89,6 @@ async fn run_matrix() -> Result<()> {
             .await?;
     }
     let realm = RealmId::new(fixture.realm.clone())?;
-    let actor = ActorId::account(fixture.alice_account.clone());
     let target = StreamRef::Realm {
         realm_id: realm.clone(),
     };

@@ -8,7 +8,6 @@ use ed25519_dalek::Signer as _;
 use serde_json::json;
 
 use super::*;
-use crate::harness::CanonicalJsonBody as _;
 use crate::scenarios::agent_runtime_live::AgentRuntimeSession;
 use crate::scenarios::cross_station_mls_welcome::wait_for_recipient_welcome;
 use crate::scenarios::mls_lifecycle_live::{accepted_full_view, post_self_submission};
@@ -323,7 +322,7 @@ async fn admit_and_consume(
     let revision = base.current_key_access_revision;
     let target_epoch = base.epoch.checked_add(1).context("MLS epoch exhausted")?;
     let binding = if let Some(sidecar_id) = sidecar_id {
-        let view = controller.client.sdk().sidecar_get(sidecar_id).await?;
+        let _view = controller.client.sdk().sidecar_get(sidecar_id).await?;
         arkret::MlsGovernanceBindingPayload::realm(
             sidecar_id.clone(),
             Some(predecessor.event_id.clone()),

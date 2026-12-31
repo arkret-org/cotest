@@ -873,7 +873,7 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
     };
 
     Ok(AuthorityFixture {
-        private_state: private_state.into(),
+        private_state,
         bundle,
         handoff,
         snapshot,

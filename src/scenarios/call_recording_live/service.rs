@@ -445,7 +445,7 @@ impl RecorderService {
         let path = arkret_wire::ServiceOperationId::EdgeAppletAuthorityMaterialReadResolveV1
             .descriptor()
             .http_path
-            .replace("{applet_id}", &self.package.applet_id.to_string());
+            .replace("{applet_id}", self.package.applet_id.as_ref());
         let target = station.url(&path);
         let url = url::Url::parse(&target)?;
         let digest = ContentDigest::compute(&bytes, ContentDigestAlgorithm::Sha256).wire_value;

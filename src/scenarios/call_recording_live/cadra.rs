@@ -511,7 +511,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             "Independent Cadra signed twice, exact transport replay refused, no unauthorized storage"
         );
     }
-    let visible = Vec::<PlaintextVisibleService>::from(vec![PlaintextVisibleService::new(
+    let visible = vec![PlaintextVisibleService::new(
         source.clone(),
         arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServiceKind::MediaService,
         vec![arkret_wire::PlaintextDataClassKind::MediaPlaintext],
@@ -524,7 +524,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             .into(),
         ],
         PlaintextServiceVisibility::PrivatePlaintext,
-    )]);
+    )];
     let footprint = realm_business_footprint(&db, realm.as_str()).await?;
     let current: RealmPolicyBundlePayload = serde_json::from_value(
         footprint["realm_policy_bundle_current_states"][0]["value"].clone(),
@@ -827,7 +827,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             policy_revision,
             mls_epoch: value.epoch,
         };
-        let sealed_dek = dek_binding.seal(&recipient_hpke_public, &*dek)?;
+        let sealed_dek = dek_binding.seal(&recipient_hpke_public, &dek)?;
         let transcript_bytes = arkret_canonical::canonical_json_bytes(&HandoffSigningTranscript {
             context: "ak.rtc_capture_dek_handoff.v1",
             binding: &dek_binding,
@@ -1075,8 +1075,10 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         ensure!(
             samples.len() == capture_samples * 2
                 && samples
-                    .chunks_exact(2)
-                    .any(|v| i16::from_le_bytes([v[0], v[1]]) > 500)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .any(|v| i16::from_le_bytes(*v) > 500)
         );
         if transcript {
             let mut engine = Command::new("powershell.exe")

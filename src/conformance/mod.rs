@@ -694,10 +694,10 @@ fn validate_fixture_runner(value: &Value, kind: &str, entrypoint: Option<&str>) 
     if value.pointer("/runner/kind").and_then(Value::as_str) != Some(kind) {
         bail!("fixture runner kind drifted: expected {kind}");
     }
-    if let Some(entrypoint) = entrypoint {
-        if fixture_runner_entrypoint(value)? != entrypoint {
-            bail!("fixture runner entrypoint drifted: expected {entrypoint}");
-        }
+    if let Some(entrypoint) = entrypoint
+        && fixture_runner_entrypoint(value)? != entrypoint
+    {
+        bail!("fixture runner entrypoint drifted: expected {entrypoint}");
     }
     Ok(())
 }

@@ -116,7 +116,7 @@ async fn verify_new_originals(
     };
     let creation: ActorProfileCreatePayload =
         serde_json::from_value(serde_json::to_value(&material.profile.payload)?)?;
-    let prior = creation.materialize(&material.profile)?;
+    let _prior = creation.materialize(&material.profile)?;
     let mut patch = arkret_wire::Patch::new();
     patch.insert("display_name", "Recovered profile")?;
     let update = ActorProfileUpdatePayload {

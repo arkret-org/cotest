@@ -229,8 +229,7 @@ pub(super) fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Res
                 let mut writes = 0_u64;
                 if selector.actor_id == payload.member_id
                     && cleanup_commit.expected_commit_id == join_commit_id
-                {
-                    if matches!(
+                    && matches!(
                         apply_member_transition(
                             &mut state,
                             &hlc,
@@ -239,9 +238,9 @@ pub(super) fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Res
                             &payload
                         )?,
                         ProjectionEffect::MembershipChanged { .. }
-                    ) {
-                        writes += 1;
-                    }
+                    )
+                {
+                    writes += 1;
                 }
                 let final_state = state
                     .member(realm_id.as_str(), &payload.member_id.to_string())
@@ -427,7 +426,6 @@ pub(super) fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Res
                 })
             }
             "different_station_same_principal" => {
-                let basis_commit = StreamCommitId::from_digest([0x56; 32]);
                 let join_payload: MembershipPayload = serde_json::from_value(json!({
                     "realm_id": default_realm,
                     "member_actor_id": alice,
@@ -437,7 +435,14 @@ pub(super) fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Res
                 // Exact AccountId match includes station_id; same principal on another station is
                 // denied.
                 let same_account = alice == alice_other_station;
-                ensure!(!same_account && basis_commit == basis_commit);
+                let original = alice
+                    .as_account_id()
+                    .ok_or_else(|| anyhow!("expected Alice account"))?;
+                let other = alice_other_station
+                    .as_account_id()
+                    .ok_or_else(|| anyhow!("expected peer account"))?;
+                ensure!(original.principal_id == other.principal_id);
+                ensure!(original.station_id != other.station_id && !same_account);
                 json!({
                     "writes": u64::from(same_account),
                     "disclosed": same_account,

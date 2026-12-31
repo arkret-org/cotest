@@ -2,9 +2,7 @@
 use arkret_models_applet::exact_current_state::{
     ExactCurrentState, ExactCurrentStateReadResponseBody,
 };
-use arkret_models_collaboration::events_payloads::strand::{
-    StrandWatchExpectedValue, StrandWatchSetPayload,
-};
+use arkret_models_collaboration::events_payloads::strand::StrandWatchSetPayload;
 use arkret_models_collaboration::strand_watch_operations::StrandWatchValue;
 use arkret_wire::StrandWatchLevel;
 

@@ -2,7 +2,6 @@
 use arkret_wire::{CommittedEventFullView, CommittedEventView, EventKind};
 
 use super::*;
-use crate::harness::CanonicalJsonBody as _;
 
 pub(super) fn verify_control(
     full: &CommittedEventFullView,

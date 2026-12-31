@@ -177,8 +177,10 @@ impl AccountSubscribeTransport for HealingRail {
 
 fn metadata(binding: &SidecarEventExchangeBinding) -> Result<Vec<u8>> {
     binding.validate_shape()?;
-    let mut value = arkret::MessageMetadata::default();
-    value.sidecar_exchange_binding = Some(binding.clone());
+    let value = arkret::MessageMetadata {
+        sidecar_exchange_binding: Some(binding.clone()),
+        ..Default::default()
+    };
     Ok(arkret_canonical::canonical_json_bytes(&value)?)
 }
 
@@ -347,7 +349,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             request_context: Some(SidecarExchangeRequestContext {
                 source_track_ref: Some(source.clone()),
                 source_hlc: arkret_wire::hlc_generator::HlcGenerator::new(
-                    arkret_wire::hlc_generator::HlcScope::Realm(&realm),
+                    arkret_wire::hlc_generator::HlcScope::Realm(realm),
                     &[1; 32],
                 )?
                 .generate()?,

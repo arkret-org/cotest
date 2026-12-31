@@ -538,13 +538,13 @@ pub async fn run_federation_changed_basis_replay_live() -> Result<()> {
     };
     let fixture = manual_current_origin_fixture("federation-changed-basis-replay").await?;
     let (request, event, commit) = first_stored_request(&fixture, "changed-basis-replay").await?;
-    let policy = Vec::<PlaintextVisibleService>::from(vec![PlaintextVisibleService::new(
+    let policy = vec![PlaintextVisibleService::new(
         fixture.group.server(0).service_id().clone(),
         arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServiceKind::Station,
         vec![arkret_wire::PlaintextDataClassKind::MessageContent],
         vec!["Realm messages".to_owned()],
         PlaintextServiceVisibility::PrivatePlaintext,
-    )]);
+    )];
     let policy_event = fixture
         .alice
         .author_realm_setting(

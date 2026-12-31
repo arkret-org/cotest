@@ -97,8 +97,6 @@ struct RegisteredOperation {
     operation_id: String,
     key: OperationKey,
     success_shape_kind: Option<String>,
-    request_schema_ref: Option<String>,
-    response_schema_ref: Option<String>,
     durable_effect: Option<Value>,
 }
 
@@ -121,8 +119,6 @@ struct RegistryOperation {
     operation_id: String,
     http: String,
     success_shape_kind: Option<String>,
-    request_schema_ref: Option<String>,
-    response_schema_ref: Option<String>,
     durable_effect: Option<Value>,
 }
 
@@ -338,8 +334,6 @@ fn load_operation_registry(path: &Path) -> Result<Vec<RegisteredOperation>> {
             operation_id: row.operation_id,
             key,
             success_shape_kind: row.success_shape_kind,
-            request_schema_ref: row.request_schema_ref,
-            response_schema_ref: row.response_schema_ref,
             durable_effect: row.durable_effect,
         });
     }

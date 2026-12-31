@@ -236,8 +236,6 @@ pub async fn invite_original_dispatch_after_device_rotation() -> Result<()> {
         client_b,
         client_c,
         signer,
-        seed_a,
-        old,
         ..
     } = device_fixture(source_station, &stations.coauth, "invite-rotating-human").await?;
     let holder = holder_station

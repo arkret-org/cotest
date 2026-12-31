@@ -480,11 +480,11 @@ pub(super) async fn run() -> Result<()> {
         );
         ensure!(
             originals["issued"]["outcome_digest"]
-                == arkret_canonical::base64url_encode(&arkret_canonical::sha256_bytes(
+                == arkret_canonical::base64url_encode(arkret_canonical::sha256_bytes(
                     &arkret_canonical::canonical_json_bytes(&issued)?
                 ))
                 && originals["refreshed"]["outcome_digest"]
-                    == arkret_canonical::base64url_encode(&arkret_canonical::sha256_bytes(
+                    == arkret_canonical::base64url_encode(arkret_canonical::sha256_bytes(
                         &arkret_canonical::canonical_json_bytes(&refreshed)?
                     )),
             "native response differs from the issuer's immutable original"

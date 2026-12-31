@@ -64,13 +64,7 @@ pub struct StationFacts {
     pub service_id: String,
 }
 
-/// The registered operation id for `GET /_arkret/describe`.
-///
-/// Spelled out rather than derived from the spec registry the way the
-/// TypeScript helper does. One constant for one call is not worth a registry
-/// walk; if this module ever needs a second, it should read the registry
-/// instead of growing a second constant.
-
+/// Read the Station facts published by the configured Coland endpoint.
 pub async fn describe_station(
     http: &reqwest::Client,
     endpoints: &DeploymentEndpoints,

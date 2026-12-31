@@ -588,7 +588,7 @@ async fn assert_cross_station_consent_request(
     )
     .await?;
     ensure!(
-        conflict["current_revision"] == first.revision.to_string()
+        conflict["current_revision"].as_str() == Some(first.revision.to_string().as_str())
             && conflict["account_data_key"] == AccountDataKey::ACCOUNT_HOLDER_QUARANTINE
             && conflict["current_entry"] == serde_json::to_value(&first)?
             && conflict["type"]

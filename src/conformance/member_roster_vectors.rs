@@ -21,7 +21,7 @@
 //! strings may appear only inside signed `HandleClaim` objects.
 
 use anyhow::{Result, anyhow, bail};
-use arkret_identifiers::{DidCoreId, EventId, Hash, RealmId};
+use arkret_identifiers::{DidCoreId, EventId, Hash};
 use arkret_models_collaboration::account_subscribe_projections::{
     MemberRosterEntry, MemberRosterMembership,
 };
@@ -67,11 +67,6 @@ fn alice_subject() -> Result<AccountId> {
         DidCoreId::new("ak:did_core:web:alice.principal.example")?,
         DidCoreId::new("ak:did_core:web:station.acme.example")?,
     ))
-}
-
-fn fake_realm() -> Result<RealmId> {
-    RealmId::new("ak:realm:Abeq9pC3fxOERl1X0ivHa5cJCBy41KfYu5LKvGfPFq5K")
-        .map_err(|e| anyhow!("realm: {e}"))
 }
 
 fn fake_event(suffix: u32) -> Result<EventId> {

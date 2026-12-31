@@ -13,7 +13,7 @@ use crate::scenarios::sidecar_authority_live::handshake::signer_query;
 
 async fn verify_private_window(
     expected: &StreamRef,
-    station: &crate::harness::ArkretServer,
+    _station: &crate::harness::ArkretServer,
     entry: &arkret_models_collaboration::sync_frames::account_subscribe::SidecarSyncEntry,
 ) -> Result<()> {
     ensure!(&entry.window.stream_ref == expected);

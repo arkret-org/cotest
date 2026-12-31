@@ -403,13 +403,13 @@ async fn issue_one(
 ) -> Result<(InviteLocatorIssueResponseBody, PrincipalLocator)> {
     let key = uuid::Uuid::now_v7().to_string();
     let issue = || -> Result<_> {
-        Ok(holder
+        holder
             .post("/_arkret/self/invite-locators")
             .header("Idempotency-Key", &key)
             .canonical_json(&InviteLocatorIssueRequestBody {
                 one_time_use: Some(true),
                 ..Default::default()
-            })?)
+            })
     };
     let first: InviteLocatorIssueResponseBody = private_json(issue()?.send().await?).await?;
     let replay: InviteLocatorIssueResponseBody = private_json(issue()?.send().await?).await?;
@@ -501,10 +501,10 @@ pub(super) async fn dispatch(
     )
     .await?;
     let send = |body: &SelfInviteDispatchRequestBody, key: &str| -> Result<_> {
-        Ok(inviter
+        inviter
             .post("/_arkret/self/invites/dispatch")
             .header("Idempotency-Key", key)
-            .canonical_json(body)?)
+            .canonical_json(body)
     };
     let mut swapped = prepared.request.clone();
     swapped.introduction_evidence = IntroductionEvidence::LocatorRef {

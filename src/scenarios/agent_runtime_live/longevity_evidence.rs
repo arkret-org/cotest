@@ -333,8 +333,8 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     let mut empty_basis = next.clone();
     empty_basis.expected_control_commit_id = arkret_wire::StreamCommitId::from_digest([41; 32]);
     refuse_without_effects(
-        &controller,
-        renewal(&controller, &agent, &empty_basis)?,
+        controller,
+        renewal(controller, &agent, &empty_basis)?,
         &database_url,
     )
     .await?;
@@ -342,8 +342,8 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     changed_key.key_id =
         arkret_wire::AgentKeyId::new("unpaired-replacement-key").map_err(anyhow::Error::msg)?;
     refuse_without_effects(
-        &controller,
-        renewal(&controller, &agent, &changed_key)?,
+        controller,
+        renewal(controller, &agent, &changed_key)?,
         &database_url,
     )
     .await?;
@@ -355,8 +355,8 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     enlarged_scope.agent_key_scope.actions.sort();
     enlarged_scope.agent_key_scope.actions.dedup();
     refuse_without_effects(
-        &controller,
-        renewal(&controller, &agent, &enlarged_scope)?,
+        controller,
+        renewal(controller, &agent, &enlarged_scope)?,
         &database_url,
     )
     .await?;
@@ -369,12 +369,12 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
             .map_err(anyhow::Error::msg)?;
     }
     refuse_without_effects(
-        &controller,
-        renewal(&controller, &agent, &changed_material)?,
+        controller,
+        renewal(controller, &agent, &changed_material)?,
         &database_url,
     )
     .await?;
-    let winner = renewal(&controller, &agent, &next)?;
+    let winner = renewal(controller, &agent, &next)?;
     let mut competing = next.clone();
     tokio::time::sleep(Duration::from_millis(10)).await;
     competing.issued_at =
@@ -386,7 +386,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         |exchange| runtime_proof(exchange, &agent.runtime_key),
     )
     .await?;
-    let loser = renewal(&controller, &agent, &competing)?;
+    let loser = renewal(controller, &agent, &competing)?;
     ensure!(winner.event_id != loser.event_id);
     let before = acceptance_rows_with_agent_stores(&database_url, true).await?;
     let result: AuthoritySubmitResponseBody = serde_json::from_value(
@@ -488,7 +488,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         AccountabilityGrantPayload, AccountabilityGrantStatus,
     };
     let accountability = coauth_session_evidence::set_accountability_with_source(
-        &controller,
+        controller,
         &agent.agent_account.principal_id,
         &agent.controller_account,
         AccountabilityGrantStatus::Active,
@@ -576,15 +576,15 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         station,
     )?;
     coauth_session_evidence::set_accountability_with_source(
-        &controller,
+        controller,
         &agent.agent_account.principal_id,
         &agent.controller_account,
         AccountabilityGrantStatus::Revoked,
     )
     .await?;
-    refuse_without_effects(&controller, author_profile()?, &database_url).await?;
+    refuse_without_effects(controller, author_profile()?, &database_url).await?;
     coauth_session_evidence::set_accountability_with_source(
-        &controller,
+        controller,
         &agent.agent_account.principal_id,
         &agent.controller_account,
         AccountabilityGrantStatus::Active,
@@ -659,8 +659,8 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     )
     .await?;
     refuse_without_effects(
-        &controller,
-        renewal(&controller, &agent, &resurrect)?,
+        controller,
+        renewal(controller, &agent, &resurrect)?,
         &database_url,
     )
     .await?;

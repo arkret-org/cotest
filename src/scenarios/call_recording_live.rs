@@ -202,7 +202,7 @@ async fn prepare_genesis(
     let mut group = member
         .mls_identity()
         .await?
-        .create_group_with_governance_binding(&scope, &binding)?;
+        .create_group_with_governance_binding(scope, &binding)?;
     group.install_local_creator_binding(
         member.actor.clone(),
         Some(member.authorize_event_id.clone()),

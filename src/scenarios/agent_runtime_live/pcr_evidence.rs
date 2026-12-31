@@ -292,7 +292,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             principal.device_signing_key.to_bytes(),
         )?;
     refuse_event(
-        &controller,
+        controller,
         &database_url,
         change,
         "agent_pcr_governance_change",
@@ -403,8 +403,8 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         ensure!(value["display_name"] == "Updated delegated Agent profile" && value["actor_kind"] == "agent", "Agent profile current was not atomically updated");
         Ok(())
     }).await??;
-    key_replacement_evidence::lifecycle(&controller, &agent, "pause").await?;
-    key_replacement_evidence::lifecycle(&controller, &agent, "resume").await?;
+    key_replacement_evidence::lifecycle(controller, &agent, "pause").await?;
+    key_replacement_evidence::lifecycle(controller, &agent, "resume").await?;
     {
         use arkret_models_kernel::governance::accountability::{
             AccountabilityGrantPayload, AccountabilityScope, AccountabilityScopeKind,
@@ -453,7 +453,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             principal.device_signing_key.to_bytes(),
         )?;
         refuse_event(
-            &controller,
+            controller,
             &database_url,
             unsupported,
             "kind_outside_controller_delegation",
@@ -461,7 +461,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         .await?;
     }
     let ordinary = crate::scenarios::human_device_producer_live::create_realm_with_join_rule(
-        &controller,
+        controller,
         "pcr-separation-ordinary",
         "closed",
         &[],
@@ -503,7 +503,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             &method,
             principal.device_signing_key.to_bytes(),
         )?;
-        refuse_event(&controller, &database_url, bad, label).await?;
+        refuse_event(controller, &database_url, bad, label).await?;
     }
     let human = arkret_models_kernel::events_payloads::actor_profile::ActorProfileCreatePayload {
         object: arkret_models_identity::actor_profile::ActorProfileDefinition {
@@ -637,7 +637,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             true,
         )
         .await?;
-    claim_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
+    claim_expiry_evidence::replacement_material(station, controller, account, &agent).await?;
     let after =
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
             &database_url,

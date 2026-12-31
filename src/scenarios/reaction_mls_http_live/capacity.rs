@@ -515,7 +515,7 @@ pub(super) async fn run() -> Result<()> {
         let prepared = heap_future(|| seed.prepare(active, count, EventKind::ReactionAdd)).await?;
         let candidate = prepared.last().context("empty native batch")?.clone();
         let candidate_sources = prepared.iter().map(source).collect::<Vec<_>>();
-        let before = footprint(&station, &realm).await?;
+        let before = footprint(station, &realm).await?;
         match uow.commit_event_batch(batch(prepared)).await {
             Ok(_) => {
                 active += count;
@@ -529,7 +529,7 @@ pub(super) async fn run() -> Result<()> {
                     "unexpected native fill refusal: {error}"
                 );
                 ensure!(
-                    footprint(&station, &realm).await? == before,
+                    footprint(station, &realm).await? == before,
                     "capacity rejection changed the native transaction"
                 );
                 break;
@@ -541,7 +541,7 @@ pub(super) async fn run() -> Result<()> {
         let prepared = heap_future(|| seed.prepare(active, 1, EventKind::ReactionAdd))
             .await?
             .remove(0);
-        let before = footprint(&station, &realm).await?;
+        let before = footprint(station, &realm).await?;
         match uow.commit_event(prepared.clone()).await {
             Ok(_) => {
                 active += 1;
@@ -555,7 +555,7 @@ pub(super) async fn run() -> Result<()> {
                     "unexpected final native fill refusal: {error}"
                 );
                 ensure!(
-                    footprint(&station, &realm).await? == before,
+                    footprint(station, &realm).await? == before,
                     "last refused Event left effects"
                 );
                 refused = true;
@@ -568,13 +568,13 @@ pub(super) async fn run() -> Result<()> {
         "real last allowed shape was not reached"
     );
     let last = last.context("no accepted active entries")?;
-    let before = footprint(&station, &realm).await?;
+    let before = footprint(station, &realm).await?;
     ensure!(
         !uow.commit_event(last).await?.event_inserted,
         "exact native replay inserted another Event"
     );
     ensure!(
-        footprint(&station, &realm).await? == before,
+        footprint(station, &realm).await? == before,
         "exact native replay changed original/current"
     );
     // Reclaim enough room for real issuance timestamp-width variation through

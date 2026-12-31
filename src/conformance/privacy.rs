@@ -123,7 +123,7 @@ pub fn run_privacy_security_suite() -> Result<SuiteExecutionResult> {
                 anyhow::ensure!(
                     raw["input"]["range"] == "bytes=0-3"
                         && expected["range_get"]["http_status"] == 206
-                        && expected["range_get"]["body_utf8"] == &body[..4]
+                        && expected["range_get"]["body_utf8"] == body[..4]
                 );
                 anyhow::ensure!(
                     expected["range_get"]["content_range"] == format!("bytes 0-3/{}", body.len())

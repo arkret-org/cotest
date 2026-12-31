@@ -1209,7 +1209,7 @@ impl SidecarSyncObserver for Probe {
             project.clone(),
         )
         .await?;
-        host.catch_up_selected_realm_until_complete(&project)
+        host.catch_up_selected_realm_until_complete(project)
             .await
             .context("Sidecar pre-Genesis production baseline")?;
         let stream = arkret_wire::StreamRef::from_scope(scope, None)?;

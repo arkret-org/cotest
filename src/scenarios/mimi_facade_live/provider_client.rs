@@ -570,7 +570,7 @@ async fn reject_nonholder_current_reads(
     };
     let original = read_consent_set(&holder.client, &peer).await?;
     ensure!(
-        matches!(&original.0, Some(_)) == present,
+        original.0.is_some() == present,
         "privacy probe did not use the intended actual holder current"
     );
     let nonce = || -> Result<String> {
