@@ -1,6 +1,6 @@
 import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
 import { sdkEventDerivedIds, assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
-import { boardSwitcher, openNewBoard, openBoardManagementActions, addBoardList, fillCardNarrative, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
+import { boardSwitcher, createAcceptedBoard, openBoardManagementActions, addBoardList, fillCardNarrative, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
 // Sprint planning workflow — tech lead + two engineers commit to stories
 // Contract: e2e/scenarios/workflows/sprint-planning.md
 // Spec refs:
@@ -216,9 +216,7 @@ test.describe("workflow: sprint planning", () => {
       await expect(meiPage.page.locator(".kanban-panel")).toBeVisible({
         timeout: 120_000,
       });
-      await openNewBoard(meiPage.page);
-      await meiPage.page.locator(".new-board-title-input input, .new-board-title-input textarea").fill(boardTitle);
-      await meiPage.page.locator(".create-board-space-button").click();
+      await createAcceptedBoard(meiPage.page, realmId, boardTitle, 45_000);
       await expect(
         boardSwitcher(meiPage.page),
       ).toContainText(boardTitle, { timeout: 45_000 });
@@ -327,9 +325,7 @@ test.describe("workflow: sprint planning", () => {
       await expect(meiPage.page.locator(".kanban-panel")).toBeVisible({
         timeout: 120_000,
       });
-      await openNewBoard(meiPage.page);
-      await meiPage.page.locator(".new-board-title-input input, .new-board-title-input textarea").fill(boardTitle);
-      await meiPage.page.locator(".create-board-space-button").click();
+      await createAcceptedBoard(meiPage.page, realmId, boardTitle, 45_000);
       await expect(
         meiPage.page.locator(".board-first-list"),
       ).toContainText(/No lists yet/, {
@@ -636,9 +632,7 @@ test.describe("workflow: sprint planning", () => {
       await expect(meiPage.page.locator(".kanban-panel")).toBeVisible({
         timeout: 120_000,
       });
-      await openNewBoard(meiPage.page);
-      await meiPage.page.locator(".new-board-title-input input, .new-board-title-input textarea").fill(boardTitle);
-      await meiPage.page.locator(".create-board-space-button").click();
+      await createAcceptedBoard(meiPage.page, realmId, boardTitle, 45_000);
       await expect(
         boardSwitcher(meiPage.page),
       ).toContainText(boardTitle, { timeout: 45_000 });
