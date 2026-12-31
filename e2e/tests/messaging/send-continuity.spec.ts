@@ -26,6 +26,11 @@ test("encrypted send preserves mounted history and Realm navigation", async ({
     const warnings: string[] = [];
     const errors: string[] = [];
     const requests: Record<string, number> = {};
+    const idle: Record<string, number> = {};
+    const started = Date.now();
+    let phase = "second";
+    const trace: { ms: number, phase: string, path: string, shape: number }[] = [];
+    const shapes = new Map<string, number>();
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", line => {
       if (/account subscription interrupted|Account verification superseded/.test(line.text())) {
@@ -36,7 +41,13 @@ test("encrypted send preserves mounted history and Realm navigation", async ({
       const path = new URL(req.url()).pathname;
       if (path.startsWith("/_arkret/self/")) {
         const name = path.split("/")[3];
-        requests[name] = (requests[name] ?? 0) + 1;
+        const counts = phase === "idle" ? idle : requests;
+        counts[name] = (counts[name] ?? 0) + 1;
+        if (["realm-state-snapshots", "streams", "current-state", "events", "committed-events", "signer-keys"].includes(name)) {
+          const key = req.postData() ?? path;
+          if (!shapes.has(key)) shapes.set(key, shapes.size);
+          trace.push({ ms: Date.now() - started, phase, path: name, shape: shapes.get(key)! });
+        }
       }
     });
     const monitor = await old.evaluateHandle(row => {
@@ -58,15 +69,19 @@ test("encrypted send preserves mounted history and Realm navigation", async ({
       };
     });
     for (const body of ["continuity second", "continuity third"]) {
+      phase = body.split(" ")[1];
       await holder.sendTimelineMessage(realm, body);
       await expect(page.locator(".chat-message").filter({ hasText: body })).toHaveCount(1);
     }
     // Cover delayed Account delivery and the first reconnect backoff window.
+    phase = "settling";
+    await page.waitForTimeout(10_000);
+    phase = "idle";
     await page.waitForTimeout(10_000);
     const detached = await monitor.evaluate(stop => stop());
     await testInfo.attach("continuity", {
       contentType: "application/json",
-      body: JSON.stringify({ detached, warnings, errors, requests }),
+      body: JSON.stringify({ detached, warnings, errors, requests, idle, trace }),
     });
     await expect(old).toBeVisible();
     expect({ detached, warnings, errors }).toEqual({ detached: [], warnings: [], errors: [] });
