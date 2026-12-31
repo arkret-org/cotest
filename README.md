@@ -78,7 +78,7 @@ transfer cases. Run the consumer cases with the sibling Savfox checkout and
 local PostgreSQL ready:
 
 ```sh
-python -B scripts/run-native-rust-tests.py -- cargo +1.99.0 test --locked --manifest-path joint/realm-bot-consumer/Cargo.toml --test realm_bot_consumer -- --test-threads=1
+python -B scripts/run-native-rust-tests.py -- cargo +1.100.0 test --locked --manifest-path joint/realm-bot-consumer/Cargo.toml --test realm_bot_consumer -- --test-threads=1
 ```
 
 Set `COLAND_TEST_DATABASE_URL` to a PostgreSQL administrator connection that

@@ -75,7 +75,7 @@ jobs:
       fail-fast: false
       matrix:
         toolchain:
-        - '1.99.0'
+        - '1.100.0'
         lane:
         - checks
         - authority
@@ -500,7 +500,7 @@ jobs:
           components: rustfmt
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: '1.99.0'
+          toolchain: '1.100.0'
       - name: Install native build dependencies
         run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev libclang-dev openssl dbus-x11 gnome-keyring libsecret-tools
       - uses: Swatinem/rust-cache@v2
@@ -511,7 +511,7 @@ jobs:
         run: cargo +nightly fmt --manifest-path joint/realm-bot-consumer/Cargo.toml -- --check
       - name: Verify Applet and Realm admission, delivery and consumer recovery
         working-directory: cotest
-        run: bash ../inkson/scripts/with-native-keystore.sh cargo xtask test-native -- cargo +1.99.0 test --locked --manifest-path joint/realm-bot-consumer/Cargo.toml --test realm_bot_consumer -- --test-threads=1
+        run: bash ../inkson/scripts/with-native-keystore.sh cargo xtask test-native -- cargo +1.100.0 test --locked --manifest-path joint/realm-bot-consumer/Cargo.toml --test realm_bot_consumer -- --test-threads=1
 
   workspace:
     name: complete native workspace
@@ -570,7 +570,7 @@ jobs:
           python-version: "3.13"
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.99.0"
+          toolchain: "1.100.0"
       - name: generator unit tests
         # The artifact-capture regression compiles a small offline Cargo graph
         # with separate host/runtime units using the SDK023 lane's compiler.
@@ -760,7 +760,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.99.0"
+          toolchain: "1.100.0"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -1047,7 +1047,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.99.0"
+          toolchain: "1.100.0"
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
