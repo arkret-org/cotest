@@ -263,6 +263,10 @@ def account_identity_creation(evidence):
                 "native replay did not return the accepted original")
 
 
+def dpop_offset_ms(iat, observed_ms):
+    return (iat - observed_ms // 1000) * 1000
+
+
 def session_clock_evidence(evidence, refresh, exchanges, old, new):
     registry = read(ROOT / "arkret/spec/v1/artifacts/registry/contract-registry.json")["protocol_time_tolerance_registry"]
     scenarios = {row["scenario_id"]: row for row in registry["scenarios"]}
@@ -273,13 +277,13 @@ def session_clock_evidence(evidence, refresh, exchanges, old, new):
     transport_limit = limits[dpop["tolerance_id"]]
     lifetime = device["window"]["max_lifetime_ms"]
     require(device["direction"] == "future_only" and device["window"]["expiry"] == "strict" and
-            dpop["direction"] == "future_only" and dpop["window"]["precision_ms"] == 1000 and
-            dpop["window"]["expiry"] == "strict" and not dpop["window"]["min_inclusive"] and
-            dpop["window"]["min_delta_ms"] == -dpop["window"]["max_lifetime_ms"],
+            dpop["direction"] == "symmetric_timestamp" and dpop["window"]["precision_ms"] == 1000 and
+            dpop["window"]["expiry"] == "none" and dpop["window"]["min_inclusive"] and
+            dpop["window"]["min_delta_ms"] == -transport_limit and dpop["window"]["max_lifetime_ms"] is None,
             "native session checks require the registered Device and DPoP time domains")
 
     def fresh_transport(iat, observed):
-        return dpop["window"]["min_delta_ms"] < iat * 1000 - observed <= transport_limit
+        return dpop["window"]["min_delta_ms"] <= dpop_offset_ms(iat, observed) <= transport_limit
 
     def ms(value):
         instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -345,7 +349,7 @@ def session_clock_evidence(evidence, refresh, exchanges, old, new):
     require(ms(expired["expires_at"]) <= start - device_limit // 2 <= cut and
             fast["request_digest"] == "sha256:" + canonical_digest(refresh) and
             all(fast[field] == proof[field] for field in ("issued_at", "expires_at")) and
-            fast["dpop_iat"] * 1000 - cut > transport_limit,
+            dpop_offset_ms(fast["dpop_iat"], cut) > transport_limit,
             "fast DPoP did not fail on the same valid Device original accepted with fresh DPoP")
 
 

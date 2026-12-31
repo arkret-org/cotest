@@ -15,6 +15,13 @@ import check_native_operation_contracts as gate
 import audit_native_operation_schemas as schema_audit
 
 
+class SessionProofClock(unittest.TestCase):
+    def test_iat_and_verification_cut_use_independent_whole_seconds(self):
+        for remainder in (0, 1, 999):
+            for delta in (-31, -30, 30, 31):
+                self.assertEqual(gate.dpop_offset_ms(100 + delta, 100_000 + remainder), delta * 1000)
+
+
 class ErasureLoginBindings(unittest.TestCase):
     def test_erasure_outcome_is_protected_stable_and_bound_to_the_real_issuer(self):
         original = {"sealed_outcome": "sg1:YWJj", "issuer_id": "home", "intents": [{}],
