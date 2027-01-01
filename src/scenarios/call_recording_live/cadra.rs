@@ -29,6 +29,61 @@ mod governor;
 use desktop::*;
 use governor::*;
 
+async fn committed_upload(
+    database: &str,
+    start: &CommittedEventFullView,
+    reference: &str,
+) -> Result<Value> {
+    let db_check = database.to_owned();
+    let blob = reference.to_owned();
+    let id = start.event.event_id.to_string();
+    tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
+        let mut pg=postgres::Client::connect(&db_check,postgres::NoTls)?;
+        let row=pg.query_one("SELECT count(*),bool_and(u.charged_bytes=u.size_bytes AND u.size_bytes=octet_length(b.capture_bytes) AND b.id='ak:blob:'||rtrim(translate(encode('\\x01'::bytea||sha256(b.capture_bytes),'base64'),'+/'||E'\\n','-_'),'=') AND u.blob_ref=$2) FROM capture_blob_commits u JOIN blobs b ON b.id=u.blob_ref WHERE u.start_event_id=$1", &[&id,&blob])?;
+        ensure!(row.get::<_,i64>(0)==1 && row.get::<_,bool>(1));
+        let row = pg.query_one("SELECT to_jsonb(u)::text, b.capture_bytes FROM capture_blob_commits u JOIN blobs b ON b.id=u.blob_ref WHERE u.start_event_id=$1", &[&id])?;
+        Ok(json!({"commit": serde_json::from_str::<serde_json::Value>(row.get(0))?,
+                  "ciphertext": arkret_canonical::base64url_encode(row.get::<_, &[u8]>(1))}))
+    }).await?
+}
+
+fn require_frozen_stop(
+    snapshot: &arkret_wire::RealmStateSnapshot,
+    start: &CommittedEventFullView,
+    stop: &CommittedEventFullView,
+    state: CurrentSelector,
+    artifact: CurrentSelector,
+) -> Result<()> {
+    snapshot.validate_coverage()?;
+    ensure!(
+        arkret_canonical::Timestamp::now()
+            < stop.commit.committed_at + jiff::SignedDuration::from_secs(120)
+    );
+    for selector in [&state, &artifact] {
+        let mut matching = snapshot.current_state_entries.iter().filter_map(|row| {
+            let CurrentState::Value {
+                selector: s,
+                revision,
+                value,
+                ..
+            } = row;
+            (selector == s).then_some((revision, value))
+        });
+        let (revision, value) = matching.next().context("missing frozen recording axis")?;
+        ensure!(matching.next().is_none());
+        if selector == &state {
+            ensure!(revision.commit_id == stop.commit.commit_id && value == "stopped");
+        } else {
+            ensure!(
+                revision.commit_id == start.commit.commit_id
+                    && value["status"] == "pending"
+                    && value["details"]["recording_start_event_id"] == json!(start.event.event_id)
+            );
+        }
+    }
+    Ok(())
+}
+
 fn verify_worker_timeout(
     child: &mut std::process::Child,
     outbox: &std::path::Path,
@@ -86,6 +141,8 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         phase.as_str(),
         "transcript"
             | "publish"
+            | "resume"
+            | "resume-denied"
             | "after"
             | "during"
             | "late"
@@ -100,7 +157,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     let capture_ms: usize = match phase.as_str() {
         // A one-second recording uses the regular 100 ms cadence. A short
         // 10 ms probe can overflow while waiting for a real Station snapshot.
-        "publish" => 1000,
+        "publish" | "resume" | "resume-denied" => 1000,
         "transcript" => 4000,
         // Interrupt a long segment at the first nonzero sample. This keeps the
         // regular 100 ms frame cadence during the live revocation transaction.
@@ -245,8 +302,9 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         .try_bind()
         .await?;
     let during = phase == "during";
-    let desktop =
-        cfg!(windows) && phase == "publish" && std::env::var_os("CADRA_DEPLOYED").is_some();
+    let desktop = cfg!(windows)
+        && matches!(phase.as_str(), "publish" | "resume")
+        && std::env::var_os("CADRA_DEPLOYED").is_some();
     let job = private.path().canonicalize()?.join("job");
     std::fs::create_dir(&job)?;
     let dedup = private.path().canonicalize()?.join("dedup");
@@ -263,6 +321,8 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         phase.as_str(),
         "transcript"
             | "publish"
+            | "resume"
+            | "resume-denied"
             | "late"
             | "denied"
             | "receipt-timeout"
@@ -271,7 +331,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             | "rekey"
             | "track-loss"
     );
-    let systemd = desktop && std::env::var_os("COTEST_CADRA_UNIT").is_some();
+    let systemd = phase == "publish" && desktop && std::env::var_os("COTEST_CADRA_UNIT").is_some();
     let unit = |action: &str| -> Result<Command> {
         let mut cmd = Command::new("wsl.exe");
         cmd.arg("-d")
@@ -388,7 +448,14 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     // Warm the isolated recorder before spawning a time-bounded signer.
     let track = if matches!(
         phase.as_str(),
-        "transcript" | "publish" | "full" | "lease" | "rekey" | "track-loss"
+        "transcript"
+            | "publish"
+            | "resume"
+            | "resume-denied"
+            | "full"
+            | "lease"
+            | "rekey"
+            | "track-loss"
     ) {
         let mut cmd = if let Some(python) = std::env::var_os("COTEST_MEDIA_PYTHON") {
             Command::new(python)
@@ -1358,7 +1425,9 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             origin.abort();
             return Ok(());
         }
-        if let Some(intent) = intent.as_deref().filter(|_| phase == "publish") {
+        let mut interrupted = None;
+        if matches!(phase.as_str(), "publish" | "resume" | "resume-denied") {
+            let intent = intent.as_deref().context("missing frozen intent")?;
             if systemd {
                 ensure!(unit("crash")?.arg(intent).status()?.success());
                 drop(pipe);
@@ -1378,6 +1447,22 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                     command.env("CADRA_RESUME_INTENT", intent);
                 }
             }
+            let original = committed_upload(&db, &start, &blob).await?;
+            ensure!(original["commit"]["stopped_state_commit_id"] == json!(stop.commit.commit_id));
+            let revocation = if phase == "resume-denied" {
+                let revoke = owner_event(
+                    &member,
+                    &realm,
+                    EventKind::CapabilityRevoke,
+                    json!({"grant_id":initiator,"expected_commit_id":grant.commit.commit_id}),
+                )
+                .await?;
+                verify_owned_originals(&member, &[&revoke]).await?;
+                command.stderr(Stdio::piped());
+                Some(revoke)
+            } else {
+                None
+            };
             child = command.spawn()?;
             pipe = child.stdin.take().context("resume stdin")?;
             output = BufReader::new(child.stdout.take().context("resume stdout")?);
@@ -1389,14 +1474,58 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             writeln!(pipe, "go")?;
             receive(&mut output, "CADRA_WAITING")?;
             let live = own.snapshot_head(&stream).await?;
+            let snapshot = live.value()?;
+            let expected_head = revocation.as_ref().unwrap_or(&stop);
             ensure!(
-                live.value()?
-                    .visible_stream_heads
-                    .iter()
-                    .any(|h| h.stream_ref == stream && h.commit_id == stop.commit.commit_id)
+                snapshot.visible_stream_heads.iter().any(
+                    |h| h.stream_ref == stream && h.commit_id == expected_head.commit.commit_id
+                )
             );
+            if revocation.is_none() {
+                require_frozen_stop(
+                    snapshot,
+                    &start,
+                    &stop,
+                    CurrentSelector::CallRecordingState {
+                        call_id: call.clone(),
+                        recording_id: start_payload.recording_id.clone(),
+                    },
+                    CurrentSelector::CallRecordingArtifact {
+                        call_id: call.clone(),
+                        recording_id: start_payload.recording_id.clone(),
+                    },
+                )?;
+            }
+            // The negative probe deliberately supplies the stale Stop to verify
+            // the Station checks authority even on an already committed upload.
             writeln!(pipe, "{}", json!(stop.commit.commit_id))?;
             ensure!(receive(&mut output, "CADRA_INTENT=")? == intent);
+            if revocation.is_some() {
+                ensure!(!child.wait()?.success());
+                let mut reason = String::new();
+                BufReader::new(child.stderr.take().context("worker stderr")?)
+                    .read_line(&mut reason)?;
+                ensure!(reason.trim() == "Cadra upload rejected HTTP 403");
+                let frozen = std::fs::read(outbox.join(format!("{intent}.intent")))?;
+                ensure!(
+                    arkret_canonical::canonical::sha256_hex(&frozen) == intent
+                        && std::fs::read_dir(&outbox)?.count() == 1
+                );
+                ensure!(committed_upload(&db, &start, &blob).await? == original);
+                ensure!(
+                    member
+                        .client
+                        .get(&format!("/_arkret/self/blobs/{blob}"))
+                        .send()
+                        .await?
+                        .status()
+                        == reqwest::StatusCode::NOT_FOUND
+                );
+                eprintln!("Revoked Stop blocked frozen resume without a new Ready");
+                origin.abort();
+                return Ok(());
+            }
+            interrupted = Some(original);
             ensure!(receive(&mut output, "CADRA_RECEIPT=")? == blob);
             eprintln!("Killed before Ready signing and resumed the frozen upload");
         }
@@ -1414,15 +1543,16 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         }
         eprintln!("Station accepted signed upload and re-signed retry {blob}");
         let expected_blob = blob.clone();
-        let id = start.event.event_id.to_string();
-        let committed = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
-        let mut pg=postgres::Client::connect(&db_check,postgres::NoTls)?;
-        let row=pg.query_one("SELECT count(*),bool_and(u.charged_bytes=u.size_bytes AND u.size_bytes=octet_length(b.capture_bytes) AND b.id='ak:blob:'||rtrim(translate(encode('\\x01'::bytea||sha256(b.capture_bytes),'base64'),'+/'||E'\\n','-_'),'=') AND u.blob_ref=$2) FROM capture_blob_commits u JOIN blobs b ON b.id=u.blob_ref WHERE u.start_event_id=$1", &[&id,&blob])?;
-        ensure!(row.get::<_,i64>(0)==1 && row.get::<_,bool>(1));
-        let row = pg.query_one("SELECT to_jsonb(u)::text, b.capture_bytes FROM capture_blob_commits u JOIN blobs b ON b.id=u.blob_ref WHERE u.start_event_id=$1", &[&id])?;
-        Ok(json!({"commit": serde_json::from_str::<serde_json::Value>(row.get(0))?,
-                  "ciphertext": arkret_canonical::base64url_encode(row.get::<_, &[u8]>(1))}))
-    }).await??;
+        let committed = committed_upload(&db, &start, &blob).await?;
+        if let Some(original) = interrupted {
+            ensure!(
+                committed == original,
+                "retry changed ciphertext or upload receipt"
+            );
+            eprintln!(
+                "Fresh Stop authorized frozen upload; original ciphertext and receipt unchanged"
+            );
+        }
         let cut = own.snapshot_head(&stream).await?;
         ensure!(
             cut.value()?
@@ -1524,7 +1654,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             origin.abort();
             return Ok(());
         }
-        if transcript || phase == "publish" || phase == "late" {
+        if transcript || matches!(phase.as_str(), "publish" | "resume" | "late") {
             if phase == "late" {
                 tokio::time::sleep(std::time::Duration::from_secs(17)).await;
                 verify_worker_timeout(&mut child, &outbox, intent.as_deref())?;
@@ -1636,6 +1766,12 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                     )
                     .await?;
                     ensure!(opened.as_slice() == audio.stdout);
+                    if phase == "resume" {
+                        audit(&db, &event, true).await?;
+                        eprintln!("Resume produced verified Ready after fresh Stop authorization");
+                        origin.abort();
+                        return Ok(());
+                    }
                     use arkret_models_crypto::{
                         CallCaptureSegmentDek, CallCaptureSegmentKey, CallCaptureSegmentKeyKind,
                     };

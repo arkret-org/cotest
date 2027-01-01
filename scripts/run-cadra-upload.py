@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -18,12 +19,24 @@ def target(workspace: Path) -> Path:
     raw = subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=workspace
     )
-    return Path(json.loads(raw)["target_directory"]).resolve()
+    path = Path(json.loads(raw)["target_directory"])
+    if os.name == "nt":
+        if path.drive.upper() != "D:" or path.resolve() != path:
+            raise RuntimeError("expected a local, non-redirected D: Cargo target")
+        for part in (path, *path.parents):
+            try:
+                attributes = part.lstat().st_file_attributes
+            except FileNotFoundError:
+                continue  # Cargo may not have created the target directory yet.
+            if attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise RuntimeError("redirected Cargo target directory")
+    return path.resolve()
 
 
 def build(workspace: Path, args: list[str], name: str) -> Path:
     output_root = target(workspace)
-    command = ["cargo", *args, "-j", "1", "--locked", "--message-format=json-render-diagnostics"]
+    jobs = [] if os.environ.get("CARGO_BUILD_JOBS") else ["-j", "1"]
+    command = ["cargo", *args, *jobs, "--locked", "--message-format=json-render-diagnostics"]
     output = subprocess.check_output(command, cwd=workspace)
     paths = set()
     for line in output.splitlines():
@@ -50,6 +63,8 @@ def main() -> int:
     parser.add_argument("--transcript-only", action="store_true", help="Windows offline speech and independent transcript delivery")
     parser.add_argument("--publish-only", action="store_true",
                         help="only check signed publication, recovery and playback revocation")
+    parser.add_argument("--resume-only", action="store_true",
+                        help="verify live Stop reauthorization and refusal after interruption without a desktop")
     parser.add_argument("--interactive", action="store_true", help="wait for Inkson login and playback clicks")
     parser.add_argument("--checkpoint-host", action="store_true",
                         help="retain a private WSL guest checkpoint for a later Windows reboot")
@@ -58,6 +73,10 @@ def main() -> int:
     parser.add_argument("--workspace-login", action="store_true",
                         help="use the normal native login page and the Realm history panel")
     args = parser.parse_args()
+    if args.resume_only and any((args.publish_only, args.transcript_only, args.local_systemd,
+                                 args.interactive, args.workspace_login, args.head_race,
+                                 args.browser_publisher)):
+        parser.error("--resume-only runs native RTC and cannot select desktop, WSL or other phases")
     if args.workspace_login and (args.interactive or os.name != "nt"):
         parser.error("--workspace-login requires Windows without --interactive")
     if args.checkpoint_host and not args.guest_reboot:
@@ -92,8 +111,18 @@ def main() -> int:
         parser.error("--guest-reboot needs --local-systemd LINUX_WORKER")
     if args.local_systemd and os.name != "nt":
         parser.error("--local-systemd requires WSL")
-    if not env.get("COTEST_MEDIA_SERVER") or (os.name == "nt" and not env.get("COTEST_MEDIA_DISTRO")):
-        parser.error("set COTEST_MEDIA_SERVER and, on Windows, COTEST_MEDIA_DISTRO for the Linux RTC runtime")
+    use_wsl = os.name == "nt" and not args.resume_only
+    if not env.get("COTEST_MEDIA_SERVER"):
+        parser.error("set COTEST_MEDIA_SERVER to the LiveKit Server executable")
+    if use_wsl and not env.get("COTEST_MEDIA_DISTRO"):
+        parser.error("set COTEST_MEDIA_DISTRO for the WSL RTC runtime")
+    if args.resume_only:
+        env.pop("COTEST_MEDIA_DISTRO", None)
+        env.setdefault("COTEST_MEDIA_PYTHON", sys.executable)
+        for key in ("COTEST_MEDIA_SERVER", "COTEST_MEDIA_PYTHON"):
+            path = Path(env[key])
+            if not path.is_absolute() or not path.is_file():
+                parser.error(f"{key} must name an absolute local executable")
     for service in ("COLAND", "COAUTH"):
         name = f"COTEST_{service}_DATABASE_URL"
         url = urlsplit(env.get(name, ""))
@@ -116,7 +145,7 @@ def main() -> int:
     binaries["COTEST_DRIVER"] = build(
         cotest, ["test", "--test", "cadra_station", "--no-run"], "cadra_station"
     )
-    if os.name == "nt":
+    if use_wsl:
         binaries["INKSON_MAIN_WINDOW"] = build(
             root / "inkson", ["build", "--features", "desktop,spec-conformance", "--bin", "inkson"], "inkson"
         )
@@ -152,10 +181,11 @@ def main() -> int:
     env["COLAND_LEASE_CONTROL"] = str(control)
     print("COLAND_LEASE_CONTROL", hashlib.sha256(control.read_bytes()).hexdigest(), flush=True)
     if os.name == "nt":
+        env.update(CADRA_DEPLOYED=str(deployment / "supervisor.py"), CADRA_PYTHON=sys.executable)
+    if use_wsl:
         window = root / "inkson/src/views/call/history/window.py"
         print("INKSON_WINDOW", hashlib.sha256(window.read_bytes()).hexdigest(), flush=True)
-        env.update(CADRA_DEPLOYED=str(deployment / "supervisor.py"),
-                   CADRA_PYTHON=sys.executable, INKSON_RECORDING_WINDOW=str(window),
+        env.update(INKSON_RECORDING_WINDOW=str(window),
                    INKSON_RECORDING_DECODER=str(Path(shutil.which("ffmpeg")).resolve(strict=True)))
         remote = "/mnt/" + control.drive[0].lower() + control.as_posix()[2:]
         digest = subprocess.check_output(
@@ -165,7 +195,7 @@ def main() -> int:
             raise RuntimeError("SFU control source mismatch")
         env["COLAND_LEASE_CONTROL"] = remote
     print("CADRA_RECORDER", hashlib.sha256(recorder.read_bytes()).hexdigest(), flush=True)
-    if os.name == "nt":
+    if use_wsl:
         default = "/mnt/" + recorder.drive[0].lower() + recorder.as_posix()[2:]
         runtime = env.get("COTEST_MEDIA_RECORDER", default)
         observed = subprocess.check_output(
@@ -177,6 +207,8 @@ def main() -> int:
     else:
         env["CADRA_RECORDER"] = str(recorder)
     phases = ("publish",) if args.publish_only else ("publish", "full", "rekey", "lease", "track-loss", "after", "during", "denied", "receipt-timeout", "late")
+    if args.resume_only:
+        phases = ("resume", "resume-denied")
     if args.transcript_only:
         if os.name != "nt" or args.publish_only:
             parser.error("transcript-only requires the Windows speech harness alone")
@@ -209,14 +241,25 @@ def main() -> int:
         if result.returncode:
             return result.returncode
         evidence = logfile.read_bytes()
-        marker = {"full": b"Full-length selected track reached signed Ready", "track-loss": b"Lost track released no samples, reservation or Blob", "transcript": b"Authorized transcript matched recognized speech", "rekey": b"Installed new MLS epoch", "lease": b"Revoked recorder released no samples", "publish": b"Authorized recording decrypted", "after": b"Governor refused pre-signed",
+        marker = {"resume": b"Resume produced verified Ready after fresh Stop authorization",
+                  "resume-denied": b"Revoked Stop blocked frozen resume without a new Ready",
+                  "full": b"Full-length selected track reached signed Ready", "track-loss": b"Lost track released no samples, reservation or Blob", "transcript": b"Authorized transcript matched recognized speech", "rekey": b"Installed new MLS epoch", "lease": b"Revoked recorder released no samples", "publish": b"Authorized recording decrypted", "after": b"Governor refused pre-signed",
                   "during": b"In-flight revocation refused", "late": b"Late first Ready refused",
                   "denied": b"Rejected upload and resume preserved one frozen intent",
                   "receipt-timeout": b"Stalled approval expired without Ready"}[phase]
         markers = [b"test result: ok. 1 passed", marker]
-        if phase in ("publish", "full"):
-            checks = 12 if phase == "publish" else 302
+        if phase in ("publish", "full", "resume", "resume-denied"):
+            checks = 302 if phase == "full" else 12
             markers.append(f"Verified {checks} ordered RTC permit checks".encode())
+        if args.resume_only:
+            markers.extend([b"Single-use Cadra worker registered",
+                            b"Native LiveKit 1000 Hz selected track verified"])
+            if phase == "resume":
+                markers.extend([b"Killed before Ready signing",
+                                b"Fresh Stop authorized frozen upload; original ciphertext and receipt unchanged",
+                                b"Independent Ready producer proof verified"])
+                if os.name == "nt":
+                    markers.append(b"Supervisor killed before signing")
         if args.browser_publisher and phase in ("publish", "full"):
             markers.append(b"Chromium LiveKit 1000 Hz selected track verified")
         if args.browser_publisher and phase == "publish":

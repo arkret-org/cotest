@@ -12,6 +12,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import zipfile
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -23,6 +24,9 @@ PRIVATE = "PRIVATE_PATH_token_https_secret"
 
 class MediaRuntimeResourceTests(unittest.TestCase):
     def setUp(self):
+        system = patch.object(media.platform, "system", return_value="Linux")
+        self.system = system.start()
+        self.addCleanup(system.stop)
         self.temp = tempfile.TemporaryDirectory(prefix="cotest-media-resource-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
@@ -51,10 +55,12 @@ class MediaRuntimeResourceTests(unittest.TestCase):
         if command[0] == "curl":
             Path(command[command.index("--output") + 1]).write_bytes(self.archive.read_bytes())
         elif "venv" in command:
-            python = Path(command[-1]) / "bin/python"
+            python = Path(command[-1]) / ("Scripts/python.exe" if self.system() == "Windows" else "bin/python")
             python.parent.mkdir(parents=True)
             python.write_bytes(b"synthetic Python resource; never executed")
         stdout = "livekit-server version 1.13.11\n" if command[1:] == ["--version"] else ""
+        if command[1:] == ["-version"]:
+            stdout = "ffmpeg version 9.1-essentials_build\n"
         return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
 
     def prepared(self):
@@ -70,7 +76,9 @@ class MediaRuntimeResourceTests(unittest.TestCase):
         exports = self.environment.read_text().splitlines()
         self.assertEqual(exports[0], "EXISTING=value")
         expected = {"COLAND_TEST_SFU_PYTHON": runtime / "venv/bin/python",
-                    "COLAND_TEST_LIVEKIT_BIN": runtime / "livekit-server"}
+                    "COLAND_TEST_LIVEKIT_BIN": runtime / "livekit-server",
+                    "COTEST_MEDIA_PYTHON": runtime / "venv/bin/python",
+                    "COTEST_MEDIA_SERVER": runtime / "livekit-server"}
         self.assertEqual({k: Path(v) for k, v in (row.split("=", 1) for row in exports[1:])}, expected)
         self.assertTrue(all(path.is_absolute() and path.is_file() for path in expected.values()))
         manifest = json.loads((runtime / "manifest.json").read_text())
@@ -87,6 +95,53 @@ class MediaRuntimeResourceTests(unittest.TestCase):
         self.assertIn("from livekit import rtc", probe)
         self.assertNotIn("Popen", probe)
         self.assertNotIn("--config", str(self.commands))
+
+    def test_windows_runtime_validates_both_tools_before_export(self):
+        self.system.return_value = "Windows"
+        paths = self.root / "github-path"
+        paths.touch()
+        archives = {}
+        for url, name in ((media.WINDOWS_SERVER_URL, "livekit-server.exe"),
+                          (media.FFMPEG_URL, media.FFMPEG_MEMBER)):
+            path = self.root / (Path(name).name + ".zip")
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(name, b"MZfixture")
+                archive.writestr("../never-extracted", b"fixture")
+            archives[url] = path
+
+        def process(command, **kwargs):
+            if command[0] == "curl":
+                self.archive = archives[command[-1]]
+            return self.process(command, **kwargs)
+
+        before = self.environment.read_bytes()
+        with patch.object(media, "check_platform"), \
+                patch.object(media.subprocess, "run", side_effect=process), \
+                patch.object(media, "WINDOWS_SERVER_SHA256", media.digest(archives[media.WINDOWS_SERVER_URL])):
+            for path in (None, self.environment, paths):
+                with self.assertRaises(ValueError):
+                    media.prepare(self.root, self.environment, path)
+                self.assertEqual(paths.read_bytes(), b"")
+                self.assertEqual(self.environment.read_bytes(), before)
+            with patch.object(media, "FFMPEG_SHA256", media.digest(archives[media.FFMPEG_URL])):
+                runtime = media.prepare(self.root, self.environment, paths)
+        exports = dict(row.split("=", 1) for row in self.environment.read_text().splitlines())
+        self.assertEqual(Path(exports["COTEST_MEDIA_PYTHON"]), runtime / "venv/Scripts/python.exe")
+        self.assertEqual(Path(exports["COTEST_MEDIA_SERVER"]), runtime / "livekit-server.exe")
+        self.assertEqual(Path(paths.read_text().strip()), runtime / "bin")
+        self.assertEqual((runtime / "bin/ffmpeg.exe").read_bytes(), b"MZfixture")
+        self.assertFalse((self.root / "never-extracted").exists())
+
+    def test_windows_extraction_rejects_links_other_names_and_non_executables(self):
+        for index, (name, mode, data) in enumerate((
+                ("../bad.exe", 0o100755, b"MZfixture"), ("bad.exe", 0o120777, b"MZfixture"),
+                ("bad.exe", 0o100755, b"plain"), ("bad.exe", 0o100755, b""))):
+            entry = zipfile.ZipInfo(name)
+            entry.external_attr = mode << 16
+            with zipfile.ZipFile(self.archive, "w") as archive:
+                archive.writestr(entry, data)
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                media.extract_windows_binary(self.archive, "bad.exe", self.root / str(index))
 
     def test_download_requires_fixed_https_bytes_and_bounds(self):
         destination = self.root / "download.tar.gz"
@@ -180,7 +235,7 @@ class MediaRuntimeResourceTests(unittest.TestCase):
         self.assertEqual(self.environment.read_bytes(), before)
 
     def test_platform_and_environment_path_guards_fail_before_preparation(self):
-        for system, machine, version in (("Windows", "x86_64", (3, 12)), ("Linux", "aarch64", (3, 12)),
+        for system, machine, version in (("Windows", "ARM64", (3, 12)), ("Linux", "aarch64", (3, 12)),
                                          ("Linux", "x86_64", (3, 13))):
             python = SimpleNamespace(implementation=SimpleNamespace(name="cpython"), version_info=version)
             with self.subTest(system=system, machine=machine, version=version), \
@@ -207,8 +262,10 @@ class MediaRuntimeResourceTests(unittest.TestCase):
         for line in lines:
             if not line.strip() or line.startswith("#"):
                 continue
-            match = re.fullmatch(r"([a-z-]+)==([0-9.]+)\s+--hash=sha256:([0-9a-f]{64})", line)
+            match = re.fullmatch(r"([a-z-]+)==([0-9.]+)(?:\s+--hash=sha256:[0-9a-f]{64})+", line)
             self.assertIsNotNone(match, line)
+            count = 2 if match[1] in {"numpy", "protobuf", "livekit"} else 1
+            self.assertEqual(len(set(re.findall("[0-9a-f]{64}", line))), count)
             self.assertNotIn(match[1], packages)
             packages[match[1]] = match[2]
         self.assertEqual(packages, media.PACKAGES)

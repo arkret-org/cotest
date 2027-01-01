@@ -25,7 +25,7 @@ for variable in list(os.environ):
         del os.environ[variable]
 os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1,localhost"
 
-if len(sys.argv) > 2:
+if len(sys.argv) > 2 and sys.argv[2]:
     sys.path.insert(0, sys.argv[2])
 # Reserve the inherited pipe for control records and exact-length PCM.
 # Native publisher diagnostics can otherwise split a binary frame.
@@ -165,7 +165,7 @@ def publisher_ticket(key, secret, room, until):
     return (body + b"." + encode(hmac.digest(secret.encode(), body, "sha256"))).decode()
 
 
-def verify_browser_tone(data):
+def verify_selected_tone(data):
     # 20 ms windows tolerate Opus startup and phase changes between packets.
     matched = 0
     basis = [complex(math.cos(i * math.pi / 24), math.sin(i * math.pi / 24)) for i in range(48)]
@@ -176,7 +176,7 @@ def verify_browser_tone(data):
             amplitude = abs(sum(sum(block[i::48]) * v for i, v in enumerate(basis)))
             matched += 2 * amplitude**2 > 0.65 * power * 960
     if matched * 2 <= len(data) // 1920:
-        raise RuntimeError("missing selected browser tone")
+        raise RuntimeError("missing selected tone")
 
 
 async def capture(worker, binding, key, secret, server, config):
@@ -272,8 +272,11 @@ async def capture(worker, binding, key, secret, server, config):
                 if await worker.stdout.read(1) or await worker.wait() != 0 or time.time() >= lease["until"]:
                     raise RuntimeError("failed or expired audio delivery")
                 if browser:
-                    verify_browser_tone(data)
+                    verify_selected_tone(data)
                     print("Chromium LiveKit 1000 Hz selected track verified", file=sys.stderr, flush=True)
+                elif os.environ.get("COTEST_CAPTURE_PHASE") in ("resume", "resume-denied"):
+                    verify_selected_tone(data)
+                    print("Native LiveKit 1000 Hz selected track verified", file=sys.stderr, flush=True)
                 return data
             actual_cut, opening, recording_service, sequence, count = json.loads(line)
             if (actual_cut, opening, recording_service) != (cut, start, service):
@@ -347,7 +350,7 @@ async def run():
     packages = sys.argv[2]
     child = await asyncio.create_subprocess_exec(
         sys.executable, "-I", "-B", "-c",
-        "import sys,runpy;sys.path.insert(0,sys.argv[1]);runpy.run_path(sys.argv[2],run_name='__main__')",
+        "import sys,runpy;sys.argv[1] and sys.path.insert(0,sys.argv[1]);runpy.run_path(sys.argv[2],run_name='__main__')",
         packages, sys.argv[3], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         limit=65536)
     server = None
