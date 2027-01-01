@@ -184,6 +184,18 @@ virtual environment. Native media selections additionally require actual
 `COLAND_TEST_SFU_PYTHON` and `COLAND_TEST_LIVEKIT_BIN` executable paths; the former
 must import LiveKit RTC. Missing prerequisites fail before test execution.
 
+For the independent browser-to-Cadra recording check on macOS or Linux, install
+the locked dependencies in `e2e` and its Playwright Chromium. Set
+`COTEST_MEDIA_SERVER` to LiveKit Server, `COTEST_MEDIA_PYTHON` to a Python 3.12
+interpreter with LiveKit RTC 1.2.0, and `COTEST_COLAND_DATABASE_URL` and
+`COTEST_COAUTH_DATABASE_URL` to local PostgreSQL provisioning URLs. Run
+`python3 -B scripts/run-cadra-upload.py --workspace "$PWD/.." --browser-publisher`
+from Cotest. Chromium publishes 1 kHz and 440 Hz Web Audio tracks using the
+vendored LiveKit client and a publish-only test ticket. The controller checks
+the selected tone before sealing and after authorized playback. The full run
+also exercises withdrawal, rekey, revocation and worker timeouts. This isolated
+test room does not grant production recording access or exercise Inkson UI.
+
 Without a configured conformance database, the runner starts its isolated Docker
 PostgreSQL. To use an existing native test cluster, pass `-PostgresAdminUrl`,
 `-PostgresDataDirectory`, and optionally `-PostgresToolsDirectory`. The runner

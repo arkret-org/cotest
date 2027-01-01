@@ -181,18 +181,28 @@ pub(super) async fn forward_expected(
             }
             let answer = result["response"].clone();
             if let Some((database, stop)) = expired {
-                let detail = answer["detail"].as_str().unwrap_or_default();
+                let problem: arkret_wire::Problem = serde_json::from_value(answer.clone())?;
+                let detail = problem.detail.as_str();
                 eprintln!(
                     "Late first Ready HTTP {status} {detail}, previous attempts {}",
                     result["transient_attempts"]
                 );
-                ensure!(status == 409);
+                ensure!(status == 409 && problem.status == 409);
                 if detail != "Capture finalization window closed" {
                     ensure!(
-                        matches!(
-                            detail,
-                            "Capture result revision changed" | "capture result no longer pending"
-                        ),
+                        (problem.code() == arkret_wire::ErrorCode::FAILED_PRECONDITION
+                            && problem
+                                .extensions
+                                .get("reason_code")
+                                .and_then(Value::as_str)
+                                == Some(
+                                    arkret_wire::ReasonCode::RECORDING_STATE_TRANSITION_INVALID
+                                ))
+                            || matches!(
+                                detail,
+                                "Capture result revision changed"
+                                    | "capture result no longer pending"
+                            ),
                         "unexpected late Ready error {detail}"
                     );
                     // The deadline worker can win the race. A stale revision is

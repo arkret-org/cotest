@@ -18,11 +18,12 @@ def target(workspace: Path) -> Path:
     raw = subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=workspace
     )
-    return Path(json.loads(raw)["target_directory"]).resolve(strict=True)
+    return Path(json.loads(raw)["target_directory"]).resolve()
 
 
 def build(workspace: Path, args: list[str], name: str) -> Path:
-    command = ["cargo", *args, "--locked", "--message-format=json-render-diagnostics"]
+    output_root = target(workspace)
+    command = ["cargo", *args, "-j", "1", "--locked", "--message-format=json-render-diagnostics"]
     output = subprocess.check_output(command, cwd=workspace)
     paths = set()
     for line in output.splitlines():
@@ -32,7 +33,7 @@ def build(workspace: Path, args: list[str], name: str) -> Path:
     if len(paths) != 1:
         raise RuntimeError(f"ambiguous Cargo executable for {name}")
     path = paths.pop()
-    if not path.is_relative_to(target(workspace)):
+    if not path.is_relative_to(output_root):
         raise RuntimeError(f"{name} outside its own Cargo target")
     return path
 
@@ -40,6 +41,8 @@ def build(workspace: Path, args: list[str], name: str) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
+    parser.add_argument("--browser-publisher", action="store_true",
+                        help="publish selected and decoy audio from Chromium on the local RTC host")
     parser.add_argument("--guest-reboot", action="store_true",
                         help="use a disposable KVM guest for the local Linux worker and power-cut recovery")
     parser.add_argument("--local-systemd", type=Path, metavar="LINUX_WORKER",
@@ -67,6 +70,11 @@ def main() -> int:
         if not shutil.which(tool):
             parser.error(f"{tool} is required")
     env = os.environ.copy()
+    env.pop("COTEST_BROWSER_PUBLISHER", None)
+    if args.browser_publisher:
+        if os.name == "nt" or args.transcript_only:
+            parser.error("browser publishing requires a local POSIX RTC runtime")
+        env["COTEST_BROWSER_PUBLISHER"] = str((cotest / "e2e/scripts/livekit-publisher.mjs").resolve(strict=True))
     for key in ("COTEST_CADRA_UNIT", "COTEST_CADRA_JOB", "COTEST_CADRA_LINUX"):
         env.pop(key, None)
     env.pop("COTEST_HEAD_RACE", None)
@@ -206,6 +214,15 @@ def main() -> int:
                   "denied": b"Rejected upload and resume preserved one frozen intent",
                   "receipt-timeout": b"Stalled approval expired without Ready"}[phase]
         markers = [b"test result: ok. 1 passed", marker]
+        if phase in ("publish", "full"):
+            checks = 12 if phase == "publish" else 302
+            markers.append(f"Verified {checks} ordered RTC permit checks".encode())
+        if args.browser_publisher and phase in ("publish", "full"):
+            markers.append(b"Chromium LiveKit 1000 Hz selected track verified")
+        if args.browser_publisher and phase == "publish":
+            markers.append(b"Decoded browser recording verified")
+        if phase in ("receipt-timeout", "late"):
+            markers.append(b"Expired Cadra worker reaped and intent lock reacquired")
         if phase == "late":
             markers.append(b"Stalled completion recovered exact Ready without seed")
         if phase == "track-loss":
@@ -214,7 +231,7 @@ def main() -> int:
             markers.extend([b"Governor refused renewal", b"Revoked recorder released no samples"])
         if phase == "publish":
             markers.extend([b"Single-use Cadra worker registered", b"Cadra restarted without keys",
-                            b"Terminal history and decoded 12000", b"Terminal session loss denied",
+                            b"Terminal history and decoded 48000", b"Terminal session loss denied",
                             b"Killed before Ready signing", b"Coauth revoked active session",
                             b"Exact Ready recovered after deadline"])
         if phase == "publish" and os.name == "nt":

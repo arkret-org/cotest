@@ -55,6 +55,11 @@ def owns_listener(pid, port):
                     and socket.ntohs(local & 0xffff) == port and owner == pid):
                 return True
         return False
+    if sys.platform == "darwin":
+        probe = subprocess.run(
+            ["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), "-iTCP:" + str(port),
+             "-sTCP:LISTEN", "-Fn"], capture_output=True, text=True, timeout=2)
+        return probe.returncode == 0 and f"n127.0.0.1:{port}" in probe.stdout.splitlines()
     root = Path("/proc") / str(pid)
     wanted = f"0100007F:{port:04X}"
     with (root / "net/tcp").open() as table:
@@ -74,7 +79,7 @@ def reserve_test_port(sock):
     # The child cannot inherit these listeners. Stay out of the ephemeral
     # range so outgoing connections cannot take a port during the handoff.
     first, low = 32768, 10000
-    if os.name != "nt":
+    if sys.platform.startswith("linux"):
         first = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
         low = max(low, int(Path("/proc/sys/net/ipv4/ip_unprivileged_port_start").read_text()))
     if first > low:
@@ -91,18 +96,19 @@ def reserve_test_port(sock):
 def start_server(key, secret):
     # Only retry a confirmed bind collision before any RTC identity connects.
     for attempt in range(3):
-        with socket.socket() as api, socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
-            for sock in (api, tcp, udp):
+        with socket.socket() as api, socket.socket(type=socket.SOCK_DGRAM) as udp:
+            for sock in (api, udp):
                 reserve_test_port(sock)
             config = {"port": api.getsockname()[1], "bind_addresses": ["127.0.0.1"], "keys": {key: secret},
-                      "rtc": {"tcp_port": tcp.getsockname()[1], "udp_port": udp.getsockname()[1],
-                              "node_ip": "127.0.0.1", "use_external_ip": False},
+                      "rtc": {"tcp_port": 0, "udp_port": udp.getsockname()[1],
+                              "node_ip": "127.0.0.1", "use_external_ip": False,
+                              "enable_loopback_candidate": True, "ips": {"includes": ["127.0.0.1/32"]}},
                       "logging": {"level": "warn"}}
-        if os.name == "nt":
+        if os.name == "nt" or sys.platform == "darwin":
             # The config never enters the command line or the filesystem.
             server = subprocess.Popen([sys.argv[1]], env=dict(os.environ, LIVEKIT_CONFIG=json.dumps(config)),
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                      creationflags=subprocess.CREATE_NO_WINDOW)
+                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             try:
                 for _ in range(1200):
                     if server.poll() is not None:
@@ -159,6 +165,20 @@ def publisher_ticket(key, secret, room, until):
     return (body + b"." + encode(hmac.digest(secret.encode(), body, "sha256"))).decode()
 
 
+def verify_browser_tone(data):
+    # 20 ms windows tolerate Opus startup and phase changes between packets.
+    matched = 0
+    basis = [complex(math.cos(i * math.pi / 24), math.sin(i * math.pi / 24)) for i in range(48)]
+    for offset in range(0, len(data) - 1919, 1920):
+        block = struct.unpack_from("<960h", data, offset)
+        power = sum(x * x for x in block)
+        if power > 960 * 500**2:
+            amplitude = abs(sum(sum(block[i::48]) * v for i, v in enumerate(basis)))
+            matched += 2 * amplitude**2 > 0.65 * power * 960
+    if matched * 2 <= len(data) // 1920:
+        raise RuntimeError("missing selected browser tone")
+
+
 async def capture(worker, binding, key, secret, server, config):
     lease = binding[0]
     if lease["issuer"] != key:
@@ -189,29 +209,44 @@ async def capture(worker, binding, key, secret, server, config):
             if not speech:
                 await asyncio.sleep(0.01)
 
+    publisher = os.environ.get("COTEST_BROWSER_PUBLISHER")
+    browser = None
     task = None
     try:
         url = "ws://127.0.0.1:" + str(config["port"])
-        try:
-            await sender.connect(url, publisher_ticket(key, secret, name, lease["until"]))
-        except rtc.ConnectError:
-            raise RuntimeError("RTC_PUBLISHER_CONNECT") from None
-        source = rtc.AudioSource(48000, 1, queue_size_ms=150 if speech else 1000)
-        publication = await sender.local_participant.publish_track(
-            rtc.LocalAudioTrack.create_audio_track("tone", source),
-            rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
-        other = rtc.AudioSource(48000, 1)
-        ignored = await sender.local_participant.publish_track(
-            rtc.LocalAudioTrack.create_audio_track("unselected", other),
-            rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO))
-        if ignored.sid == publication.sid:
-            raise RuntimeError("distinct track required")
-        task = asyncio.create_task(send(source, other))
+        ticket = publisher_ticket(key, secret, name, lease["until"])
+        if publisher and not speech:
+            env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH")
+                   if k in os.environ}
+            browser = await asyncio.create_subprocess_exec(
+                "node", publisher, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+            browser.stdin.write(json.dumps([url, ticket]).encode() + b"\n")
+            await browser.stdin.drain()
+            selected, decoy = json.loads(await asyncio.wait_for(browser.stdout.readline(), 9))
+            if not selected or not decoy or selected == decoy:
+                raise RuntimeError("distinct browser tracks required")
+        else:
+            try:
+                await sender.connect(url, ticket)
+            except rtc.ConnectError:
+                raise RuntimeError("RTC_PUBLISHER_CONNECT") from None
+            source = rtc.AudioSource(48000, 1, queue_size_ms=150 if speech else 1000)
+            publication = await sender.local_participant.publish_track(
+                rtc.LocalAudioTrack.create_audio_track("tone", source),
+                rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
+            other = rtc.AudioSource(48000, 1)
+            ignored = await sender.local_participant.publish_track(
+                rtc.LocalAudioTrack.create_audio_track("unselected", other),
+                rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO))
+            if ignored.sid == publication.sid:
+                raise RuntimeError("distinct track required")
+            task = asyncio.create_task(send(source, other))
+            selected = publication.sid
         # Only Coland signs the subscriber JWT. SFU credentials stay with the fixture.
         cut, start, service = lease["cut"], lease["start"], lease["service"]
-        if lease["samples"] not in ((192000,) if speech else (12000, 1440000)):
+        if lease["samples"] not in ((192000,) if speech else (12000, 48000, 1440000)):
             raise ValueError("unexpected sample budget")
-        lease.update(url=url, publisher="publisher", track=publication.sid)
+        lease.update(url=url, publisher="publisher", track=selected)
         # A governor ahead of this host can issue a not-yet-active SFU token.
         # Delay delivery only. The recorder and SFU still validate the original
         # token, and the original lease deadline never moves.
@@ -222,7 +257,7 @@ async def capture(worker, binding, key, secret, server, config):
             raise RuntimeError("lease activation exceeds configured test drift")
         if delay > 0:
             await asyncio.sleep(delay)
-        print("TRACK", json.dumps([lease["room"], lease["publisher"], publication.sid]), flush=True)
+        print("TRACK", json.dumps([lease["room"], lease["publisher"], selected]), flush=True)
         worker.stdin.write(json.dumps(lease).encode() + b"\n")
         await worker.stdin.drain()
         while True:
@@ -236,6 +271,9 @@ async def capture(worker, binding, key, secret, server, config):
                 data = await worker.stdout.readexactly(size)
                 if await worker.stdout.read(1) or await worker.wait() != 0 or time.time() >= lease["until"]:
                     raise RuntimeError("failed or expired audio delivery")
+                if browser:
+                    verify_browser_tone(data)
+                    print("Chromium LiveKit 1000 Hz selected track verified", file=sys.stderr, flush=True)
                 return data
             actual_cut, opening, recording_service, sequence, count = json.loads(line)
             if (actual_cut, opening, recording_service) != (cut, start, service):
@@ -254,7 +292,13 @@ async def capture(worker, binding, key, secret, server, config):
                     raise RuntimeError("no media to interrupt")
                 # Leave the unrelated track live and withhold the current permit.
                 # Only loss of the selected publication should cancel the capture.
-                await sender.local_participant.unpublish_track(publication.sid)
+                if browser:
+                    browser.stdin.write(b"unpublish\n")
+                    await browser.stdin.drain()
+                    if await asyncio.wait_for(browser.stdout.readline(), 2) != b"withdrawn\n":
+                        raise RuntimeError("browser did not withdraw selected track")
+                else:
+                    await sender.local_participant.unpublish_track(selected)
                 if await asyncio.wait_for(worker.stdout.read(), 3) or await worker.wait() != 3:
                     raise RuntimeError("track loss did not cancel the pending frame")
                 return "TRACK_LOST"
@@ -278,7 +322,7 @@ async def capture(worker, binding, key, secret, server, config):
                 return "EVICTED_DENIED"
     except (RuntimeError, TimeoutError, asyncio.CancelledError):
         # Only emit a fixed classification. SFU logs can include room data.
-        diagnostics = os.pread(server.diagnostics, 65536, 0) if os.name != "nt" else b""
+        diagnostics = os.pread(server.diagnostics, 65536, 0) if hasattr(server, "diagnostics") else b""
         if b"could not find any available nodes" in diagnostics:
             print("RTC_SFU_NO_AVAILABLE_NODE", file=sys.stderr, flush=True)
         raise
@@ -286,7 +330,17 @@ async def capture(worker, binding, key, secret, server, config):
         if task:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        await asyncio.wait_for(sender.disconnect(), 3)
+        if browser:
+            browser.stdin.close()
+            try:
+                if await asyncio.wait_for(browser.wait(), 4):
+                    raise RuntimeError("browser publisher failed")
+            except TimeoutError:
+                browser.kill()
+                await browser.wait()
+                raise
+        else:
+            await asyncio.wait_for(sender.disconnect(), 3)
 
 
 async def run():
@@ -316,7 +370,7 @@ async def run():
             print(result, flush=True)
     finally:
         if server is not None:
-            if os.name != "nt":
+            if hasattr(server, "diagnostics"):
                 os.close(server.diagnostics)
             server.terminate()
             try:

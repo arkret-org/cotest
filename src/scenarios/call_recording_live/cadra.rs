@@ -29,6 +29,28 @@ mod governor;
 use desktop::*;
 use governor::*;
 
+fn verify_worker_timeout(
+    child: &mut std::process::Child,
+    outbox: &std::path::Path,
+    intent: Option<&str>,
+) -> Result<()> {
+    ensure!(
+        child
+            .try_wait()?
+            .is_some_and(|status| status.code() == Some(124)),
+        "Cadra worker did not exit at its control deadline"
+    );
+    let digest = intent.context("missing timeout intent")?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(outbox.join(format!("{digest}.intent")))?;
+    file.try_lock()
+        .context("Cadra intent remained locked after timeout")?;
+    eprintln!("Expired Cadra worker reaped and intent lock reacquired");
+    Ok(())
+}
+
 fn decode_x25519_multikey_multibase(multibase: &str) -> Result<[u8; 32]> {
     let bytes = arkret_canonical::decode_multibase_base58btc(multibase)
         .map_err(|err| anyhow::anyhow!("invalid X25519 multibase: {err}"))?;
@@ -76,8 +98,13 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     ));
     let transcript = phase == "transcript";
     let capture_ms: usize = match phase.as_str() {
+        // A one-second recording uses the regular 100 ms cadence. A short
+        // 10 ms probe can overflow while waiting for a real Station snapshot.
+        "publish" => 1000,
         "transcript" => 4000,
-        "full" | "track-loss" => 30000,
+        // Interrupt a long segment at the first nonzero sample. This keeps the
+        // regular 100 ms frame cadence during the live revocation transaction.
+        "full" | "track-loss" | "lease" | "rekey" => 30000,
         _ => 250,
     };
     let capture_samples = capture_ms * 48;
@@ -208,6 +235,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     let source = arkret_wire::project_did_to_core_id(&did)?;
     ensure!(&source != station.service_id());
     port.release();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let acceptor = TcpListener::new(address.clone())
         .rustls(RustlsConfig::new(
             Keycert::new()
@@ -890,7 +918,10 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 json!([lease])
             }
         )?;
-        let mut seq = 0;
+        // Admission, one permit per frame, then one final release after disconnect.
+        let frame_samples = if capture_samples >= 48000 { 4800 } else { 480 };
+        let required_checks = capture_samples / frame_samples + 2;
+        let mut seq = 0usize;
         let mut revoked = false;
         let mut line = String::new();
         loop {
@@ -922,9 +953,9 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 .trim()
                 .split_once(' ')
                 .context("malformed recorder gate")?;
-            ensure!(!revoked && number.parse::<usize>()? == seq && seq <= 512);
+            ensure!(!revoked && number.parse::<usize>()? == seq && seq < required_checks);
             let samples = count.parse::<usize>()?;
-            ensure!(samples <= capture_samples);
+            ensure!(samples == seq.saturating_sub(1) * frame_samples);
             if phase == "track-loss" && samples > 0 {
                 writeln!(control, "unpublish")?;
                 continue;
@@ -1071,7 +1102,8 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             }
             return Ok(());
         }
-        ensure!(!revoked && seq >= 3);
+        ensure!(!revoked && seq == required_checks);
+        eprintln!("Verified {seq} ordered RTC permit checks");
         ensure!(
             samples.len() == capture_samples * 2
                 && samples
@@ -1292,11 +1324,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         if phase == "receipt-timeout" {
             await_finalization_deadline(stop.commit.committed_at).await?;
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            ensure!(
-                child
-                    .try_wait()?
-                    .is_some_and(|status| status.code() == Some(124))
-            );
+            verify_worker_timeout(&mut child, &outbox, intent.as_deref())?;
             ensure!(std::fs::read_dir(&outbox)?.count() == 1);
             eprintln!("Stalled approval expired without Ready");
             origin.abort();
@@ -1471,11 +1499,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         if transcript || phase == "publish" || phase == "late" {
             if phase == "late" {
                 tokio::time::sleep(std::time::Duration::from_secs(17)).await;
-                ensure!(
-                    child
-                        .try_wait()?
-                        .is_some_and(|status| status.code() == Some(124))
-                );
+                verify_worker_timeout(&mut child, &outbox, intent.as_deref())?;
                 let restart = command
                     .arg(intent.as_deref().context("missing intent")?)
                     .arg(handle.as_deref().context("missing handle")?)
@@ -1679,8 +1703,29 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                         .context("playback decoder")?
                         .write_all(&played)?;
                     let decoded = decoder.wait_with_output()?;
-                    ensure!(decoded.status.success() && decoded.stdout.len() == 24000);
-                    eprintln!("Terminal history and decoded 12000 playback samples verified");
+                    ensure!(
+                        decoded.status.success() && decoded.stdout.len() == capture_samples * 2
+                    );
+                    if std::env::var_os("COTEST_BROWSER_PUBLISHER").is_some() {
+                        // Count complete cycles with hysteresis after decryption and Opus
+                        // decoding. The other live track produces only 440 cycles in a second.
+                        let mut low = false;
+                        let mut cycles = 0;
+                        for pair in decoded.stdout.as_chunks::<2>().0 {
+                            let sample = i16::from_le_bytes(*pair);
+                            if sample < -500 {
+                                low = true;
+                            } else if low && sample > 500 {
+                                cycles += 1;
+                                low = false;
+                            }
+                        }
+                        ensure!((800..=1050).contains(&cycles), "unexpected playback tone");
+                        eprintln!("Decoded browser recording verified {cycles} cycles");
+                    }
+                    eprintln!(
+                        "Terminal history and decoded {capture_samples} playback samples verified"
+                    );
                     ensure!(
                         commit.committed_at
                             < stop.commit.committed_at + jiff::SignedDuration::from_secs(120)

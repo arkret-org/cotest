@@ -1,4 +1,4 @@
-"""Linux loopback only. Local tickets measure RTC behavior, not Station admission."""
+"""Linux and macOS loopback only. Local tickets measure RTC behavior, not Station admission."""
 import argparse
 import base64
 import hashlib
@@ -104,7 +104,7 @@ def measure(options, mode):
                                   queue_overflow=overflow.is_set(), track_withdrawn=lost.is_set(),
                                   elapsed_s=round(time.monotonic()-started,3),
                                   frame_interval_p95_ms=gaps[int(.95*len(gaps))] if gaps else None,
-                                  peak_child_rss_kib=usage.ru_maxrss)),
+                                  peak_child_rss_kib=usage.ru_maxrss // 1024 if sys.platform == "darwin" else usage.ru_maxrss)),
                   flush=True)
         finally:
             signal.alarm(0)
