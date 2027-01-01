@@ -402,7 +402,9 @@ async fn excluded_discovery(context: &ConsentCallContext) -> Result<()> {
             .holder
             .client
             .post(path)
-            .json(&serde_json::json!({}))
+            .json(&cotest::harness::NonProtocolTestBody::new(
+                serde_json::json!({}),
+            ))
             .send()
             .await?;
         ensure!(

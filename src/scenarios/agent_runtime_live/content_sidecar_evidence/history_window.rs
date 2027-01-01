@@ -754,7 +754,10 @@ pub(super) async fn verify(
             crate::harness::expect_api_error(
                 reader
                     .post("/_arkret/self/account/subscribe")
-                    .json(&serde_json::json!({"filter":window_filter(stream)})),
+                    .json(&AccountSubscribeParameters {
+                        filter: Some(window_filter(stream)),
+                        ..Default::default()
+                    }),
                 StatusCode::FORBIDDEN,
                 arkret_wire::ErrorCode::CAPABILITY_DENIED,
             )

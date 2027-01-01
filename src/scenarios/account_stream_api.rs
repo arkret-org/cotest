@@ -333,7 +333,13 @@ pub async fn canonical_account_stream_api_migration() -> Result<()> {
         crate::harness::expect_api_error(
             client
                 .post(subscribe)
-                .json(&json!({"catchup_requested":true,"filter":invalid})),
+                .json(&arkret_test_kit::wire_negative_from_sdk(
+                    &AccountSubscribeParameters {
+                        catchup: Some(true),
+                        ..Default::default()
+                    },
+                    |body| body["filter"] = invalid,
+                )?),
             reqwest::StatusCode::BAD_REQUEST,
             "param_invalid",
         )

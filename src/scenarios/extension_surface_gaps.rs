@@ -213,7 +213,7 @@ pub async fn device_pairing_handoff_bundle_selects_all_canonical_routes() -> Res
     let removed = server
         .http()
         .post(server.url("/_arkret/open/device-pairing/requests"))
-        .json(&json!({}))
+        .json(&crate::harness::NonProtocolTestBody::new(json!({})))
         .send()
         .await?;
     assert_eq!(removed.status(), StatusCode::NOT_FOUND);

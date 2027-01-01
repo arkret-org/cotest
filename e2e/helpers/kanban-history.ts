@@ -13,6 +13,8 @@ export async function seedKanbanHistory(
   let lastPosition = -1;
   let previousTimestamp = Date.now() - 1;
   let submitted = 0;
+  const signingBatches: Array<{ count: number; elapsedMs: number }> = [];
+  const receiptMs: number[] = [];
   const seedStrands: Array<{ strandId: string; commitId: string; archived: boolean }> = [];
   const SEED_POOL_SIZE = 16;
   while (submitted < 501) {
@@ -45,9 +47,14 @@ export async function seedKanbanHistory(
       };
     });
     previousTimestamp = firstTimestamp + size - 1;
-    for (const [index, event] of signedEventEnvelopes(drafts).entries()) {
+    const signingStarted = performance.now();
+    const signed = signedEventEnvelopes(drafts);
+    signingBatches.push({ count: signed.length, elapsedMs: performance.now() - signingStarted });
+    for (const [index, event] of signed.entries()) {
+      const submittedAt = performance.now();
       const outcome = await submitSignedEventApi(request, session.grantJwt, event,
         { context: `history commit ${submitted + 1}/501` });
+      receiptMs.push(performance.now() - submittedAt);
       const commit = outcome.commit as Record<string, unknown>;
       const position = Number(commit.stream_position);
       const commitId = String(commit.commit_id);
@@ -72,7 +79,7 @@ export async function seedKanbanHistory(
     }
   }
   expect(eventIds.size).toBe(501);
-  return { inserted_events: eventIds.size, last_seed_position: lastPosition };
+  return { inserted_events: eventIds.size, last_seed_position: lastPosition, signingBatches, receiptMs };
 }
 
 export async function proveKanbanHistoryTail(

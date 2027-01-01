@@ -642,7 +642,7 @@ jobs:
           npm run check:timeline-visibility
       - name: request cost evidence privacy
         working-directory: cotest/e2e
-        run: node --test scripts/request-cost.test.mjs
+        run: node --test scripts/request-cost.test.mjs scripts/scenario-timing.test.mjs
       - name: Direct accepted cut readiness regression
         working-directory: cotest/e2e
         run: node --test scripts/direct-accepted-cut.test.mjs scripts/direct-notification.test.mjs scripts/direct-structure-form.test.mjs scripts/account-stream-outage.test.mjs
@@ -769,6 +769,7 @@ jobs:
         run: |
           cargo test --locked --manifest-path xtask/Cargo.toml
           cargo xtask check-package-graph
+          cargo xtask check-protocol-types --manifest-path Cargo.toml
       - name: Check runner profiles and selection
         working-directory: cotest
         run: pwsh -NoProfile -File scripts/test-cotest-planner.ps1

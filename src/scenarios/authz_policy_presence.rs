@@ -130,7 +130,10 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
     expect_api_error(
         alice
             .post("/_arkret/self/authz/effective-grants/resolve")
-            .canonical_json(&serde_json::json!({"realm_id":realm_id,"subject":bob_core_id}))?,
+            .canonical_json(&arkret_test_kit::wire_negative_from_sdk(
+                &grant_selection(&realm_id, None)?,
+                |body| body["subject"] = serde_json::json!(bob_core_id),
+            )?)?,
         StatusCode::BAD_REQUEST,
         "param_invalid",
     )
@@ -226,7 +229,13 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
         alice
             .post("/_arkret/self/account/subscribe")
             .canonical_json(
-                &serde_json::json!({"catchup_requested":true,"set_presence":"online"}),
+                &arkret_test_kit::wire_negative_from_sdk(
+                    &arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeParameters {
+                        catchup: Some(true),
+                        ..Default::default()
+                    },
+                    |body| body["set_presence"] = serde_json::json!("online"),
+                )?,
             )?,
         StatusCode::BAD_REQUEST,
         "param_invalid",

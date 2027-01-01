@@ -1,4 +1,5 @@
 // Real Station metadata and durable WASM startup; no supplied current projection.
+import { orderedPool } from "../../helpers/scenario-timing";
 import { writeFileSync } from "node:fs";
 import { expect, test } from "../../helpers/arkret-test";
 import { publicScreenshot } from "../../helpers/screenshots";
@@ -27,27 +28,27 @@ test("0540 real Station 1/100/1000 Realm durable cold startup records first scre
       // the same browser context retains its genuine encrypted IndexedDB.
       if (flow) await flow.page.page.goto("about:blank");
       const provisionStarted = Date.now();
-      await test.step(`Provision to ${count} real Realms`, async () => {
-        while (realms.length < count) {
-          const offset = realms.length;
-          const batch = await Promise.allSettled(Array.from({ length: Math.min(4, count - offset) },
-            (_, index) => createRealmViaApi(request, token, {
-              ownerId: session.user.id,
-              title: `${prefix}${String(offset + index + 1).padStart(4, "0")}`,
-              discoverability: "listed", historyAccess: "all_history_for_current_members",
-              mlsActivated: false,
-            })));
-          for (const result of batch) if (result.status === "fulfilled") realms.push(result.value);
-          const failure = batch.find(result => result.status === "rejected");
-          if (failure?.status === "rejected") throw failure.reason;
-          if (offset === 0) {
-            const strandId = await resolveDefaultStrandId(request, token, realms[0]!);
-            await sendPlaintextMessageViaApi(request, token, realms[0]!, `${prefix}accepted-body`, {
-              actorId: session.user.id, strandId,
-            });
-          }
-          if (realms.length % 100 === 0) console.log(`0540 accepted ${realms.length} real Realms`);
+      const offset = realms.length;
+      const bootstraps: Array<{ signingMs: number; receiptMs: number }> = [];
+      const pool = await test.step(`Provision to ${count} real Realms`, async () => {
+        const batch = await orderedPool(count - offset, 4, index =>
+          createRealmViaApi(request, token, {
+            ownerId: session.user.id,
+            title: `${prefix}${String(offset + index + 1).padStart(4, "0")}`,
+            discoverability: "listed", historyAccess: "all_history_for_current_members",
+            mlsActivated: false,
+            onBootstrapTiming: timing => { bootstraps[index] = timing; },
+          }));
+        realms.push(...batch.results);
+        expect(bootstraps.filter(Boolean)).toHaveLength(count - offset);
+        expect(new Set(realms).size).toBe(count);
+        if (offset === 0) {
+          const strandId = await resolveDefaultStrandId(request, token, realms[0]!);
+          await sendPlaintextMessageViaApi(request, token, realms[0]!, `${prefix}accepted-body`, {
+            actorId: session.user.id, strandId,
+          });
         }
+        return batch.timing;
       });
       const provisioningMs = Date.now() - provisionStarted;
       flow ??= await openDpopUserPageFromSession(browser, session, {
@@ -141,7 +142,7 @@ test("0540 real Station 1/100/1000 Realm durable cold startup records first scre
         viewport: { width: innerWidth, height: innerHeight },
       }));
       measurements.push({ businessRealmCount: count, principalControlRealmCount: 1,
-        acceptedRealmIds: [...realms], provisioningMs, provisioningConcurrency: 4, fullMetadataVisibleMs, loadMoreClicks,
+        acceptedRealmIds: [...realms], provisioningMs, provisioningConcurrency: pool.slots, pool, bootstraps, fullMetadataVisibleMs, loadMoreClicks,
         recoveryPromptDismissals: postponedPrompts - promptsBefore,
         recoveryPolicyWriteCount: recoveryPolicyWrites.length,
         coldBodyVisibleMs, retainedNavigationRows: await rows.count(), metrics });

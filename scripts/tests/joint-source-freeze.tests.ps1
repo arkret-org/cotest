@@ -4,6 +4,7 @@ function Assert-True([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
 }
 . (Join-Path $PSScriptRoot '../lib/build-freshness.ps1')
+. (Join-Path $PSScriptRoot '../lib/joint-frozen-inputs.ps1')
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot '../run-joint-e2e.ps1'), [ref]$tokens, [ref]$errors)
@@ -36,6 +37,45 @@ try {
     Assert-True ($apiSources.coland -eq $repo) 'the actual selected Coland checkout must be retained'
     $uiSources = Select-JointSourceFreezePaths -RepositoryPaths $allSources -RequiresInkson $true
     Assert-True ($uiSources.inkson -eq $other) 'a UI run must bind its actual Inkson source'
+
+    # Read an actual runner freeze from a complete temporary checkout layout.
+    $workspace = Join-Path $root 'workspace'
+    $null = New-Item -ItemType Directory -Path $workspace, (Join-Path $root 'savfox-ai')
+    $full = [ordered]@{}
+    foreach ($name in @('cotest','coland','coauth','arkret','arkret-rust-sdk','garth','chime','bridges','inkson','floria','flagon','savfox')) {
+        $directory = if ($name -eq 'savfox') { Join-Path $root 'savfox-ai/savfox' } else { Join-Path $workspace $name }
+        Copy-Item -LiteralPath $other -Destination $directory -Force -Recurse
+        $full[$name] = $directory
+    }
+    $resultDir = Join-Path $workspace 'cotest/artifacts/results'
+    $null = New-Item -ItemType Directory -Path $resultDir -Force
+    $before = Get-JointSourceFreezeState -RepositoryPaths $full -ArtifactDirectory $resultDir
+    $report = Complete-JointSourceFreeze -Before $before -RepositoryPaths $full -ArtifactDirectory $resultDir -ExitCode 0
+    Assert-True ($report.source_coverage -eq 'complete') 'fresh inputs must cover all selected checkouts'
+    $verify = Join-Path $PSScriptRoot '../lib/verify-joint-sources.ps1'
+    $buildEvidence = New-Item -ItemType Directory -Path (Join-Path $resultDir 'build-evidence')
+    $manifest = Join-Path $buildEvidence 'joint-inputs.json'
+    @{ sources_sha256 = Get-JointFrozenSourceDigest $before } | ConvertTo-Json | Set-Content -LiteralPath $manifest
+    & $verify -WorkspaceRoot $workspace -RunDirectory $resultDir
+    @{ sources_sha256 = 'stale' } | ConvertTo-Json | Set-Content -LiteralPath $manifest
+    $rejected = $false
+    try { & $verify -WorkspaceRoot $workspace -RunDirectory $resultDir }
+    catch { $rejected = $_.Exception.Message.Contains('bundle sources differ') }
+    Assert-True $rejected 'a frozen test catalog cannot be attached from another source bundle'
+    Remove-Item -LiteralPath $manifest
+    $null = New-Item -ItemType Directory -Path (Join-Path $workspace '.cargo')
+    Set-Content -LiteralPath (Join-Path $workspace '.cargo/config.toml') -Value '[net]'
+    $rejected = $false
+    try { & $verify -WorkspaceRoot $workspace -RunDirectory $resultDir }
+    catch { $rejected = $_.Exception.Message.Contains('inputs differ') }
+    Assert-True $rejected 'changed ancestor Cargo configuration must disqualify execution evidence'
+    Remove-Item -LiteralPath (Join-Path $workspace '.cargo/config.toml')
+    $report.inputs[0].source_id = 'different'
+    $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $resultDir 'source-freeze.json')
+    $rejected = $false
+    try { & $verify -WorkspaceRoot $workspace -RunDirectory $resultDir }
+    catch { $rejected = $_.Exception.Message.Contains('inputs differ') }
+    Assert-True $rejected 'a different source checkout must not inherit a receipt'
 
     $output = Join-Path $repo 'artifacts/guard'; $null = New-Item -ItemType Directory -Path $output -Force
     $before = Get-JointSourceFreezeState -RepositoryPaths $paths -ArtifactDirectory $output
@@ -82,7 +122,9 @@ try {
     $calls = @($ast.FindAll({ param($node)
         $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Complete-JointSourceFreeze'
     }, $true))
-    Assert-True ($calls.Count -eq 1) 'the actual runner must call the final source gate once'
+    $assignments = @($calls | ForEach-Object { $_.Parent.Parent.Left.Extent.Text })
+    Assert-True ($assignments.Count -eq 2 -and $assignments[0] -eq '$check' -and
+        $assignments[1] -eq '$sourceFreezeReport') 'check preparation separately and call the final source gate once'
     Assert-True ($ast.Extent.Text.Contains('$exitCode = $sourceFreezeReport.exit_code')) 'runner exit must consume the actual guard verdict'
     Assert-True ($ast.Extent.Text.Contains('source_stable = $sourceFreezeReport.source_stable')) 'summary must publish the guard verdict'
     Assert-True ($ast.Extent.Text.Contains('$sourceFreezeBefore = Get-JointSourceFreezeState')) 'runner must capture the original source before preparation'

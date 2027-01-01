@@ -237,8 +237,6 @@ pub fn record_issuer_binding_observation(material: Value) {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[tokio::test]
@@ -246,7 +244,7 @@ mod tests {
         let (_, observed) = observe(async {
             let request = reqwest::Client::new()
                 .post("https://station.example/_arkret/self/keys/backups/erase")
-                .json(&json!({"transport_test":true}))
+                .json(&BTreeMap::from([("transport_test", true)]))
                 .build()
                 .unwrap();
             for invented in ["{}", "null", "{\"deleted\":true}"] {
@@ -315,7 +313,7 @@ mod tests {
                     .post(format!(
                         "https://issuer.example/_arkret/gate/account/{path}"
                     ))
-                    .json(&json!({}))
+                    .json(&BTreeMap::<&str, bool>::new())
                     .build()
                     .unwrap();
                 assert!(
@@ -361,7 +359,7 @@ mod tests {
         let (_, first) = observe(async {
             let request = reqwest::Client::new()
                 .post("https://issuer.example/_arkret/gate/account/authentication-handoffs")
-                .json(&json!({"test_input":true}))
+                .json(&BTreeMap::from([("test_input", true)]))
                 .build()
                 .unwrap();
             record_json_exchange(

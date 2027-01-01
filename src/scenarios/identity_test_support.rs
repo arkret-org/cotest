@@ -73,7 +73,7 @@ pub async fn create_human_actor_profile(
     let outcome = expect_json(
         client
             .post("/_arkret/self/events")
-            .canonical_json(&json!({"event": event}))?,
+            .canonical_json(&arkret_wire::EventAdmissionSubmission::new(event.clone()))?,
         StatusCode::OK,
     )
     .await?;

@@ -679,11 +679,13 @@ pub async fn cross_station_invite_notification_uses_account_data() -> Result<()>
     for request in [
         client
             .post("/_arkret/self/consents/replace")
-            .json(&json!({})),
+            .json(&crate::harness::NonProtocolTestBody::new(json!({}))),
         client
             .post("/_arkret/self/account/profile")
-            .json(&json!({})),
-        client.post("/_arkret/self/authz/check").json(&json!({})),
+            .json(&crate::harness::NonProtocolTestBody::new(json!({}))),
+        client
+            .post("/_arkret/self/authz/check")
+            .json(&crate::harness::NonProtocolTestBody::new(json!({}))),
         client.get("/_arkret/self/consent/result"),
         client.get("/_arkret/self/account/describe"),
         client.get("/_arkret/self/authz/invites"),

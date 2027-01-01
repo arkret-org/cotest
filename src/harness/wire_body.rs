@@ -33,6 +33,36 @@ impl CanonicalJsonBody for reqwest::RequestBuilder {
     }
 }
 
+pub(crate) fn snapshot_head_request(
+    realm_id: &str,
+) -> Result<arkret_wire::SnapshotHeadRequestBody> {
+    Ok(arkret_wire::SnapshotHeadRequestBody {
+        stream_ref: arkret_wire::StreamRef::Realm {
+            realm_id: arkret_wire::RealmId::new(realm_id.to_owned())?,
+        },
+        include_authority_signatures: None,
+    })
+}
+
+pub(crate) fn redaction_request(
+    realm_id: &str,
+    target: &str,
+) -> Result<arkret_models_applet::exact_current_state::ExactCurrentStateReadRequestBody> {
+    use arkret_models_applet::exact_current_state::{
+        ExactCurrentStateReadRequestBody, ExactCurrentStateSelector, ObjectRedactionSelector,
+    };
+    Ok(ExactCurrentStateReadRequestBody {
+        stream_ref: arkret_wire::StreamRef::Realm {
+            realm_id: arkret_wire::RealmId::new(realm_id.to_owned())?,
+        },
+        selector: ExactCurrentStateSelector::ObjectRedaction(
+            ObjectRedactionSelector::ObjectRedaction {
+                target_ref: target.to_owned(),
+            },
+        ),
+    })
+}
+
 /// Explicit isolation for non-protocol test infrastructure and probes of
 /// removed endpoints. This type must not be used for an active Arkret surface.
 pub struct NonProtocolTestBody(Value);

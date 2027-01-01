@@ -297,6 +297,39 @@ def report_timing(estimate, elapsed, slots):
         print(f"Slowest shard: observed {actual:.2f}s. No comparable serial wall-time prediction.")
 
 
+def verify_joint_run(run, summary):
+    """Recheck runner, source, secret-scan and build evidence for one stack."""
+    require(type(summary["exit_code"]) is int and summary["exit_code"] == 0 and summary["status"] == "success"
+            and summary["source_stable"] is True and summary["source_coverage"] == "complete"
+            and summary["secret_scan_status"] == "passed" and summary["managed_service_failure_count"] == 0
+            and summary["selection_gate_failures"] == [], "joint runner gates failed")
+    require(summary["test_execution"] == "executed",
+            "incomplete execution evidence")
+    bundle = summary.get("frozen_inputs_sha256")
+    require(bundle is None or isinstance(bundle, str) and re.fullmatch("[0-9a-f]{64}", bundle),
+            "invalid frozen bundle fingerprint")
+    catalog = None
+    if bundle is not None:
+        require(summary["native_api_prebuild"] is True, "frozen execution requires prebuilt tests")
+        catalog = verify_frozen_run(run, bundle)
+    else:
+        require(not (run / "build-evidence/joint-inputs.json").exists(), "missing frozen bundle fingerprint")
+    freeze = load(run / "source-freeze.json")
+    inputs = freeze["inputs"]
+    require(freeze["source_stable"] is True and freeze["status"] == "passed"
+            and freeze["source_coverage"] == "complete" and not freeze["unknown_repositories"]
+            and type(freeze["recorded_repositories"]) is int
+            and freeze["recorded_repositories"] == len(inputs) > 0
+            and type(freeze["exit_code"]) is int and freeze["exit_code"] == 0,
+            "inconsistent source freeze")
+    scan = load(run / "secret-scan.json")
+    require(scan["status"] == scan["self_test"] == "passed" and scan["counts"]["failing"] == 0
+            and scan["store_coverage"]["status"] == "complete" and not scan["store_coverage"]["failed_containers"],
+            "inconsistent secret scan")
+    frozen = sorted((r["repository"], r["head"], r["source_sha256"], r["dirty_sha256"]) for r in inputs)
+    return catalog, frozen
+
+
 def merge(args):
     data = read_plan(args.plan)
     digest = hashlib.sha256(args.plan.read_bytes()).hexdigest()
@@ -314,37 +347,14 @@ def merge(args):
         index = summary["joint_full_shard"]
         require(type(index) is int and 1 <= index <= count and index not in seen, "missing or duplicate shard")
         seen.add(index)
-        bundle = summary.get("frozen_inputs_sha256")
-        require(bundle is None or isinstance(bundle, str) and re.fullmatch("[0-9a-f]{64}", bundle),
-                "invalid frozen bundle fingerprint")
-        catalog = None
-        if bundle is not None:
-            require(summary["native_api_prebuild"] is True, "frozen execution requires prebuilt tests")
-            catalog = verify_frozen_run(run, bundle)
-        else:
-            require(not (run / "build-evidence/joint-inputs.json").exists(), "missing frozen bundle fingerprint")
+        catalog, frozen = verify_joint_run(run, summary)
         require(summary["run_profile"] == "joint-full-shard" and summary["shard_plan_sha256"] == digest
                 and summary["server_count"] == 3 and summary["playwright_projects"] == "chrome",
                 f"shard {index}: different plan or topology")
-        require(type(summary["exit_code"]) is int and summary["exit_code"] == 0 and summary["status"] == "success"
-                and summary["source_stable"] is True and summary["source_coverage"] == "complete"
-                and summary["secret_scan_status"] == "passed" and summary["managed_service_failure_count"] == 0
-                and summary["selection_gate_failures"] == [], f"shard {index}: runner gates failed")
         check_controls(data, summary)
         if summary.get("duration_seconds") is not None:
             elapsed[index] = seconds(summary["duration_seconds"])
             slots[index] = summary.get("chrome_worker_slots")
-        freeze = load(run / "source-freeze.json")
-        inputs = freeze["inputs"]
-        require(freeze["source_stable"] is True and freeze["status"] == "passed"
-                and freeze["source_coverage"] == "complete" and not freeze["unknown_repositories"]
-                and freeze["recorded_repositories"] == len(inputs) and freeze["exit_code"] == 0,
-                "inconsistent source freeze")
-        scan = load(run / "secret-scan.json")
-        require(scan["status"] == scan["self_test"] == "passed" and scan["counts"]["failing"] == 0
-                and scan["store_coverage"]["status"] == "complete" and not scan["store_coverage"]["failed_containers"],
-                "inconsistent secret scan")
-        frozen = sorted((r["repository"], r["head"], r["source_sha256"], r["dirty_sha256"]) for r in inputs)
         require(frozen and sources in (None, frozen), "different frozen inputs")
         sources = frozen
         expected = Counter(("chrome", file, name) for file in data["parts"][index - 1]
@@ -354,8 +364,6 @@ def merge(args):
         counts = dict(passed=0, failed=0, skipped=0, fixme=0)
         mandatory = {name + ".spec.ts" for name in data["controls"]["shard_required_scenarios"]}
         required = mandatory.intersection(data["parts"][index - 1])
-        require(summary["test_execution"] == "executed",
-                "incomplete execution evidence")
         xml = ET.parse(run / "junit.xml").getroot()
         for project, file, name, case in cases_in(xml):
             require(case.find("failure") is None and case.find("error") is None, f"failed case: {name}")
@@ -386,6 +394,8 @@ def merge(args):
         else:
             require(summary["native_api_migrations_exit_code"] is None and not directory.exists(),
                     "unexpected duplicate native API run")
+    if getattr(args, "require_all_passed", False):
+        require(skipped == 0, f"full business execution required: {skipped} skipped or fixme")
     report_timing(data.get("estimate"), elapsed, slots)
     total = sum(map(len, data["files"].values()))
     print(f"{count} shards passed runner gates. Business cases: {total - skipped} passed, {skipped} skipped (including fixme).")
@@ -408,7 +418,9 @@ def main():
     preflight.add_argument("--index", type=int)
     select_files.add_argument("index", type=int)
     select_files.add_argument("command", nargs=argparse.REMAINDER)
-    verify = commands.add_parser("merge")
+    verify = commands.add_parser("merge", allow_abbrev=False)
+    verify.add_argument("--require-all-passed", action="store_true",
+                        help="also reject explicit non-P0 fixme and any ordinary skip")
     verify.add_argument("plan", type=Path)
     verify.add_argument("runs", nargs="+", type=Path)
     args = parser.parse_args()

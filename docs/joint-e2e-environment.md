@@ -61,7 +61,7 @@ $results = 1..$count | ForEach-Object -ThrottleLimit 2 -Parallel {
 if ($results.Count -ne $count -or @($results | Where-Object { $_ -ne 0 }).Count) {
     throw "One or more shards did not complete successfully"
 }
-python -B scripts/joint_full_shards.py merge $plan @parts
+python -B scripts/joint_full_shards.py merge --require-all-passed $plan @parts
 if ($LASTEXITCODE) { throw "Shard reconciliation failed" }
 ```
 
@@ -85,6 +85,14 @@ in `managed-service-failures.json`.
 
 Merge all result directories together in any order. For example, with two
 machines use `python -B scripts/joint_full_shards.py merge $plan $part1 $part2`.
+Use `merge --require-all-passed` for performance comparisons. This rejects
+every skip, including explicit non-P0 fixme cases that the ordinary gate
+reports separately. The encrypted board, ten-Realm MLS and Savfox recovery
+cases attach `scenario-stages.json` with monotonic stage durations. History
+seeds record each signing batch and each sequential receipt. Realm capacity
+reports isolate provisioning slot usage and per-Realm signing and receipt
+times from the retained cold-start measurements.
+
 A single shard reports `joint-full-shard`. Only the merged result establishes
 full coverage. The browserless `joint-api` selection includes the chat projection
 contracts for targeted runs. An ordinary full run already executes these once

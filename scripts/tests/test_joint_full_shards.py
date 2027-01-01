@@ -75,6 +75,59 @@ class MergeTests(unittest.TestCase):
             summary.update(settings, shard_plan_sha256=hashlib.sha256(self.plan.read_bytes()).hexdigest())
             path.write_text(json.dumps(summary))
 
+    def test_coverage_attachment_requires_current_sources_and_exact_ledgers(self):
+        import check_operation_test_coverage as coverage
+        import shutil
+        import subprocess
+        root = self.plan.parent.resolve()
+        run = root / "cotest/artifacts/joint/results"
+        run.parent.mkdir(parents=True)
+        shutil.copytree(self.runs[0], run)
+        config = root / "cotest/config"
+        config.mkdir()
+        shutil.copy2(Path(__file__).resolve().parents[2] / "config/api-test-selection.json", config)
+        entries = selection()[1]
+        owner = dict(native_selector=entries[0], execution="not_supplied",
+                     file=f"cotest/tests/{entries[0]['target']}.rs", test=entries[0]["symbol"])
+        report = dict(native_selection=[dict(row) for row in entries],
+                      test_roots=dict(selected=owner, other=dict(file="other", test="other", native_selector=None,
+                                                            execution="not_supplied")))
+        with patch.object(coverage.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "pwsh")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                coverage.attach_native_results(report, root, run)
+        self.assertEqual(owner["execution"], "not_supplied")
+        with patch.object(coverage.subprocess, "run"):
+            summary = json.loads((run / "summary.json").read_text())
+            for invalid in (dict(joint_full_shard=0), dict(joint_full_shard=True),
+                            dict(run_profile="joint-full"), dict(test_execution="skipped"),
+                            dict(native_api_migrations_exit_code=False), dict(selection_gate_failures=["bad"])):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    (run / "summary.json").write_text(json.dumps(summary | invalid))
+                    coverage.attach_native_results(report, root, run)
+            self.assertEqual(owner["execution"], "not_supplied")
+            summary.update(run_profile="joint-full", joint_full_shard=0)
+            (run / "summary.json").write_text(json.dumps(summary))
+            evidence = run / "build-evidence"
+            evidence.mkdir()
+            (evidence / "joint-inputs.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "missing frozen bundle"):
+                coverage.attach_native_results(report, root, run)
+            (evidence / "joint-inputs.json").unlink()
+            report["native_selection"][0]["symbol"] = "different"
+            with self.assertRaisesRegex(ValueError, "inventory changed"):
+                coverage.attach_native_results(report, root, run)
+            report["native_selection"] = selection()[1]
+            owner["native_selector"] = entries[1]
+            with self.assertRaisesRegex(ValueError, "attribution changed"):
+                coverage.attach_native_results(report, root, run)
+            owner["native_selector"] = entries[0]
+            coverage.attach_native_results(report, root, run)
+            self.assertEqual(owner["execution"], "passed")
+            self.assertEqual(report["test_roots"]["other"]["execution"], "not_supplied")
+            (run / "native-api-migrations" / f"{stem(entries[0])}.libtest").unlink()
+            with self.assertRaisesRegex(ValueError, "incorrect native API result"):
+                coverage.attach_native_results(report, root, run)
+
     def test_both_shards_cannot_relax_the_plan(self):
         for key, value in (("network_shape", "ordered-candidates"), ("forbid_skipped_tests", False),
                            ("native_api_prebuild", True), ("shard_required_scenarios", [])):
@@ -239,12 +292,16 @@ class MergeTests(unittest.TestCase):
         summary["test_totals"].update(skipped=0, fixme=1)
         path.write_text(json.dumps(summary))
         self.verify()
+        with self.assertRaisesRegex(ValueError, "skipped or fixme"):
+            merge(SimpleNamespace(plan=self.plan, runs=self.runs, require_all_passed=True))
         case.remove(case.find("properties"))
         tree.write(part / "junit.xml")
         summary["test_totals"].update(skipped=1, fixme=0)
         path.write_text(json.dumps(summary))
         self.update_plan(forbid_skipped_tests=False)
         self.verify()
+        with self.assertRaisesRegex(ValueError, "skipped or fixme"):
+            merge(SimpleNamespace(plan=self.plan, runs=self.runs, require_all_passed=True))
         self.update_plan(shard_required_scenarios=["capacity"])
         with self.assertRaisesRegex(ValueError, "no passing"):
             self.verify()

@@ -10,6 +10,7 @@
 Run these from the Cotest root. The tool has its own workspace and lockfile
 so building it does not compile the harness or any service.
 
+- `cargo xtask check-protocol-types --manifest-path Cargo.toml` checks Rust request bodies and SDK event builders across workspace targets. Add `--show-unresolved` to review arguments requiring type resolution. This syntax check does not expand macros.
 - `cargo xtask check-package-graph --json` resolves the locked application graph.
 - `cargo xtask check-contracts --declarations-only` checks declarations without running native tests.
 - `cargo xtask audit-dependencies` requires cargo-audit.
@@ -93,11 +94,17 @@ it does not prevent Coland from compiling independently.
 ## Operation coverage inventory
 
 `operation-test-coverage.json` tracks uncovered operations and operations with
-evidence only in the registry selector tests separately. The check rejects new
-gaps, stale entries, unknown operations and API selection drift. Static evidence
-does not establish successful service execution. The detailed report links
-reachable Rust helpers to their calling tests and lists unattributed references
-separately. Write it to the ignored artifacts directory with the second command.
+evidence only in registry selector tests. It also lists required evidence by
+layer and responsibility. Dropping a required HTTP case fails even if a Rust
+binding still mentions the same operation. The detailed report separates source
+references, reachable tests and assertion locations from runtime evidence.
+Duplicate candidates require manual review. No tests are deleted automatically.
+
+Use the second command to write a static report. Add `--joint-results
+artifacts/<run>/results` to recheck the source freeze, native selection, logs
+and libtest ledgers for a successful local joint-full run or its first shard.
+Only verified native API tests receive a passing execution status. This does
+not imply that all branches ran or that the browser suite passed.
 
 ```sh
 python scripts/check_operation_test_coverage.py --check

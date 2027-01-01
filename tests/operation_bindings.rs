@@ -142,3 +142,37 @@ fn mls_resolve_and_reconcile_bind_the_expected_audience() {
         "schemas/content-encryption.schema.json#/$defs/recovery_scope_cleanup_self_response_body",
     );
 }
+
+#[test]
+fn applet_lookup_responses_obey_their_own_existence_and_metadata_rules() -> anyhow::Result<()> {
+    use arkret_models_applet::applet_models::{AppletProtocolMetadata, AppletRealmView};
+    use cotest::scenarios::native_operation_contracts::validate_operation_response;
+    use serde_json::json;
+
+    let protocol = ServiceOperationId::EdgeAppletProtocolResourceGetV1;
+    let metadata = json!({"protocol":"slack","display_name":"Slack",
+        "field_definitions":{"channel":{"value_kind":"string"}}});
+    let typed: AppletProtocolMetadata = serde_json::from_value(metadata.clone())?;
+    validate_operation_response(protocol, &typed)?;
+    let mut empty = metadata;
+    empty["field_definitions"] = json!({});
+    assert!(validate_operation_response(protocol, &empty).is_err());
+
+    let realm = ServiceOperationId::EdgeAppletRealmReadResolveV1;
+    let location = ServiceOperationId::EdgeAppletThirdPartyLocationReadResolveV1;
+    let mut hit =
+        json!({"exists":true,"realm_id":"ak:realm:Adoyg50aOV537gzxNy87EOdUlHiIujznqwZcMLSGFmzg"});
+    let view: AppletRealmView = serde_json::from_value(hit.clone())?;
+    validate_operation_response(realm, &view)?;
+    assert!(validate_operation_response(location, &view).is_err());
+    hit["external_ref"] =
+        json!({"protocol":"slack","external_id":"channel","external_instance_id":"team"});
+    let located: AppletRealmView = serde_json::from_value(hit.clone())?;
+    validate_operation_response(location, &located)?;
+    hit["exists"] = json!(false);
+    for operation in [realm, location] {
+        validate_operation_response(operation, &json!({"exists":false}))?;
+        assert!(validate_operation_response(operation, &hit).is_err());
+    }
+    Ok(())
+}

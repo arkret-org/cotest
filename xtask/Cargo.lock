@@ -160,7 +160,9 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "cargo_metadata",
+ "proc-macro2",
  "serde_json",
+ "syn",
 ]
 
 [[package]]

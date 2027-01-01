@@ -132,7 +132,7 @@ pub async fn account_contact_space_message_sync_workflow() -> Result<()> {
     let snapshot = expect_json(
         alice
             .post("/_arkret/self/realm-state-snapshots/head/resolve")
-            .json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id.as_str()}})),
+            .json(&crate::harness::snapshot_head_request(realm_id.as_str())?),
         StatusCode::OK,
     )
     .await?;

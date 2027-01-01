@@ -245,9 +245,6 @@ cotest-string-profile-runner = { workspace = true }
 # the deterministic selection + canonical claim digest.
 # Fixed canonical-hash vectors exercise the SDK encoding helpers directly;
 # service writer behavior is verified by its actual integration tests.
-# state-model round-trip vectors: cotest exercises the SDK's public
-# `arkret_state::state_model` implementations for SequencedState,
-# CausalRegister, OrSet, OrderedLog, and Counter.
 # coauth_bootstrap / floria_bootstrap render generated YAML to disk
 # and need a Drop-managed temp file. Pinned to the version already in the
 # lockfile so `cargo test --locked` doesn't try to mutate Cargo.lock.

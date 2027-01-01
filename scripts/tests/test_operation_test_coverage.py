@@ -292,6 +292,101 @@ class OperationTestCoverageTests(unittest.TestCase):
             "cotest/tests/oracle_b.rs",
         )
 
+    def test_fingerprints_preserve_literal_urls_whitespace_and_raw_strings(self):
+        path_a = "cotest/tests/oracle_a.rs"
+        path_b = "cotest/tests/oracle_b.rs"
+        def case(value):
+            return rust_test("read_url", OP_TWO, f"let url = {value};\n    assert!(read(url));")
+        for left, right in [
+            ('"https://a.example/x"', '"https://b.example/x"'),
+            ('"https://a.example/x"', '"https://a.example/y"'),
+            ('"a b"', '"a  b"'),
+            ('r#"a  \n b"#', 'r#"a\n b"#'),
+        ]:
+            with self.subTest(left=left, right=right):
+                self.write(path_a, case(left))
+                self.write(path_b, case(right))
+                self.assertEqual(inventory.generate(self.root)["duplicate_candidates"], [])
+                self.assertNotEqual(inventory.evidence_fingerprints(case(left), OP_TWO)["input_sha256"],
+                                    inventory.evidence_fingerprints(case(right), OP_TWO)["input_sha256"])
+        text = case('"https://a.example"')
+        self.write(path_a, text)
+        self.write(path_b, text.replace("let url", "// comment\n    let /* test */ url"))
+        self.assertEqual(len(inventory.generate(self.root)["duplicate_candidates"]), 1)
+
+    def test_browser_url_and_regex_literals_are_not_comments(self):
+        def browser(url, regex):
+            return (f"test('real host', () => {{ const url = '{url}';\n"
+                    f"const op = '{OP_ONE}'; const route = /{regex}/;\n"
+                    "expect(send(url, op)).toMatch(route); });")
+        left = browser("https://a.example/x", "[}]")
+        self.write("cotest/e2e/tests/left.spec.ts", left)
+        (self.root / "cotest/tests/oracle_b.rs").unlink()
+        for right in (browser("https://b.example/x", "[}]"),
+                      browser("https://a.example/y", "[}]"),
+                      browser("https://a.example/x", "[{]")):
+            with self.subTest(right=right):
+                self.write("cotest/e2e/tests/right.spec.ts", right)
+                self.assertEqual(inventory.generate(self.root)["duplicate_candidates"], [])
+                self.assertNotEqual(inventory.evidence_fingerprints(left, OP_ONE)["input_sha256"],
+                                    inventory.evidence_fingerprints(right, OP_ONE)["input_sha256"])
+        self.write("cotest/e2e/tests/right.spec.ts", left.replace("const url", "/* comment */ const url"))
+        self.assertEqual(len(inventory.generate(self.root)["duplicate_candidates"]), 1)
+
+    def test_fixtures_and_environments_are_not_interchangeable(self):
+        path = "cotest/tests/oracle_b.rs"
+        original = (self.root / path).read_text()
+        self.write(path, "fn setup() { host_b() }\n" + original)
+        self.assertEqual(inventory.generate(self.root)["duplicate_candidates"], [])
+        self.write(path, original)
+        self.write("cotest/config/api-test-selection.json", json.dumps({"native_tests": [
+            dict(target="oracle_b", symbol="exact_protocol_oracle", environment="isolated_station")
+        ]}))
+        self.assertEqual(inventory.generate(self.root)["duplicate_candidates"], [])
+
+    def test_typescript_regex_does_not_close_scope_or_consume_division(self):
+        sample = ('test("x", () => { const q = /}/; const t = "https://example/"; '
+                  'expect(total / 2).toBe(3); });')
+        scopes = inventory.typescript_test_scopes(sample)
+        self.assertEqual(len(scopes), 1)
+        self.assertEqual(sample[scopes[0].end:], ");")
+        self.assertIn("https://example/", inventory.typescript_source(sample)[1])
+        self.assertEqual(inventory.typescript_test_scopes(sample.split(" });")[0]), [])
+        self.assertEqual(len(inventory.typescript_test_scopes(sample.replace("/}/", "/* } */ /}/"))), 1)
+
+    def test_loss_of_http_duty_is_fatal_even_if_rust_reference_remains(self):
+        self.write("cotest/tests/read.rs", rust_test("read", OP_ONE, "assert!(ok);"))
+        output = self.root / "duties.json"
+        report = inventory.generate(self.root)
+        output.write_text(json.dumps(inventory.coverage_baseline(report)))
+        (self.root / "coland/crates/server/tests/http_api/negative.rs").unlink()
+        current = inventory.generate(self.root)
+        self.assertEqual(current["closure"]["uncovered_operation_ids"], [])
+        with self.assertRaisesRegex(ValueError, "missing coland_http.security_negative"):
+            inventory.validate_coverage_baseline(current, output)
+
+    def test_shared_helper_retains_every_asserted_root_and_ignored_selector(self):
+        path = "cotest/tests/ledger.rs"
+        self.write(path, """
+fn request() { let id = ServiceOperationId::ServerReadDescribeV1; }
+fn check() { assert_eq!(value, expected); }
+#[test] fn first() { request(); check(); }
+#[test] #[ignore] fn second() { request(); assert!(ok); }
+#[test] fn no_assertion() { request(); }
+""")
+        self.write("cotest/config/api-test-selection.json", json.dumps({"native_tests": [
+            dict(target="ledger", symbol="second", environment="isolated_station")
+        ]}))
+        report = inventory.generate(self.root)
+        cell = matrix_cell(report, OP_ONE, "cotest_rust")
+        row, = cell["responsibilities"]["protocol_kat"]
+        roots = {report["test_roots"][i]["test"]: report["test_roots"][i] for i in row["test_roots"]}
+        self.assertEqual(set(roots), {"first", "second"})
+        self.assertEqual(roots["first"]["assertions"], [dict(file=path, scope="check", lines=[3])])
+        self.assertTrue(roots["second"]["ignored"])
+        self.assertEqual(roots["second"]["environment"], "isolated_station")
+        self.assertEqual(roots["second"]["execution"], "not_supplied")
+
     def test_baseline_tolerates_comments_but_rejects_new_coverage_gaps(self) -> None:
         output = self.root / "inventory.json"
         report = inventory.generate(self.root)
@@ -318,7 +413,7 @@ class OperationTestCoverageTests(unittest.TestCase):
 
     def test_baseline_reports_both_differences_without_rewriting_exemptions(self) -> None:
         output = self.root / "inventory.json"
-        baseline = inventory.serialized({"allowed_uncovered_operation_ids": [OP_TWO], "registry_gate_only_operation_ids": []})
+        baseline = inventory.serialized({"required_evidence": {}, "allowed_uncovered_operation_ids": [OP_TWO], "registry_gate_only_operation_ids": []})
         output.write_bytes(baseline.encode("utf-8"))
         for gaps, expected in [
             ([], [f"coverage exemptions without a current gap: {OP_TWO}"]),
@@ -326,7 +421,7 @@ class OperationTestCoverageTests(unittest.TestCase):
                         f"coverage exemptions without a current gap: {OP_TWO}"]),
         ]:
             with self.subTest(gaps=gaps), self.assertRaises(ValueError) as caught:
-                inventory.validate_coverage_baseline({"closure": {"uncovered_operation_ids": gaps, "registry_gate_only_operation_ids": []}}, output)
+                inventory.validate_coverage_baseline({"matrix": [], "closure": {"uncovered_operation_ids": gaps, "registry_gate_only_operation_ids": []}}, output)
             self.assertEqual(str(caught.exception).splitlines(), expected)
             self.assertEqual(output.read_bytes(), baseline.encode("utf-8"))
 
@@ -380,7 +475,7 @@ fn requests() -> [RequestBuilder; 1] {
 }
 """)
         result = inventory.generate(self.root)
-        evidence = [(cell["operation_id"], row["scope"], row["called_by"]["test"])
+        evidence = [(cell["operation_id"], row["scope"], result["test_roots"][row["test_roots"][0]]["test"])
                     for cell in result["matrix"] for rows in cell["responsibilities"].values()
                     for row in rows if row["file"] == path]
         self.assertEqual(evidence, [(OP_TWO, "requests", "terminal")])
@@ -487,7 +582,7 @@ fn production() { let a = ServiceOperationId::ServerReadDescribeV1; }
         rows = [r for cell in result["matrix"] for group in cell["responsibilities"].values()
                 for r in group if r["file"] == path]
         self.assertEqual([r["scope"] for r in rows], ["indirect"])
-        self.assertEqual(rows[0]["called_by"]["test"], "actual")
+        self.assertEqual(result["test_roots"][rows[0]["test_roots"][0]]["test"], "actual")
         self.assertEqual([r["line"] for r in result["closure"]["unattributed_helper_refs"]], [2, 4])
 
     def test_unasserted_call_and_quoted_call_do_not_cover_helpers(self):

@@ -203,6 +203,7 @@ if (-not $SkipPackageGraph) {
     # graph without building anything, so this costs seconds, not a compile.
     $cargoPath = Resolve-CommandPath "cargo"
     $results.Add((Invoke-HygieneCommand -Label "package-graph" -FilePath $cargoPath -Arguments @("xtask", "check-package-graph") -RunDir $runDir -RawLog $rawLog))
+    $results.Add((Invoke-HygieneCommand -Label "protocol-types" -FilePath $cargoPath -Arguments @("xtask", "check-protocol-types") -RunDir $runDir -RawLog $rawLog))
 }
 if (-not $SkipBrowserlessLanes) {
     # The other half of the same boundary, on the Playwright side: `joint-api`

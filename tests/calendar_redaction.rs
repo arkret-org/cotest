@@ -169,11 +169,22 @@ async fn paired(
     } else {
         ensure!(snapshot["redactions"][id]["revision"] == revision);
     }
-    let selector = json!({"kind":"calendar_schedule_source","strand_id":id});
+    use arkret_models_applet::exact_current_state::{
+        CalendarScheduleSourceExactSelector, CalendarScheduleSourceExactSelectorKind,
+        ExactCurrentStateReadRequestBody, ExactCurrentStateSelector,
+    };
+    let selector =
+        ExactCurrentStateSelector::CalendarScheduleSource(CalendarScheduleSourceExactSelector {
+            kind: CalendarScheduleSourceExactSelectorKind::CalendarScheduleSource,
+            strand_id: StrandId::new(id.to_owned())?,
+        });
     let response = site
         .controller
         .post("/_arkret/self/current-state/exact")
-        .canonical_json(&json!({"stream_ref":commit.stream_ref,"selector":selector}))?
+        .canonical_json(&ExactCurrentStateReadRequestBody {
+            stream_ref: commit.stream_ref.clone(),
+            selector,
+        })?
         .send()
         .await?;
     ensure!(
@@ -183,7 +194,12 @@ async fn paired(
     );
     let body: Value = response.json().await?;
     ensure!(
-        body["current_state"] == json!({"selector":selector,"revision":revision,"value":schedule}),
+        body["current_state"]
+            == json!({
+                "selector": {"kind":"calendar_schedule_source","strand_id":id},
+                "revision": revision,
+                "value": schedule,
+            }),
         "Calendar exact read differs from its durable pair"
     );
     Ok(row["value"].clone())

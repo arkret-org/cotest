@@ -1,3 +1,4 @@
+import { scenarioTiming } from "../../helpers/scenario-timing";
 import { prepareHolderPreferenceReset } from "../../helpers/holder-preference";
 import { contentHistoryProof } from "../../helpers/content-history-proof";
 import { addBoardList, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
@@ -66,6 +67,7 @@ export async function runEncryptedBoard(
 
   const lateJoin = fault === "late-join-since-join" || fault === "late-join-full-history";
   const stamp = Date.now();
+  const timing = scenarioTiming("register-creator");
   const aliceSession = await createDpopUserSession(request, "xmenc-alice");
   if (!aliceSession) {
     // Do not silently green-skip the crown-jewel cross-member decrypt path on
@@ -122,12 +124,14 @@ export async function runEncryptedBoard(
   try {
     // The session opener already bootstraps Home. A second hard navigation
     // interrupts its first backup publication before this flow has begun.
+    timing.mark("creator-recovery");
     await alicePage.completeRecoveryKeySetupIfPrompted();
     await alicePage.acknowledgeRecommendedEncryptionPromptIfVisible();
     expect(Boolean(aliceSession.recoveryKey), "Alice retains her confirmed account Recovery Key").toBe(true);
     await alicePage.completeMlsAccountRecoveryIfPrompted(aliceSession.recoveryKey!);
 
     // 1) Alice creates an EMPTY realm, then activates it with accepted MLS Genesis.
+    timing.mark("create-realm");
     const realmId = await alicePage.createRealm({
       title: `Encrypted XM Kanban ${stamp}`,
       discoverability: "listed",
@@ -139,6 +143,7 @@ export async function runEncryptedBoard(
     // Key to seal its new checkpoint secret. Complete the real backup,
     // rather than hiding a modal or treating an optimistic Realm as ready.
     await alicePage.completeMlsAccountRecoveryIfPrompted(aliceSession.recoveryKey!);
+    timing.mark("prejoin-board");
     let prejoinBoard: string | undefined;
     if (lateJoin) {
       prejoinBoard = await buildEncryptedBoardListCard(alicePage.page, realmId, boardTitle, listTitle, aliceCard);
@@ -174,6 +179,7 @@ export async function runEncryptedBoard(
       expect(listId).toMatch(/^ak:space:/);
       await expect(alicePage.page.getByRole("button", { name: `Retained list ${stamp} (${listId})`, exact: true })).toBeVisible();
       retainedBoard = { boardId, listId: listId!, eventId: String(event.event_id), streamPosition: Number(outcome.commit.stream_position) };
+      timing.mark("prejoin-history");
       const preJoin = await seedKanbanHistory(request,
         { ...aliceSession, ...await alicePage.currentSessionGrantOptions() }, realmId);
       preJoinPosition = preJoin.last_seed_position;
@@ -183,10 +189,12 @@ export async function runEncryptedBoard(
     }
     // Authenticate the reader after seeding. Recovery approval requires
     // recent browser authentication, even with an active SessionGrant.
+    timing.mark("register-reader");
     const bobSession = await createDpopUserSession(request, "xmenc-bob");
     if (!bobSession) throw new Error("Bob requires a real Coauth DPoP session");
     const bob = bobSession.user;
     let readerSession = bobSession;
+    timing.mark("invite");
     await grantInviteConsentArkret(
       request,
       bobSession.grantJwt,
@@ -213,6 +221,7 @@ export async function runEncryptedBoard(
     ).toContain("invited");
     expect(inviteStatus).not.toContain("MLS Welcome queued");
 
+    timing.mark("reader-bootstrap");
     // Bob now completes the atomic PCR create + founding-device authorization.
     // This publishes his real event-signer KeyPackage after the invite already
     // exists, exercising the deferred Welcome reconciliation path.
@@ -242,6 +251,7 @@ export async function runEncryptedBoard(
     expect(Boolean(bobSession.recoveryKey), "Bob retains his confirmed account Recovery Key").toBe(true);
     await bobPage.completeMlsAccountRecoveryIfPrompted(bobSession.recoveryKey!);
 
+    timing.mark("prepare-admission-fault");
     // 3) Bob JOINS before any board content exists. This matters twice over:
     //    under history_access=since_join, coland crops pre-join events from
     //    bob's view; and under MLS forward secrecy, bob has no key for epochs
@@ -263,6 +273,7 @@ export async function runEncryptedBoard(
       });
       privateClaimRouteOwner = bobPage.page;
     }
+    timing.mark("join");
     let membershipPosition: number | undefined;
     if (requestCase || fault === "history-after-501") {
       historyStage = "private-membership";
@@ -277,6 +288,7 @@ export async function runEncryptedBoard(
       await acceptPrivateRealmInvitation(alicePage, bobPage, realmId);
     }
     if (outboundFault) {
+      timing.mark("admission-fault");
       await outboundFault.waitForCut();
       if (fault === "retryable-unavailable") await alicePage.page.waitForTimeout(1_500);
       // Destroy the sender's wasm runtime while the real transport remains
@@ -291,6 +303,7 @@ export async function runEncryptedBoard(
     } else {
       await bobPage.gotoTimelineRealm(realmId);
     }
+    timing.mark("admission-recovery");
     await waitForMlsCommit(request, realmId, bob.id, currentAliceGrant, 1, membershipPosition);
     await bobPage.completeMlsAccountRecoveryIfPrompted(bobSession.recoveryKey!);
     await bobPage.page.reload({ waitUntil: "domcontentloaded" });
@@ -342,6 +355,7 @@ export async function runEncryptedBoard(
       return;
     }
 
+    timing.mark("build-board");
     // 4) Alice builds the board + encrypted card AFTER bob is a member, so it is
     //    post-join shared content for bob.
     if (fault === "history-after-501") {
@@ -358,10 +372,12 @@ export async function runEncryptedBoard(
       readerSession = { ...bobSession, ...await bobPage.currentSessionGrantOptions() };
       await bobPage.close();
       bobPage = undefined;
+      timing.mark("postjoin-history");
       historyStage = "seed";
       const proof = await seedKanbanHistory(request, { ...aliceSession, ...await alicePage.currentSessionGrantOptions() }, realmId);
       await testInfo.attach("kanban-501-real-history-seed.json", {
         contentType: "application/json", body: JSON.stringify(proof) });
+      timing.mark("create-board-list-card");
       historyStage = "create-board-list-card";
     }
     let latestCardEventId: string | undefined;
@@ -433,6 +449,7 @@ export async function runEncryptedBoard(
       aliceDescription,
     );
     if (fault === "history-after-501") {
+      timing.mark("open-cold-reader");
       historyStage = "open-cold-reader";
       const fresh = await openDpopUserPageFromSession(browser, readerSession,
         { persistentUserDataDir: readerProfile, resumePersistentProfile: true,
@@ -487,6 +504,7 @@ export async function runEncryptedBoard(
           pre_join_board_and_list_retained_by_current: true, pre_join_board_id: retainedBoard!.boardId }) });
     }
     if (!bobPage) throw new Error("reader did not open after encrypted Card creation");
+    timing.mark("verify-delivery-and-decrypt");
     historyStage = "verify-delivery-and-decrypt";
     await stepShot(alicePage.page, testInfo, "A-alice-encrypted-card");
 
@@ -636,6 +654,7 @@ export async function runEncryptedBoard(
     await assertE2eeStorageIsHardened(bobPage.page, [aliceDescription]);
     await stepShot(bobPage.page, testInfo, "B-bob-decrypted-card");
 
+    timing.mark("cold-reload");
     // 5) Reload survival: the decrypted card must not flash-then-vanish when
     //    the live refresh clobbers the bootstrap backfill.
     await bobPage.page.reload({ waitUntil: "domcontentloaded" });
@@ -715,6 +734,7 @@ export async function runEncryptedBoard(
       await stepShot(bobPage.page, testInfo, "C2-bob-after-next-accepted-commit");
     }
 
+    timing.mark("grant");
     // Joining grants visibility, not collaboration authority. The owner
     // explicitly permits card creation/placement and Description editing;
     // the field constraint does not grant Synthesis or metadata editing.
@@ -747,6 +767,7 @@ export async function runEncryptedBoard(
       await assertCardDecrypts(alicePage, aliceCard, bobEditOfAliceCard);
     }
 
+    timing.mark("reverse-write");
     // 6) Reverse direction: bob adds his own card; it must project back to
     //    alice (the admission fork historically broke BOTH directions).
     const bobColumn = bobPage.page
@@ -788,6 +809,7 @@ export async function runEncryptedBoard(
       await assertCardDecrypts(bobPage, bobCard, aliceEditOfBobCard);
     }
 
+    timing.mark("verify-and-recover");
     // 7) Raw wire stays ciphertext for the private body: the encrypted realm
     //    must never expose alice's description verbatim in the event log.
     const rawEventsUrl = `${colandBaseUrl()}/_arkret/self/streams/scan`;
@@ -1059,6 +1081,7 @@ export async function runEncryptedBoard(
     });
     throw error;
   } finally {
+    timing.mark("cleanup");
     for (const [index, entry] of costs.entries()) {
       try {
         const name = `kanban-browser-cost-${entry.reader}-${index}.json`;
@@ -1093,5 +1116,6 @@ export async function runEncryptedBoard(
       }
       await rm(readerProfile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
+    await timing.attach(testInfo);
   }
 }

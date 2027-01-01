@@ -295,7 +295,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
             "/_arkret/self/applets/{}/bots/provision/prepare",
             installed.applet_id
         ))
-        .json(&json!({}))
+        .json(&crate::harness::NonProtocolTestBody::new(json!({})))
         .send()
         .await?;
     ensure!(

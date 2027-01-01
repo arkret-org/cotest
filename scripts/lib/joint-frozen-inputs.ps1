@@ -33,13 +33,19 @@ function Get-JointFrozenHash {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
 }
 
-function Get-JointFrozenIdentity {
-    param($Snapshot, [System.Collections.IDictionary]$Binaries, [System.Collections.IDictionary]$Bundles,
-          [string]$TestsPath)
+function Get-JointFrozenSourceDigest {
+    param($Snapshot)
     if ($Snapshot.Unknown.Count -or -not $Snapshot.States.Count) { throw 'Incomplete frozen source identity' }
     $sources = @(foreach ($state in $Snapshot.States | Sort-Object RepositoryRoot) {
         @(($state.RepositoryRoot, $state.Head, $state.SourceSha256, $state.DirtySha256) -join '|')
     })
+    return Get-BuildInputDigest ($sources -join "`n")
+}
+
+function Get-JointFrozenIdentity {
+    param($Snapshot, [System.Collections.IDictionary]$Binaries, [System.Collections.IDictionary]$Bundles,
+          [string]$TestsPath)
+    $sourceDigest = Get-JointFrozenSourceDigest $Snapshot
     $files = [ordered]@{}
     foreach ($key in $Binaries.Keys) { $files[$key] = Get-JointFrozenHash $Binaries[$key] }
     foreach ($key in $Bundles.Keys) {
@@ -47,7 +53,7 @@ function Get-JointFrozenIdentity {
         $files[$key] = (Get-ArtifactContentIdentity @bundle).Sha256
     }
     return [ordered]@{
-        sources_sha256 = Get-BuildInputDigest ($sources -join "`n")
+        sources_sha256 = $sourceDigest
         artifacts = $files
         tests_sha256 = Get-JointFrozenHash (Join-Path $TestsPath 'tests.json')
     }

@@ -240,7 +240,9 @@ authorization_event_id:claim.authorization_event_id.clone(),recipient_id:deploym
         let membership=mls::accepted_full_view(&bob.client,&join.event_id).await?;
         phase.mark("owner_disposal", line!());
         let disposed = expect_json(bob.client.post("/_arkret/self/keys/keypackage-disposals/resolve")
-            .json(&json!({"keypackage_ref":unused})), reqwest::StatusCode::OK).await?;
+            .json(&arkret_wire::KeyPackageDisposalRequestBody {
+                keypackage_ref: NonEmptyString::new(unused.clone()).map_err(anyhow::Error::msg)?,
+            }), reqwest::StatusCode::OK).await?;
         ensure!(disposed["disposable"] == true && disposed["keypackage_ref"] == json!(unused),
             "revoked package not disposable to its exact owner");
         let finality = super::peer_membership_reads::peer(&deployment.station,

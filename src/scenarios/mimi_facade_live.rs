@@ -740,7 +740,14 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
         );
     }
     // A real standard Bearer session still has to authenticate the Provider.
-    let consent = json!({"requester_actor_id":member.actor,"holder_account_id":member.account,"purpose":"voice_call","proofs":[]});
+    let consent = arkret_models_collaboration::mimi_operations::MimiRequestConsentRequestBody {
+        requester_actor_id: member.actor.clone(),
+        holder_account_id: member.account.clone(),
+        purpose: arkret_models_collaboration::objects::mimi::MimiConsentPurpose::VoiceCall,
+        strand_id: None,
+        expires_at: None,
+        proofs: vec![],
+    };
     let result = expect_json(
         member
             .client

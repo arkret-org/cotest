@@ -230,8 +230,10 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
 
     // (5) retraction withholds every version from Bob and keeps its own Commit.
     let mut retraction = message_redact_payload(message_event_id.as_str(), Some("retracted"))?;
-    let target = retraction["message_id"].clone();
-    let request = serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id},"selector":{"kind":"object_redaction","target_ref":target}});
+    let request = crate::harness::redaction_request(
+        &realm_id,
+        retraction["message_id"].as_str().context("message id")?,
+    )?;
     let exact = || {
         member
             .post("/_arkret/self/current-state/exact")
@@ -354,8 +356,10 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
         author
             .submit_event(&realm_id, "ak.message.redact", signed.clone())
             .await?;
-        let query = serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id},
-            "selector":{"kind":"object_redaction","target_ref":signed["message_id"]}});
+        let query = crate::harness::redaction_request(
+            &realm_id,
+            signed["message_id"].as_str().context("message id")?,
+        )?;
         let read = || {
             member
                 .post("/_arkret/self/current-state/exact")

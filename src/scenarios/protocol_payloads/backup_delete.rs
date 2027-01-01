@@ -40,6 +40,10 @@ pub async fn run(server: &ArkretServer, token: &str, actor_id: &str) -> Result<(
     )
     .await?;
     let challenge: KeysBackupsDeleteChallenge = serde_json::from_value(challenge)?;
+    anyhow::ensure!(
+        challenge.backup_id.as_str() == BACKUP_ID,
+        "unexpected backup deletion target"
+    );
 
     // 2. A valid signature from one ordinary endpoint still does not carry the recovery authority
     //    required to delete an active-series tail.
@@ -63,16 +67,21 @@ pub async fn run(server: &ArkretServer, token: &str, actor_id: &str) -> Result<(
         signature: Some(sig),
     };
 
-    let body = serde_json::json!({
-    "kind":"package","backup_id":BACKUP_ID,
-           "request_id": request_id,
-           "challenge_token": challenge.challenge_token,
-           "proof": {
-               "kind": "current_device",
-               "proof": proof,
-           },
-           "reason": reason,
-       });
+    let request = arkret_models_crypto::KeysBackupsEraseRequestBody::Package {
+        request_id,
+        backup_id: challenge.backup_id,
+        challenge_token: challenge.challenge_token,
+        reason: Some(reason),
+        proof: arkret_models_crypto::HighRiskAuthorityProof::DidRoot(
+            arkret_models_crypto::HighRiskDidRootProofBody {
+                kind: arkret_models_crypto::DidRootProofKind::DidRoot,
+                proof,
+            },
+        ),
+    };
+    let body = arkret_test_kit::wire_negative_from_sdk(&request, |body| {
+        body["proof"]["kind"] = serde_json::json!("current_device");
+    })?;
     expect_api_error(
         server
             .http()

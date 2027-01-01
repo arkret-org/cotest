@@ -275,7 +275,7 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
     // (4b) Bob's `/head` names the same floor and every Realm state row.
     let head_body = expect_json(
         bob.post("/_arkret/self/realm-state-snapshots/head/resolve")
-            .json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm.as_str()}})),
+            .json(&crate::harness::snapshot_head_request(realm.as_str())?),
         StatusCode::OK,
     )
     .await

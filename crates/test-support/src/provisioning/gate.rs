@@ -1268,13 +1268,22 @@ pub async fn approve_local_authorization(
         .get("csrf_token")
         .and_then(Value::as_str)
         .context("OAuth consent omitted its CSRF binding")?;
+    #[derive(serde::Serialize)]
+    struct OAuthApproval<'a> {
+        action: &'static str,
+        csrf_token: &'a str,
+    }
+
     let approved: Value = http
         .post(&consent_url)
         .header(
             reqwest::header::ORIGIN,
             url::Url::parse(base)?.origin().ascii_serialization(),
         )
-        .json(&json!({ "action": "approve", "csrf_token": csrf }))
+        .json(&OAuthApproval {
+            action: "approve",
+            csrf_token: csrf,
+        })
         .send()
         .await?
         .error_for_status()?

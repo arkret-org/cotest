@@ -634,6 +634,7 @@ export async function createRealmApi(
   },
   opts: {
     server?: ColandKey;
+    onBootstrapTiming?: (timing: { signingMs: number; receiptMs: number }) => void;
     onAcceptedBootstrap?: (bootstrap: AcceptedRealmBootstrap) => void;
   } = {},
 ): Promise<string> {
@@ -661,6 +662,7 @@ export async function createRealmApi(
     initial_discoverability:
       data.discoverability ?? (data.public ? "public" : "listed"),
   };
+  const genesisStart = performance.now();
   const { envelope: realmCreateEvent, realmId } = signedRealmGenesisEnvelope({
     actorId: ownerId,
     server: opts.server,
@@ -674,6 +676,7 @@ export async function createRealmApi(
       object: realmGenesis,
     },
   });
+  const genesisMs = performance.now() - genesisStart;
   // The genesis Event names itself to everything that follows, and its id is
   // derived from the envelope, so the chain can only be built afterwards.
   const bootstrapDrafts: SignedEventEnvelopeArgs[] = [];
@@ -735,13 +738,17 @@ pushBootstrapEvent("ak.realm.settings.update", {
 
   // The registered bootstrap is one atomic request; each Event still receives
   // its own consecutive StreamCommit, with no unit-level ordering artifact.
+  const signStart = performance.now();
   const bootstrapEvents = [realmCreateEvent, ...signedEventEnvelopes(bootstrapDrafts)];
+  const signingMs = genesisMs + performance.now() - signStart;
   const submission = {
     unit_kind: "ordinary_realm_bootstrap",
     events: bootstrapEvents.map((event) => ({ event })),
   };
   const eventsUrl = `${colandBaseUrl(opts.server)}/_arkret/self/events`;
-  const response = await postFrozenRealmBootstrap(request, token, eventsUrl, canonicalJson(submission), uuidV7());
+  const encoded = canonicalJson(submission);
+  const sentAt = performance.now();
+  const response = await postFrozenRealmBootstrap(request, token, eventsUrl, encoded, uuidV7());
   const text = await response.text();
   expect([200, 201], `create realm ${data.title}: ${response.status()}: ${text}`)
     .toContain(response.status());
@@ -766,6 +773,7 @@ pushBootstrapEvent("ak.realm.settings.update", {
     ).toEqual(previous ? previous.commit_id : null);
   }
   rememberPublicationEvidence(bootstrapEvents, outcome, { token, server: opts.server });
+  opts.onBootstrapTiming?.({ signingMs, receiptMs: performance.now() - sentAt });
   opts.onAcceptedBootstrap?.({
     events: structuredClone(bootstrapEvents),
     submission: structuredClone(submission),

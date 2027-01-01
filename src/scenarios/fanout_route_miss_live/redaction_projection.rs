@@ -123,12 +123,11 @@ async fn self_exact(
     target: &str,
     expected: StatusCode,
 ) -> Result<Value> {
-    let response = send_recorded(h.controller.post("/_arkret/self/current-state/exact").json(
-        &json!({
-            "stream_ref":StreamRef::Realm{realm_id:realm.clone()},
-            "selector":{"kind":"object_redaction","target_ref":target}
-        }),
-    ))
+    let response = send_recorded(
+        h.controller
+            .post("/_arkret/self/current-state/exact")
+            .json(&crate::harness::redaction_request(realm.as_str(), target)?),
+    )
     .await?;
     ensure!(
         response.status == expected,

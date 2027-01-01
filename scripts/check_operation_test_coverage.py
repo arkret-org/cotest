@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import argparse
 import ast
+from bisect import bisect_right
 import hashlib
 import json
 import os
 import re
 import stat
+import subprocess
 import sys
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -162,6 +164,8 @@ def relative_path(path: Path) -> str:
 def read_source_bytes(path: Path) -> bytes:
     """Fingerprint the actual LF source bytes; never repair a checkout here."""
     content = path.read_bytes()
+    if b"\0" in content:
+        raise ValueError(f"source contains NUL bytes: {path}")
     if b"\r" in content:
         raise ValueError(f"source must use LF line endings (CRLF/CR forbidden): {path}")
     return content
@@ -361,7 +365,7 @@ RUST_CALL = re.compile(r'(?<![\w.:])((?:\w+::)*\w+)\s*(?:::\s*<[^;{}()]*>)?\s*\(
 RUST_ORACLE = re.compile(r'\b(?:assert(?:_\w+)?|ensure|panic|bail)!|\bexpect(?:_\w+)?\s*\(')
 
 
-def rust_source(text: str) -> tuple[str, str]:
+def rust_source(text: str, spans=None) -> tuple[str, str]:
     code = list(text)
     literals = list(text)
     offset = 0
@@ -380,11 +384,18 @@ def rust_source(text: str) -> tuple[str, str]:
         code[start:offset] = blank
         if match[0].startswith('/'):
             literals[start:offset] = blank
+        elif spans is not None:
+            spans.append((start, offset))
     return ''.join(code), ''.join(literals)
 
 
-def rust_items(code: str, test_file: bool):
+def line_starts(text: str) -> list[int]:
+    return [0, *(match.end() for match in re.finditer("\n", text))]
+
+
+def rust_items(code: str, test_file: bool, lines=None):
     """Only direct tests, test modules and dedicated test trees can own references."""
+    lines = lines or line_starts(code)
     stack = []
     pairs = {}
     for token in re.finditer(r'[{}]', code):
@@ -409,7 +420,7 @@ def rust_items(code: str, test_file: bool):
         if test or enabled:
             yield tuple(m[1] for m in modules), TestScope(
                 item['name'], 'rust_test' if test else 'rust_helper',
-                item.start(), end, code.count('\n', 0, item.start()) + 1,
+                item.start(), end, bisect_right(lines, item.start()),
             )
 
 
@@ -431,17 +442,19 @@ def rust_test_graph(paths):
                                               'cotest/crates/inkson-client-tests/src/')))
         module = parts[:-1] if parts[-1] in ('mod', 'main', 'lib') else parts
         original = read_source_text(path)
-        code, literals = rust_source(original)
+        spans = []
+        code, literals = rust_source(original, spans)
         scopes = []
-        files[path] = (code, literals, scopes, original)
+        lines = line_starts(code)
+        files[path] = (code, literals, scopes, original, lines, spans)
         imports = set(re.findall(r'(?m)^use\s+super::(\w+)\s*;', code))
         constants = {}
         if dedicated:
             for item in re.finditer(r'(?m)^(?:pub(?:\([^)]*\))?\s+)?const\s+(\w+)\s*:[^=]+=\s*[^;]+;', code):
                 name = item[1]
                 constants[name] = TestScope(name, 'rust_constant', item.start(), item.end(),
-                                            code.count('\n', 0, item.start()) + 1)
-        for nested, scope in rust_items(code, dedicated):
+                                            bisect_right(lines, item.start()))
+        for nested, scope in rust_items(code, dedicated, lines):
             key = (*module, *nested, scope.name)
             if key in functions:
                 ambiguous.add(key)
@@ -450,7 +463,7 @@ def rust_test_graph(paths):
             if not nested and constants:
                 for name in set(re.findall(r'\b[A-Z][A-Z0-9_]*\b', body)) & constants.keys():
                     constant = (*module, name)
-                    functions[constant] = (path, constants[name], set(), False)
+                    functions[constant] = (path, constants[name], set(), [])
                     calls.add(constant)
             targets = [m[1] for m in RUST_CALL.finditer(body)]
             targets.extend(re.findall(r'\bheap_future\(\s*((?:\w+::)*\w+)\s*\)', body))
@@ -470,7 +483,11 @@ def rust_test_graph(paths):
                     base = base[:-1]
                     names.pop(0)
                 calls.add((*base, *names))
-            functions[key] = (path, scope, calls, bool(RUST_ORACLE.search(body)))
+            assertions = sorted({
+                bisect_right(lines, match.start())
+                for match in RUST_ORACLE.finditer(code, scope.end - len(body), scope.end)
+            })
+            functions[key] = (path, scope, calls, assertions)
     roots = {}
     for key, (path, scope, _, _) in functions.items():
         if scope.kind != 'rust_test' or key in ambiguous:
@@ -483,35 +500,68 @@ def rust_test_graph(paths):
                 continue
             visited.add(node)
             pending.extend(functions[node][2])
-        if any(functions[node][3] for node in visited):
-            for node in visited:
-                roots.setdefault(node, (relative_path(path), scope.name))
+        assertions = []
+        for node in sorted(visited):
+            owner, helper, _, locations = functions[node]
+            if locations:
+                assertions.append(dict(file=relative_path(owner), scope=helper.name, lines=locations))
+        if not assertions:
+            continue
+        code = files[path][0]
+        header = code[scope.start:code.index('{', scope.start, scope.end)]
+        root = dict(file=relative_path(path), test=scope.name, line=scope.line, offset=scope.start,
+                    ignored=bool(re.search(r"#\s*\[\s*ignore\b", header)),
+                    assertions=assertions)
+        for node in visited:
+            roots.setdefault(node, []).append(root)
     provenance = {}
     for key, (path, scope, _, _) in functions.items():
         if key in roots:
             files[path][2].append(scope)
-        if scope.kind != 'rust_test' and key in roots:
             provenance[path, scope] = roots[key]
     return files, provenance
 
 
 TS_TOKEN = re.compile(
-    r"""//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\x60(?:\\.|[^\x60\\])*\x60"""
+    r"""(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|"""
+    r"""\x60(?:\\.|[^\x60\\])*\x60|(?P<slash>/(?![/*]))"""
 )
+TS_REGEX = re.compile(r"/(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\\\[\n])+/[a-z]*")
+REGEX_PREFIX = re.compile(r"(?:^|[=(:,!&|?;\[{}>]|(?:\breturn|\bthrow|\bcase))\s*$")
 
 
-def typescript_source(text: str) -> tuple[str, str]:
-    """Preserve offsets, masking comments for evidence and strings for code."""
-    def blank(match):
-        return re.sub(r'[^\n]', ' ', match[0])
-
-    return (TS_TOKEN.sub(blank, text),
-            TS_TOKEN.sub(lambda m: blank(m) if m[0].startswith('/') else m[0], text))
+def typescript_source(text: str, spans=None) -> tuple[str, str]:
+    """Use the same literal spans for braces, evidence and input fingerprints."""
+    code = list(text)
+    source = list(text)
+    offset = 0
+    can_start_regex = True
+    while match := TS_TOKEN.search(text, offset):
+        start = match.start()
+        gap = text[offset:start].rstrip()
+        if gap:
+            can_start_regex = bool(REGEX_PREFIX.search(gap))
+        offset = match.end()
+        if match["slash"]:
+            if not can_start_regex or not (regex := TS_REGEX.match(text, start)):
+                can_start_regex = True  # Division is followed by an expression.
+                continue
+            offset = regex.end()
+        blank = re.sub(r'[^\n]', ' ', text[start:offset])
+        code[start:offset] = blank
+        if match["comment"]:
+            source[start:offset] = blank
+        else:
+            if spans is not None:
+                spans.append((start, offset))
+            can_start_regex = False
+    return ''.join(code), ''.join(source)
 
 
 def typescript_test_scopes(text: str, code: str | None = None) -> list[TestScope]:
     if code is None:
         code, text = typescript_source(text)
+    lines = line_starts(text)
     starts = [m for m in TS_TEST_START.finditer(text) if code[m.start()] != ' ']
     scopes: list[TestScope] = []
     for index, match in enumerate(starts):
@@ -522,8 +572,8 @@ def typescript_test_scopes(text: str, code: str | None = None) -> list[TestScope
         if not callback:
             continue
         opening = match.end() + callback.end() - 1
-        end = min(limit, matching_brace(code, opening))
-        if not ASSERTION_PATTERN.search(code[opening:end]):
+        end = matching_brace(code, opening)
+        if (end > limit or code[end - 1] != "}" or not ASSERTION_PATTERN.search(code[opening:end])):
             continue
         scopes.append(
             TestScope(
@@ -531,44 +581,51 @@ def typescript_test_scopes(text: str, code: str | None = None) -> list[TestScope
                 kind="typescript_test",
                 start=match.start(),
                 end=end,
-                line=text.count("\n", 0, match.start()) + 1,
+                line=bisect_right(lines, match.start()),
             )
         )
     return scopes
 
 
-def scope_for_position(scopes: list[TestScope], position: int, line: int) -> TestScope:
-    candidates = [scope for scope in scopes if scope.start <= position < scope.end]
-    if candidates:
-        return min(candidates, key=lambda scope: scope.end - scope.start)
-    return TestScope("<module_helper>", "module_helper", position, position, line)
+def normalized_lines(source: str, spans: list[tuple[int, int]], start=0, end=None):
+    """Replace literals by opaque slots before inspecting code and whitespace."""
+    end = len(source) if end is None else end
+    cursor = start
+    parts = []
+    values = []
+    first = bisect_right(spans, (start, -1))
+    for index in range(first, len(spans)):
+        left, right = spans[index]
+        if left >= end:
+            break
+        parts.extend((source[cursor:left], f"\0{len(values)}\0"))
+        values.append(source[left:right])
+        cursor = right
+    parts.append(source[cursor:end])
+    for row in "".join(parts).split("\n"):
+        syntax = " ".join(row.split())
+        if syntax:
+            line = re.sub(r"\0(\d+)\0", lambda match: values[int(match[1])], syntax)
+            yield line, syntax
 
 
-def normalized_lines(text: str) -> list[str]:
-    lines: list[str] = []
-    for original in text.splitlines():
-        stripped = re.sub(r"//.*$", "", original).strip()
-        if not stripped or stripped in {"{", "}", "});", ");"}:
-            continue
-        lines.append(re.sub(r"\s+", " ", stripped))
-    return lines
-
-
-def evidence_fingerprints(scope_text: str, operation_id: str) -> dict[str, Any]:
-    lines = normalized_lines(scope_text)
-    assertion_lines = [line for line in lines if ASSERTION_PATTERN.search(line)]
-    input_lines = [
-        line
-        for line in lines
-        if line not in assertion_lines
-        and not line.startswith("#[")
-        and not re.match(r"(?:pub\s+)?(?:async\s+)?fn\s+", line)
-    ]
+def evidence_fingerprints(scope_text: str, operation_id: str, *, rows=None) -> dict[str, Any]:
+    if rows is None:
+        spans = []
+        tokenize = typescript_source if TS_TEST_START.match(scope_text.lstrip()) else rust_source
+        _, source = tokenize(scope_text, spans)
+        rows = list(normalized_lines(source, spans))
+    assertion_lines = []
+    input_lines = []
+    for line, syntax in rows:
+        if ASSERTION_PATTERN.search(syntax):
+            assertion_lines.append(line)
+        elif not syntax.startswith("#[") and not re.match(r"(?:pub\s+)?(?:async\s+)?fn\s+", syntax):
+            input_lines.append(line)
     if not input_lines:
         input_lines = [operation_id]
-    normalized_scope = "\n".join(lines)
     return {
-        "scope_sha256": sha256_text(normalized_scope),
+        "scope_sha256": sha256_text("\n".join(line for line, _ in rows)),
         "input_sha256": sha256_text("\n".join(input_lines)),
         "assertion_sha256": (
             sha256_text("\n".join(assertion_lines)) if assertion_lines else None
@@ -709,11 +766,13 @@ def evidence_from_file(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     if path.suffix == ".rs":
         files, provenance = graph or rust_test_graph([path])
-        code, source, scopes, text = files[path]
+        code, source, scopes, text, lines, spans = files[path]
     else:
         text = read_source_text(path)
-        code, source = typescript_source(text)
+        spans = []
+        code, source = typescript_source(text, spans)
         scopes = typescript_test_scopes(source, code)
+        lines = line_starts(text)
     path_text = relative_path(path)
     grouped: dict[tuple[str, str, int], dict[str, Any]] = {}
     classified_non_registry: list[dict[str, Any]] = []
@@ -735,19 +794,17 @@ def evidence_from_file(
             token = routes.get(f"{request[1].upper()} {route}")
             if token:
                 references.append((token, *request.span(2)))
+    remaining = sorted(scopes, key=lambda scope: -scope.start)
+    active = []
+    normalized = {}
+    fixtures = {}
     for token, start, end in sorted(references, key=lambda ref: ref[1]):
-        line = text.count("\n", 0, start) + 1
-        if text[text.rfind("\n", 0, start) + 1 : start].lstrip().startswith("//"):
-            continue
-        scope = scope_for_position(scopes, start, line)
-        if scope.kind == "module_helper":
-            line_start = text.rfind("\n", 0, start) + 1
-            line_end = text.find("\n", end)
-            line_end = len(text) if line_end < 0 else line_end
-            scope_text = text[line_start:line_end]
-        else:
-            scope_text = text[scope.start : scope.end]
-
+        line = bisect_right(lines, start)
+        while remaining and remaining[-1].start <= start:
+            active.append(remaining.pop())
+        while active and active[-1].end <= start:
+            active.pop()
+        scope = active[-1] if active else TestScope("<module_helper>", "module_helper", start, start, line)
         if token not in operation_ids:
             context_start = max(0, start - 160)
             classification = classify_non_registry_literal(path_text, scope, token, text[context_start:start])
@@ -768,12 +825,15 @@ def evidence_from_file(
             if pending is not None:
                 pending.append(dict(operation_id=token, file=path_text, line=line))
             continue
-        key = (token, scope.name, scope.line)
+        key = (token, scope.name, scope.start)
         current = grouped.get(key)
         if current is not None:
             current["occurrence_lines"].append(line)
             continue
-        fingerprints = evidence_fingerprints(scope_text, token)
+        scope_text = text[scope.start:scope.end]
+        if scope not in normalized:
+            normalized[scope] = list(normalized_lines(source, spans, scope.start, scope.end))
+        fingerprints = evidence_fingerprints(scope_text, token, rows=normalized[scope])
         responsibility = responsibility_for(layer, path_text, scope.name, scope_text)
         grouped[key] = {
             "operation_id": token,
@@ -789,9 +849,27 @@ def evidence_from_file(
             ),
             **fingerprints,
         }
-        if scope.kind in ("rust_constant", "rust_helper"):
-            owner, name = provenance[path, scope]
-            grouped[key]["called_by"] = dict(file=owner, test=name)
+        if path.suffix == ".rs":
+            grouped[key]["test_roots"] = provenance[path, scope]
+        else:
+            locations = sorted({bisect_right(lines, m.start())
+                                for m in ASSERTION_PATTERN.finditer(code, scope.start, scope.end)})
+            grouped[key]["test_roots"] = [
+                dict(file=path_text, test=scope.name, line=scope.line, offset=scope.start, ignored=False,
+                     assertions=[dict(file=path_text, scope=scope.name, lines=locations)])
+            ]
+        if scope.kind in ("rust_test", "typescript_test"):
+            grouped[key]["needs_review"] = (
+                (path.suffix == ".ts" and "\x24{" in scope_text)
+                or (path.suffix == ".rs" and "macro_rules!" in code[scope.start:scope.end])
+            )
+            # Imports, fixture setup and test-local helpers can change behavior
+            # even when the test body is identical. Be conservative across files.
+            if scope not in fixtures:
+                fixture = (str(Path(path_text).parent.as_posix()), source[:scope.start].strip(),
+                           source[scope.end:].strip())
+                fixtures[scope] = sha256_text(json.dumps(fixture))
+            grouped[key]["fixture_sha256"] = fixtures[scope]
     return list(grouped.values()), classified_non_registry, unknown_literals
 
 
@@ -815,10 +893,12 @@ def broader_test_sources(workspace_root: Path = WORKSPACE_ROOT) -> set[Path]:
 
 
 def duplicate_candidates(evidence: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    groups: dict[tuple[str, str, str, str, str], list[dict[str, Any]]] = {}
+    groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
     for item in evidence:
         assertion = item["assertion_sha256"]
-        if item["scope_kind"] not in ("rust_test", "typescript_test") or assertion is None:
+        if (item["scope_kind"] not in ("rust_test", "typescript_test") or assertion is None
+                or item.get("needs_review")
+                or not all(item.get(field) for field in ("test_layer", "fixture_sha256", "environment"))):
             continue
         key = (
             item["operation_id"],
@@ -826,6 +906,9 @@ def duplicate_candidates(evidence: list[dict[str, Any]]) -> list[dict[str, Any]]
             item["scope_sha256"],
             item["input_sha256"],
             assertion,
+            item["test_layer"],
+            item["fixture_sha256"],
+            item["environment"],
         )
         groups.setdefault(key, []).append(item)
 
@@ -850,7 +933,10 @@ def duplicate_candidates(evidence: list[dict[str, Any]]) -> list[dict[str, Any]]
             {
                 "operation_id": key[0],
                 "responsibility": key[1],
+                "test_layer": key[5],
                 "equivalence": {
+                    "fixture_sha256": key[6],
+                    "environment": key[7],
                     "scope_sha256": key[2],
                     "input_sha256": key[3],
                     "assertion_sha256": key[4],
@@ -961,8 +1047,24 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
                 + json.dumps(details, ensure_ascii=False)
             )
 
+        selection_path = root / "cotest/config/api-test-selection.json"
+        selected = {("cotest/tests/" + entry["target"] + ".rs", entry["symbol"]): entry
+                    for entry in load_json(selection_path)["native_tests"]} if selection_path.is_file() else {}
+        test_roots = {}
         evidence_by_cell: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
         for item in all_evidence:
+            ids = []
+            for owner in item["test_roots"]:
+                selector = selected.get((owner["file"], owner["test"]))
+                identity = f'{owner["file"]}:{owner["offset"]}'
+                ids.append(identity)
+                test_roots[identity] = {
+                    **owner, "native_selector": selector, "execution": "not_supplied",
+                    "environment": (selector.get("environment", "canonical") if selector
+                                    else "ignored" if owner["ignored"] else item["test_layer"]),
+                }
+            item["test_roots"] = sorted(ids)
+            item["environment"] = ",".join(sorted({test_roots[i]["environment"] for i in ids}))
             key = (item["operation_id"], item["test_layer"], item["responsibility"])
             public = {key: value for key, value in item.items() if key not in {
                 "operation_id", "test_layer", "responsibility"
@@ -1025,6 +1127,9 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
                 "required_equal_fields": [
                     "operation_id",
                     "responsibility",
+                    "test_layer",
+                    "fixture_sha256",
+                    "environment",
                     "scope_sha256",
                     "input_sha256",
                     "assertion_sha256",
@@ -1032,6 +1137,10 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
                 "protected_oracle": "coland/crates/storage/src/contract_tests.rs",
                 "same_operation_id_alone_is_never_equivalent": True,
             },
+            "test_roots": dict(sorted(test_roots.items())),
+            "native_selection": [
+                {**entry, "execution": "not_supplied"} for entry in selected.values()
+            ],
             "duplicate_candidates": candidates,
             "matrix": matrix,
         }
@@ -1043,8 +1152,15 @@ def serialized(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, sort_keys=False) + "\n"
 
 
-def coverage_baseline(report: dict[str, Any]) -> dict[str, list[str]]:
+def coverage_baseline(report: dict[str, Any]) -> dict[str, Any]:
+    required = {}
+    for cell in report["matrix"]:
+        for responsibility, rows in cell["responsibilities"].items():
+            if any(not row["file"].endswith("/tests/operation_registry_gate.rs") for row in rows):
+                key = f'{cell["test_layer"]}.{responsibility}'
+                required.setdefault(key, []).append(cell["operation_id"])
     return {
+        "required_evidence": dict(sorted(required.items())),
         "allowed_uncovered_operation_ids": report["closure"]["uncovered_operation_ids"],
         "registry_gate_only_operation_ids": report["closure"]["registry_gate_only_operation_ids"],
     }
@@ -1056,6 +1172,17 @@ def validate_coverage_baseline(report: dict[str, Any], path: Path) -> None:
     if not isinstance(baseline, dict) or set(baseline) != set(expected):
         raise ValueError(f"invalid operation coverage baseline: {path}")
     errors = []
+    if (not isinstance(baseline["required_evidence"], dict)
+            or (expected["required_evidence"] and not baseline["required_evidence"])):
+        raise ValueError(f"invalid operation coverage requirements: {path}")
+    for key, approved in baseline["required_evidence"].items():
+        if (key not in {f"{layer}.{responsibility}" for layer in TEST_LAYERS for responsibility in RESPONSIBILITIES}
+                or not isinstance(approved, list) or not approved or not all(isinstance(row, str) for row in approved)
+                or approved != sorted(set(approved))):
+            raise ValueError(f"invalid operation coverage requirements: {key}")
+        missing = sorted(set(approved) - set(expected["required_evidence"].get(key, [])))
+        if missing:
+            errors.append(f"missing {key} evidence: {', '.join(missing)}")
     for field, lost, stale in (
         ("allowed_uncovered_operation_ids",
          "operations lost coverage or lack an approved gap", "coverage exemptions without a current gap"),
@@ -1074,13 +1201,52 @@ def validate_coverage_baseline(report: dict[str, Any], path: Path) -> None:
         raise ValueError("\n".join(errors))
 
 
+def attach_native_results(report: dict[str, Any], root: Path, run: Path) -> None:
+    """Only mark exact native selectors with rechecked joint evidence as run."""
+    from joint_full_shards import load, require, verify_joint_run, verify_native
+
+    run = run.resolve()
+    require(run.is_relative_to(root / "cotest/artifacts"), "use an ignored joint results directory")
+    summary = load(run / "summary.json")
+    shard = summary["joint_full_shard"]
+    require(type(shard) is int and (summary["run_profile"], shard) in (
+                ("joint-full", 0), ("joint-full-shard", 1))
+            and summary["server_count"] == 3 and summary["playwright_projects"] == "chrome"
+            and type(summary["native_api_migrations_exit_code"]) is int
+            and summary["native_api_migrations_exit_code"] == 0, "unverified joint results")
+    catalog, _ = verify_joint_run(run, summary)
+    digest = sha256_bytes((root / "cotest/config/api-test-selection.json").read_bytes())
+    verify_native(run / "native-api-migrations", digest, summary["native_api_prebuild"], catalog)
+    subprocess.run([
+        "pwsh", "-NoProfile", "-NonInteractive", "-File",
+        str(COTEST_REPO / "scripts/lib/verify-joint-sources.ps1"),
+        "-WorkspaceRoot", str(root), "-RunDirectory", str(run),
+    ], check=True)
+    selection = load(root / "cotest/config/api-test-selection.json")["native_tests"]
+    require([{k: v for k, v in entry.items() if k != "execution"} for entry in report["native_selection"]]
+            == selection, "native selector inventory changed")
+    selectors = {(f"cotest/tests/{item['target']}.rs", item["symbol"]): item for item in selection}
+    for owner in report["test_roots"].values():
+        require(owner["native_selector"] == selectors.get((owner["file"], owner["test"])),
+                "native selector attribution changed")
+    for entry in report["native_selection"]:
+        entry["execution"] = "passed"
+    for owner in report["test_roots"].values():
+        if owner["native_selector"] is not None:
+            owner["execution"] = "passed"
+    report["native_results"] = run.relative_to(root).as_posix()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--workspace-root", type=Path, default=WORKSPACE_ROOT)
     parser.add_argument("--output", type=Path, default=OUTPUT_PATH)
     parser.add_argument("--report", type=Path, help="write the current detailed coverage report")
+    parser.add_argument("--joint-results", type=Path, help="verify and attach same-source native API results")
     args = parser.parse_args(argv)
+    if args.joint_results and not (args.check and args.report):
+        parser.error("--joint-results requires --check and --report")
     try:
         report = generate(args.workspace_root)
     except (OSError, ValueError, json.JSONDecodeError) as error:
@@ -1092,7 +1258,9 @@ def main(argv: list[str] | None = None) -> int:
 
             validate_repository(args.workspace_root.resolve())
             validate_coverage_baseline(report, args.output)
-        except (OSError, ValueError, json.JSONDecodeError) as error:
+            if args.joint_results:
+                attach_native_results(report, args.workspace_root.resolve(), args.joint_results)
+        except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
             print(f"operation coverage check failed: {error}", file=sys.stderr)
             return 1
         print(f"checked {args.output}")

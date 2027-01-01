@@ -2545,7 +2545,13 @@ mod tests {
         let mut event = history["attachment_key_receive"]["original"].clone();
         event["payload"]["strand_id"] = history["local_message_authoring"]["strand_id"].clone();
         event["payload"]["track_name"] = history["local_message_authoring"]["track_name"].clone();
-        let backup = history["root_backup"]["envelope"].clone();
+        let envelope: arkret_models_crypto::KeyBackup =
+            serde_json::from_value(history["root_backup"]["envelope"].clone()).unwrap();
+        let backup = json!({
+            "backup_id": envelope.backup_id,
+            "upload": envelope.upload_for_path(&envelope.backup_id).unwrap(),
+        });
+        assert!(content_backup_coverage(json!({"event": event, "backups": [envelope]})).is_err());
         let inspect = |backups: Vec<Value>| {
             content_backup_coverage(json!({"event": event, "backups": backups})).unwrap()
         };
@@ -2555,20 +2561,20 @@ mod tests {
         );
         assert_eq!(inspect(vec![])["covered_slots"], 0);
         let mut changed = backup.clone();
-        changed["contents"][0]["root_context"]["epoch"] = json!("999");
+        changed["upload"]["contents"][0]["root_context"]["epoch"] = json!("999");
         assert_eq!(inspect(vec![changed])["covered_slots"], 0);
         let mut changed = backup.clone();
-        changed["contents"][0]["root_context"]["group_state_event_id"] =
+        changed["upload"]["contents"][0]["root_context"]["group_state_event_id"] =
             json!("ak:event:AUJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJC");
         assert_eq!(inspect(vec![changed])["covered_slots"], 0);
         let mut changed = backup.clone();
         changed["backup_id"] = json!("ak:backup:01904100-0000-7000-8000-000000000099");
         assert!(content_backup_coverage(json!({"event": event, "backups": [changed]})).is_err());
         let mut changed = backup.clone();
-        changed["contents"][0]["root_ref"] = json!(format!("sha256:{}", "00".repeat(32)));
+        changed["upload"]["contents"][0]["root_ref"] = json!(format!("sha256:{}", "00".repeat(32)));
         assert_eq!(inspect(vec![changed])["covered_slots"], 0);
         let mut changed = backup;
-        changed["actor_id"]["account_id"]["principal_id"] =
+        changed["upload"]["actor_id"]["account_id"]["principal_id"] =
             json!("ak:did_core:web:another.example");
         assert_eq!(inspect(vec![changed])["covered_slots"], 0);
     }

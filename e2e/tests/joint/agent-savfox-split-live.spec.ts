@@ -1,3 +1,4 @@
+import { scenarioTiming } from "../../helpers/scenario-timing";
 import { exactEventResponse } from "../../helpers/exact-event-response";
 import { prepareAccountStreamOutage, cutAccountStream } from "../../helpers/account-stream-outage";
 import { saveSavfoxChannel, verifySavfoxListener } from "../../helpers/agent-sidecar-product-ui";
@@ -128,6 +129,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         !savfoxBaseUrlRaw || !savfoxTokenRaw,
         "PRECONDITION_SAVFOX_UNAVAILABLE: COTEST_SAVFOX_BASE_URL / COTEST_SAVFOX_TOKEN unset (run with scripts/run-joint-e2e.ps1 -StartSavfox or provide an external gateway)",
       );
+      const timing = scenarioTiming("prepare-members");
       const savfoxBaseUrl = savfoxBaseUrlRaw!.replace(/\/$/, "");
       const savfoxToken = savfoxTokenRaw!;
       const inkson = jointRealm.alicePage.page;
@@ -160,16 +162,19 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         await jointRealm.bobPage.acceptInvite(jointRealm.realmId);
       }
 
+      timing.mark("provision-agent");
       const firstPairing = await provisionAgent(inkson, agentSlug);
       const savfoxContext = await browser.newContext();
       const savfox = await savfoxContext.newPage();
       let secondController: JointUserPage | undefined;
       let unaddressedRuntimeContext: BrowserContext | undefined;
       try {
+        timing.mark("pair");
         await openSavfoxArkretChannel(savfox, savfoxBaseUrl, savfoxToken);
 
         const firstBinding = await authorizeSavfoxRuntime(inkson, savfox, firstPairing);
         await verifySavfoxListener(savfox);
+        timing.mark("replace-runtime");
         // Disconnecting the local runtime does not revoke its Station key.
         // Only the subsequent signed replacement can supersede that key.
         await openSavfoxArkretChannel(savfox, savfoxBaseUrl, savfoxToken);
@@ -182,6 +187,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         const replacementBinding = await authorizeSavfoxRuntime(inkson, savfox, firstPairing, firstBinding, true, true);
         await verifySavfoxListener(savfox);
 
+        timing.mark("prepare-direct");
         // ── Phase 7: Direct Conversation materialization survives a crash ──
         // Cut the signed MLS Commit / Welcome submission exactly once, reload
         // the client, and let it resume. `contact-and-direct-conversation.md`
@@ -202,6 +208,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             openResponses.push(`${response.request().method()} ${new URL(response.url()).pathname}: ${response.status()}`);
           }
         });
+        timing.mark("cut-submission");
         const crash = await cutFirstMlsTransactionSubmission(inkson);
 
         await openOwnAgentDirectChat(inkson, agentSlug, firstPairing.agentId);
@@ -228,6 +235,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         ).toBeGreaterThan(0);
         const claimRequestsAtCrash = keyPackageClaims.count();
         expect(claimRequestsAtCrash).toBeGreaterThan(0);
+        timing.mark("reload-and-resume");
         await crash.restore();
 
         const replayed = () => mlsSubmissions.all().filter(
@@ -273,6 +281,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           expect(binding).toEqual(resolvedBindings[0]);
         }
 
+        timing.mark("direct-reply");
         // ── Phase 8: a real user message is answered by the live runtime ──
         // The controller grants this exact Chat permission before asking for a reply.
         await allowDirectChatReplies(inkson, firstPairing.agentId, resolvedBindings[0].realm_id, resolvedBindings[0].main_strand_id, replyWrites);
@@ -423,6 +432,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         // A paired, offline sibling must not be enrolled by an Agent grant.
         await secondController.page.context().setOffline(true);
 
+        timing.mark("private-reply");
         // ── Phase 9: route a source-card prompt through the private Sidecar ──
         // Direct Conversation above proves the runtime can speak Arkret. This
         // phase proves the actual Sidecar contract: the controller adds the
@@ -786,6 +796,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         let claimCount = 0;
         const target = secondControllerFlow.deviceId;
         const station = new URL(colandBaseUrl()).origin;
+        timing.mark("claim-replay");
         const isLocalClaim = (url: URL) => url.origin === station && url.pathname === KEYPACKAGES_CLAIM_PATH;
         const isDeviceClaim = (req: Request) => req.method() === "POST" && isLocalClaim(new URL(req.url()))
           && req.postDataJSON()?.intended_scope?.realm_id === sidecarId
@@ -997,6 +1008,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         expect(await eventIdFromMessage(secondRequest)).toBe(evidence.request_event_id);
         expect(await eventIdFromMessage(secondPong)).toBe(evidence.response_event_id);
 
+        timing.mark("unaddressed-runtime");
         // ── Phase 10: a live but unaddressed eligible runtime is non-executing ──
         // Bring up a second independently paired Savfox Agent. Both runtimes
         // remain active and effective in the Realm/Sidecar, but the request
@@ -1218,6 +1230,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           contentType: "application/json",
         });
 
+        timing.mark("pause-and-publish");
         // ── Phase 11: pause fails closed, then explicit publish is allowlisted ──
         // Retain the hosted Sidecar after pause and prove a new private request
         // cannot reach the runtime/model or become implicitly complete.
@@ -1373,9 +1386,11 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             [evidence.request_event_id, evidence.response_event_id, privacyRequestId, privacyReplyId]);
         }
       } finally {
+        timing.mark("cleanup");
         await unaddressedRuntimeContext?.close();
         await secondController?.close();
         await savfoxContext.close();
+        await timing.attach(testInfo);
       }
     },
   );

@@ -368,9 +368,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn executes_all_five_top_cases_through_production_gates() {
+    fn executes_each_registered_top_case_once_through_production_gates() {
+        let fixture = load_fixture().unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        let expected = cases
+            .iter()
+            .map(|case| case["case_id"].as_str().unwrap())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(expected.len(), cases.len(), "duplicate fixture case ID");
         let execution = run_mls_governance_binding_suite().unwrap();
-        assert_eq!(execution.cases.len(), 5);
+        assert_eq!(fixture["runner"]["entrypoint"], execution.entrypoint);
+        assert_eq!(execution.cases.len(), expected.len());
+        assert_eq!(
+            execution
+                .cases
+                .iter()
+                .map(|case| case.case_id.as_str())
+                .collect::<BTreeSet<_>>(),
+            expected
+        );
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 }

@@ -68,7 +68,9 @@ pub use server::{
 };
 pub(crate) use server::{ReservedPort, reserve_port, test_service_signing_key};
 pub use wire_body::{CanonicalJsonBody, NonProtocolTestBody};
-pub(crate) use wire_body::{relay_without_receipt, withhold_station_receipt};
+pub(crate) use wire_body::{
+    redaction_request, relay_without_receipt, snapshot_head_request, withhold_station_receipt,
+};
 
 static NEXT_EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
 

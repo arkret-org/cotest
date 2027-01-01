@@ -130,7 +130,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     let genesis_snapshot = expect_json(
         author
             .post(head_path)
-            .json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id}})),
+            .json(&crate::harness::snapshot_head_request(realm_id)?),
         StatusCode::OK,
     )
     .await?;
@@ -166,7 +166,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     let snapshot = expect_json(
         author
             .post(head_path)
-            .json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id}})),
+            .json(&crate::harness::snapshot_head_request(realm_id)?),
         StatusCode::OK,
     )
     .await?;
@@ -258,7 +258,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     let facet_snapshot = expect_json(
         author
             .post(head_path)
-            .json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":with_plaintext_id}})),
+            .json(&crate::harness::snapshot_head_request(with_plaintext_id)?),
         StatusCode::OK,
     )
     .await?;
@@ -289,9 +289,9 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         .await?;
     let with_message: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
-            author.post(head_path).json(
-                &serde_json::json!({"stream_ref":{"kind":"realm","realm_id":with_plaintext_id}}),
-            ),
+            author
+                .post(head_path)
+                .json(&crate::harness::snapshot_head_request(with_plaintext_id)?),
             StatusCode::OK,
         )
         .await?,
@@ -366,7 +366,7 @@ pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_k
         expect_json(
             author
                 .post("/_arkret/self/realm-state-snapshots/head/resolve")
-                .json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm}})),
+                .json(&crate::harness::snapshot_head_request(realm)?),
             StatusCode::OK,
         )
         .await?,
@@ -574,7 +574,8 @@ pub async fn limited_account_window_is_independent_of_snapshot_issuance() -> Res
     let issued: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
             author
-                .post("/_arkret/self/realm-state-snapshots/head/resolve").json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id.as_str()}})),
+                .post("/_arkret/self/realm-state-snapshots/head/resolve")
+                .json(&crate::harness::snapshot_head_request(realm_id.as_str())?),
             StatusCode::OK,
         )
         .await?,
@@ -656,7 +657,8 @@ pub async fn limited_account_window_is_independent_of_snapshot_issuance() -> Res
     let at_head: arkret_wire::RealmStateSnapshot = checked_small_snapshot(
         expect_json(
             author
-                .post("/_arkret/self/realm-state-snapshots/head/resolve").json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id.as_str()}})),
+                .post("/_arkret/self/realm-state-snapshots/head/resolve")
+                .json(&crate::harness::snapshot_head_request(realm_id.as_str())?),
             StatusCode::OK,
         )
         .await?,
@@ -739,7 +741,19 @@ pub async fn limited_account_window_is_independent_of_snapshot_issuance() -> Res
     );
 
     // The retired filter member has no alias.
-    let retired = json!({"filter":{"realm_ids": [realm_id], "timeline_limit": 2}});
+    use arkret_models_collaboration::sync_frames::account_subscribe::{
+        AccountFilter, AccountSubscribeParameters,
+    };
+    let retired = arkret_test_kit::wire_negative_from_sdk(
+        &AccountSubscribeParameters {
+            filter: Some(AccountFilter {
+                realm_ids: Some(vec![arkret_wire::RealmId::new(realm_id)?]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        |body| body["filter"]["timeline_limit"] = json!(2),
+    )?;
     expect_status(
         author
             .post("/_arkret/self/account/subscribe")

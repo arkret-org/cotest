@@ -1,8 +1,10 @@
 mod graph;
+mod protocol;
 use std::process::Command;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const HELP: &str = "cargo xtask check-package-graph [--json] [--manifest-path PATH]
+cargo xtask check-protocol-types [--manifest-path PATH] [--show-unresolved]
 cargo xtask check-contracts [ARGS]
 cargo xtask audit-dependencies
 cargo xtask prepare-artifacts -ManifestPath PATH -BinaryName NAME [ARGS]
@@ -25,6 +27,7 @@ fn execute() -> Result<()> {
             Ok(())
         }
         ["check-package-graph", tail @ ..] => graph::check(tail),
+        ["check-protocol-types", tail @ ..] => protocol::check(tail),
         ["check-contracts", tail @ ..] => run(
             "python",
             &["-B", "scripts/check_native_operation_contracts.py"],

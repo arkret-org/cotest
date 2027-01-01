@@ -21,6 +21,7 @@ import { allowExplicitInviteNotifications, issueUserSession, type JointUser } fr
 export { authHeaders };
 
 export type ApiRealmOpts = {
+  onBootstrapTiming?: (timing: { signingMs: number; receiptMs: number }) => void;
   title: string;
   summary?: string;
   // Closed `realm.schema.json` enums, mirrored from the spec artifacts.
@@ -91,7 +92,7 @@ export async function createRealmViaApi(
       invitee_ids: opts.inviteeStationIds,
       ownerId: opts.ownerId,
     },
-    { server: opts.server },
+    { server: opts.server, onBootstrapTiming: opts.onBootstrapTiming },
   );
 }
 
