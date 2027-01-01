@@ -17,6 +17,17 @@ test("encrypted send preserves mounted history and Realm navigation", async ({
       title: "Send continuity", joinRule: "invite", historyAccess: "since_join", mlsActivated: true,
     });
     await holder.completeMlsAccountRecoveryIfPrompted(key);
+    await page.locator(".realm-setup-done").getByRole("link", { name: "Open Realm", exact: true }).click();
+    const guide = page.locator(".realm-start");
+    await expect(guide).toBeVisible();
+    await expect(page.locator(".realm-content-switcher, .sidebar-chat-link, .sidebar-board-link")).toHaveCount(0);
+    await expect(guide.getByRole("button", { name: "Invite members", exact: true })).toBeVisible();
+    await expect(guide.getByRole("button", { name: "Create a board", exact: true })).toBeVisible();
+    await guide.getByRole("button", { name: "Create a chat", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "New Chat", exact: true });
+    await dialog.getByRole("textbox", { name: "Title", exact: true }).fill("Project chat");
+    await dialog.locator(".create-channel-button").click();
+    await expect(page.locator(".realm-content-selected-name")).toHaveText("Project chat", { timeout: 60_000 });
     const first = "continuity original";
     await holder.sendTimelineMessage(realm, first);
     const old = holder.timelineEvent(first);

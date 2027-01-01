@@ -7,6 +7,7 @@ let browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 const realmId = "ak:realm:AffVDA0IfWsC0M6uYkCG_aspV5CY-GQiJ8cdiDZBOTBP";
+const strandId = realmId.replace("ak:realm:", "ak:strand:");
 const origin = "http://navigation.cotest.test";
 
 async function navigationPage() {
@@ -22,6 +23,8 @@ test("real browser navigation and router history preserve the same exact Realm",
     const encoded = new URL(page.url());
     assert.notEqual(encoded.pathname, `/chat/${realmId}`, "the old unencoded comparison rejects this valid navigation");
     assert.equal(matchesRealmChatRoute(encoded, realmId), true);
+    await page.goto(`${origin}/chat/${encodeURIComponent(realmId)}/${encodeURIComponent(strandId)}`);
+    assert.equal(matchesRealmChatRoute(new URL(page.url()), realmId), true);
     await page.evaluate((id) => history.replaceState(null, "", `/chat/${id}`), realmId);
     assert.equal(matchesRealmChatRoute(new URL(page.url()), realmId), true);
   } finally { await page.close(); }
@@ -34,6 +37,8 @@ test("real browser paths cannot substitute another Realm, route or path boundary
       `/chat/${encodeURIComponent(`${realmId}-other`)}`,
       `/chat/${encodeURIComponent(encodeURIComponent(realmId))}`,
       `/chat/${encodeURIComponent(realmId)}/extra`,
+      `/chat/${realmId}/${strandId}/extra`,
+      `/chat/${realmId}/${strandId}%2Fextra`,
       `/kanban/${encodeURIComponent(realmId)}`,
       `/chat%2F${encodeURIComponent(realmId)}`,
       "/chat/%",
