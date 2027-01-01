@@ -168,10 +168,10 @@ async function scrollTimeline(page: Page, edge: "oldest" | "latest") {
 // Sync applies timeline rows in batches. Keep the target in view through
 // layout changes without clicking the manual load control or reloading.
 async function showTimelineImage(
-  page: Page, expected: "verified" | "tampered", edge: "oldest" | "latest" = "oldest",
+  page: Page, expected: "verified" | "tampered", edge: "oldest" | "latest" = "oldest", filename = "private-image.png",
 ) {
-  const image = page.getByRole("img", {name: "private-image.png", exact: true});
-  const load = page.getByRole("button", {name: "Load image: private-image.png", exact: true});
+  const image = page.getByRole("img", {name: filename, exact: true});
+  const load = page.getByRole("button", {name: `Load image: ${filename}`, exact: true});
   const failure = page.locator(".attachment-verification-failed").first();
   await expect.poll(async () => {
     if (await image.isVisible()) return "verified";
@@ -319,7 +319,7 @@ test("encrypted attachment demand on reopening a committed file @fully-implement
     await reader.acknowledgeRecommendedEncryptionPromptIfVisible();
     await reader.completeMlsAccountRecoveryIfPrompted(session.recoveryKey!);
     const marker = `attachment readback ${Date.now()}`;
-    const realm = await reader.createRealm({title: marker, discoverability: "listed", joinRule: "invite", historyAccess: "since_join", mlsActivated: true});
+    const realm = await reader.createRealmWithDiscussion({title: marker, discoverability: "listed", joinRule: "invite", historyAccess: "since_join", mlsActivated: true});
     await reader.completeMlsAccountRecoveryIfPrompted(session.recoveryKey!);
     // Exercise the ordinary encrypted composer on this device before the
     // attachment-only checks. The first chat visit also drives local recovery.
@@ -422,7 +422,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     await alice.completeRecoveryKeySetupIfPrompted();
     await alice.acknowledgeRecommendedEncryptionPromptIfVisible();
     await alice.completeMlsAccountRecoveryIfPrompted(aliceSession.recoveryKey!);
-    const realm = await alice.createRealm({title: marker, discoverability: "listed", joinRule: "invite", historyAccess: "since_join", mlsActivated: true});
+    const realm = await alice.createRealmWithDiscussion({title: marker, discoverability: "listed", joinRule: "invite", historyAccess: "since_join", mlsActivated: true});
     await alice.completeMlsAccountRecoveryIfPrompted(aliceSession.recoveryKey!);
     await grantInviteConsentArkret(request, bobSession.grantJwt, bobSession.user, aliceSession.user.id);
     const locator = await issueInviteLocatorToken(request, bobSession.grantJwt);
@@ -617,7 +617,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
       {timeout: 120_000}).toBe(true);
     expect((await holderAttachments(alice.page)).find(o => o.id === aba.id)?.descriptor).toEqual(aba.descriptor);
     await alice.sendTimelineMessage(realm, `${marker} target cancellation recovered`);
-    await expect(bob.page.getByRole("img", {name: "target-aba.png", exact: true})).toBeVisible({timeout: 120_000});
+    await showTimelineImage(bob.page, "verified", "latest", "target-aba.png");
 
     // New objects use fresh salt/key material even for identical source bytes.
     const freshImagePath = testInfo.outputPath("fresh-private-image.png");
@@ -689,7 +689,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
         draft_retained: await alice.page.getByRole("textbox", {name: "Message", exact: true}).inputValue() === segmentedBody,
       });
     }
-    await expect(bob.page.getByRole("img", {name: "fresh-private-image.png", exact: true})).toBeVisible({timeout: 120_000});
+    await showTimelineImage(bob.page, "verified", "latest", "fresh-private-image.png");
     await verifyDemandAndRemount(bob.page, "large-private.bin", large, largeObject.ciphertext.length, receivedRanges)
       .catch(async error => {
         await failureEvidence();

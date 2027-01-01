@@ -37,6 +37,9 @@ class ScenarioEvidenceTests(unittest.TestCase):
             "import-only": 'import { openRegisteredUserPage } from "../../helpers/users";',
             "injected-session": "await openDpopUserPage(browser, request, 'fixture');",
             "garth-write": "const client = new GarthTestClient(); await client.createRealm();",
+            "discussion": "await owner.createRealmWithDiscussion({ title: 'Chat' });",
+            "joint-discussion": 'import { test } from "../../helpers/joint-fixture"; test("chat", async ({ jointRealm }) => {});',
+            "discussion-comment": "// await owner.createRealmWithDiscussion({});",
             "email-verification": "await registrationEmailCode(request, 'fixture@example.test');",
             "email-import-only": 'import { registrationEmailCode } from "../../helpers/coauth-register";',
         }.items():
@@ -209,6 +212,16 @@ class ScenarioEvidenceTests(unittest.TestCase):
         self.assertIn("session_injection", entry["declared_test_bypasses"])
         self.assertIn("registration_login_authorization", entry["claims_excluded"])
         self.assertNotIn("coauth_registration_ui", entry["identity_establishment"])
+
+    def test_discussion_keeps_realm_and_signed_http_fixture_boundaries(self) -> None:
+        for key in ("discussion", "joint-discussion"):
+            entry = self.scenarios[key]
+            self.assertIn("cotest_wire_oracle", entry["protocol_object_producers"])
+            bypasses = entry["declared_test_bypasses"]
+            self.assertIn("create_realm_passive_prompt_dismissal", bypasses)
+            self.assertIn("test_only_signer_or_wire_builder", bypasses)
+            self.assertIn("raw_http_fixture_or_oracle", bypasses)
+        self.assertEqual(self.scenarios["discussion-comment"]["declared_test_bypasses"], [])
 
     def test_garth_writes_do_not_claim_inkson_ui(self) -> None:
         entry = self.scenarios["garth-write"]

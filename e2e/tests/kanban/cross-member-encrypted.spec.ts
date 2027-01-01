@@ -63,8 +63,9 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       expect(kinds).toEqual([
         "ak.realm.create", "ak.realm.profile", "ak.realm.settings.update",
         ...(kinds.includes("ak.realm.alias") ? ["ak.realm.alias"] : []),
-        "ak.member.state", "ak.strand.create", "ak.mls.genesis",
+        "ak.member.state", "ak.mls.genesis",
       ]);
+      expect(events[2].payload.settings.default_strand_id).toBeNull();
       expect(body.events.at(-1).mls_group_state_material).toBeTruthy();
       const key = await req.headerValue("idempotency-key");
       expect(key).toBeTruthy();

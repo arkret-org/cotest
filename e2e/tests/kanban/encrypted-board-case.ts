@@ -61,9 +61,20 @@ export async function runEncryptedBoard(
   // encrypt, invite, Welcome, join, cross-member decrypt, reload, reverse
   // direction) does not fit the 180s default — mirror the sibling MLS browser
   // budget so it does not time out mid-flow.
-  // This branch commits 501 individually signed Strands before running
-  // the same browser recovery and cross-member write checks as the others.
+  // Budget each serial 501-receipt seed separately. Only time actually
+  // spent seeding is excluded from the recovery and collaboration budget.
   test.setTimeout(fault === "history-after-501" ? 1_800_000 : 600_000);
+  const seedHistory = async (...args: Parameters<typeof seedKanbanHistory>) => {
+    const budget = testInfo.timeout;
+    const started = performance.now();
+    const limit = 900_000;
+    testInfo.setTimeout(budget + limit);
+    try {
+      return await seedKanbanHistory(...args);
+    } finally {
+      testInfo.setTimeout(budget + Math.min(limit, Math.ceil(performance.now() - started)));
+    }
+  };
 
   const lateJoin = fault === "late-join-since-join" || fault === "late-join-full-history";
   const stamp = Date.now();
@@ -132,7 +143,7 @@ export async function runEncryptedBoard(
 
     // 1) Alice creates an EMPTY realm, then activates it with accepted MLS Genesis.
     timing.mark("create-realm");
-    const realmId = await alicePage.createRealm({
+    const realmId = await alicePage.createRealmWithDiscussion({
       title: `Encrypted XM Kanban ${stamp}`,
       discoverability: "listed",
       joinRule: "invite",
@@ -180,7 +191,7 @@ export async function runEncryptedBoard(
       await expect(alicePage.page.getByRole("button", { name: `Retained list ${stamp} (${listId})`, exact: true })).toBeVisible();
       retainedBoard = { boardId, listId: listId!, eventId: String(event.event_id), streamPosition: Number(outcome.commit.stream_position) };
       timing.mark("prejoin-history");
-      const preJoin = await seedKanbanHistory(request,
+      const preJoin = await seedHistory(request,
         { ...aliceSession, ...await alicePage.currentSessionGrantOptions() }, realmId);
       preJoinPosition = preJoin.last_seed_position;
       expect(preJoinPosition).toBeGreaterThan(500);
@@ -374,7 +385,7 @@ export async function runEncryptedBoard(
       bobPage = undefined;
       timing.mark("postjoin-history");
       historyStage = "seed";
-      const proof = await seedKanbanHistory(request, { ...aliceSession, ...await alicePage.currentSessionGrantOptions() }, realmId);
+      const proof = await seedHistory(request, { ...aliceSession, ...await alicePage.currentSessionGrantOptions() }, realmId);
       await testInfo.attach("kanban-501-real-history-seed.json", {
         contentType: "application/json", body: JSON.stringify(proof) });
       timing.mark("create-board-list-card");

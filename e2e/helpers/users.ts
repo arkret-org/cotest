@@ -25,6 +25,7 @@ import {
   inksonBaseUrl,
   type ColandKey,
   colandBaseUrl,
+  configuredServerKeys,
   colandServiceDid,
   colandServiceId,
 } from "./env";
@@ -46,6 +47,7 @@ import {
 } from "./session-grant-dpop";
 import {
   inviteDeliveryEntries,
+  resolveDefaultStrandId,
   authHeaders,
   canonicalJson,
   cotestWire,
@@ -519,13 +521,13 @@ export class JointUserPage {
     await this.dismissDeviceAuthorizationPrompt();
   }
 
-  async gotoTimelineRealm(realmId: string, opts: { completeRecoveryKeySetup?: boolean } = {}) {
-    // Chat is a supported deep-link route but is no longer present in the
-    // Realm context navigation (Board is the only top-level product surface).
-    const destination = `/chat/${encodeURIComponent(realmId)}`;
+  async gotoTimelineRealm(realmId: string, opts: { completeRecoveryKeySetup?: boolean; strandId?: string } = {}) {
+    // A discussion created after bootstrap may have no default pointer.
+    const destination = `/chat/${encodeURIComponent(realmId)}`
+      + (opts.strandId ? `/${encodeURIComponent(opts.strandId)}` : "");
     await this.navigateWithinApp(destination);
     await expect(this.page).toHaveURL(
-      (url) => matchesRealmChatRoute(url, realmId),
+      (url) => matchesRealmChatRoute(url, realmId, opts.strandId),
       { timeout: 60_000 },
     );
     await expect(this.page.locator(".chat-panel")).toBeVisible({
@@ -948,6 +950,22 @@ export class JointUserPage {
       Math.min(timeoutMs, 1_000),
     );
     return recoveryKey !== undefined;
+  }
+
+  // Ordinary bootstrap can legally leave the Realm without a discussion.
+  // Only scenarios that need one should publish it, as the founding account.
+  async createRealmWithDiscussion(opts: CreateRealmOpts): Promise<string> {
+    const grant = this.session.grant;
+    if (!grant) throw new Error("Missing founding session grant");
+    const server = this.serverUrl === colandBaseUrl() ? "default"
+      : configuredServerKeys().find(key => colandBaseUrl(key) === this.serverUrl);
+    if (!server) throw new Error("No configured Station for the founding session");
+    const realmId = await this.createRealm(opts);
+    await resolveDefaultStrandId(this.session.context.request, await this.currentSessionGrant(), realmId, {
+      server,
+      authorityRootController: grant.accountId.principal_id,
+    });
+    return realmId;
   }
 
   async createRealm(opts: CreateRealmOpts): Promise<string> {

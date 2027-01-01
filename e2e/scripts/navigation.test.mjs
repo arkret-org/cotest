@@ -23,7 +23,10 @@ test("real browser navigation and router history preserve the same exact Realm",
     const encoded = new URL(page.url());
     assert.notEqual(encoded.pathname, `/chat/${realmId}`, "the old unencoded comparison rejects this valid navigation");
     assert.equal(matchesRealmChatRoute(encoded, realmId), true);
+    assert.equal(matchesRealmChatRoute(encoded, realmId, strandId), false);
     await page.goto(`${origin}/chat/${encodeURIComponent(realmId)}/${encodeURIComponent(strandId)}`);
+    assert.equal(matchesRealmChatRoute(new URL(page.url()), realmId, strandId), true);
+    assert.equal(matchesRealmChatRoute(new URL(page.url()), realmId, strandId.replace(/P$/, "Q")), false);
     assert.equal(matchesRealmChatRoute(new URL(page.url()), realmId), true);
     await page.evaluate((id) => history.replaceState(null, "", `/chat/${id}`), realmId);
     assert.equal(matchesRealmChatRoute(new URL(page.url()), realmId), true);

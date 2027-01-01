@@ -51,7 +51,7 @@ export async function acceptPrivateRealmInvitation(committer: JointUserPage, tar
   return acceptPrivateRealmMembership(committer, target, realm, () => target.acceptInviteFromNotifications(realm));
 }
 
-export async function acceptPrivateRealmInviteLink(committer: JointUserPage, target: JointUserPage, realm: string, link: string) {
+export async function acceptPrivateRealmInviteLink(committer: JointUserPage, target: JointUserPage, realm: string, link: string, strandId?: string) {
   const accepted = await acceptPrivateRealmMembership(committer, target, realm, async () => {
     await target.page.goto("/realms/manage", { waitUntil: "domcontentloaded" });
     await target.dismissPassiveBlockingPrompts();
@@ -59,7 +59,7 @@ export async function acceptPrivateRealmInviteLink(committer: JointUserPage, tar
     await join.getByLabel("Paste invitation link after signing in", { exact: true }).fill(link);
     await join.locator(".realm-invite-link-confirm").click();
   });
-  await target.gotoTimelineRealm(realm);
+  await target.gotoTimelineRealm(realm, { strandId });
   await expect(target.page.locator(".connection-status .status-label")).toHaveText(/^Online(?:$|:)/, { timeout: 90_000 });
   await expect(target.page.locator(".connection-status .sync-cursor")).toContainText("ak:cursor:", { timeout: 90_000 });
   return accepted;

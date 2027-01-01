@@ -296,7 +296,7 @@ test.describe("chat advanced", () => {
     let diagnosticRealmId: string | undefined;
 
     try {
-      const realmId = await alicePage.createRealm({
+      const realmId = await alicePage.createRealmWithDiscussion({
         title: `S14 Chat ${stamp}`,
         discoverability: "listed",
         joinRule: "invite",
@@ -452,7 +452,7 @@ test.describe("chat advanced", () => {
     let mention = "";
 
     try {
-      const realmId = await alicePage.createRealm({
+      const realmId = await alicePage.createRealmWithDiscussion({
         title: `S14D Mention ${stamp}`,
         discoverability: "listed",
         joinRule: "invite",
@@ -554,7 +554,7 @@ test.describe("chat advanced", () => {
       const aliceToken = await issueUserSession(request, aliceFlow.user);
       const bobToken = await issueUserSession(request, bob);
       const carolToken = await issueUserSession(request, carol);
-      const realmId = await alicePage.createRealm({
+      const realmId = await alicePage.createRealmWithDiscussion({
         title: `S14E Poll ${stamp}`,
         discoverability: "listed",
         joinRule: "invite",
@@ -731,7 +731,7 @@ test.describe("chat advanced", () => {
         expect(flow.session.recoveryKey, "E2EE login retained the Recovery Key").toBeTruthy();
         await flow.page.completeMlsAccountRecoveryIfPrompted(flow.session.recoveryKey!);
       }
-      const realm = await alice.createRealm({
+      const realm = await alice.createRealmWithDiscussion({
         title: `S14.3 E2EE Poll ${stamp}`,
         discoverability: "listed",
         joinRule: "invite",
@@ -863,7 +863,7 @@ test.describe("chat advanced", () => {
         expect(Boolean(flow.session.recoveryKey), "Signal sender retains its confirmed Recovery Key").toBe(true);
         await flow.page.completeMlsAccountRecoveryIfPrompted(flow.session.recoveryKey!);
       }
-      const realmId = await alicePage.createRealm({
+      const realmId = await alicePage.createRealmWithDiscussion({
         title: `S14F Typing ${stamp}`,
         discoverability: "listed",
         joinRule: "invite",
@@ -982,7 +982,7 @@ test.describe("chat advanced", () => {
         expect(Boolean(flow.session.recoveryKey), "Presence sender retains its confirmed Recovery Key").toBe(true);
         await flow.page.completeMlsAccountRecoveryIfPrompted(flow.session.recoveryKey!);
       }
-      const realmId = await alicePage.createRealm({
+      const realmId = await alicePage.createRealmWithDiscussion({
         title: `S14G Presence ${stamp}`,
         discoverability: "listed",
         joinRule: "invite",
@@ -1039,7 +1039,7 @@ test.describe("chat advanced", () => {
         expect(Boolean(flow.session.recoveryKey), "mention sender retains its confirmed Recovery Key").toBe(true);
         await flow.page.completeMlsAccountRecoveryIfPrompted(flow.session.recoveryKey!);
       }
-      const realmId = await alicePage.createRealm({
+      const realmId = await alicePage.createRealmWithDiscussion({
         title: `S14.2 E2EE Mention ${stamp}`,
         discoverability: "listed",
         joinRule: "invite",

@@ -58,7 +58,7 @@ test("Chat file drop freezes structured plaintext and encrypted attachments", as
   const evidence: Array<{ realm_id: string; blob_ref: string; encryption: null | {encryption_profile: string}; size_bytes: number }> = [];
   try {
     for (const encrypted of [false, true]) {
-      const realmId = await flow.page.createRealm({
+      const realmId = await flow.page.createRealmWithDiscussion({
         title: `Blob drop ${encrypted} ${Date.now()}`,
         discoverability: "listed", joinRule: "invite", historyAccess: "since_join", mlsActivated: encrypted,
       });

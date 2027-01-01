@@ -59,13 +59,18 @@ foreach ($file in Get-ChildItem -LiteralPath $testsRoot -Recurse -File -Filter "
     )
     # The paired controller opens Inkson and completes the product login UI.
     $usesPairedControllerUi = Test-UiEvidenceCall $uiSource $uiCodeMask '\bawait\s+openAndPairSecondController\s*\('
-    $usesInksonUi = $usesPairedControllerUi -or ($uiSource -match 'open(?:Dpop)?UserPage|openUserPage|\.goto(?:Home|Login|Setup|Timeline)|\.createRealm\(|\.sendTimelineMessage\(') -or $usesRegisteredUi -or $usesRegistrationFormUi
+    # The discussion fixture creates the Realm in Inkson, then signs the
+    # discussion and settings writes through the HTTP fixture.
+    $usesJointRealm = $source -match 'helpers/joint-fixture' -and $uiCodeMask -match '\bjointRealm\b'
+    $usesDiscussionFixture = $usesJointRealm -or (Test-UiEvidenceCall $uiSource $uiCodeMask '\.createRealmWithDiscussion\s*\(')
+    $createsRealm = $usesDiscussionFixture -or $uiSource -match '\.createRealm\s*\('
+    $usesInksonUi = $usesPairedControllerUi -or $createsRealm -or ($uiSource -match 'open(?:Dpop)?UserPage|openUserPage|\.goto(?:Home|Login|Setup|Timeline)|\.sendTimelineMessage\(') -or $usesRegisteredUi -or $usesRegistrationFormUi
     $usesCoauthAccountUi = $source -match '\bcoauthBaseUrl\b' -and
         $source -match '["'']/_coauth/account/auth/register["'']' -and
         $source -match '\bsubmitCoauthPasswordCredentials\s*\(' -and $source -match '\.goto\('
     $usesProductUi = $usesInksonUi -or $usesCoauthAccountUi
     $usesCoauthAccountHttpFixture = Test-UiEvidenceCall $uiSource $uiCodeMask '\bawait\s+register(?:Unbound)?CoauthPasswordAccount\s*\('
-    $usesRawHttp = $usesCoauthAccountHttpFixture -or $source -match '\brequest\.(?:get|post|put|patch|delete|fetch)\('
+    $usesRawHttp = $usesDiscussionFixture -or $usesCoauthAccountHttpFixture -or $source -match '\brequest\.(?:get|post|put|patch|delete|fetch)\('
     # Agent pairing consumes an existing accepted fixture; the bridge class
     # alone does not mean that this spec executes principal founding itself.
     $usesCanonicalProvisioning = (Test-UiEvidenceCall $uiSource $uiCodeMask '\bawait\s+createTwoUserMessagingRealm\s*\(') -or $garthClientNames.Count -gt 0 -or ($source -match '\.(?:provisionUnboundAccount|createAccountHandoff|foundPrincipal|recoverPrincipal)\s*\(|canonicalProvisioning|provisioning-fixture')
@@ -76,9 +81,9 @@ foreach ($file in Get-ChildItem -LiteralPath $testsRoot -Recurse -File -Filter "
     $bypasses = New-Object System.Collections.Generic.List[string]
     if ($source -match 'prepareMlsDevice\s*:\s*false') { $bypasses.Add("prepare_mls_device_false") }
     if ($source -match 'allowRecoveryOverride\s*:\s*true') { $bypasses.Add("recovery_override") }
-    if ($uiSource -match '\.createRealm\s*\(' -and $source -notmatch 'allowPassivePromptDismissal\s*:\s*false') { $bypasses.Add("create_realm_passive_prompt_dismissal") }
+    if ($createsRealm -and $source -notmatch 'allowPassivePromptDismissal\s*:\s*false') { $bypasses.Add("create_realm_passive_prompt_dismissal") }
     if (($source -match 'sessionCredential\s*:|openDpopUserPage|openDpopUserPageFromSession|createDpopUserSession') -or $usesJointSessionFixture) { $bypasses.Add("session_injection") }
-    if ($source -match 'cotestWire|signedEventEnvelope|registerEventSigner') { $bypasses.Add("test_only_signer_or_wire_builder") }
+    if ($usesDiscussionFixture -or $source -match 'cotestWire|signedEventEnvelope|registerEventSigner') { $bypasses.Add("test_only_signer_or_wire_builder") }
     if ($usesRawHttp) { $bypasses.Add("raw_http_fixture_or_oracle") }
 
     $identity = New-Object System.Collections.Generic.List[string]
@@ -157,7 +162,7 @@ foreach ($file in Get-ChildItem -LiteralPath $testsRoot -Recurse -File -Filter "
     if ($usesInksonUi) { $producers.Add("inkson_product_client") }
     if ($usesCoauthAccountUi) { $producers.Add("coauth_product_client") }
     if ($usesGarthRuntime) { $producers.Add("garth_runtime") }
-    if ($source -match 'cotestWire|signedEventEnvelope|canonicalJson') { $producers.Add("cotest_wire_oracle") }
+    if ($usesDiscussionFixture -or $source -match 'cotestWire|signedEventEnvelope|canonicalJson') { $producers.Add("cotest_wire_oracle") }
     if ($usesRawHttp) { $producers.Add("raw_http_fixture") }
     if ($usesRustBridge) { $producers.Add("rust_provisioning_bridge") }
     if ($producers.Count -eq 0) { $producers.Add("fixture_or_not_applicable") }

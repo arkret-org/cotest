@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import { acceptPrivateRealmInviteLink } from "../../helpers/private-realm-invitation";
 import { expect, test } from "../../helpers/arkret-test";
 import { openRegisteredUserPage } from "../../helpers/users";
+import { assertAuthoritySubmitOutcome, retypeEventDerivedId } from "../../helpers/coland-api";
 import { colandServiceId } from "../../helpers/env";
 
 for (const encrypted of [false, true]) {
@@ -18,6 +19,27 @@ for (const encrypted of [false, true]) {
       const [alice, bob, carol] = flows;
       await alice.page.page.bringToFront();
       const realm = await alice.page.createRealm({ title: `Link collaboration ${stamp}`, mlsActivated: encrypted });
+      // Registered users have no injected signing credentials. Follow the
+      // empty Realm guide and retain the accepted discussion identity.
+      const owner = alice.page.page;
+      await owner.locator(".realm-setup-done").getByRole("link", { name: "Open Realm", exact: true }).click();
+      await owner.locator(".realm-start").getByRole("button", { name: "Create a chat", exact: true }).click();
+      const dialog = owner.getByRole("dialog", { name: "New Chat", exact: true });
+      await dialog.getByRole("textbox", { name: "Title", exact: true }).fill("Shared discussion");
+      const [receipt] = await Promise.all([
+        owner.waitForResponse(response => {
+          const req = response.request();
+          if (req.method() !== "POST" || new URL(req.url()).pathname !== "/_arkret/self/events") return false;
+          const event = req.postDataJSON()?.event;
+          return event?.kind === "ak.strand.create" && event.scope_ref?.realm_id === realm;
+        }, { timeout: 90_000 }),
+        dialog.locator(".create-channel-button").click(),
+      ]);
+      const event = receipt.request().postDataJSON().event;
+      assertAuthoritySubmitOutcome(await receipt.json(), event, "shared discussion");
+      const strand = retypeEventDerivedId(event.event_id, "strand");
+      const chat = `/chat/${realm}/${strand}`;
+      await expect(owner.locator(".realm-content-selected-name")).toHaveText("Shared discussion", { timeout: 60_000 });
       await alice.page.gotoRealmAdminSection(realm, "access");
       const panel = alice.page.page.locator(".realm-invite-links");
       await panel.getByLabel("Maximum different accounts", { exact: true }).fill("2");
@@ -64,13 +86,14 @@ for (const encrypted of [false, true]) {
       expect(link.includes("lt=invite"), "authority accepted the private share link").toBe(true);
       phase = "join";
       for (const member of [bob, carol]) {
-        if (encrypted) await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link);
-        else {
-        await member.page.page.goto("/realms/manage");
-        const join = member.page.page.locator(".realm-invite-links");
-        await join.getByLabel("Paste invitation link after signing in", { exact: true }).fill(link);
-        await join.locator(".realm-invite-link-confirm").click();
-        await expect(join.locator(".realm-invite-link-message")).toContainText("Joined. Membership is accepted", { timeout: 120_000 });
+        if (encrypted) {
+          await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link, strand);
+        } else {
+          await member.page.page.goto("/realms/manage");
+          const join = member.page.page.locator(".realm-invite-links");
+          await join.getByLabel("Paste invitation link after signing in", { exact: true }).fill(link);
+          await join.locator(".realm-invite-link-confirm").click();
+          await expect(join.locator(".realm-invite-link-message")).toContainText("Joined. Membership is accepted", { timeout: 120_000 });
         }
       }
       phase = "authorize";
@@ -86,7 +109,7 @@ for (const encrypted of [false, true]) {
       }
       phase = "collaboration";
       for (const flow of flows) {
-        await flow.page.page.goto(`/chat/${realm}`);
+        await flow.page.page.goto(chat);
         await flow.page.page.reload({ waitUntil: "domcontentloaded" });
         await expect(flow.page.page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible({ timeout: 90_000 });
         await expect(flow.page.page.locator(".connection-status .status-label")).toHaveText(/^Online(?:$|:)/, { timeout: 90_000 });
@@ -115,7 +138,7 @@ for (const encrypted of [false, true]) {
       if (encrypted) {
         // A changed roster must converge to a covered epoch that still sends.
         // Membership count alone does not establish encrypted collaboration.
-        for (const member of [alice, carol]) await member.page.gotoTimelineRealm(realm);
+        for (const member of [alice, carol]) await member.page.gotoTimelineRealm(realm, { strandId: strand });
         phase = "post_leave_send";
         const afterLeave: string[] = [];
         for (const author of [alice, carol]) {
@@ -126,7 +149,7 @@ for (const encrypted of [false, true]) {
           await author.page.sendTimelineMessage(realm, body);
           for (const reader of [alice, carol]) await reader.page.expectTimelineEventVisible(body, 120_000);
         }
-        await bob.page.page.goto(`/chat/${realm}`, { waitUntil: "domcontentloaded" });
+        await bob.page.page.goto(chat, { waitUntil: "domcontentloaded" });
         await expect(bob.page.page.locator(".shell.app")).toBeVisible({ timeout: 90_000 });
         await expect(bob.page.page.locator(".connection-status .status-label")).toHaveText(/^Online(?:$|:)/, { timeout: 90_000 });
         await expect(bob.page.page.locator(".connection-status .sync-cursor")).toContainText("ak:cursor:", { timeout: 90_000 });

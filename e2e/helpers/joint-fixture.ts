@@ -48,7 +48,7 @@ export const test = base.extend<{
     }
   },
   jointRealm: async ({ jointUsers }, use) => {
-    const realmId = await jointUsers.alicePage.createRealm({
+    const realmId = await jointUsers.alicePage.createRealmWithDiscussion({
       title: `joint smoke ${Date.now()}`,
       summary: "cotest joint harness smoke",
       discoverability: "public",

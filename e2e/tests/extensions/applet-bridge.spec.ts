@@ -33,8 +33,8 @@ test.describe("applet bridge", () => {
     const { page: client, user } = flow!;
     try {
       const token = await issueUserSession(request, user);
-      const realm = await client.createRealm({ title: `AC ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
-      const otherRealm = await client.createRealm({ title: `AC other ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
+      const realm = await client.createRealmWithDiscussion({ title: `AC ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
+      const otherRealm = await client.createRealmWithDiscussion({ title: `AC other ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
       const signed = await signPackage(request, requireMockAppletRegistry(), { package_handle: `package:ac:${stamp}`, namespace: `ac.${stamp}`, capabilities: ["ak.applet.bridge_error", "ak.applet.bot.provision"] });
       await verifyHostedAppletIdentity(request, signed);
       const registration_epoch_evidence = (appletRegistrationPayload(signed).manifest as Record<string,unknown>).registration_epoch_evidence;
@@ -154,7 +154,7 @@ test.describe("applet bridge", () => {
       await client.page.screenshot({ path: testInfo.outputPath("applet-audit-recovered.png"), fullPage: true });
       await testInfo.attach("exact-request-recovery", { body: JSON.stringify({ realm, otherRealm, applet_id: installed.applet_id, service_id: installed.service_id, requested_scopes: signed.applet_package.requested_scopes, approved_actions: ["ak.applet.bridge_error"], registration_event_id: installed.registration_event_id, capability_grant_ids: installed.capability_grant_ids, revoke_key: revokeKey, receipt: revoked }, null, 2), contentType: "application/json" });
 
-      const actorRealm = await client.createRealm({ title: `AC actors ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
+      const actorRealm = await client.createRealmWithDiscussion({ title: `AC actors ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
       const actorSigned = await signPackage(request, requireMockAppletRegistry(), {
         package_handle: `package:ac-actors:${stamp}`, namespace: `ac.actors.${stamp}`,
         capabilities: ["ak.applet.bot.provision"],
@@ -410,7 +410,7 @@ test.describe("applet bridge", () => {
     const { page: client, user } = flow!;
     try {
       const token = await issueUserSession(request, user);
-      const realmId = await client.createRealm({ title: `configuration ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
+      const realmId = await client.createRealmWithDiscussion({ title: `configuration ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
       // This package deliberately has no configuration endpoint. A real Station
       // rejection must leave the browser's original intent recoverable.
       const signed = await signPackage(request, requireMockAppletRegistry(), {
@@ -536,7 +536,7 @@ test.describe("applet bridge", () => {
         "ak.profile.applet_bridge.v1",
         "ak.profile.applet_service.v1",
       ]);
-      const realmId = await alicePage.createRealm({
+      const realmId = await alicePage.createRealmWithDiscussion({
         title: `applet-bridge Demo Space ${stamp}`,
         discoverability: "listed",
         historyAccess: "since_join",

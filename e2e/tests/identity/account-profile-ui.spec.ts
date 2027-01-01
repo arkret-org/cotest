@@ -54,7 +54,10 @@ test("@fully-implemented account owner uploads, cold-loads and clears the canoni
     const published = await publishedProfile;
     expect(published.status()).toBe(200);
     expect(published.request().postData() ?? "").toContain("ak.actor_profile.update");
-    await expect(page.page.locator(".settings-avatar-card .settings-avatar-preview").locator("img")).toHaveAttribute("src", /^data:image\//);
+    const preview = page.page.locator(".settings-avatar-card .settings-avatar-preview img");
+    await expect(preview).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => preview.evaluate((image: HTMLImageElement) =>
+      image.complete && image.naturalWidth > 0 && image.naturalHeight > 0), { timeout: 60_000 }).toBe(true);
 
     const restoredProfile = await coldViewer();
     expect(restoredProfile.display_name).toBe(displayName);

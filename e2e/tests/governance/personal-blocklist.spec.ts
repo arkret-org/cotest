@@ -182,7 +182,7 @@ test.describe("personal blocklist", () => {
       expect(observer.user.deviceId).not.toBe(alice.deviceId);
       const carol = uniqueUser("s31-carol");
       const carolToken = await issueUserSession(request, carol);
-      const realmId = await alicePage.createRealm({
+      const realmId = await alicePage.createRealmWithDiscussion({
         title: `S31 Blocklist ${stamp}`,
         discoverability: "listed",
         joinRule: "invite",

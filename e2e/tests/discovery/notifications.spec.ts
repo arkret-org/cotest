@@ -316,7 +316,7 @@ test.describe("notifications", () => {
 
       // The one invitation is a keyboard activation on the creator's page.
       await alicePage.page.bringToFront();
-      const realmId = await alicePage.createRealm({
+      const realmId = await alicePage.createRealmWithDiscussion({
         title: `S23 DND ${stamp}`,
         discoverability: "listed",
         joinRule: "invite",

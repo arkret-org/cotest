@@ -336,7 +336,7 @@ test.describe("joint-inkson smoke @fully-implemented", () => {
     }
 
     try {
-      const realmId = await alicePage.createRealm({
+      const realmId = await alicePage.createRealmWithDiscussion({
         title: `joint invite ${stamp}`,
         summary: "regression for write sync_token cursor poisoning",
         discoverability: "listed",
