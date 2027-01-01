@@ -217,24 +217,18 @@ test.describe("workflow: async daily standup", () => {
       await patPage.page.locator(".chat-input").fill(offlinePost);
       await submitOrdinaryComposerDraft(patPage.page, offlinePost);
 
-      // The optimistic row stays visible but is marked queued-offline, and
-      // the outbox banner surfaces the parked count.
+      // The optimistic row alone owns its queued status.
       const queuedRow = patPage
         .timelineEvent(offlinePost)
         .locator(".message-send-status");
       await expect(queuedRow).toHaveClass(/\bis-queued-offline\b/, {
         timeout: 30_000,
       });
-      const banner = patPage.page.locator(".chat-outbox-banner");
-      await expect(banner).toBeVisible({ timeout: 30_000 });
-      await expect(banner).toContainText(/offline/i);
-      await expect(
-        patPage.page.locator(".chat-outbox-count"),
-      ).toContainText("1", { timeout: 30_000 });
+      await expect(patPage.page.locator(".chat-outbox-banner")).toHaveCount(0);
       await stepShot(patPage.page, testInfo, "offline-A-queued");
 
       // Reconnect: the drain effect flushes the queue; the message settles
-      // (send-status clears) and the banner disappears.
+      // (send-status clears).
       await context.setOffline(false);
       await patPage.waitForTimelineEventSettled(offlinePost);
       await expect(

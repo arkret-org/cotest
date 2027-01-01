@@ -34,30 +34,32 @@ test.describe("offline queue replay", () => {
       await fixture.bobPage.completeRecoveryKeySetupIfPrompted(30_000);
       await expectComposerReadyBeforeDisconnect(fixture.bobPage.page);
       await fixture.bobPage.page.context().setOffline(true);
-      const body = `offline queued replay ${Date.now()}`;
-      await composeMessage(fixture.bobPage, body);
-      await expect(fixture.bobPage.page.locator(".chat-outbox-banner")).toBeVisible({
-        timeout: 30_000,
-      });
-      await expect(
-        fixture.bobPage.page.locator(".chat-outbox-count"),
-      ).toContainText("1", { timeout: 30_000 });
-
-      let serialized = JSON.stringify(
+      const stamp = Date.now();
+      const bodies = [`first offline replay ${stamp}`, `second offline replay ${stamp}`];
+      for (const body of bodies) {
+        await composeMessage(fixture.bobPage, body);
+        await expect(fixture.bobPage.timelineEvent(body).locator(".message-send-status"))
+          .toHaveClass(/\bis-queued-offline\b/, { timeout: 30_000 });
+      }
+      const page = fixture.bobPage.page;
+      await expect(page.locator(".chat-message .message-send-status.is-queued-offline")).toHaveCount(2);
+      await expect(page.locator(".chat-outbox-banner, .chat-outbox-count")).toHaveCount(0);
+      const offline = JSON.stringify(
         await listRealmEventsViaApi(request, fixture.aliceToken, fixture.realmId),
       );
-      expect(serialized).not.toContain(body);
+      for (const body of bodies) expect(offline).not.toContain(body);
 
-      await fixture.bobPage.page.context().setOffline(false);
+      await page.context().setOffline(false);
       await fixture.bobPage.gotoTimelineRealm(fixture.realmId);
-      await fixture.bobPage.waitForTimelineEventSettled(body, 60_000);
-      await expect(fixture.bobPage.page.locator(".chat-outbox-banner")).toHaveCount(0, {
-        timeout: 60_000,
-      });
-      serialized = JSON.stringify(
+      for (const body of bodies) {
+        await fixture.bobPage.waitForTimelineEventSettled(body, 60_000);
+        await expect(fixture.bobPage.timelineEvent(body)).toHaveCount(1);
+      }
+      await expect(page.locator(".chat-outbox-banner, .chat-outbox-count")).toHaveCount(0);
+      const accepted = JSON.stringify(
         await listRealmEventsViaApi(request, fixture.aliceToken, fixture.realmId),
       );
-      expect(serialized).toContain(body);
+      for (const body of bodies) expect(accepted).toContain(body);
     } finally {
       await fixture.bobPage.page.context().setOffline(false).catch(() => undefined);
       await closeFixture(fixture);

@@ -266,7 +266,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
       await bob.page.page.locator(".chat-input").fill(queued);
       await submitOrdinaryComposerDraft(bob.page.page, queued);
       await expect(bob.page.page.locator(".chat-input")).toHaveValue("");
-      await expect(bob.page.page.locator(".chat-outbox-count")).toHaveText("1", { timeout: 60_000 });
+      await expect(bob.page.timelineEvent(queued).locator(".message-send-status.is-queued-offline")).toBeVisible({ timeout: 60_000 });
       await observedDelivery(alice, [alice, carol], realm!, missed);
       await expect(bob.page.page.locator(".chat-message").filter({ hasText: missed })).toHaveCount(0);
       await expect(alice.page.page.locator(".chat-message").filter({ hasText: queued })).toHaveCount(0);
@@ -277,7 +277,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     expect(JSON.stringify(offlineEvent).includes(queued)).toBe(false);
     for (const reader of flows) await expect(reader.page.page.locator(".chat-message").filter({ hasText: queued })).toHaveCount(1, { timeout: 120_000 });
     await bob.page.waitForTimelineEventSettled(queued, 120_000);
-    await expect(bob.page.page.locator(".chat-outbox-count")).toHaveCount(0, { timeout: 120_000 });
+    await expect(bob.page.timelineEvent(queued).locator(".message-send-status")).toHaveCount(0);
     await expect(bob.page.page.locator(".chat-message").filter({ hasText: missed })).toHaveCount(1, { timeout: 120_000 });
     await outage!.disconnect();
     await outage!.reconnect();
@@ -432,7 +432,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
       try {
         writeFileSync(testInfo.outputPath(`relief-ui-${flow.server}.json`), JSON.stringify({
           path: new URL(flow.page.page.url()).pathname,
-          status: await flow.page.page.locator(".chat-status, .chat-compose-status, .write-status, .chat-outbox-count, .chat-message-error").allTextContents(),
+          status: await flow.page.page.locator(".chat-status, .chat-compose-status, .write-status, .message-send-status, .chat-message-error").allTextContents(),
           send_buttons: await flow.page.page.locator(".send-chat-button").evaluateAll(nodes => nodes.map(node => ({ disabled: (node as HTMLButtonElement).disabled }))),
           connection: await flow.page.page.locator(".connection-status .status-label").allTextContents(),
           convergence: await flow.page.page.locator(".connection-status .last-error, .epoch-update-required-banner").allTextContents(),
