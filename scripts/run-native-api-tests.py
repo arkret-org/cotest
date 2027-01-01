@@ -169,6 +169,8 @@ def main() -> int:
     selection_sha256, entries = selection()
     environment = os.environ.copy()
     environment["COTEST_REQUIRE_LIVE_SERVICES"] = "1"
+    # Isolated Stations and their restarts inherit this plus one LISTEN socket.
+    environment["COLAND_DB_POOL_MAX_SIZE"] = "3"
     if args.prepare_tests:
         prepare_tests(args.output_dir, entries, environment)
         return 0

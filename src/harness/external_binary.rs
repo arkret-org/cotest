@@ -569,6 +569,8 @@ pub const FLAGON_SPEC: ExternalBinarySpec = ExternalBinarySpec {
         ),
         ("FLAGON_SERVICE_VERSION_ID", "cotest-directory-version"),
         ("FLAGON_DEVELOPMENT_MODE", "true"),
+        ("FLAGON_DB_POOL_MAX_SIZE", "2"),
+        ("FLAGON_ADMIN_DB_POOL_MAX_SIZE", "2"),
     ],
     extra_args: &[],
     required_env_vars: &["DATABASE_URL"],

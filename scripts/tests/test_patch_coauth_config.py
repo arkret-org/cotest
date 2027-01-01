@@ -27,6 +27,7 @@ class PatchCoauthConfigTests(unittest.TestCase):
             storage_root = root / "media"
             raw.write_text(
                 "database:\n  uri: postgres://placeholder\n"
+                "  max_connections: 10\n  connect_timeout: 7\n"
                 "http:\n  public_base_url: https://placeholder/\n"
                 "  issuer: https://placeholder/\n  listeners:\n"
                 "  - name: web\n    binds:\n    - address: '127.0.0.1:0'\n"
@@ -57,6 +58,8 @@ class PatchCoauthConfigTests(unittest.TestCase):
             with patch("sys.argv", arguments):
                 self.assertEqual(MODULE.main(), 0)
             self.assertEqual(output.read_text(encoding="utf-8"), result)
+            self.assertEqual(result.count("  max_connections:"), 1)
+            self.assertIn("  max_connections: 3\n  connect_timeout: 7\n", result)
             # The runner owns key custody: no config-inline key material, and both
             # KeyStore files are repointed out of the coauth checkout.
             self.assertIn("backend: encrypted_file", result)

@@ -696,9 +696,12 @@ pub fn bootstrap_coauth_config(
         let trimmed = line.trim_start();
         if in_database && trimmed.starts_with("uri:") {
             // database.uri (2-space indent under `database:`)
-            patched.push_str("  uri: ");
+            // Reserve one of four connections for the queue LISTEN session.
+            patched.push_str("  max_connections: 3\n  uri: ");
             patched.push_str(pg_url);
             patched.push('\n');
+            emitted = true;
+        } else if in_database && trimmed.starts_with("max_connections:") {
             emitted = true;
         } else if in_http && trimmed.starts_with("activity_flush_interval_ms:") {
             // The test interval is written adjacent to the required public URL.

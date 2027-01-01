@@ -31,3 +31,17 @@ foreach ($blank in @('', '   ')) {
     if ($unset.Count) { throw 'Absent native PostgreSQL must leave Docker and inherited allocator selection unchanged' }
 }
 Write-Output 'Native API database allocator precedence and application-store separation passed.'
+
+. (Join-Path $PSScriptRoot '../lib/joint-native-postgres.ps1')
+function Invoke-JointPostgresSql { param($Psql, $Url, $Sql) return $freeSlots }
+foreach ($nativeApi in @($true, $false)) {
+    $freeSlots = if ($nativeApi) { 60 } else { 36 }
+    Assert-JointPostgresCapacity $administrative $PSScriptRoot 7 $nativeApi
+    $freeSlots--
+    try {
+        Assert-JointPostgresCapacity $administrative $PSScriptRoot 7 $nativeApi
+        throw 'Insufficient ordinary slots must prevent launch'
+    } catch {
+        if ($_.Exception.Message -notlike 'Insufficient PostgreSQL capacity*') { throw }
+    }
+}

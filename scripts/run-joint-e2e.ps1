@@ -3834,6 +3834,13 @@ try {
         }
         $frozenArgs = " --frozen-tests {0} --tests-sha256 {1}" -f (Quote-PsLiteral $frozenTests), $identity.tests_sha256
     }
+    if ($RunProfile -eq 'joint-full' -and $PostgresAdminUrl) {
+        $instances = [int][bool]$StartFlagon + [int][bool]$DualCoauth
+        if ($willStartDefaultColand) { $instances += $ServerCount }
+        if ($StartCoauth) { $instances += $ServerCount }
+        Assert-JointPostgresCapacity -AdminUrl $PostgresAdminUrl -ToolsDirectory $PostgresToolsDirectory `
+            -Instances $instances -NativeApi $runNativeApiMigrations
+    }
     if ($PreflightOnly) {
         Write-Host "Preflight completed; verified native tools and did not start any services."
         exit 0
@@ -4224,6 +4231,8 @@ try {
         $flagonMetricsBaseUrl = "http://127.0.0.1:$flagonMetricsPort"
         Write-DotEnvFile -Path $flagonConfigPath -Values ([ordered]@{
                 DATABASE_URL = $flagonDb
+                FLAGON_DB_POOL_MAX_SIZE = "2"
+                FLAGON_ADMIN_DB_POOL_MAX_SIZE = "2"
                 FLAGON_PUBLIC_BASE_URL = $FlagonBaseUrl
                 FLAGON_SERVICE_DID = [string]$flagonIdentity.did
                 FLAGON_SERVICE_METHOD_HISTORY_HEAD = [string]$flagonIdentity.method_history_head
@@ -4300,6 +4309,8 @@ try {
             COLAND_BIND = "0.0.0.0:$ColandContainerPort"
             COLAND_PUBLIC_BASE_URL = $BaseUrl
             COLAND_TRUST_DOMAIN = "ak:trust_domain:local.host"
+            # One additional socket is used by the event LISTEN loop.
+            COLAND_DB_POOL_MAX_SIZE = "3"
             COLAND_DEVELOPMENT_MODE = "true"
             COLAND_FIRST_PROVISIONING = "true"
             COLAND_KEYSTORE_BACKEND = "encrypted_file"
@@ -4370,6 +4381,8 @@ try {
             DATABASE_URL = $DatabaseUrl
             COLAND_PUBLIC_BASE_URL = $BaseUrl
             COLAND_TRUST_DOMAIN = "ak:trust_domain:local.host"
+            # One additional socket is used by the event LISTEN loop.
+            COLAND_DB_POOL_MAX_SIZE = "3"
             COLAND_DEVELOPMENT_MODE = "true"
             COLAND_FIRST_PROVISIONING = "true"
             COLAND_KEYSTORE_BACKEND = "encrypted_file"

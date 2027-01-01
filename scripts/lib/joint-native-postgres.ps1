@@ -8,6 +8,29 @@ function Invoke-JointPostgresSql {
     return $output
 }
 
+function Assert-JointPostgresCapacity {
+    param([string]$AdminUrl, [string]$ToolsDirectory, [int]$Instances, [bool]$NativeApi)
+    $psql = if ($ToolsDirectory) { Join-Path $ToolsDirectory $(if ($IsWindows) { 'psql.exe' } else { 'psql' }) } else { (Get-Command psql -ErrorAction Stop).Source }
+    # Count idle sessions too. Do not rely on the runner's superuser privileges.
+    $sql = @'
+SELECT current_setting('max_connections')::int
+     - current_setting('superuser_reserved_connections')::int
+     - coalesce(current_setting('reserved_connections', true)::int, 0)
+     - count(*)
+FROM pg_stat_activity
+WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()
+'@
+    $available = [int]::Parse(((Invoke-JointPostgresSql $psql $AdminUrl $sql) -join '').Trim())
+    # Allow three extra Coland/Coauth pairs for isolated API cases, plus
+    # short-lived administrative, migration and white-box clients.
+    $isolated = if ($NativeApi) { 6 } else { 0 }
+    $required = 4 * ($Instances + $isolated) + 8
+    Write-Host "Joint PostgreSQL connection budget: $required required, $available free ordinary slots"
+    if ($available -lt $required) {
+        throw "Insufficient PostgreSQL capacity for joint-full ($available free, $required required). Run fewer concurrent stacks or use a dedicated test cluster."
+    }
+}
+
 function New-JointNativePostgresDatabase {
     param([string]$AdminUrl, [string]$ToolsDirectory, [string]$NamePrefix, [Parameter(Mandatory=$true)][string]$ExpectedDataDirectory)
     $admin = [Uri]$AdminUrl

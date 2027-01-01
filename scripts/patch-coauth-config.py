@@ -172,11 +172,15 @@ def main() -> int:
     ))
     admin_audience = args.admin_audience or coauth_base.rstrip("/") + "/api/v1"
 
-    src = replace_first_line(
-        src,
-        r"^(\s*uri:).*$",
-        rf"\1 {args.postgres_url}",
+    # The queue worker holds a separate LISTEN session outside the pool.
+    database = re.search(r"^database:\n(?:[ \t].*\n?)+", src, re.MULTILINE)
+    if not database:
+        raise SystemExit("FATAL: missing database settings")
+    settings = re.sub(r"^  max_connections:.*\n?", "", database.group(), flags=re.MULTILINE)
+    settings = replace_first_line(
+        settings, r"^  uri:.*$", f"  uri: {yaml_string(args.postgres_url)}\n  max_connections: 3"
     )
+    src = src[:database.start()] + settings + src[database.end():]
     src = replace_first_line(
         src,
         r"^(\s*public_base_url:).*$",

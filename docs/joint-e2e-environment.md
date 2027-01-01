@@ -40,6 +40,20 @@ data reside on D: without links to another drive. Supply the admin URL, tools
 directory and verified data directory through the variables below. Each runner
 owns only its newly created databases. Use separate PowerShell processes.
 
+Each managed Coland or Coauth process gets three pooled connections and one
+dedicated PostgreSQL LISTEN session. The Coauth replica has its own allowance.
+Optional Flagon uses two query and two audit connections. Rebuild service and
+native test binaries after changing these settings.
+
+With `-PostgresAdminUrl`, joint-full checks free ordinary connection slots
+before launch, excluding reserved slots and existing clients including idle
+sessions. Three Stations with dual Coauth need 28 service slots. Allow 24
+more for up to three isolated Station pairs during native API tests and
+eight for temporary clients such as migrations, probes and cleanup. Budget
+60 slots for an unfiltered stack or shard 1 and 36 for each browser-only
+shard, plus four per optional Flagon on the same cluster. This check is a
+snapshot. Sum the budgets before starting multiple stacks concurrently.
+
 ```powershell
 $common = @("-NoProfile", "-File", "scripts/run-joint-e2e.ps1",
     "-RunProfile", "joint-full", "-ServerCount", "3", "-DualCoauth",
