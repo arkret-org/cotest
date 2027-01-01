@@ -40,6 +40,9 @@ def prepare(temp):
         print(repo, sha, flush=True)
     paths = {"CARGO_TARGET_DIR": local(temp / "cadra-target"),
              "CARGO_HOME": local(temp / "cadra-cargo"), "TEMP": temp, "TMP": temp}
+    paths["CARGO_HOME"].mkdir()
+    (paths["CARGO_HOME"] / "config.toml").write_text(
+        '[profile.test.package.cotest]\ndebug = "line-tables-only"\n', encoding="ascii")
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
         for name, value in paths.items():
             print(f"{name}={value}", file=out)
@@ -97,11 +100,20 @@ def run(temp):
                 data = log.read_text(encoding="utf-8", errors="replace")
                 for marker in ("Station capture enabled", "Single-use Cadra worker registered",
                                "Station accepted Start", "Governor issued scoped subscriber lease",
-                               "Fresh Stop authorized", "Independent Ready producer proof verified",
+                               "RTC_SFU_NO_AVAILABLE_NODE", "RTC_PUBLISHER_CONNECT",
+                               "AudioOverflow", "RTC_RECORDER_FAILURE", "RTC_SUBSCRIBER_CONNECT",
+                               "Cadra closed before", "recorder disconnected", "recorder closed before PCM",
+                               "revoked grant missing", "TimeoutError", "PermissionError", "ConnectionError",
+                               "missing selected tone", "Native LiveKit 1000 Hz",
+                               "Verified 12 ordered RTC permit checks", "LiveKit subscriber captured",
+                               "Supervisor killed before signing", "Killed before Ready signing",
+                               "Station accepted signed upload", "Fresh Stop authorized", "Independent Ready producer proof verified",
                                "test result: ok"):
                     if marker in data:
                         print(log.parent.name, marker)
-                for location in re.findall(r"[\w-]+\.rs:\d+:\d+|cotest::[a-zA-Z_:]*|cotest::[a-zA-Z_:]*|os error \d+|HTTP [45]\d\d", data)[-10:]:
+                pattern = (r"[\w-]+\.rs:\d+:\d+|cotest::[a-zA-Z_:]*|os error \d+|HTTP [45]\d\d"
+                           r'|File "<string>", line \d+|WinError \d+|Errno \d+')
+                for location in dict.fromkeys(re.findall(pattern, data)):
                     print(location)
             raise
         finally:

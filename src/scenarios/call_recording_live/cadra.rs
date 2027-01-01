@@ -444,6 +444,101 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             }
         }
     }
+    let db = station
+        .owned_database_url()
+        .context("owned Station database")?
+        .to_owned();
+    let visible = vec![PlaintextVisibleService::new(
+        source.clone(),
+        arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServiceKind::MediaService,
+        vec![arkret_wire::PlaintextDataClassKind::MediaPlaintext],
+        vec![
+            if transcript {
+                "transcription"
+            } else {
+                "recording"
+            }
+            .into(),
+        ],
+        PlaintextServiceVisibility::PrivatePlaintext,
+    )];
+    let footprint = realm_business_footprint(&db, realm.as_str()).await?;
+    let current: RealmPolicyBundlePayload = serde_json::from_value(
+        footprint["realm_policy_bundle_current_states"][0]["value"].clone(),
+    )?;
+    let policy_revision = current.policy_revision + 1;
+    let mut bundle = current.restate(policy_revision);
+    bundle.media_service_decryption_allowed = Some(true);
+    let base = format!("https://{address}");
+    let descriptor_payload = json!({"value":{"service_id":source,"recording_supported":true,"transcription_supported":transcript,
+        "foci":[{"focus_handle":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",base),"connect_url":base.replace("https:","wss:")} ]}});
+    let policy_original = owner_event(
+        &member,
+        &realm,
+        EventKind::RealmSettingsUpdate,
+        member
+            .client
+            .settings_update_payload(
+                realm.as_str(),
+                json!({
+                    "policy_components":bundle,"media_service":descriptor_payload["value"],
+                    "plaintext_visible_services":visible
+                }),
+            )
+            .await?,
+    )
+    .await
+    .context("publish Realm capture policy, descriptor and visibility atomically")?;
+    let grant = grant_start(&member, &realm, transcript)
+        .await
+        .context("publish recording capability")?;
+    ensure!(grant.event.kind == EventKind::CapabilityGrant);
+    let initiator = GrantId::from_event_id(&grant.event.event_id);
+    eprintln!(
+        "Realm policy, exact service visibility and recording grant committed. No media capture claimed."
+    );
+    let create = owner_event(
+        &member,
+        &realm,
+        EventKind::CallCreate,
+        json!({"initial_state":"ringing"}),
+    )
+    .await?;
+    let call = CallId::from_event_id(&create.event.event_id);
+    let join = owner_event(
+        &member,
+        &realm,
+        EventKind::CallState,
+        json!({"call_id":call,"roster_delta":{"operation":"join","participant":{
+            "actor_id":member.actor,"endpoint":{"kind":"device","device_id":member.device}
+        }}}),
+    )
+    .await?;
+    let scope = ScopeRef::Call {
+        parent_scope: Box::new(ScopeRef::realm(realm.clone())),
+        call_id: call.clone(),
+    };
+    let (mut group, genesis) = genesis(&member, &realm, &scope).await?;
+    let _active=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,"state_transition":{"from":"ringing","to":"active"},"focus":{"call_topology_kind":"sfu","session_focus":"recording-focus"}})).await?;
+    let own = member
+        .client
+        .sdk()
+        .own_station_result_client()?
+        .context("actual issuer host source absent")?;
+    let current = own
+        .snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (realm).clone(),
+        })
+        .await?;
+    let value = mls_current(current.value()?, &scope)?;
+    let key_ref: EncryptedAttachmentKeyRef = serde_json::from_value(
+        json!({"algorithm":"MLS","group_state_ref":value.current_mls_commit_event_ref}),
+    )?;
+    let material = own
+        .self_mls_group_state_material(&material_request(&member, &value, &genesis)?)
+        .await?;
+    // Arm the single-use worker only after policy, membership and MLS setup.
+    // Its registration deadline still covers Start, lease issuance and track selection.
     // Importing native RTC libraries can exceed the registration budget.
     // Warm the isolated recorder before spawning a time-bounded signer.
     let track = if matches!(
@@ -586,10 +681,6 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
     let mut pipe = child.stdin.take().context("Cadra stdin")?;
     writeln!(pipe, "go")?;
     receive(&mut output, "CADRA_WAITING")?;
-    let db = station
-        .owned_database_url()
-        .context("owned Station database")?
-        .to_owned();
     let source_text = source.to_string();
     let database = db.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
@@ -606,95 +697,6 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             "Independent Cadra signed twice, exact transport replay refused, no unauthorized storage"
         );
     }
-    let visible = vec![PlaintextVisibleService::new(
-        source.clone(),
-        arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServiceKind::MediaService,
-        vec![arkret_wire::PlaintextDataClassKind::MediaPlaintext],
-        vec![
-            if transcript {
-                "transcription"
-            } else {
-                "recording"
-            }
-            .into(),
-        ],
-        PlaintextServiceVisibility::PrivatePlaintext,
-    )];
-    let footprint = realm_business_footprint(&db, realm.as_str()).await?;
-    let current: RealmPolicyBundlePayload = serde_json::from_value(
-        footprint["realm_policy_bundle_current_states"][0]["value"].clone(),
-    )?;
-    let policy_revision = current.policy_revision + 1;
-    let mut bundle = current.restate(policy_revision);
-    bundle.media_service_decryption_allowed = Some(true);
-    let base = format!("https://{address}");
-    let descriptor_payload = json!({"value":{"service_id":source,"recording_supported":true,"transcription_supported":transcript,
-        "foci":[{"focus_handle":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",base),"connect_url":base.replace("https:","wss:")} ]}});
-    let policy_original = owner_event(
-        &member,
-        &realm,
-        EventKind::RealmSettingsUpdate,
-        member
-            .client
-            .settings_update_payload(
-                realm.as_str(),
-                json!({
-                    "policy_components":bundle,"media_service":descriptor_payload["value"],
-                    "plaintext_visible_services":visible
-                }),
-            )
-            .await?,
-    )
-    .await
-    .context("publish Realm capture policy, descriptor and visibility atomically")?;
-    let grant = grant_start(&member, &realm, transcript)
-        .await
-        .context("publish recording capability")?;
-    ensure!(grant.event.kind == EventKind::CapabilityGrant);
-    let initiator = GrantId::from_event_id(&grant.event.event_id);
-    eprintln!(
-        "Realm policy, exact service visibility and recording grant committed. No media capture claimed."
-    );
-    let create = owner_event(
-        &member,
-        &realm,
-        EventKind::CallCreate,
-        json!({"initial_state":"ringing"}),
-    )
-    .await?;
-    let call = CallId::from_event_id(&create.event.event_id);
-    let join = owner_event(
-        &member,
-        &realm,
-        EventKind::CallState,
-        json!({"call_id":call,"roster_delta":{"operation":"join","participant":{
-            "actor_id":member.actor,"endpoint":{"kind":"device","device_id":member.device}
-        }}}),
-    )
-    .await?;
-    let scope = ScopeRef::Call {
-        parent_scope: Box::new(ScopeRef::realm(realm.clone())),
-        call_id: call.clone(),
-    };
-    let (mut group, genesis) = genesis(&member, &realm, &scope).await?;
-    let _active=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,"state_transition":{"from":"ringing","to":"active"},"focus":{"call_topology_kind":"sfu","session_focus":"recording-focus"}})).await?;
-    let own = member
-        .client
-        .sdk()
-        .own_station_result_client()?
-        .context("actual issuer host source absent")?;
-    let current = own
-        .snapshot_head(&arkret_wire::StreamRef::Realm {
-            realm_id: (realm).clone(),
-        })
-        .await?;
-    let value = mls_current(current.value()?, &scope)?;
-    let key_ref: EncryptedAttachmentKeyRef = serde_json::from_value(
-        json!({"algorithm":"MLS","group_state_ref":value.current_mls_commit_event_ref}),
-    )?;
-    let material = own
-        .self_mls_group_state_material(&material_request(&member, &value, &genesis)?)
-        .await?;
     let start_payload = CallRecordingStartPayload {
         call_id: call.clone(),
         recording_id: CallRecordingId::new("native-segment-1")?,
@@ -1475,13 +1477,30 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
             receive(&mut output, "CADRA_WAITING")?;
             let live = own.snapshot_head(&stream).await?;
             let snapshot = live.value()?;
-            let expected_head = revocation.as_ref().unwrap_or(&stop);
-            ensure!(
-                snapshot.visible_stream_heads.iter().any(
-                    |h| h.stream_ref == stream && h.commit_id == expected_head.commit.commit_id
-                )
-            );
-            if revocation.is_none() {
+            if let Some(revoke) = &revocation {
+                // Additional Realm commits can follow revocation. Check the
+                // actual grant revision in a snapshot covering the revoke.
+                snapshot.validate_coverage()?;
+                ensure!(
+                    snapshot
+                        .visible_stream_heads
+                        .iter()
+                        .any(|h| h.stream_ref == stream
+                            && (h.stream_position > revoke.commit.stream_position
+                                || (h.stream_position == revoke.commit.stream_position
+                                    && h.commit_id == revoke.commit.commit_id)))
+                );
+                ensure!(snapshot.current_state_entries.iter().any(|row|matches!(row,
+                    CurrentState::Value { selector: CurrentSelector::CapabilityGrant {grant_id}, revision, value, .. }
+                        if grant_id == &initiator && revision.commit_id == revoke.commit.commit_id && value["status"] == "revoked"
+                )), "revoked grant missing from current snapshot");
+            } else {
+                ensure!(
+                    snapshot
+                        .visible_stream_heads
+                        .iter()
+                        .any(|h| h.stream_ref == stream && h.commit_id == stop.commit.commit_id)
+                );
                 require_frozen_stop(
                     snapshot,
                     &start,
