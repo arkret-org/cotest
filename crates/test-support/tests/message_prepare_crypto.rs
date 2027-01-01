@@ -382,9 +382,9 @@ fn event_with_payload(
     kind: arkret_wire::EventKind,
     payload: serde_json::Value,
 ) -> arkret_wire::Event {
+    assert_eq!(scope.require_realm_id().unwrap(), realm);
     serde_json::from_value(serde_json::json!({
         "event_id": event_id,
-        "realm_id": realm,
         "scope_ref": scope,
         "kind": kind,
         "actor_id": ActorId::account(AccountId::new(

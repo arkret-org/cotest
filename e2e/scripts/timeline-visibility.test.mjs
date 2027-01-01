@@ -161,6 +161,8 @@ test("mounted historical rows must be scrolled into the actual clipped feed", as
 
 test("a cold production virtual timeline keeps the requested historical row readable", async () => {
   const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.setContent(`<style>
       .message-list{height:140px;width:500px;overflow:auto;display:flex;flex-direction:column;position:relative}
@@ -182,10 +184,8 @@ test("a cold production virtual timeline keeps the requested historical row read
       };
       list.style.height = `${keys.length * 132}px`;
       render(0, keys.length);
-      let controller;
-      controller = module.mountVirtualTimeline({ feed_id: "feed", follows_latest: true }, window => {
+      const controller = module.mountVirtualTimeline({ feed_id: "feed", follows_latest: true }, window => {
         render(window.start, window.end, window.top);
-        requestAnimationFrame(() => controller.update({ ack: true }));
       });
       controller.update({ generation: 1, keys });
     }, layoutSource);
@@ -196,6 +196,7 @@ test("a cold production virtual timeline keeps the requested historical row read
     assert.equal(await row.count(), 1,
       "the initial all-row mount must not be mistaken for the settled virtual window");
     assert.equal(await intersectsFeed(row, feed), true);
+    assert.deepEqual(errors, [], "virtual timeline must render without page errors");
   } finally { await page.close(); }
 });
 

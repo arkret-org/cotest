@@ -31,7 +31,7 @@ fn agent_interaction_payload_vectors_match_the_closed_sdk_type() {
 fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
     use arkret_models_applet::exact_current_state::{
         ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
-        agent_interaction_from_verified_exact_read,
+        PeerExactCurrentStateReadRequestBody, agent_interaction_from_verified_exact_read,
     };
     use arkret_models_collaboration::agent_interaction::AgentInteractionMode;
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
@@ -65,12 +65,43 @@ fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
     let mut checked = 0;
     for case in cases {
         let schema = case["schema_ref"].as_str().unwrap();
-        let valid = if schema.ends_with("exact_current_state_read_request_body") {
-            serde_json::from_value::<ExactCurrentStateReadRequestBody>(case["instance"].clone())
-                .is_ok()
-        } else {
-            serde_json::from_value::<ExactCurrentStateReadResponseBody>(case["instance"].clone())
-                .is_ok()
+        let definition = schema
+            .strip_prefix("schemas/exact-current-state-read.schema.json#/$defs/")
+            .expect("unexpected exact read schema");
+        let instance = case["instance"].clone();
+        let valid = match definition {
+            "exact_current_state_read_request_body" => {
+                serde_json::from_value::<ExactCurrentStateReadRequestBody>(instance).is_ok()
+            }
+            "peer_exact_current_state_read_request_body" => {
+                serde_json::from_value::<PeerExactCurrentStateReadRequestBody>(instance).is_ok()
+            }
+            "exact_current_state_read_response_body" => {
+                // Redaction views depend on the target family. Deserialization
+                // alone cannot enforce the SDK's selector and revision checks.
+                let selector = instance
+                    .pointer("/current_state/selector")
+                    .unwrap_or(&instance["selector"]);
+                let stream = &instance["effective_stream_head"]["stream_ref"];
+                serde_json::from_value::<ExactCurrentStateReadResponseBody>(instance.clone())
+                    .is_ok_and(|outcome| {
+                        let original = cases
+                            .iter()
+                            .find(|candidate| {
+                                candidate["schema_ref"]
+                                    .as_str()
+                                    .unwrap()
+                                    .ends_with("/exact_current_state_read_request_body")
+                                    && candidate["instance"]["selector"] == *selector
+                                    && candidate["instance"]["stream_ref"] == *stream
+                            })
+                            .expect("decoded response needs a registered request");
+                        let original: ExactCurrentStateReadRequestBody =
+                            serde_json::from_value(original["instance"].clone()).unwrap();
+                        outcome.validate_for_request(&original, 4).is_ok()
+                    })
+            }
+            other => panic!("unmapped exact read definition {other}"),
         };
         assert_eq!(
             valid,
