@@ -40,10 +40,12 @@ test("encrypted send preserves mounted history and Realm navigation", async ({
     const idle: Record<string, number> = {};
     const started = Date.now();
     let phase = "second";
-    const trace: { ms: number, phase: string, path: string, shape: number }[] = [];
+    const trace: { ms: number, phase: string, path: string, shape: number, scan?: string }[] = [];
     const shapes = new Map<string, number>();
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", line => {
+      const stage = line.text().match(/^inkson-read ([a-z-]+)$/);
+      if (stage) trace.push({ ms: Date.now() - started, phase, path: stage[1], shape: -1 });
       if (/account subscription interrupted|Account verification superseded/.test(line.text())) {
         warnings.push(line.text());
       }
@@ -57,7 +59,9 @@ test("encrypted send preserves mounted history and Realm navigation", async ({
         if (["realm-state-snapshots", "streams", "current-state", "events", "committed-events", "signer-keys"].includes(name)) {
           const key = req.postData() ?? path;
           if (!shapes.has(key)) shapes.set(key, shapes.size);
-          trace.push({ ms: Date.now() - started, phase, path: name, shape: shapes.get(key)! });
+          const body = name === "streams" && path.endsWith("/scan") ? req.postDataJSON() : null;
+          const scan = body ? JSON.stringify({ after: body.after_position, before: body.before_position, limit: body.limit }) : undefined;
+          trace.push({ ms: Date.now() - started, phase, path: name, shape: shapes.get(key)!, scan });
         }
       }
     });
