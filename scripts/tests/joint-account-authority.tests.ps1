@@ -12,6 +12,11 @@ if ($parseErrors.Count) { throw "Joint runner has PowerShell parse errors" }
 if ($ast.Extent.Text -match 'Get-DescribedServiceId -BaseUrl \$CoauthBaseUrl') {
     throw "Private Account Authority must not be queried as an independently described Station"
 }
+foreach ($runner in @($ast.Extent.Text, (Get-Content -Raw (Join-Path $PSScriptRoot "../run-native-api-tests.py")))) {
+    if ($runner -notmatch '--ignored[^\r\n]*--test-threads=1[^\r\n]*--nocapture') {
+        throw "Live provisioning must serialize registrations in both direct and frozen runs"
+    }
+}
 $requiredFunctions = @(
     "Quote-PsLiteral", "Write-DotEnvFile", "Get-ContainerHostGatewayIpv4", "Convert-ToContainerReachableUrl",
     "New-StationInternalChannelBindings", "Build-ColandCommand", "Resolve-ManagedColandTlsProxyPeer",

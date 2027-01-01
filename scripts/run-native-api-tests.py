@@ -184,7 +184,8 @@ def main() -> int:
             ledger = args.output_dir / "provisioning.libtest"
             if os.path.lexists(ledger):
                 raise RuntimeError("frozen provisioning requires a fresh ledger")
-            result = subprocess.run([str(binary), "--ignored", "--nocapture", "--logfile", str(ledger)],
+            # Match the live runner: concurrent registrations can exhaust the bounded Coauth pool.
+            result = subprocess.run([str(binary), "--ignored", "--test-threads=1", "--nocapture", "--logfile", str(ledger)],
                                     cwd=SUPPORT, env=environment)
             if result.returncode:
                 return result.returncode

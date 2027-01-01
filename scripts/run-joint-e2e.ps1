@@ -5195,7 +5195,9 @@ try {
         $provisioningLog = Join-Path $jointDir "rust-provisioning-check.log"
         # Keep both native output streams draining independently, as for builds.
         # Capturing merged Cargo output can fill child pipes before Cargo exits.
-        $provisioningCommand = "cargo test --manifest-path {0} -p cotest-test-support --test provisioning_live -- --ignored --nocapture" -f (Quote-PsLiteral (Join-Path $repoRoot "Cargo.toml"))
+        # Registration can hold a transaction while checking out another connection.
+        # Share the three-connection Coauth pool across live cases sequentially.
+        $provisioningCommand = "cargo test --manifest-path {0} -p cotest-test-support --test provisioning_live -- --ignored --test-threads=1 --nocapture" -f (Quote-PsLiteral (Join-Path $repoRoot "Cargo.toml"))
         if ($FrozenJointInputs) {
             $provisioningCommand = "& {0} -B {1} --output-dir {2} --prebuild --provisioning{3}" -f
                 (Quote-PsLiteral $jointPython), (Quote-PsLiteral (Join-Path $PSScriptRoot 'run-native-api-tests.py')),
