@@ -955,6 +955,20 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         } else {
             None
         };
+        let mut revoke = if phase == "lease" {
+            Some(
+                member
+                    .client
+                    .author_event(
+                        realm.as_str(),
+                        EventKind::CapabilityRevoke.as_str(),
+                        json!({"grant_id":initiator,"expected_commit_id":grant.commit.commit_id}),
+                    )
+                    .await?,
+            )
+        } else {
+            None
+        };
         eprintln!("Governor issued scoped subscriber lease at original Start");
         writeln!(
             control,
@@ -1020,6 +1034,9 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                     "MLS update {status} {}",
                     result["detail"]
                 );
+                // Evict on acceptance. A slow verification read must not leave the
+                // subscriber connected until the bounded PCM queue overflows.
+                writeln!(control, "deny")?;
                 let next = mls::accepted_full_view(&member.client, &event_id).await?;
                 fence.with_epoch_install(|| group.install_accepted_commit(&next, &value))?;
                 let next_current = own
@@ -1043,13 +1060,17 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 eprintln!("Installed new MLS epoch; old writer refused at sample {samples}");
             }
             if phase == "lease" && samples > 0 {
-                let revoked_grant = owner_event(
-                    &member,
-                    &realm,
-                    EventKind::CapabilityRevoke,
-                    json!({"grant_id":initiator,"expected_commit_id":grant.commit.commit_id}),
+                let event = revoke.take().context("missing revocation proposal")?;
+                submit_and_expect_commit(
+                    &member.client,
+                    &member.account,
+                    member.device.as_str(),
+                    &event,
                 )
                 .await?;
+                writeln!(control, "deny")?;
+                let revoked_grant =
+                    mls::accepted_full_view(&member.client, &event.event_id).await?;
                 verify_owned_originals(&member, &[&revoked_grant]).await?;
                 revoked = true;
             }
@@ -1061,7 +1082,6 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 .any(|h| h.stream_ref == stream && h.commit_id == start.commit.commit_id);
             if revoked {
                 ensure!(!active);
-                writeln!(control, "deny")?;
                 ensure!(
                     station_lease(&lease_dir, &start, &source).await?.is_null(),
                     "stale source received new lease"
