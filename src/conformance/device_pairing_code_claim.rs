@@ -832,8 +832,19 @@ mod tests {
 
     #[test]
     fn state_labels_stay_canonical() {
-        assert_eq!(PairingState::ReadyForClaim.as_str(), "ready_for_claim");
-        assert_eq!(PairingState::Authorized.as_str(), "authorized");
-        assert_eq!(PairingState::Expired.as_str(), "expired");
+        use arkret_models_kernel::device_pairing::DevicePairingState;
+
+        for (state, label) in [
+            (DevicePairingState::ReadyForClaim, "ready_for_claim"),
+            (DevicePairingState::Authorized, "authorized"),
+            (DevicePairingState::Expired, "expired"),
+        ] {
+            let encoded = serde_json::to_value(state).unwrap();
+            assert_eq!(encoded, label);
+            assert_eq!(
+                serde_json::from_value::<DevicePairingState>(encoded).unwrap(),
+                state
+            );
+        }
     }
 }

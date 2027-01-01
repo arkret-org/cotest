@@ -1,4 +1,6 @@
 use anyhow::{Context, Result, anyhow};
+#[cfg(test)]
+use serde_json::Value;
 
 /// Canonical `event_digest` over an Event envelope without its producer
 /// proof, hashed via the SDK's canonical (sorted-key, integer-number)
