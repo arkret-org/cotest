@@ -196,6 +196,18 @@ the selected tone before sealing and after authorized playback. The full run
 also exercises withdrawal, rekey, revocation and worker timeouts. This isolated
 test room does not grant production recording access or exercise Inkson UI.
 
+For native Windows and Linux recovery, use the same four environment variables
+with absolute local media executable paths and run
+`python -B scripts/run-cadra-upload.py --workspace .. --resume-only` from Cotest.
+Use a disposable PostgreSQL cluster with `max_locks_per_transaction >= 1024`.
+Install Rust, Node, OpenSSL and FFmpeg on the host. The native RTC publisher
+runs without WSL or Chromium. Each host interrupts a worker after the first
+Blob receipt and before Ready signing. A current Stop must allow an identical
+retry and authenticated playback. Revoking the grant before retry must yield
+HTTP 403 and leave the frozen intent intact and the Blob inaccessible.
+The [Cadra Station workflow](https://github.com/arkret-org/cadra/actions/workflows/cadra-resume.yml)
+pins Cotest and selects one set of sibling commits for both hosts.
+
 Without a configured conformance database, the runner starts its isolated Docker
 PostgreSQL. To use an existing native test cluster, pass `-PostgresAdminUrl`,
 `-PostgresDataDirectory`, and optionally `-PostgresToolsDirectory`. The runner

@@ -65,6 +65,11 @@ def run(temp):
     password = secrets.token_hex(24)
     print("::add-mask::" + password, flush=True)
     with tempfile.TemporaryDirectory(dir=temp) as folder:
+        if os.name == "nt":
+            # PostgreSQL drops Administrators membership before opening the
+            # password file. Grant the runner account access explicitly.
+            subprocess.run(["icacls", folder, "/inheritance:r", "/grant:r",
+                            os.environ["USERNAME"] + ":(OI)(CI)F"], check=True)
         cluster = Path(folder) / "data"
         pwfile = Path(folder) / "password"
         pwfile.write_bytes(password.encode("ascii") + b"\n")
@@ -77,7 +82,7 @@ def run(temp):
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         url = f"postgres://{user}:{password}@127.0.0.1:{port}/postgres"
-        env.update(COTEST_COLAND_DATABASE_URL=url, COTEST_COAUTH_DATABASE_URL=url)
+        env.update(RUST_LIB_BACKTRACE="1", COTEST_COLAND_DATABASE_URL=url, COTEST_COAUTH_DATABASE_URL=url)
         options = f"-p {port} -h 127.0.0.1 -c max_locks_per_transaction=1024"
         if os.name != "nt":
             options += " -c unix_socket_directories=''"
@@ -96,7 +101,7 @@ def run(temp):
                                "test result: ok"):
                     if marker in data:
                         print(log.parent.name, marker)
-                for location in re.findall(r"[\w-]+\.rs:\d+:\d+|os error \d+|HTTP [45]\d\d", data)[-10:]:
+                for location in re.findall(r"[\w-]+\.rs:\d+:\d+|cotest::[a-zA-Z_:]*|cotest::[a-zA-Z_:]*|os error \d+|HTTP [45]\d\d", data)[-10:]:
                     print(location)
             raise
         finally:
