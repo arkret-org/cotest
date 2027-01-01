@@ -4019,6 +4019,21 @@ try {
 
     # Start mock services first so coauth/coland configurations can reference them.
     $mocksRoot = Join-Path $repoRoot "e2e\mocks"
+    $jointStunUrl = $null
+    if ($requiresInkson -and ("chrome" -in $playwrightProjects -or "chromium" -in $playwrightProjects) -and
+        ($willStartDefaultColand -or $willStartDockerColand) -and
+        ($RunProfile -ne "joint-smoke" -or $Grep)) {
+        # The browser consumes this address, even when Coland runs in Docker.
+        # Let the OS assign a UDP port and keep its socket owned by this run.
+        $stunCommand = "node " + (Quote-PsLiteral (Join-Path $e2eRoot "scripts/loopback-stun.mjs"))
+        $stunService = Start-ManagedCommand -Name "loopback-stun" -Command $stunCommand -WorkingDirectory $e2eRoot -LogDirectory $serviceLogDir
+        $managedServices.Add($stunService)
+        Wait-LogContains -Path $stunService.Stdout -Pattern "stun:127.0.0.1:" -TimeoutSeconds 15
+        $jointStunUrl = (Get-Content -LiteralPath $stunService.Stdout -Raw).Trim()
+        if ($stunService.Process.HasExited -or $jointStunUrl -cnotmatch '^stun:127\.0\.0\.1:([1-9][0-9]{0,4})$' -or [int]$Matches[1] -gt 65535) {
+            throw "Run-owned STUN Binding service did not publish a valid loopback endpoint"
+        }
+    }
     if ($StartMockEmail) {
         $mockEmailCmd = "`$env:MOCK_EMAIL_PORT='$mockEmailPort'; node " + (Quote-PsLiteral (Join-Path $mocksRoot "mock-email.mjs"))
         $managedServices.Add((Start-ManagedCommand -Name "mock-email" -Command $mockEmailCmd -WorkingDirectory $mocksRoot -LogDirectory $serviceLogDir))
@@ -4327,6 +4342,7 @@ try {
             COLAND_LIVEKIT_API_KEY = "did:web:media.example#media-token"
             COLAND_LIVEKIT_API_SECRET = "joint-e2e-livekit-secret"
         }
+        if ($jointStunUrl) { $map.COLAND_ICE_STUN_URLS = $jointStunUrl }
         # No COLAND_ACCOUNT_AUTHORITY_PUBLIC_KEY_MULTIBASE pin: the managed
         # Account Authority mints its assertion key in its own KeyStore, so the
         # Station discovers it from COLAND_ACCOUNT_AUTHORITY_URL on every start.
@@ -4399,6 +4415,7 @@ try {
             COLAND_LIVEKIT_API_KEY = "did:web:media.example#media-token"
             COLAND_LIVEKIT_API_SECRET = "joint-e2e-livekit-secret"
         }
+        if ($jointStunUrl) { $values.COLAND_ICE_STUN_URLS = $jointStunUrl }
         if ($jointTlsAssets) {
             # The hermetic Station reads trust roots from its explicit config.
             $values.SSL_CERT_FILE = $jointTlsAssets.CaPemPath

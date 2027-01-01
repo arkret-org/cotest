@@ -46,7 +46,11 @@ Check-Rejected { $bad = New-TestContainer; $bad.networks.other = @{}; Assert-Man
 Check-Rejected { $bad = New-TestContainer; $bad.ports['8080/tcp'][0].HostIp = '0.0.0.0'; Assert-ManagedColandTlsProxyContainer -Network $n -Container $bad -ExpectedPeer '172.17.0.1' -HostPort 18080 -ContainerPort 8080 }
 Check-Rejected { $bad = New-TestContainer; $bad.ports['8080/tcp'][0].HostPort = '18081'; Assert-ManagedColandTlsProxyContainer -Network $n -Container $bad -ExpectedPeer '172.17.0.1' -HostPort 18080 -ContainerPort 8080 }
 $source = [IO.File]::ReadAllText($RunnerPath)
-if (-not $source.Contains('if ($jointTlsAssets -and $IsLinux) {')) { throw 'New Docker proxy configuration must be Linux scoped' }
-if ($source.Contains("throw 'Managed Docker TLS proxy peer requires verified Linux")) { throw 'Do not regress non-Linux managed Docker startup' }
+if (-not $source.Contains('. (Join-Path $PSScriptRoot "lib\joint-service-launch.ps1")')) {
+    throw 'Joint runner must load the managed service launcher'
+}
+$launcher = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $RunnerPath) 'lib/joint-service-launch.ps1'))
+if (-not $launcher.Contains('if ($jointTlsAssets -and $IsLinux) {')) { throw 'New Docker proxy configuration must be Linux scoped' }
+if (($source + $launcher).Contains("throw 'Managed Docker TLS proxy peer requires verified Linux")) { throw 'Do not regress non-Linux managed Docker startup' }
 $count++
 Write-Output "PASS $count pure managed TLS proxy topology controls (no Docker/network/product execution)"

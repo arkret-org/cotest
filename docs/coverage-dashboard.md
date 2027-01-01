@@ -12,7 +12,7 @@ This static inventory does not claim runtime verification; use an Arkret Joint P
 | UJ-E - Federation and cross-domain collaboration | 20 | 20 | 100.0% | 0 |
 | UJ-F - Kanban collaboration and concurrent work | 43 | 43 | 100.0% | 0 |
 | UJ-G - Privacy rights, governance, and GDPR | 19 | 19 | 100.0% | 0 |
-| UJ-H - Calls, push, and cross-platform sync | 2 | 2 | 100.0% | 0 |
+| UJ-H - Calls, push, and cross-platform sync | 3 | 3 | 100.0% | 0 |
 
 ## UJ-A - First login and multi-device recovery
 
@@ -107,4 +107,5 @@ This static inventory does not claim runtime verification; use an Arkret Joint P
 
 | spec | mapping | implemented | promised | blocking |
 |---|---|---:|---:|---:|
+| calls/webrtc | domain-fallback | 1 | 1 | 0 |
 | discovery/notifications | domain-fallback | 2 | 2 | 0 |

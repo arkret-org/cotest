@@ -173,14 +173,24 @@ Start-Sleep -Seconds 60
     }
 
     $jointTlsAssets = @{ CaPemPath = "joint-test-ca.pem" }
+    $jointStunUrl = "stun:127.0.0.1:3478"
     Build-ColandCommand @processArguments | Out-Null
     $tlsConfig = Get-Content -LiteralPath $configPath -Raw
+    if ($tlsConfig -notmatch '(?m)^COLAND_ICE_STUN_URLS="stun:127\.0\.0\.1:3478"\r?$' -or
+        (Build-ColandDockerEnvironment @dockerArguments).COLAND_ICE_STUN_URLS -ne $jointStunUrl) {
+        throw "Managed browser ICE discovery must point at the browser host in both runtimes"
+    }
+    $jointStunUrl = $null
     if ($tlsConfig -notmatch '(?m)^SSL_CERT_FILE="joint-test-ca\.pem"\r?$') {
         throw "Hermetic Station startup requires the run-specific CA in the config"
     }
     $jointTlsAssets = $null
     Build-ColandCommand @processArguments | Out-Null
     $bootstrapConfig = Get-Content -LiteralPath $configPath -Raw
+    if ($bootstrapConfig -match "COLAND_ICE_STUN_URLS=" -or
+        (Build-ColandDockerEnvironment @dockerArguments).Contains("COLAND_ICE_STUN_URLS")) {
+        throw "Runs without a STUN service must preserve the empty ICE configuration"
+    }
     if ($bootstrapConfig -match "COLAND_ACCOUNT_AUTHORITY_SERVICE_ID=") {
         throw "Identity bootstrap must not guess an Account Authority identity"
     }
