@@ -4,9 +4,9 @@
 
 ## Live 用例
 
-1. Bob 离线发送消息后，inkson timeline 显示本地 queued-offline 状态，并暴露 outbox banner/count。
-2. 断网期间，该排队消息不会出现在 coland 事件流中。
-3. Bob 恢复联网后，inkson drain outbox，消息发送状态清空，并出现在 coland 事件流中。
+1. Bob 离线连续发送两条消息，每条消息行各自显示排队状态，讨论区顶部没有队列横幅或计数。
+2. 断网期间，两条消息都不会出现在 Coland 事件流中。
+3. Bob 恢复联网后，每条消息的状态分别清空，时间线中各显示一次，并出现在 Coland 事件流中。
 
 ## 不验证
 
