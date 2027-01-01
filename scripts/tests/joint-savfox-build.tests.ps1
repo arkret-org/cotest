@@ -32,9 +32,16 @@ foreach ($selected in @($false, $true)) {
         StationUrl='https://coland-server1.localhost:29553'
         AccountAuthorityUrl='https://coauth-server1.localhost:29553'
     }
-    if ($selected) { $argsForLaunch.TrustedCaFile = 'run-local-ca.pem' }
+    if ($selected) {
+        $argsForLaunch.TrustedCaFile = 'run-local-ca.pem'
+        $argsForLaunch.Binary = 'C:/fixture path/savfox-server.exe'
+    }
     Start-ManagedSavfoxGateway @argsForLaunch | Out-Null
     $launched = $probe.Services[0]
+    $expectedServer = if ($selected) { "& 'C:/fixture path/savfox-server.exe'" } else { "& 'savfox' server" }
+    if (-not $launched.Command.EndsWith("$expectedServer --host 127.0.0.1 --port 3012 --token 'fixture'")) {
+        throw 'Managed Savfox launch must match the selected executable'
+    }
     foreach ($entry in @('COTEST_SAVFOX_STATION_URL', 'COTEST_SAVFOX_ACCOUNT_AUTHORITY_URL')) {
         $base = if ($entry -eq 'COTEST_SAVFOX_STATION_URL') { $argsForLaunch.StationUrl } else { $argsForLaunch.AccountAuthorityUrl }
         if ($launched.Command.Contains("`$env:${entry}='$base';") -ne $selected) {
@@ -96,8 +103,8 @@ __COMMAND__
             if ($steps.Count -ne 1) { throw 'Cargo ran after web build failed' }
         } else {
             if ($steps.Count -ne 2 -or $steps[1].kind -cne 'cargo') { throw 'Expected exactly web then Cargo' }
-            $expected = @('build','--locked','--manifest-path',$savfoxManifest,'-p','savfox-gateway-server','--bin','savfox-gateway','--no-default-features','--features','arkret-conformance')
-            if ($case.windows) { $expected += @('--config','profile.dev.package.savfox-gateway-server.debug=0') }
+            $expected = @('build','--locked','--manifest-path',$savfoxManifest,'-p','savfox-server','--bin','savfox-server','--no-default-features','--features','arkret-conformance')
+            if ($case.windows) { $expected += @('--config','profile.dev.package.savfox-server.debug=0') }
             if ((ConvertTo-Json -InputObject @($steps[1].arguments) -Compress) -cne (ConvertTo-Json -InputObject $expected -Compress)) { throw 'Normal command arguments or narrow Windows override changed' }
         }
         Write-Host "PASS $($case.name) (actual builder and mock process argv/exit)"

@@ -130,7 +130,7 @@ requires_openai_auth = false
         )
         .unwrap();
         let make_sink = || {
-            savfox_gateway_server::NativeRealmBotReplies::from_home(
+            savfox_server::NativeRealmBotReplies::from_home(
                 Arc::new(
                     arkret_bridge_runtime::managed_device::ManagedDeviceRuntime::new(edge.clone())
                         .unwrap(),
@@ -141,7 +141,7 @@ requires_openai_auth = false
             )
         };
         struct CrashBeforeAck {
-            inner: savfox_gateway_server::NativeRealmBotReplies,
+            inner: savfox_server::NativeRealmBotReplies,
             original: std::sync::Mutex<Option<(NativeContentRecipient, NativeContent)>>,
         }
         #[async_trait::async_trait]

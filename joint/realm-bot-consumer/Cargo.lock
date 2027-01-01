@@ -2091,7 +2091,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rustls",
  "salvo",
- "savfox-gateway-server",
+ "savfox-server",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -7991,6 +7991,8 @@ name = "savfox-channel-contract"
 version = "0.3.1"
 dependencies = [
  "anyhow",
+ "arkret-schema",
+ "arkret-wire",
  "async-trait",
  "serde_json",
 ]
@@ -8027,7 +8029,6 @@ dependencies = [
  "reqwest 0.13.5",
  "savfox-channel-contract",
  "savfox-config",
- "savfox-gateway-shared",
  "savfox-http-client",
  "savfox-keyring-store",
  "savfox-utils",
@@ -8198,86 +8199,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
-]
-
-[[package]]
-name = "savfox-gateway-server"
-version = "0.3.1"
-dependencies = [
- "anyhow",
- "arkret",
- "arkret-bridge-runtime",
- "arkret-canonical",
- "arkret-models-collaboration",
- "arkret-models-kernel",
- "arkret-wire",
- "async-trait",
- "base64 0.23.1",
- "bcrypt",
- "clap",
- "dirs",
- "dotenvy",
- "ed25519-dalek",
- "form_urlencoded",
- "futures-util",
- "garth",
- "hex",
- "hmac 0.13.0",
- "image",
- "jiff 1.1.1",
- "lopdf",
- "mime_guess",
- "nix 0.32.0",
- "rand 0.10.3",
- "regex",
- "reqwest 0.13.5",
- "rust-embed",
- "rustls",
- "salvo",
- "savfox-app-server-protocol",
- "savfox-bootstrap",
- "savfox-browser-automation",
- "savfox-channels",
- "savfox-common",
- "savfox-core",
- "savfox-exec-policy",
- "savfox-gateway-shared",
- "savfox-http-client",
- "savfox-keyring-store",
- "savfox-login-oauth",
- "savfox-memory",
- "savfox-model-catalog",
- "savfox-otel",
- "savfox-protocol",
- "savfox-skill-registry",
- "savfox-utils",
- "schemars 1.2.3",
- "serde",
- "serde-saphyr 3.0.0",
- "serde_json",
- "sha2 0.11.1",
- "shlex 2.0.1",
- "sqlx",
- "subtle",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
- "toml 1.1.8+spec-1.1.0",
- "toml_edit",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "savfox-gateway-shared"
-version = "0.3.1"
-dependencies = [
- "arkret-schema",
- "arkret-wire",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -8468,6 +8389,107 @@ dependencies = [
  "tracing",
  "ts-rs",
  "uuid",
+]
+
+[[package]]
+name = "savfox-server"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "arkret",
+ "arkret-bridge-runtime",
+ "arkret-canonical",
+ "arkret-models-collaboration",
+ "arkret-models-kernel",
+ "arkret-wire",
+ "async-trait",
+ "base64 0.23.1",
+ "bcrypt",
+ "clap",
+ "dirs",
+ "dotenvy",
+ "ed25519-dalek",
+ "form_urlencoded",
+ "futures-util",
+ "garth",
+ "hex",
+ "hmac 0.13.0",
+ "image",
+ "jiff 1.1.1",
+ "lopdf",
+ "mime_guess",
+ "nix 0.32.0",
+ "rand 0.10.3",
+ "regex",
+ "reqwest 0.13.5",
+ "rust-embed",
+ "rustls",
+ "salvo",
+ "savfox-app-server-protocol",
+ "savfox-bootstrap",
+ "savfox-browser-automation",
+ "savfox-channel-contract",
+ "savfox-channels",
+ "savfox-common",
+ "savfox-core",
+ "savfox-exec-policy",
+ "savfox-http-client",
+ "savfox-keyring-store",
+ "savfox-login-oauth",
+ "savfox-memory",
+ "savfox-model-catalog",
+ "savfox-otel",
+ "savfox-protocol",
+ "savfox-server-manager",
+ "savfox-server-protocol",
+ "savfox-skill-registry",
+ "savfox-utils",
+ "schemars 1.2.3",
+ "serde",
+ "serde-saphyr 3.0.0",
+ "serde_json",
+ "sha2 0.11.1",
+ "shlex 2.0.1",
+ "sqlx",
+ "subtle",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "toml 1.1.8+spec-1.1.0",
+ "toml_edit",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "savfox-server-manager"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "arkret-canonical",
+ "base64 0.23.1",
+ "dirs",
+ "dunce",
+ "reqwest 0.13.5",
+ "savfox-utils",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows-service",
+]
+
+[[package]]
+name = "savfox-server-protocol"
+version = "0.3.1"
+dependencies = [
+ "savfox-common",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -11100,6 +11122,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a02baed928b12dbc90e3a37d1504af179d275e13427510f6bcded0607c9251a7"
 dependencies = [
  "windows-link 0.101.0",
+]
+
+[[package]]
+name = "windows-service"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "857224b3b211c6f3616921f081ee54721ee3ad2ace2fac6a6337e032f7b4dcf2"
+dependencies = [
+ "bitflags 2.13.2",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

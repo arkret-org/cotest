@@ -74,25 +74,7 @@ uuid = "1.26.0"
 # can also be checked independently while upgrading the consumer checkout.
 [features]
 default = ["savfox"]
-savfox = ["dep:savfox-gateway-server"]
+savfox = ["dep:savfox-server"]
 
 [dependencies]
-savfox-gateway-server = { optional = true, path = "../../../../savfox-ai/savfox/crates/gateway-server", default-features = false, features = ["arkret"] }
-
-# Product consumers use one checked-out protocol and transport type universe.
-[patch."https://github.com/arkret-org/arkret-rust-sdk.git"]
-arkret-canonical = { path = "../../../arkret-rust-sdk/crates/canonical" }
-arkret = { path = "../../../arkret-rust-sdk/crates/sdk" }
-arkret-schema = { path = "../../../arkret-rust-sdk/crates/schema" }
-arkret-crypto = { path = "../../../arkret-rust-sdk/crates/crypto" }
-arkret-models-kernel = { path = "../../../arkret-rust-sdk/crates/models-kernel" }
-arkret-models-collaboration = { path = "../../../arkret-rust-sdk/crates/models-collaboration" }
-arkret-models-crypto = { path = "../../../arkret-rust-sdk/crates/models-crypto" }
-arkret-signatures = { path = "../../../arkret-rust-sdk/crates/signatures" }
-arkret-wire = { path = "../../../arkret-rust-sdk/crates/wire" }
-
-[patch."https://github.com/arkret-org/garth.git"]
-garth = { path = "../../../garth" }
-
-[patch."https://github.com/arkret-org/bridges.git"]
-arkret-bridge-runtime = { path = "../../../bridges/crates/runtime" }
+savfox-server = { optional = true, path = "../../../../savfox-ai/savfox/crates/server", default-features = false, features = ["arkret"] }

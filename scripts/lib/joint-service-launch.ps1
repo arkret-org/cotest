@@ -37,9 +37,11 @@ function Start-ManagedSavfoxGateway {
     } else {
         "Remove-Item Env:COTEST_SAVFOX_STATION_URL,Env:COTEST_SAVFOX_ACCOUNT_AUTHORITY_URL -ErrorAction SilentlyContinue; "
     }
+    # The standalone server parses these options directly. The CLI needs its server subcommand.
+    $subcommand = if ([IO.Path]::GetFileNameWithoutExtension($Binary) -eq 'savfox') { ' server' } else { '' }
     $command = $caPrefix + $noProxyPrefix + $nativeOwnerPrefix + $stationPrefix + ((
-            "`$env:SAVFOX_HOME={0}; `$env:RUST_LOG='info'; & {1} gateway --host 127.0.0.1 --port {2} --token {3}"
-        ) -f (Quote-PsLiteral $Probe.Home), (Quote-PsLiteral $Binary), $Probe.Port, (Quote-PsLiteral $Probe.Token))
+            "`$env:SAVFOX_HOME={0}; `$env:RUST_LOG='info'; & {1}{4} --host 127.0.0.1 --port {2} --token {3}"
+        ) -f (Quote-PsLiteral $Probe.Home), (Quote-PsLiteral $Binary), $Probe.Port, (Quote-PsLiteral $Probe.Token), $subcommand)
     $service = Start-ManagedCommand `
         -Name $Probe.Name `
         -Command $command `

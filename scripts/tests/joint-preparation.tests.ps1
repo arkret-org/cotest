@@ -19,6 +19,11 @@ $activeBuilds = [Collections.Generic.List[object]]::new()
 $PreparationConcurrency = 2
 try {
     $bundle = Get-JointSavfoxBundle $dir
+    if ($bundle.ArtifactRoot -ne (Join-Path $dir 'crates/server/static') -or
+        'wasm/savfox_ui.js' -cnotin $bundle.RequiredArtifactPaths -or
+        'wasm/savfox_ui_bg.wasm' -cnotin $bundle.RequiredArtifactPaths) {
+        throw 'The build stamp must cover the published Savfox UI bundle'
+    }
     foreach ($file in $bundle.RequiredArtifactPaths) {
         $path = Join-Path $bundle.ArtifactRoot $file
         $null = New-Item -ItemType File -Path $path -Force
@@ -44,7 +49,7 @@ try {
         if (Test-FixtureFreshness) { throw 'Changed artifact passed' }
         Set-Content $path $before -NoNewline
     }
-    Remove-Item -LiteralPath (Join-Path $bundle.ArtifactRoot 'wasm/savfox_gateway_glory_bg.wasm')
+    Remove-Item -LiteralPath (Join-Path $bundle.ArtifactRoot 'wasm/savfox_ui_bg.wasm')
     if (Test-FixtureFreshness) { throw 'Missing WASM passed' }
 
     $work = Join-Path $dir 'other'

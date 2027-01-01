@@ -3,10 +3,10 @@ function Get-JointSavfoxBundle {
     # The executable has its own SHA-256. Bind its separately published Glory
     # directory to the same stamp, without writing metadata into served assets.
     @{
-        ArtifactRoot = Join-Path $Root "crates/gateway-server/static"
+        ArtifactRoot = Join-Path $Root "crates/server/static"
         BundleEntry = "index.html"
         RequiredArtifactPaths = @("index.html", "assets/main.css", "assets/sapid.css",
-            "wasm/savfox_gateway_glory.js", "wasm/savfox_gateway_glory_bg.wasm")
+            "wasm/savfox_ui.js", "wasm/savfox_ui_bg.wasm")
     }
 }
 

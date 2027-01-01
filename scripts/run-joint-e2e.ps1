@@ -221,8 +221,8 @@ function Get-JointSavfoxBuildCommand {
     )
     # The Windows gateway link does not need a multi-gigabyte development
     # PDB. Keep the ordinary dev profile and every runtime/assertion setting.
-    $debugOverride = if ($WindowsPlatform) { " --config 'profile.dev.package.savfox-gateway-server.debug=0'" } else { "" }
-    return ("& {0} -NoProfile -File {1} -Force; if (`$LASTEXITCODE -ne 0) {{ exit `$LASTEXITCODE }}; cargo build --locked --manifest-path {2} -p savfox-gateway-server --bin savfox-gateway --no-default-features --features arkret-conformance{3}" -f `
+    $debugOverride = if ($WindowsPlatform) { " --config 'profile.dev.package.savfox-server.debug=0'" } else { "" }
+    return ("& {0} -NoProfile -File {1} -Force; if (`$LASTEXITCODE -ne 0) {{ exit `$LASTEXITCODE }}; cargo build --locked --manifest-path {2} -p savfox-server --bin savfox-server --no-default-features --features arkret-conformance{3}" -f `
         (Quote-PsLiteral $PowerShellPath), (Quote-PsLiteral $WebBuildPath), (Quote-PsLiteral $ManifestPath), $debugOverride)
 }
 
@@ -3604,7 +3604,7 @@ try {
 
         if (-not $SkipBuild -and $StartSavfox -and -not $SavfoxBin -and -not $env:SAVFOX_BIN) {
             $savfoxTargetDirectory = Get-CargoTargetDirectory -RepositoryRoot $SavfoxRoot
-            $defaultSavfoxBinary = Join-Path $savfoxTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "savfox-gateway"))
+            $defaultSavfoxBinary = Join-Path $savfoxTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "savfox-server"))
             $savfoxRoots = @($SavfoxRoot, (Join-Path $workspaceRoot "arkret-rust-sdk"), (Join-Path $workspaceRoot "garth"), (Join-Path $workspaceRoot "bridges"))
             $savfoxWeb = Get-JointSavfoxBundle -Root $SavfoxRoot
             $savfoxFreshness = Get-ArtifactFreshness -ArtifactPath $defaultSavfoxBinary -RepositoryRoots $savfoxRoots @savfoxWeb
@@ -3784,7 +3784,7 @@ try {
             coland = Join-Path $colandTargetDirectory ("debug/" + (Get-NativeExecutableName 'coland'))
             'coland-keystore-snapshot' = Join-Path $colandTargetDirectory ("debug/" + (Get-NativeExecutableName 'coland-keystore-snapshot'))
             coauth = Join-Path $coauthTargetDirectory ("debug/" + (Get-NativeExecutableName 'coauth'))
-            'savfox-gateway' = Join-Path $savfoxTarget ("debug/" + (Get-NativeExecutableName 'savfox-gateway'))
+            'savfox-server' = Join-Path $savfoxTarget ("debug/" + (Get-NativeExecutableName 'savfox-server'))
         }
         $coauthRuntime = Join-Path $workspaceRoot 'coauth'
         if ($FrozenJointInputs) {
@@ -3813,7 +3813,7 @@ try {
             }
             $ColandBin = $managedBinaries.coland
             $CoauthBin = $managedBinaries.coauth
-            $SavfoxBin = $managedBinaries['savfox-gateway']
+            $SavfoxBin = $managedBinaries['savfox-server']
         }
         $managedBinaries['cotest-wire'] = $env:COTEST_WIRE_BIN
         $managedBinaries['cotest-provision'] = $runtimeProvisionBinary
@@ -4253,7 +4253,7 @@ try {
             $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:SAVFOX_BIN)
         } else {
             $savfoxTargetDirectory = Get-CargoTargetDirectory -RepositoryRoot $SavfoxRoot
-            Join-Path $savfoxTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "savfox-gateway"))
+            Join-Path $savfoxTargetDirectory ("debug/" + (Get-NativeExecutableName -Name "savfox-server"))
         }
         if (-not (Test-Path -LiteralPath $savfoxBinary -PathType Leaf)) {
             throw "Savfox binary not found: $savfoxBinary"

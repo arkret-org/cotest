@@ -133,4 +133,10 @@ runs:
             if actual != expected or dirty:
                 raise SystemExit(f'native source mismatch: {name}')
             print(f'native source {name}={actual}')
+        # Savfox's sibling path dependencies must resolve to the verified checkouts.
+        siblings = workspace.parent / 'arkret-org'
+        if not siblings.exists() and not siblings.is_symlink():
+            siblings.symlink_to(workspace, target_is_directory=True)
+        if siblings.resolve(strict=True) != workspace.resolve(strict=True):
+            raise SystemExit('Savfox sibling checkout does not match the verified native workspace')
         PY

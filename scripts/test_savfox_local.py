@@ -1,7 +1,7 @@
 """Exercise Savfox's Arkret adapters with the current sibling worktrees.
 
 Run from the normal Cargo environment. Only the disposable copy resolves the
-three Arkret Git sources as local packages. The original lock and all other
+three Arkret sources as absolute local paths. The original lock and all other
 source selections (including the browser UI) stay untouched.
 """
 
@@ -33,9 +33,23 @@ def local_manifest(text: str, packages: dict[str, Path]) -> str:
     )
 
     def resolve(match: re.Match) -> str:
-        path = packages[match["name"]].as_posix()
-        return match["prefix"] + "path = " + json.dumps(path, ensure_ascii=False)
+        name = match["name"]
+        if name not in packages:
+            raise ValueError(f"unknown Arkret package in Savfox manifest: {name}")
+        path = packages[name]
+        if match.groupdict().get("path") and (ROOT / match["path"]).resolve() != path.resolve():
+            raise ValueError(f"Savfox sibling path does not match {name}")
+        return match["prefix"] + "path = " + json.dumps(path.as_posix(), ensure_ascii=False)
 
+    # The temporary directory has no sibling workspace. Rebase only verified
+    # Arkret paths and preserve Savfox's internal workspace-relative imports.
+    text = re.sub(
+        r'^(?P<prefix>(?P<name>[\w-]+)\s*=\s*\{[^\n]*?)'
+        r'path\s*=\s*"\.\./\.\./arkret-org/(?P<path>[^"]+)"',
+        resolve, text, flags=re.MULTILINE,
+    )
+    if "../../arkret-org/" in text:
+        raise ValueError("unexpected Arkret sibling path in Savfox manifest")
     text = re.sub(
         r'^(?P<prefix>(?P<name>[\w-]+)\s*=\s*\{[^\n]*?)'
         r'git\s*=\s*"https://github\.com/arkret-org/(?:arkret-rust-sdk|garth|bridges)\.git",'
@@ -68,7 +82,7 @@ def run(savfox: Path, offline: bool) -> None:
                 shutil.copy2(source, dest)
         manifest = stage / "Cargo.toml"
         manifest.write_text(local_manifest(manifest.read_text("utf-8"), packages), "utf-8")
-        for package in ("savfox-channels", "savfox-gateway-server"):
+        for package in ("savfox-channels", "savfox-server"):
             command = [
                 "cargo", "test", "--target-dir", target, "-p", package,
                 "--lib", "--no-default-features", "--features", "arkret",

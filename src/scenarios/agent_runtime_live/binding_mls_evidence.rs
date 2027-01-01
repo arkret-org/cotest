@@ -40,10 +40,7 @@ impl Gateway {
             .env("NO_PROXY", &no_proxy)
             .env("no_proxy", no_proxy)
             .env_remove("SAVFOX_ARKRET_NATIVE_OWNER_HOME")
-            .env(
-                "RUST_LOG",
-                "savfox_gateway_server=info,savfox_channels=info",
-            )
+            .env("RUST_LOG", "savfox_server=info,savfox_channels=info")
             .stdin(Stdio::null())
             .stdout(file.try_clone()?)
             .stderr(file);
@@ -361,7 +358,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         && leaf.endpoint == recipient_endpoint
         && leaf.signature_key == claim.public_key.key));
     println!(
-        "[savfox-mls-recipient] host=arkret_gateway_conformance gateway_entrypoint=savfox_gateway_server::run_main first_native_pairing=1 controller_claim={} savfox_consumed_package={} installed_commit={} reopened_epoch=1 verified_leaves=2",
+        "[savfox-mls-recipient] host=arkret_gateway_conformance gateway_entrypoint=savfox_server::run_main first_native_pairing=1 controller_claim={} savfox_consumed_package={} installed_commit={} reopened_epoch=1 verified_leaves=2",
         claim_id, package, event
     );
     Ok(())

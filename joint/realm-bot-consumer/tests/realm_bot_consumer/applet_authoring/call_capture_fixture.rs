@@ -371,12 +371,18 @@ async fn registered_call_capture_scenario(pool: PgPool, scenario: CaptureScenari
         "scope_ref":scope, "call_id":call, "recording_id":"segment-1",
         "focus_handle":"capture-focus", "media_service_id":package.service_id,
         "recording_start_event_id":start.event_id,
-    })).unwrap();
+    }))
+    .unwrap();
     let key = arkret_mls::derive_rtc_recording_key(&recording_group, &context).unwrap();
     let mut encoder = arkret_crypto::call_recording::RecordingStreamEncoder::fresh(
-        key.as_slice().try_into().unwrap(), context, recording_key_ref.clone(), 1024,
-        "audio/ogg".into(), arkret_canonical::DigestSuite::Sha256,
-    ).unwrap();
+        key.as_slice().try_into().unwrap(),
+        context,
+        recording_key_ref.clone(),
+        1024,
+        "audio/ogg".into(),
+        arkret_canonical::DigestSuite::Sha256,
+    )
+    .unwrap();
     let mut ciphertext = Vec::new();
     let mut collect = |segment: &[u8]| {
         ciphertext.extend_from_slice(segment);

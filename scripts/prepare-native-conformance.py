@@ -39,10 +39,10 @@ def prepare(repo, output, *, sdk, binding, gateway=False, savfox_manifest=None):
                         ["-p", "savfox-channels", "--no-default-features", "--features", "arkret"]))
     if gateway and not os.environ.get("COTEST_SAVFOX_GATEWAY"):
         targets.append(("COTEST_SAVFOX_GATEWAY", "gateway", "savfox", "bin",
-                        ["-p", "savfox-cli", "--features", "savfox-gateway-server/arkret"]))
+                        ["-p", "savfox-cli", "--features", "arkret"]))
     if gateway and not os.environ.get("COTEST_SAVFOX_MLS_GATEWAY_HOST"):
         targets.append(("COTEST_SAVFOX_MLS_GATEWAY_HOST", "mls-gateway-host", "arkret_gateway_conformance", "example",
-                        ["-p", "savfox-gateway-server", "--features", "arkret-conformance"]))
+                        ["-p", "savfox-server", "--features", "arkret-conformance"]))
     for variable, label, name, kind, arguments in targets:
         metadata = output / f"{label}-metadata.json"
         messages = output / f"{label}-build.jsonl"
