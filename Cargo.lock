@@ -2789,6 +2789,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "chime",
+ "coland-domain",
  "cotest",
  "ed25519-dalek",
  "futures-util",

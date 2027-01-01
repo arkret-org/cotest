@@ -434,19 +434,20 @@ pub(super) async fn race_join(fixture: &Fixture, join: &Event, issuer: &arkret_w
         }),
     };
 
-    let refused = async |req: &CallMediaTokenExchangeRequestBody| {
+    let refused = async |req: &CallMediaTokenExchangeRequestBody, reason: &str| {
         let before = footprint(fixture).await;
         let err = store
             .check_call_media_release(req, issuer)
             .await
             .unwrap_err();
-        assert!(
-            err.to_string().contains("first-leg creator bootstrap"),
-            "unexpected gate: {err}"
-        );
+        assert!(err.to_string().contains(reason), "unexpected gate: {err}");
         assert_eq!(before, footprint(fixture).await);
     };
-    refused(&request).await;
+    refused(
+        &request,
+        arkret_wire::ReasonCode::MLS_GOVERNANCE_BINDING_STALE,
+    )
+    .await;
     request.endpoint = arkret_wire::EndpointId::Device {
         device_id: fixture.pcr.history.founding_device_id.clone(),
     };
@@ -490,7 +491,7 @@ pub(super) async fn race_join(fixture: &Fixture, join: &Event, issuer: &arkret_w
         kind: CallRefreshJoinKind::Refresh,
         participant_id: format!("ak:rtc_participant:{}", uuid::Uuid::now_v7()),
     });
-    refused(&request).await;
+    refused(&request, arkret_wire::ErrorCode::FAILED_PRECONDITION).await;
     let mut other = join.clone();
     other.payload.get_mut("roster_delta").unwrap()["participant"]["media"] =
         json!({"audio_enabled":true,"video_enabled":false,"screen_share_enabled":false});
@@ -534,7 +535,11 @@ pub(super) async fn race_join(fixture: &Fixture, join: &Event, issuer: &arkret_w
         .bind::<Text,_>(join.payload["call_id"].as_str().unwrap()).get_result::<Current>(&mut *conn).await.unwrap();
     assert_eq!(row.value, json!(1));
     drop(conn);
-    refused(&voluntary).await;
+    refused(
+        &voluntary,
+        arkret_wire::ReasonCode::MLS_GOVERNANCE_BINDING_STALE,
+    )
+    .await;
 }
 
 pub(super) async fn sibling_key(fixture: &Fixture, start: &Event) -> EncryptedAttachmentKeyRef {

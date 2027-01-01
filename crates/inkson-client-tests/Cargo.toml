@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 arkret-server.workspace = true
 arkret-models-kernel = { workspace = true }
+coland-domain.workspace = true
 cotest = { path = "../.." }
 anyhow = { workspace = true }
 arkret = { workspace = true }

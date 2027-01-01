@@ -6,7 +6,8 @@ use cotest_inkson_client_tests::conformance::{
 #[test]
 fn webrtc_media_plaintext_named_suite_returns_one_result_per_case() -> Result<()> {
     let execution = run_webrtc_media_plaintext_suite()?;
-    assert_eq!(execution.cases.len(), 5);
+    assert_eq!(execution.cases.len(), 6);
+    assert!(execution.cases[5].assertions >= 21);
     Ok(())
 }
 

@@ -5,6 +5,8 @@
 //! MLS-exporter-backed frame-key publication point; this is not a fixture
 //! reference implementation.
 
+mod scope_matrix;
+
 use std::cell::Cell;
 
 use anyhow::{Result, anyhow, ensure};
@@ -84,8 +86,8 @@ pub fn run_webrtc_media_plaintext_suite() -> Result<SuiteExecutionResult> {
     );
     let cases = value_array(required_field(&fixture, "cases")?, "cases")?;
     ensure!(
-        cases.len() == 5,
-        "WebRTC plaintext-media suite must have five cases"
+        cases.len() == 6,
+        "WebRTC plaintext-media suite must have six cases"
     );
 
     let exporter = CountingExporter::new();
@@ -151,24 +153,21 @@ pub fn run_webrtc_media_plaintext_suite() -> Result<SuiteExecutionResult> {
         "accept",
         None,
     )?;
-    let authorized = media_join_request(true, true, true)?;
-    let permit = authorize_media_join(&authorized).map_err(|error| anyhow!(error.as_wire()))?;
-    let key = permit
-        .publish_frame_key(
-            &exporter,
-            PARTICIPANT_ID,
-            &arkret_wire::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000047")?,
-        )
-        .map_err(|error| anyhow!(error.as_wire()))?;
-    ensure!(
-        key.len() == 32,
-        "authorized media frame key is not 32 bytes"
-    );
+    publish_key(&exporter)?;
     ensure!(
         exporter.calls() == 1,
         "authorized join did not publish exactly one media key"
     );
     results.push(case_result(&cases[4], 3)?);
+
+    assert_case_contract(
+        &cases[5],
+        "independent_parent_and_call_mls_bootstrap_media_and_capture_matrix",
+        "accept",
+        None,
+    )?;
+    let assertions = scope_matrix::execute(&fixture, &cases[5])?;
+    results.push(case_result(&cases[5], assertions)?);
 
     let execution = SuiteExecutionResult {
         entrypoint: WEBRTC_MEDIA_PLAINTEXT_ENTRYPOINT,
@@ -177,6 +176,23 @@ pub fn run_webrtc_media_plaintext_suite() -> Result<SuiteExecutionResult> {
     };
     execution.assert_complete_against(&fixture)?;
     Ok(execution)
+}
+
+fn publish_key(exporter: &CountingExporter) -> Result<()> {
+    let authorized = media_join_request(true, true, true)?;
+    let permit = authorize_media_join(&authorized).map_err(|error| anyhow!(error.as_wire()))?;
+    let key = permit
+        .publish_frame_key(
+            exporter,
+            PARTICIPANT_ID,
+            &arkret_wire::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000047")?,
+        )
+        .map_err(|error| anyhow!(error.as_wire()))?;
+    ensure!(
+        key.len() == 32,
+        "authorized media frame key is not 32 bytes"
+    );
+    Ok(())
 }
 
 fn assert_rejection(
