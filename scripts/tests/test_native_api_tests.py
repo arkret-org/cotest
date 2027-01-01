@@ -13,6 +13,16 @@ spec.loader.exec_module(runner)
 
 
 class NativeMigrationsTests(unittest.TestCase):
+    def test_prebuild_limits_windows_jobs_without_overriding_the_caller(self):
+        for platform, jobs, expected in [("win32", None, "2"), ("win32", "1", "1"), ("linux", None, None)]:
+            with self.subTest(platform=platform, jobs=jobs), patch.object(sys, "platform", platform), \
+                    patch.object(runner.subprocess, "check_output", side_effect=OSError("stop before build")) as cargo:
+                env = {"CARGO_BUILD_JOBS": jobs} if jobs else {}
+                with self.assertRaisesRegex(OSError, "stop before build"):
+                    runner.prebuild([{"target": "sample"}], env)
+                self.assertEqual(cargo.call_args.kwargs["env"].get("CARGO_BUILD_JOBS"), expected)
+                self.assertEqual(env.get("CARGO_BUILD_JOBS"), jobs)
+
     def test_isolated_test_uses_native_tls_without_replacing_canonical_trust(self):
         isolated = {"target": "api_mls_migrations", "symbol": "receipt", "environment": "isolated_station"}
         self.assertIn("run-native-rust-tests.py", runner.command_for(isolated)[1])

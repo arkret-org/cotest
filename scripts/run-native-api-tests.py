@@ -34,6 +34,10 @@ def binary_digest(binary):
 
 
 def prebuild(entries, environment, package_root=ROOT):
+    # Linking several MSVC debug binaries can exhaust Windows commit even
+    # with free physical memory. Respect the caller's explicit Cargo budget.
+    if sys.platform == "win32" and "CARGO_BUILD_JOBS" not in environment:
+        environment = {**environment, "CARGO_BUILD_JOBS": "2"}
     targets = sorted({entry["target"] for entry in entries})
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=ROOT, env=environment))
