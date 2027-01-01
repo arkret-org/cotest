@@ -6,6 +6,18 @@ $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot '../run-joint-e2e.ps1'), [ref]$tokens, [ref]$errors)
 if ($errors) { throw $errors[0] }
+$parameter = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'PreparationConcurrency' }
+if ($parameter.DefaultValue.Value -ne 0) { throw 'Preparation concurrency must default to automatic' }
+foreach ($case in @(
+    # Total GiB, available GiB, logical processors, expected slots.
+    (16, 15, 16, 1), (23.8, 20, 16, 2), (31.8, 16, 8, 3),
+    (64, 15, 16, 2), (64, 11, 16, 1), (64, 0, 16, 1),
+    (64, 40, 2, 1), (64, 40, 6, 2), (80, 47, 28, 3)
+)) {
+    if ((Get-JointBuildCapacity $case[0] $case[1] $case[2]) -ne $case[3]) {
+        throw "Unexpected build capacity for $case"
+    }
+}
 foreach ($name in 'Start-ManagedCommand','Get-ArtifactFreshness') {
     $definition = $ast.Find({param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -60,6 +72,28 @@ try {
     $third = Start-ManagedCommand prepare-third 'exit 0' $work $dir -PreparationTarget A
     if (-not $first.Process.HasExited -or -not $second.Process.HasExited) { throw 'Shared target or workspace raced' }
     Wait-JointBuildSlot -Active $activeBuilds -Drain
+    & {
+        # Keep two jobs active across probes, independent of child startup speed.
+        $busy = [Collections.Generic.List[object]]::new()
+        foreach ($key in 'A','B') {
+            $busy.Add([pscustomobject]@{ Target=$key; Workspace=$key; Process=@{ HasExited=$false } })
+        }
+        $memory = [Collections.Generic.Queue[int]]::new()
+        foreach ($sample in 8, 14, 24) { $memory.Enqueue($sample) }
+        function Get-JointBuildResources {
+            @{ TotalGiB = 32; AvailableGiB = $memory.Dequeue(); Processors = 8 }
+        }
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        function Start-Sleep([int]$Milliseconds) {
+            if ([DateTime]::UtcNow -gt $deadline) { throw 'Timed out waiting for automatic admission' }
+            Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds
+        }
+        Wait-JointBuildSlot -Active $busy -Target C -Workspace C -Limit 0
+        if ($memory.Count -or $busy.Count -ne 2) { throw 'Expected to admit a third job only after memory recovered' }
+        # An explicit override must not query the exhausted resource fixture.
+        Wait-JointBuildSlot -Active $busy -Target C -Workspace C -Limit 3
+    }
+    $PreparationConcurrency = 1
     $bad = Start-ManagedCommand prepare-bad 'exit 17' $work $dir -PreparationTarget B
     $rejected = $false
     try { Wait-JointBuildSlot -Active $activeBuilds -Drain }

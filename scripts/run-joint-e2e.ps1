@@ -155,7 +155,8 @@ param(
     [switch]$ContinueAfterNativeFailure,
     # Opt-in A/B experiment. Keep the exact ignored selection and isolated TLS wrapper.
     [switch]$PrebuildNativeApi = $true,
-    [ValidateRange(1, 3)][int]$PreparationConcurrency = 1,
+    # Zero selects resource-aware admission. Positive values are fixed limits.
+    [ValidateRange(0, 3)][int]$PreparationConcurrency = 0,
     [string]$NativeToolsEnvironmentFile,
     [switch]$RunnerSelfTest,
     [ValidateRange(1, 32)]

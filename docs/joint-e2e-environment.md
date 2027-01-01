@@ -105,9 +105,26 @@ standalone JUnit files. The planner balances whole files using median passing
 durations, including zero-valued samples. Use histories with matching worker
 counts. Serial runner directories include fixed phase costs and the native
 work on shard 1. Parallel and standalone histories describe worker effort only.
-Without history, the planner balances case counts. Preparation concurrency
-defaults to one. Use `-PreparationConcurrency 2` or `3` only on machines that
-can support concurrent linkers. Tasks sharing a workspace or target stay serial.
+Without history, the planner balances case counts.
+
+### Build preparation
+
+The runner defaults to `-PreparationConcurrency 0` (automatic). Before starting
+an independent build it selects the highest row whose requirements all hold.
+The total memory thresholds allow for hardware reservations on 24 and 32 GiB
+machines. The runner logs the selected limit and resource readings.
+
+| Concurrent builds | Total memory | Available memory | Logical CPUs |
+| --- | --- | --- | --- |
+| 3 | 31 GiB | 16 GiB | 8 |
+| 2 | 23 GiB | 12 GiB | 4 |
+| 1 | Fallback, including unavailable memory readings | Any | Any |
+
+While waiting for capacity the runner samples memory every two seconds.
+Lower limits delay new work and leave running builds alone. Use an explicit
+`-PreparationConcurrency 1`, `2` or `3` to bypass automatic sizing. Builds sharing
+a workspace or target always run serially. This setting leaves Cargo's internal
+job count and Playwright worker count unchanged.
 
 ## Local topology
 
