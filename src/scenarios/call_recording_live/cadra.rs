@@ -908,6 +908,53 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
         let mut lease = lease.context("missing lease")?;
         lease["samples"] = json!(capture_samples);
         let mut observed_track = None;
+        // Prepare the proposal before PCM starts. The Station still commits it
+        // only after live samples arrive. Local MLS work must not exhaust the
+        // bounded recorder queue while the governor withholds a permit.
+        let mut rekey = if phase == "rekey" {
+            let binding = MlsGovernanceBindingPayload::new(
+                scope.clone(),
+                Some(genesis.event.event_id.clone()),
+                value.epoch,
+                value.epoch + 1,
+                value.current_key_access_revision,
+            )?;
+            let transition = group.self_update_commit_with_governance_binding(&binding)?;
+            let (payload, material) = mls::commit_payload_with_public_material(
+                &group,
+                genesis.event.event_id.clone(),
+                value.current_key_access_revision,
+                &transition,
+                binding,
+            )?;
+            let mut next_event = member
+                .client
+                .author_event(
+                    realm.as_str(),
+                    EventKind::MlsCommit.as_str(),
+                    serde_json::to_value(payload)?,
+                )
+                .await?;
+            next_event.scope_ref = scope.clone();
+            crate::harness::refresh_typed_event_proof_with_signing_seed(
+                &mut next_event,
+                member.key.to_bytes(),
+            )?;
+            let next_submission =
+                arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
+                    arkret_wire::MlsCommitSubmission {
+                        mls_group_state_material: Some(material),
+                        approval_signatures: None,
+                        recovery_source: None,
+                        commit_event: next_event.clone(),
+                        welcomes: Vec::new(),
+                        idempotency_key: arkret_wire::UuidV7::new(uuid::Uuid::now_v7())?,
+                    },
+                );
+            Some((next_submission, next_event.event_id))
+        } else {
+            None
+        };
         eprintln!("Governor issued scoped subscriber lease at original Start");
         writeln!(
             control,
@@ -961,46 +1008,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 continue;
             }
             if phase == "rekey" && samples > 0 {
-                let binding = MlsGovernanceBindingPayload::new(
-                    scope.clone(),
-                    Some(genesis.event.event_id.clone()),
-                    value.epoch,
-                    value.epoch + 1,
-                    value.current_key_access_revision,
-                )?;
-                let transition = group.self_update_commit_with_governance_binding(&binding)?;
-                let (payload, material) = mls::commit_payload_with_public_material(
-                    &group,
-                    genesis.event.event_id.clone(),
-                    value.current_key_access_revision,
-                    &transition,
-                    binding,
-                )?;
-                let mut next_event = member
-                    .client
-                    .author_event(
-                        realm.as_str(),
-                        EventKind::MlsCommit.as_str(),
-                        serde_json::to_value(payload)?,
-                    )
-                    .await?;
-                next_event.scope_ref = scope.clone();
-                crate::harness::refresh_typed_event_proof_with_signing_seed(
-                    &mut next_event,
-                    member.key.to_bytes(),
-                )?;
-                let next_submission =
-        arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
-            arkret_wire::MlsCommitSubmission {
-                mls_group_state_material: Some(material.clone()),
-                approval_signatures: None,
-
-                recovery_source: None,
-                commit_event: next_event.clone(),
-                welcomes: Vec::new(),
-                idempotency_key: arkret_wire::UuidV7::new(uuid::Uuid::now_v7())?,
-            },
-        );
+                let (next_submission, event_id) = rekey.take().context("missing rekey proposal")?;
                 let (status, result) =
                     crate::scenarios::mls_lifecycle_live::post_mls_with_exact_retry(
                         &member.client,
@@ -1012,7 +1020,7 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                     "MLS update {status} {}",
                     result["detail"]
                 );
-                let next = mls::accepted_full_view(&member.client, &next_event.event_id).await?;
+                let next = mls::accepted_full_view(&member.client, &event_id).await?;
                 fence.with_epoch_install(|| group.install_accepted_commit(&next, &value))?;
                 let next_current = own
                     .snapshot_head(&arkret_wire::StreamRef::Realm {
