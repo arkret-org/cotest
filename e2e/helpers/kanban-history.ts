@@ -3,13 +3,15 @@ import { accountActorId, readCommitStreamHeadApi, retypeEventDerivedId, scanReal
 import type { DpopUserSession } from "./users";
 
 // Keep the inventory size independent of the number of real history commits.
-// Inkson authors the encrypted Card after this discussion Strand's history.
+// Inkson authors the encrypted Card after the discussion Strands' history.
 export async function seedKanbanHistory(
   request: APIRequestContext,
   session: DpopUserSession,
   realmId: string,
 ) {
   const eventIds = new Set<string>();
+  const commitIds = new Set<string>();
+  let previousCommitId: string | undefined;
   let lastPosition = -1;
   let previousTimestamp = Date.now() - 1;
   let submitted = 0;
@@ -50,19 +52,45 @@ export async function seedKanbanHistory(
     const signingStarted = performance.now();
     const signed = signedEventEnvelopes(drafts);
     signingBatches.push({ count: signed.length, elapsedMs: performance.now() - signingStarted });
+    // The Strand revisions are independent, but all admissions share one Realm
+    // stream head. Keep the requests serial and check the actual accepted order.
     for (const [index, event] of signed.entries()) {
+      const context = `history commit ${submitted + 1}/501`;
+      const draft = drafts[index]!;
+      if (!/^ak:event:[A-Za-z0-9_-]{44}$/.test(event.event_id) || eventIds.has(event.event_id)
+          || event.kind !== draft.kind || event.created_at !== draft.createdAt
+          || event.scope_ref.kind !== "realm" || event.scope_ref.realm_id !== realmId) {
+        throw new Error(`${context}: repeated or mismatched signed Event`);
+      }
+      if (!creatingSeeds) {
+        const target = seedStrands[index]!;
+        if (event.payload.strand_id !== target.strandId || event.payload.expected_commit_id !== target.commitId) {
+          throw new Error(`${context}: signed transition does not match its Strand revision`);
+        }
+      }
       const submittedAt = performance.now();
-      const outcome = await submitSignedEventApi(request, session.grantJwt, event,
-        { context: `history commit ${submitted + 1}/501` });
+      const outcome = await submitSignedEventApi(request, session.grantJwt, event, { context });
       receiptMs.push(performance.now() - submittedAt);
       const commit = outcome.commit as Record<string, unknown>;
-      const position = Number(commit.stream_position);
-      const commitId = String(commit.commit_id);
-      expect(position).toBeGreaterThan(lastPosition);
+      const position = commit.stream_position;
+      const commitId = commit.commit_id;
+      if (typeof position !== "number" || !Number.isSafeInteger(position) || position <= lastPosition) {
+        throw new Error(`${context}: expected an advancing Realm stream position`);
+      }
+      if (typeof commitId !== "string" || !/^ak:stream_commit:[A-Za-z0-9_-]{44}$/.test(commitId)
+          || commitIds.has(commitId)) {
+        throw new Error(`${context}: invalid or repeated StreamCommit`);
+      }
+      // Other writers may commit between seeds. Only adjacent receipts prove a direct link.
+      if (previousCommitId && position === lastPosition + 1 && commit.previous_commit_id !== previousCommitId) {
+        throw new Error(`${context}: adjacent StreamCommit has the wrong predecessor`);
+      }
+      commitIds.add(commitId);
+      previousCommitId = commitId;
       lastPosition = position;
       if (creatingSeeds) {
         seedStrands.push({
-          strandId: retypeEventDerivedId(String(event.event_id), "strand"),
+          strandId: retypeEventDerivedId(event.event_id, "strand"),
           commitId,
           archived: false,
         });
@@ -72,7 +100,7 @@ export async function seedKanbanHistory(
         target.archived = !target.archived;
       }
       submitted++;
-      eventIds.add(String(event.event_id));
+      eventIds.add(event.event_id);
       if (submitted % 100 === 0 || submitted === 501) {
         console.info(`Kanban history seed accepted ${eventIds.size}/501 Events`);
       }

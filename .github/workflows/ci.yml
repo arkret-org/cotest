@@ -641,9 +641,9 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run check:timeline-visibility
-      - name: request cost evidence privacy
+      - name: Request cost privacy, scenario timing and Kanban history receipts
         working-directory: cotest/e2e
-        run: node --test scripts/request-cost.test.mjs scripts/scenario-timing.test.mjs
+        run: node --test scripts/request-cost.test.mjs scripts/scenario-timing.test.mjs scripts/kanban-history.test.mjs
       - name: Direct accepted cut readiness regression
         working-directory: cotest/e2e
         run: node --test scripts/direct-accepted-cut.test.mjs scripts/direct-notification.test.mjs scripts/direct-structure-form.test.mjs scripts/account-stream-outage.test.mjs
