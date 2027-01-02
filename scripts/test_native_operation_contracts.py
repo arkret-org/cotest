@@ -1179,7 +1179,12 @@ class AppletInstallationProofGates(unittest.TestCase):
             event["payload"]["expected_commit_id"] = revision
             evidence["revision_errors"].append(rejected(reason, attempt, reason))
         evidence["after_fence"] = rejected("fenced", request, "commit_revision_mismatch")
-        for name in ["active","inactive","still_inactive"]:exchange("ak.edge.applet.authority_material.read.resolve.v1",evidence["material_request"],evidence[name])
+        evidence["active_probe"] = dict(material(True), grant_events=[], current_states=[])
+        evidence["inactive_probe"] = dict(material(False), grant_events=[], current_states=[])
+        del evidence["inactive_probe"]["registration"]
+        for name in ["active", "active_probe", "inactive", "inactive_probe", "still_inactive"]:
+            body = {"effective_scope": scope, "grant_ids": []} if name.endswith("_probe") else evidence["material_request"]
+            exchange("ak.edge.applet.authority_material.read.resolve.v1", body, evidence[name])
         exchange("ak.self.applet.revoke.read.preview.v1",evidence["revoke_preview_request"],evidence["revoke_preview"])
         for _ in range(2):exchange("ak.self.applet.command.revoke.v1",revoke_request,outcome,headers={"idempotency-key":"component-revoke-key"})
         exchange("ak.self.applet.command.revoke.v1", dict(revoke_request, revoke_plan_digest="sha256:" + gate.canonical_digest("different plan")),
@@ -1199,6 +1204,18 @@ class AppletInstallationProofGates(unittest.TestCase):
             changed=copy.deepcopy(evidence)
             changed["observations"]["exchanges"]=[x for x in changed["observations"]["exchanges"] if x["operation_id"]!=operation]
             with self.subTest(operation=operation),self.assertRaises(ValueError):gate.applet_installations(changed)
+
+    def test_applet_probe_rejects_missing_original_and_revoked_disclosure(self):
+        for change in (
+            lambda e: e["active_probe"].pop("registration"),
+            lambda e: e["inactive_probe"].update(registration=e["registration"]),
+            lambda e: e["inactive_probe"].update(registration=None),
+            lambda e: e["active_probe"].update(grant_events=[e["grant"]]),
+        ):
+            evidence = self.component()
+            change(evidence)
+            with self.assertRaisesRegex(ValueError, "installation probe"):
+                gate.applet_installations(evidence)
 
     def test_applet_install_rejects_current_row_disclosure_and_wrong_recovery(self):
         for index, field in [(0, "current_registration"), (0, "detail"), (1, "recovery_class")]:

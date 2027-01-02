@@ -114,6 +114,12 @@ debug = false
             "arkret", "garth", "arkret-bridge-runtime",
         )}
         result = tomllib.loads(local.local_manifest(source, paths))
+        branch_source = source.replace('.git"', '"')
+        for revision in ("a2", "b3", "c4"):
+            branch_source = branch_source.replace(f'rev = "{revision}"', 'branch = "main"')
+        self.assertEqual(tomllib.loads(local.local_manifest(branch_source, paths)), result)
+        with self.assertRaisesRegex(ValueError, "unexpected Arkret Git dependency"):
+            local.local_manifest(branch_source.replace('branch = "main"', 'branch = "other"'), paths)
         deps = result["workspace"]["dependencies"]
         for name, path in paths.items():
             self.assertEqual(deps[name]["path"], path.as_posix())

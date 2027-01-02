@@ -78,3 +78,23 @@ savfox = ["dep:savfox-server"]
 
 [dependencies]
 savfox-server = { optional = true, path = "../../../../savfox-ai/savfox/crates/server", default-features = false, features = ["arkret"] }
+
+# A dependency's own [patch] tables do not apply in a consuming workspace.
+# Resolve Savfox's direct Arkret imports to the same sources as the live Station.
+[patch."https://github.com/arkret-org/bridges"]
+arkret-bridge-runtime = { path = "../../../bridges/crates/runtime" }
+
+[patch."https://github.com/arkret-org/garth"]
+garth = { path = "../../../garth" }
+
+[patch."https://github.com/arkret-org/arkret-rust-sdk"]
+arkret = { path = "../../../arkret-rust-sdk/crates/sdk" }
+arkret-canonical = { path = "../../../arkret-rust-sdk/crates/canonical" }
+arkret-crypto = { path = "../../../arkret-rust-sdk/crates/crypto" }
+arkret-models-collaboration = { path = "../../../arkret-rust-sdk/crates/models-collaboration" }
+arkret-models-crypto = { path = "../../../arkret-rust-sdk/crates/models-crypto" }
+arkret-models-kernel = { path = "../../../arkret-rust-sdk/crates/models-kernel" }
+arkret-schema = { path = "../../../arkret-rust-sdk/crates/schema" }
+arkret-signatures = { path = "../../../arkret-rust-sdk/crates/signatures" }
+arkret-test-kit = { path = "../../../arkret-rust-sdk/crates/test-kit" }
+arkret-wire = { path = "../../../arkret-rust-sdk/crates/wire" }

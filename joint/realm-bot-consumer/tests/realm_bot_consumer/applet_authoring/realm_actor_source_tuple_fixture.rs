@@ -166,7 +166,7 @@ pub(super) async fn continuous_registration_sources(pool: PgPool) {
         );
         let material:arkret_models_applet::applet_installation_authority::AppletAuthorityMaterialResponseBody=serde_json::from_value(value).unwrap();
         material.validate_for_request(&applet, &request).unwrap();
-        assert_eq!(&material.registration.event.event_id, registration);
+        assert_eq!(&material.registration.as_ref().expect("grant registration").event.event_id, registration);
     }
     let material_request = json!(
         arkret_models_applet::applet_installation_authority::AppletAuthorityMaterialRequestBody {

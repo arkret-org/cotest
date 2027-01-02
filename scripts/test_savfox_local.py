@@ -27,7 +27,7 @@ def local_manifest(text: str, packages: dict[str, Path]) -> str:
     # These two patches unify the Git dependency graph. Local Garth and
     # Bridges already depend on the same sibling SDK through path entries.
     text = re.sub(
-        r'^\[patch\."https://github\.com/arkret-org/(?:garth|bridges)\.git"\]\s*'
+        r'^\[patch\."https://github\.com/arkret-org/(?:garth|bridges)(?:\.git)?"\]\s*'
         r'(?:[^\[\n][^\n]*\n|\n)*',
         "", text, flags=re.MULTILINE,
     )
@@ -52,8 +52,8 @@ def local_manifest(text: str, packages: dict[str, Path]) -> str:
         raise ValueError("unexpected Arkret sibling path in Savfox manifest")
     text = re.sub(
         r'^(?P<prefix>(?P<name>[\w-]+)\s*=\s*\{[^\n]*?)'
-        r'git\s*=\s*"https://github\.com/arkret-org/(?:arkret-rust-sdk|garth|bridges)\.git",'
-        r'\s*rev\s*=\s*"[a-f0-9]+"',
+        r'git\s*=\s*"https://github\.com/arkret-org/(?:arkret-rust-sdk|garth|bridges)(?:\.git)?",'
+        r'\s*(?:rev\s*=\s*"[a-f0-9]+"|branch\s*=\s*"main")',
         resolve, text, flags=re.MULTILINE,
     )
     if "https://github.com/arkret-org/" in text:
