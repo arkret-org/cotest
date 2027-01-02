@@ -1,3 +1,4 @@
+import { createFirstDiscussionFromSetup } from "../../helpers/first-discussion";
 import { openBoardOptions, newBoardTrigger, prepareBoardTitle, addBoardList, fillCardNarrative } from "../../helpers/kanban-product-ui";
 import {
   expect,
@@ -113,6 +114,7 @@ test.describe("holder device key lifecycle separation @fully-implemented", () =>
 
       let realmId = "";
       let boardId = "";
+      let strandId = "";
       let firstSignerDid = "";
       await test.step("the first session creates readable encrypted card content", async () => {
         await jointPage.gotoHome();
@@ -125,6 +127,7 @@ test.describe("holder device key lifecycle separation @fully-implemented", () =>
           historyAccess: "since_join",
           mlsActivated: true,
         });
+        strandId = await createFirstDiscussionFromSetup(page, realmId, "Device continuity");
         boardId = await buildEncryptedBoardListCard(
           jointPage,
           realmId,
@@ -261,6 +264,7 @@ test.describe("holder device key lifecycle separation @fully-implemented", () =>
           cardTitle,
           cardDescription,
         );
+        await jointPage.gotoTimelineRealm(realmId, { strandId });
         await jointPage.sendTimelineMessage(realmId, postReloginMessage);
         await expect(jointPage.timelineEvent(postReloginMessage)).toBeVisible({
           timeout: 45_000,
