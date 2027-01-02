@@ -47,7 +47,7 @@ test.describe("workflow: team onboarding", () => {
 
     try {
       // Phase A — welcome space + seed invite.
-      const realmId = await meiPage.createRealm({
+      const realmId = await meiPage.createRealmWithDiscussion({
         title: `Welcome to the team ${stamp}`,
         summary: "Day-1 onboarding hub",
         discoverability: "listed",
