@@ -101,7 +101,12 @@ Merge all result directories together in any order. For example, with two
 machines use `python -B scripts/joint_full_shards.py merge $plan $part1 $part2`.
 Use `merge --require-all-passed` for performance comparisons. This rejects
 every skip, including explicit non-P0 fixme cases that the ordinary gate
-reports separately. The encrypted board, ten-Realm MLS and Savfox recovery
+reports separately. Merge reports the span from the earliest runner start to
+the latest finish, including staggered starts and gaps. It excludes separate
+preflight and merge commands. Compare spans only on one host or with synchronized
+clocks. Older summaries without timestamps cannot establish this span.
+
+The encrypted board, ten-Realm MLS and Savfox recovery
 cases attach `scenario-stages.json` with monotonic stage durations. History
 seeds record each signing batch and each sequential receipt. Realm capacity
 reports isolate provisioning slot usage and per-Realm signing and receipt

@@ -3304,7 +3304,7 @@ $previousReadonlyDatabaseControls = $env:COTEST_READONLY_DATABASE_CONTROLS
 $previousPythonExecutable = $env:COTEST_PYTHON_EXECUTABLE
 $previousSdkTlsRoots = $env:SSL_CERT_FILE
 $previousChromiumManualProxy = $env:COTEST_CHROMIUM_MANUAL_PROXY
-$startedAt = Get-Date
+$startedAt = [DateTime]::UtcNow
 # The preparation batch may include concurrent builds. Record wall intervals
 # once, rather than summing the durations of individual tools.
 $phaseWatch = [Diagnostics.Stopwatch]::StartNew()
@@ -5605,7 +5605,7 @@ finally {
 }
 
 Complete-JointPhase 'cleanup'
-$executionFinishedAt = Get-Date
+$executionFinishedAt = [DateTime]::UtcNow
 $screenshotIndex = Join-Path $jointDir "screenshots.md"
 $screenshotFiles = @(Get-ChildItem -Path $screenshotDir -Recurse -File -ErrorAction SilentlyContinue |
     Where-Object { $_.Extension -in @(".png", ".jpg", ".jpeg", ".webp") } |
@@ -6345,7 +6345,7 @@ $sourceFreezeReport = Complete-JointSourceFreeze -Before $sourceFreezeBefore `
     -RepositoryPaths $sourceFreezePaths -ArtifactDirectory $jointDir -ExitCode $exitCode
 Complete-JointPhase 'freeze'
 $exitCode = $sourceFreezeReport.exit_code
-$finishedAt = Get-Date
+$finishedAt = [DateTime]::UtcNow
 
 $summary = [pscustomobject]@{
 

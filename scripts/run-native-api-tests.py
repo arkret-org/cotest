@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import subprocess
@@ -14,7 +15,9 @@ import sys
 import time
 
 from check_api_test_selection import validate_repository
-from native_api_evidence import PROVISIONING, passed_case, provisioning_passed, selection, stem
+from native_api_evidence import (
+    PROVISIONING, catalog_matches, exact_ledgers, passed_case, provisioning_passed, selection, stem,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,7 +59,9 @@ def prebuild(entries, environment, package_root=ROOT):
                 raise RuntimeError("unexpected Cargo messages after build")
             reason = message["reason"]
             if reason == "build-finished":
-                finished = message["success"] is True
+                if message["success"] is not True:
+                    raise RuntimeError("native API build failed")
+                finished = True
             elif reason == "compiler-message":
                 print(message["message"]["rendered"], file=sys.stderr)
             elif reason == "build-script-executed":
@@ -107,16 +112,29 @@ def frozen_path(directory, name):
     return directory / (name + (".exe" if os.name == "nt" else ""))
 
 
-def provisioning_cases(binary, libraries, environment):
+def ignored_cases(binary, libraries, environment, root):
     child = environment.copy()
     configure_libraries(binary, libraries, child)
-    child["CARGO_MANIFEST_DIR"] = str(SUPPORT)
+    child["CARGO_MANIFEST_DIR"] = str(root)
     output = subprocess.check_output([str(binary), "--ignored", "--list", "--format", "terse"],
-                                     cwd=SUPPORT, env=child, text=True, encoding="utf8")
-    cases = sorted(line.removesuffix(": test") for line in output.splitlines() if line.endswith(": test"))
-    if not cases or len(cases) != len(set(cases)):
-        raise RuntimeError("missing or duplicate live provisioning tests")
-    return cases
+                                     cwd=root, env=child, text=True, encoding="utf8")
+    rows = output.splitlines()
+    if not rows or not all(re.fullmatch(r"[\w:]+: test", line) for line in rows) or len(set(rows)) != len(rows):
+        raise RuntimeError(f"missing, invalid or duplicate ignored libtests: {binary.name}")
+    return sorted(line.removesuffix(": test") for line in rows)
+
+
+def check_binary(binary, digest):
+    if binary.is_symlink() or not binary.is_file() or binary_digest(binary) != digest:
+        raise RuntimeError(f"changed native test binary: {binary.name}")
+
+
+def check_cases(name, binary, libraries, environment, entries):
+    selected = [entry for entry in entries if entry["target"] == name]
+    cases = ignored_cases(binary, libraries, environment, ROOT)
+    if not selected or any(entry["symbol"] not in cases for entry in selected):
+        raise RuntimeError(f"missing selected ignored libtest in {name}")
+    return selected
 
 
 def prepare_tests(directory, entries, environment):
@@ -130,8 +148,11 @@ def prepare_tests(directory, entries, environment):
             if binary_digest(target) != digest:
                 raise RuntimeError(f"test executable changed during copy: {name}")
             catalog[name] = {"sha256": digest, "libraries": [*libraries, str(binary.parent), str(binary.parent.parent)]}
-    catalog[PROVISIONING]["cases"] = provisioning_cases(
-        frozen_path(directory, PROVISIONING), catalog[PROVISIONING]["libraries"], environment)
+            if name == PROVISIONING:
+                catalog[name]["cases"] = ignored_cases(target, catalog[name]["libraries"], environment, SUPPORT)
+            else:
+                catalog[name]["selection"] = check_cases(name, target, catalog[name]["libraries"], environment, entries)
+            check_binary(target, digest)
     (directory / "tests.json").write_text(json.dumps(catalog, sort_keys=True), encoding="utf8")
 
 
@@ -141,7 +162,7 @@ def frozen_tests(directory, entries, expected, provisioning=None):
     if hashlib.sha256(content).hexdigest() != expected:
         raise RuntimeError("changed frozen test manifest")
     catalog = json.loads(content)
-    if set(catalog) != {PROVISIONING, *(entry["target"] for entry in entries)}:
+    if not catalog_matches(catalog, entries):
         raise RuntimeError("different frozen test selection")
     binaries = {}
     for name, details in catalog.items():
@@ -152,6 +173,17 @@ def frozen_tests(directory, entries, expected, provisioning=None):
             raise RuntimeError(f"changed frozen test binary: {name}")
         binaries[name] = (binary, details["sha256"])
     return binaries, catalog
+
+
+def run_logged(command, root, environment, base):
+    with base.with_suffix(".log").open("x", encoding="utf-8") as log, subprocess.Popen(
+            command, cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace") as process:
+        spawned = time.monotonic()
+        for line in process.stdout:
+            log.write(line)
+            print(line, end="", flush=True)
+    return process.returncode, spawned
 
 
 def main() -> int:
@@ -182,19 +214,23 @@ def main() -> int:
     if args.frozen_tests:
         binaries, catalog = frozen_tests(args.frozen_tests.resolve(), entries, args.tests_sha256, args.provisioning)
         if args.provisioning:
-            binary, _ = binaries[PROVISIONING]
+            binary, digest = binaries[PROVISIONING]
             configure_libraries(binary, catalog[PROVISIONING]["libraries"], environment)
             environment["CARGO_MANIFEST_DIR"] = str(SUPPORT)
             ledger = args.output_dir / "provisioning.libtest"
-            if os.path.lexists(ledger):
-                raise RuntimeError("frozen provisioning requires a fresh ledger")
+            receipt = args.output_dir / "provisioning-result.json"
+            if os.path.lexists(ledger) or os.path.lexists(receipt):
+                raise RuntimeError("frozen provisioning requires fresh evidence")
             # Match the live runner: concurrent registrations can exhaust the bounded Coauth pool.
-            result = subprocess.run([str(binary), "--ignored", "--test-threads=1", "--nocapture", "--logfile", str(ledger)],
-                                    cwd=SUPPORT, env=environment)
-            if result.returncode:
-                return result.returncode
+            command = [str(binary), "--ignored", "--test-threads=1", "--nocapture", "--logfile", str(ledger)]
+            code, _ = run_logged(command, SUPPORT, environment, args.output_dir / "provisioning")
+            check_binary(binary, digest)
+            if code:
+                return code
             if not provisioning_passed(args.output_dir, catalog[PROVISIONING]["cases"]):
                 raise RuntimeError("live provisioning results differ from frozen selection")
+            with receipt.open("x", encoding="utf8") as output:
+                json.dump(dict(binary_sha256=digest, tests_sha256=args.tests_sha256, exit_code=code), output)
             return 0
         if not environment.get("COLAND_BIN"):
             raise RuntimeError("frozen tests require a verified Station executable")
@@ -206,9 +242,14 @@ def main() -> int:
         if not binary.is_file():
             raise RuntimeError(f"native API tests require the prebuilt real Station: {binary}")
         environment["COLAND_BIN"] = str(binary)
+    summary = args.output_dir / "summary.json"
+    if os.path.lexists(summary):
+        raise RuntimeError("native API tests require a fresh summary")
     started = time.monotonic()
     if not args.frozen_tests:
         binaries, libraries = prebuild(entries, environment) if args.prebuild else ({}, [])
+        for name, (binary, _) in binaries.items():
+            check_cases(name, binary, libraries, environment, entries)
     ready = time.monotonic()
     results = []
     for entry in entries:
@@ -216,8 +257,7 @@ def main() -> int:
         digest = None
         if args.prebuild:
             binary, digest = binaries[entry["target"]]
-            if binary_digest(binary) != digest:
-                raise RuntimeError("native API binary changed since prebuild")
+            check_binary(binary, digest)
             if args.frozen_tests:
                 libraries = catalog[entry["target"]]["libraries"]
             command = prebuilt_command(entry, binary, libraries, child)
@@ -229,27 +269,31 @@ def main() -> int:
             raise RuntimeError("native API tests require fresh ledgers")
         command.extend(["--logfile", str(ledger)])
         launch = time.monotonic()
-        with base.with_suffix(".log").open("x", encoding="utf-8") as log, subprocess.Popen(
-                command, cwd=ROOT, env=child, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace") as process:
-            spawned = time.monotonic()
-            for line in process.stdout:
-                log.write(line)
-                print(line, end="", flush=True)
+        code, spawned = run_logged(command, ROOT, child, base)
         ended = time.monotonic()
-        code = process.returncode
+        if args.prebuild:
+            check_binary(binary, digest)
         passed = code == 0 and passed_case(args.output_dir, entry)
         results.append({**entry, "command": command, "exit_code": code, "passed": passed,
                         "binary_sha256": digest, "queued_seconds": launch - ready,
                         "launch_seconds": spawned - launch, "duration_seconds": ended - launch})
         if not passed and not args.keep_going:
             break
+    if selection()[0] != selection_sha256:
+        raise RuntimeError("native API selection changed during execution")
+    passed = len(results) == len(entries) and all(row["passed"] for row in results)
+    if passed and not exact_ledgers(args.output_dir, entries):
+        raise RuntimeError("unexpected native API ledger")
+    for row in results:
+        if row["passed"] and not passed_case(args.output_dir, row):
+            raise RuntimeError("native API evidence changed during execution")
     report = {"scheduled": len(entries), "executed": len(results), "results": results,
               "selection_sha256": selection_sha256, "prebuilt": args.prebuild,
               "prebuild_seconds": ready - started if args.prebuild else 0,
               "duration_seconds": time.monotonic() - started,
-              "passed": len(results) == len(entries) and all(row["passed"] for row in results)}
-    (args.output_dir / "summary.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+              "passed": passed}
+    with summary.open("x", encoding="utf8") as output:
+        output.write(json.dumps(report, indent=2) + "\n")
     return 0 if report["passed"] else 1
 
 

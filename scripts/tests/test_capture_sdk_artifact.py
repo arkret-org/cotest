@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from scripts.capture_sdk_artifact import capture
+from scripts.capture_sdk_artifact import capture, cargo_unit
 from scripts.sdk_event_type_axes import check_artifact
 
 
@@ -112,6 +112,16 @@ class CaptureSdkArtifactTests(unittest.TestCase):
             "features": json.dumps(artifact["features"]), "rustc": 1,
             "deps": [[0, name, False, fingerprint] for name, fingerprint in dependencies],
         }), encoding="utf-8")
+
+    def test_unit_aliases_do_not_hide_distinct_fingerprints(self):
+        sdk = self.messages[0]
+        self.unit(sdk, 100)
+        path = Path(sdk["filenames"][0]).resolve()
+        sdk["filenames"] = [str(path.parent / ".." / "deps" / path.name)]
+        self.assertEqual(cargo_unit(path, sdk, "arkret")["fingerprint"], 100)
+        sdk["filenames"].append(str(path.with_name("libarkret-other.rmeta")))
+        with self.assertRaisesRegex(ValueError, "unit location"):
+            cargo_unit(path, sdk, "arkret")
 
     def test_selects_the_sdks_unit_instead_of_a_host_build_profile(self):
         duplicate = copy.deepcopy(self.messages[2])

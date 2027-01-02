@@ -39,7 +39,8 @@ def cargo_unit(path, artifact, package_name):
         if filename.suffix not in {".rlib", ".rmeta"} or not filename.stem.startswith(prefix):
             continue
         suffix = filename.stem[len(prefix):]
-        parent = filename.parent
+        # Cargo may report an alias of the resolved artifact directory (e.g. macOS /var).
+        parent = filename.parent.resolve()
         if parent.name == "deps":
             directory = parent.parent
             units.add((directory, directory / ".fingerprint" / f"{package_name}-{suffix}"))
