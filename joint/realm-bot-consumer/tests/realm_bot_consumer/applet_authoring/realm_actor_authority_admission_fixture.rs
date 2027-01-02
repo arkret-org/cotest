@@ -549,14 +549,14 @@ async fn authority_material_survives_service_rotation(
         "current material before real rotation: {before}"
     );
     assert_eq!(
-        original.registration.event.event_id,
+        original.registration.as_ref().expect("grant registration").event.event_id,
         install.registration_event_ref
     );
     assert_eq!(
         original.grant_events.len(),
         install.capability_grant_refs.len()
     );
-    for record in std::iter::once(&original.registration).chain(&original.grant_events) {
+    for record in original.registration.iter().chain(&original.grant_events) {
         assert_eq!(record.event.event_id, record.commit.event_ref);
         assert!(record.commit.producer_signer_fact_digest.is_some());
         let evidence = record.producer_device_evidence.as_ref().unwrap();
@@ -706,7 +706,7 @@ async fn authority_material_survives_service_rotation(
     let mut connection = fixture.pool.get().await.unwrap();
     let deleted =
         diesel::sql_query("DELETE FROM account_device_committed_evidence WHERE commit_id=$1")
-            .bind::<diesel::sql_types::Text, _>(original.registration.commit.commit_id.as_str())
+            .bind::<diesel::sql_types::Text, _>(original.registration.as_ref().expect("grant registration").commit.commit_id.as_str())
             .execute(&mut connection)
             .await
             .unwrap();

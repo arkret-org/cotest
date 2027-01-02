@@ -1056,7 +1056,7 @@ pub fn validate_applet_authority_material(input: Value) -> Result<Value> {
     let material: arkret_models_applet::applet_installation_authority::AppletAuthorityMaterialResponseBody =
         serde_json::from_value(input).context("parse Applet authority material")?;
     material.validate_structural()?;
-    for view in std::iter::once(&material.registration).chain(&material.grant_events) {
+    for view in material.registration.iter().chain(&material.grant_events) {
         view.validate_shape()?;
     }
     Ok(json!({"valid": true}))

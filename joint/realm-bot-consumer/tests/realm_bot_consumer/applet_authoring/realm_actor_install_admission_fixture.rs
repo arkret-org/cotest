@@ -411,11 +411,11 @@ async fn install_admission_exact_material_binding(
         .unwrap()
         .unwrap();
     assert_eq!(
-        material.registration.event.scope_ref,
+        material.registration.as_ref().expect("grant registration").event.scope_ref,
         ScopeRef::realm(scope.require_realm_id().unwrap().clone())
     );
-    assert_eq!(json!(material.registration.event), json!(original.event));
-    assert_eq!(json!(material.registration.commit), json!(original.commit));
+    assert_eq!(json!(material.registration.as_ref().expect("grant registration").event), json!(original.event));
+    assert_eq!(json!(material.registration.as_ref().expect("grant registration").commit), json!(original.commit));
     let AppletInstallationCurrentBinding::Active {
         registration_ref,
         registration_epoch,

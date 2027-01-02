@@ -268,6 +268,18 @@ async fn postgres_applet_parent_sources_keep_exact_installation_instances() {
         assert!(fence.updated);
         assert!(!fence.globally_fenced,"the second accepted scope still owns the same global identity");
 
+        let probe = arkret_models_applet::applet_installation_authority::AppletAuthorityMaterialRequestBody {
+            effective_scope: first.effective_scope.clone(),
+            grant_ids: vec![],
+        };
+        let document = factory.service_document(&applet).await;
+        let inactive = ordinary_realm::case_future(||store.authority_material(
+            &applet, &first_body.service_id, &document, &target, &probe,
+        )).await.unwrap();
+        inactive.validate_for_request(&applet, &probe).unwrap();
+        assert!(inactive.registration.is_none());
+        assert!(inactive.current_states.is_empty() && inactive.grant_events.is_empty());
+
         let reinstalled=ordinary_realm::case_future(||factory.prepare_install(&applet,"instance-target")).await;
         let accepted=ordinary_realm::case_future(||reinstalled.commit(&store)).await.unwrap();
         let reinstalled_body:arkret_models_applet::AppletInstallResponseBody=serde_json::from_value(accepted.response_body).unwrap();
@@ -280,12 +292,17 @@ async fn postgres_applet_parent_sources_keep_exact_installation_instances() {
             effective_scope:first.effective_scope.clone(),
             grant_ids:first_body.capability_grant_refs.clone(),
         };
-        let document = factory.service_document(&applet).await;
+        let active = ordinary_realm::case_future(||store.authority_material(
+            &applet, &first_body.service_id, &document, &target, &probe,
+        )).await.unwrap();
+        active.validate_for_request(&applet, &probe).unwrap();
+        assert_eq!(active.registration.unwrap().event.event_id, reinstalled_body.registration_event_ref);
+        assert!(active.current_states.is_empty() && active.grant_events.is_empty());
         let old_material=ordinary_realm::case_future(||store.authority_material(
             &applet,&first_body.service_id,&document,&target,&old_request,
         )).await.unwrap();
         old_material.validate_structural().unwrap();
-        assert_eq!(old_material.registration.event.event_id,first_body.registration_event_ref);
+        assert_eq!(old_material.registration.as_ref().expect("grant registration").event.event_id,first_body.registration_event_ref);
         assert!(matches!(old_material.current_binding,
             arkret_models_applet::applet_installation_authority::AppletInstallationCurrentBinding::Inactive));
         for current in &old_material.current_states {
@@ -322,7 +339,7 @@ async fn postgres_applet_parent_sources_keep_exact_installation_instances() {
         mixed.validate_structural().unwrap();
         assert!(matches!(mixed.current_binding,
             arkret_models_applet::applet_installation_authority::AppletInstallationCurrentBinding::Inactive));
-        assert_eq!(mixed.registration.event.event_id,keeper_body.registration_event_ref);
+        assert_eq!(mixed.registration.as_ref().expect("grant registration").event.event_id,keeper_body.registration_event_ref);
         let generic=ordinary_realm::case_future(||factory.registration_only_parent(&reinstalled,&keeper.effective_scope)).await;
         let mut expected_sources=std::collections::BTreeMap::new();
         for body in [&first_body,&reaffirm_body,&keeper_body,&reinstalled_body] {
