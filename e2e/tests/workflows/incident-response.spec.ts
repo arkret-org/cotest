@@ -286,7 +286,7 @@ test.describe("workflow: incident response", () => {
     const commanderPage = commanderFlow.page;
 
     try {
-      const realmId = await commanderPage.createRealm({
+      const realmId = await commanderPage.createRealmWithDiscussion({
         title: `SEV-1 priority ${stamp}`,
         discoverability: "listed",
         joinRule: "invite",

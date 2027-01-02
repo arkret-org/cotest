@@ -190,7 +190,7 @@ test.describe("workflow: async daily standup", () => {
     const offlinePost = `[Standup] Today: offline post that flushes on reconnect. ${stamp}`;
 
     try {
-      const realmId = await patPage.createRealm({
+      const realmId = await patPage.createRealmWithDiscussion({
         title: `Offline standup ${stamp}`,
         summary: "Outbox + offline persistence",
         discoverability: "listed",
@@ -262,7 +262,7 @@ test.describe("workflow: async daily standup", () => {
     const wrongTemplate = `[Standup] WRONG TEMPLATE leaked draft ${stamp}`;
 
     try {
-      const realmId = await linPage.createRealm({
+      const realmId = await linPage.createRealmWithDiscussion({
         title: `Self-redact standup ${stamp}`,
         summary: "Lin redacts their own standup",
         discoverability: "listed",
