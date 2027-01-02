@@ -931,15 +931,21 @@
         "session_injection"
       ],
       "protocol_object_producers": [
-        "inkson_product_client"
+        "cotest_wire_oracle",
+        "inkson_product_client",
+        "raw_http_fixture"
       ],
       "declared_test_bypasses": [
         "create_realm_passive_prompt_dismissal",
-        "session_injection"
+        "raw_http_fixture_or_oracle",
+        "session_injection",
+        "test_only_signer_or_wire_builder"
       ],
       "claims_excluded": [
         "mls_backup_unlock_and_missing_recovery_prompt_behavior",
-        "registration_login_authorization"
+        "product_protocol_object_generation",
+        "registration_login_authorization",
+        "ui_driven_business_flow_for_raw_http_steps"
       ]
     },
     {
@@ -1735,17 +1741,23 @@
         "session_injection"
       ],
       "protocol_object_producers": [
-        "inkson_product_client"
+        "cotest_wire_oracle",
+        "inkson_product_client",
+        "raw_http_fixture"
       ],
       "declared_test_bypasses": [
         "create_realm_passive_prompt_dismissal",
         "prepare_mls_device_false",
-        "session_injection"
+        "raw_http_fixture_or_oracle",
+        "session_injection",
+        "test_only_signer_or_wire_builder"
       ],
       "claims_excluded": [
         "mls_backup_unlock_and_missing_recovery_prompt_behavior",
         "mls_device_and_keypackage_readiness",
-        "registration_login_authorization"
+        "product_protocol_object_generation",
+        "registration_login_authorization",
+        "ui_driven_business_flow_for_raw_http_steps"
       ]
     },
     {
@@ -1820,15 +1832,21 @@
         "session_injection"
       ],
       "protocol_object_producers": [
-        "inkson_product_client"
+        "cotest_wire_oracle",
+        "inkson_product_client",
+        "raw_http_fixture"
       ],
       "declared_test_bypasses": [
         "create_realm_passive_prompt_dismissal",
-        "session_injection"
+        "raw_http_fixture_or_oracle",
+        "session_injection",
+        "test_only_signer_or_wire_builder"
       ],
       "claims_excluded": [
         "mls_backup_unlock_and_missing_recovery_prompt_behavior",
-        "registration_login_authorization"
+        "product_protocol_object_generation",
+        "registration_login_authorization",
+        "ui_driven_business_flow_for_raw_http_steps"
       ]
     },
     {
@@ -2231,17 +2249,23 @@
         "session_injection"
       ],
       "protocol_object_producers": [
-        "inkson_product_client"
+        "cotest_wire_oracle",
+        "inkson_product_client",
+        "raw_http_fixture"
       ],
       "declared_test_bypasses": [
         "create_realm_passive_prompt_dismissal",
         "prepare_mls_device_false",
-        "session_injection"
+        "raw_http_fixture_or_oracle",
+        "session_injection",
+        "test_only_signer_or_wire_builder"
       ],
       "claims_excluded": [
         "mls_backup_unlock_and_missing_recovery_prompt_behavior",
         "mls_device_and_keypackage_readiness",
-        "registration_login_authorization"
+        "product_protocol_object_generation",
+        "registration_login_authorization",
+        "ui_driven_business_flow_for_raw_http_steps"
       ]
     },
     {
@@ -2317,6 +2341,7 @@
         "session_injection"
       ],
       "protocol_object_producers": [
+        "cotest_wire_oracle",
         "inkson_product_client",
         "raw_http_fixture"
       ],
@@ -2324,11 +2349,13 @@
         "create_realm_passive_prompt_dismissal",
         "prepare_mls_device_false",
         "raw_http_fixture_or_oracle",
-        "session_injection"
+        "session_injection",
+        "test_only_signer_or_wire_builder"
       ],
       "claims_excluded": [
         "mls_backup_unlock_and_missing_recovery_prompt_behavior",
         "mls_device_and_keypackage_readiness",
+        "product_protocol_object_generation",
         "registration_login_authorization",
         "ui_driven_business_flow_for_raw_http_steps"
       ]
@@ -2347,15 +2374,21 @@
         "session_injection"
       ],
       "protocol_object_producers": [
-        "inkson_product_client"
+        "cotest_wire_oracle",
+        "inkson_product_client",
+        "raw_http_fixture"
       ],
       "declared_test_bypasses": [
         "create_realm_passive_prompt_dismissal",
-        "session_injection"
+        "raw_http_fixture_or_oracle",
+        "session_injection",
+        "test_only_signer_or_wire_builder"
       ],
       "claims_excluded": [
         "mls_backup_unlock_and_missing_recovery_prompt_behavior",
-        "registration_login_authorization"
+        "product_protocol_object_generation",
+        "registration_login_authorization",
+        "ui_driven_business_flow_for_raw_http_steps"
       ]
     },
     {
@@ -2373,15 +2406,21 @@
         "session_injection"
       ],
       "protocol_object_producers": [
-        "inkson_product_client"
+        "cotest_wire_oracle",
+        "inkson_product_client",
+        "raw_http_fixture"
       ],
       "declared_test_bypasses": [
         "create_realm_passive_prompt_dismissal",
-        "session_injection"
+        "raw_http_fixture_or_oracle",
+        "session_injection",
+        "test_only_signer_or_wire_builder"
       ],
       "claims_excluded": [
         "mls_backup_unlock_and_missing_recovery_prompt_behavior",
-        "registration_login_authorization"
+        "product_protocol_object_generation",
+        "registration_login_authorization",
+        "ui_driven_business_flow_for_raw_http_steps"
       ]
     }
   ]
