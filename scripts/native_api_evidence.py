@@ -106,4 +106,4 @@ def _passed(base, cases):
                 if symbol in displays or symbol not in cases or status != "ok":
                     return False
                 displays.add(symbol)
-    return summaries == 1
+    return runs == summaries == 1

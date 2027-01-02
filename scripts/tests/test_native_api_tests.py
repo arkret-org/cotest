@@ -35,7 +35,7 @@ class NativeMigrationsTests(unittest.TestCase):
         self.assertEqual(command[command.index("--") + 1:], ["--ignored", "--exact", "canonical_realm_genesis_api_migration", "--nocapture"])
 
     def test_only_one_naturally_passed_case_closes_live_coverage(self):
-        green = "test sample ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n"
+        green = "running 1 test\ntest sample ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n"
         entry = {"target": "test", "symbol": "sample"}
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
@@ -45,7 +45,7 @@ class NativeMigrationsTests(unittest.TestCase):
             self.assertFalse(runner.passed_case(path, entry))
             ledger.write_text("ok sample\n")
             self.assertTrue(runner.passed_case(path, entry))
-            for text in ["", green.replace("1 passed", "0 passed"), green.replace("0 ignored", "1 ignored"),
+            for text in ["", green.split("\n", 1)[1], green.replace("1 passed", "0 passed"), green.replace("0 ignored", "1 ignored"),
                          green.replace("0 failed", "1 failed"), green.replace("sample", "other"), green * 2,
                          green.replace("1 passed", "0 passed") + green,
                          green.replace("0.00s", "..s"), "test sample ... FAILED\n" + green,
@@ -83,7 +83,7 @@ class NativeMigrationsTests(unittest.TestCase):
                     runner.frozen_tests(out, [dict(entries[0], **change)], digest)
             cases = ["fixture_a", "fixture_b"]
             (root / "provisioning.log").write_text(
-                "test fixture_a ... ok\ntest fixture_b ... ok\n"
+                "running 2 tests\ntest fixture_a ... ok\ntest fixture_b ... ok\n"
                 "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.0s\n")
             self.assertFalse(runner.provisioning_passed(root, cases))
             for lines in ("", "ok fixture_a", "ok fixture_a\nok fixture_a", "ok fixture_a\nfailed fixture_b"):
@@ -125,7 +125,7 @@ class NativeMigrationsTests(unittest.TestCase):
                 def execute(command, _, env, base):
                     self.assertEqual(command[1:3], ["--ignored", "--exact"])
                     base.with_suffix(".log").write_text(
-                        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0s\n")
+                        "running 1 test\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0s\n")
                     Path(command[-1]).write_text(f"ok {command[3]}\n")
                     if case == "binary":
                         binary.write_bytes(b"changed")

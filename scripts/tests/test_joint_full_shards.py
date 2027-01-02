@@ -86,7 +86,7 @@ class MergeTests(unittest.TestCase):
         for entry in entries:
             results.append({**entry, "command": launch(entry), "passed": True, "exit_code": 0, "binary_sha256": None})
             (native / f"{stem(entry)}.log").write_text(
-                "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s\n")
+                "running 1 test\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s\n")
             (native / f"{stem(entry)}.libtest").write_text(f"ok {entry['symbol']}\n")
         self.native = native / "summary.json"
         self.native.write_text(json.dumps(dict(prebuilt=False, passed=True, scheduled=len(entries), executed=len(entries),
@@ -220,7 +220,7 @@ class MergeTests(unittest.TestCase):
             (evidence / "joint-inputs.json").write_bytes(identity)
             (run / "provisioning.libtest").write_text("ok account\nok grant\n")
             (run / "provisioning.log").write_text(
-                "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s\n")
+                "running 2 tests\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s\n")
             (run / "provisioning-result.json").write_text(json.dumps(
                 dict(binary_sha256="c" * 64, tests_sha256=hashlib.sha256(content).hexdigest(), exit_code=0)))
             path = run / "summary.json"
