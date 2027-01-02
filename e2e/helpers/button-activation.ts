@@ -13,6 +13,7 @@ export async function clickEnabledButton(
   },
 ): Promise<void> {
   const timeout = options.timeout ?? 30_000;
+  const deadline = Date.now() + timeout;
   const owner = await form.elementHandle({ timeout });
   if (!owner) throw new Error(`${options.action} requires its original ${options.owner}`);
   const observed = await owner.evaluateHandle((element, selector) => {
@@ -30,7 +31,6 @@ export async function clickEnabledButton(
     state.dispose = () => element.removeEventListener("click", receive, true);
     return state;
   }, selector);
-  const deadline = Date.now() + timeout;
   try {
     while (Date.now() < deadline) {
       if (await observed.evaluate(state => state.activated)) return;
