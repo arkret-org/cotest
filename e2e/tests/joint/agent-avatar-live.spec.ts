@@ -1,3 +1,4 @@
+import { expectAcceptedAvatar } from "../../helpers/accepted-avatar";
 import { expectAgentProvisionReceipt } from "../../helpers/agent-provision-receipt";
 import { openManageAccounts } from "../../helpers/account-navigation";
 import { test as jointTest, expect } from "../../helpers/joint-fixture";
@@ -319,7 +320,7 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
       const row = page.locator(".agent-admin-row").filter({ hasText: slug });
       await expect(row).toHaveCount(1);
       const image = row.locator(".agent-admin-row-avatar");
-      if (acceptedAvatar) await expect(image).toHaveAttribute("src", /^data:image\//, { timeout: 120_000 });
+      if (acceptedAvatar) await expectAcceptedAvatar(image, acceptedAvatar, 120_000);
       else await expect(image).toHaveClass(/generated-avatar/);
       await expect.poll(async () => {
         const bounds = await image.boundingBox({ timeout: 1_000 }).catch(() => null);
