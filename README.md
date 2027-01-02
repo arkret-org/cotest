@@ -201,7 +201,9 @@ with absolute local media executable paths and run
 `python -B scripts/run-cadra-upload.py --workspace .. --resume-only` from Cotest.
 Use a disposable PostgreSQL cluster with `max_locks_per_transaction >= 1024`.
 Install Rust, Node, OpenSSL and FFmpeg on the host. The native RTC publisher
-runs without WSL or Chromium. Each host interrupts a worker after the first
+runs without WSL or Chromium. On Windows, use the hosted workflow to block
+external SFU ingress before enabling a local RFC 1918 ICE candidate with
+`COTEST_MEDIA_PRIVATE_ICE=1`. Signaling stays on loopback. Each host interrupts a worker after the first
 Blob receipt and before Ready signing. A current Stop must allow an identical
 retry and authenticated playback. Revoking the grant before retry must yield
 HTTP 403 and leave the frozen intent intact and the Blob inaccessible.

@@ -7,6 +7,7 @@ import asyncio
 import base64
 import errno
 import hmac
+import ipaddress
 import json
 import math
 import os
@@ -19,7 +20,7 @@ import subprocess
 import sys
 import time
 
-# All traffic belongs to the ephemeral loopback room.
+# All signaling belongs to the ephemeral loopback room.
 for variable in list(os.environ):
     if variable.lower() in {"all_proxy", "http_proxy", "https_proxy"}:
         del os.environ[variable]
@@ -104,6 +105,19 @@ def start_server(key, secret):
                               "node_ip": "127.0.0.1", "use_external_ip": False,
                               "enable_loopback_candidate": True, "ips": {"includes": ["127.0.0.1/32"]}},
                       "logging": {"level": "warn"}}
+        # Windows WebRTC needs an interface candidate. The hosted workflow
+        # blocks external ingress before opting in. Keep signaling on loopback.
+        if os.name == "nt" and os.environ.get("COTEST_MEDIA_PRIVATE_ICE") == "1":
+            networks = [ipaddress.ip_network(cidr) for cidr in
+                        ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+            addresses = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+            ip = next((row[4][0] for row in addresses
+                       if any(ipaddress.ip_address(row[4][0]) in net for net in networks)), None)
+            if not ip:
+                raise RuntimeError("no private Windows RTC adapter")
+            with socket.socket(type=socket.SOCK_DGRAM) as local:
+                local.bind((ip, config["rtc"]["udp_port"]))
+            config["rtc"].update(node_ip=ip, ips={"includes": [ip + "/32"]})
         if os.name == "nt" or sys.platform == "darwin":
             # The config never enters the command line or the filesystem.
             server = subprocess.Popen([sys.argv[1]], env=dict(os.environ, LIVEKIT_CONFIG=json.dumps(config)),
