@@ -1,3 +1,5 @@
+import { createFirstDiscussionFromSetup } from "../../helpers/first-discussion";
+import { matchesRealmChatRoute } from "../../helpers/navigation";
 import { observeSnapshotPages } from "../../helpers/snapshot-pages";
 import { acceptPrivateRealmInviteLink } from "../../helpers/private-realm-invitation";
 // Contract: e2e/scenarios/workflows/cross-station-relief.md
@@ -54,8 +56,9 @@ async function admitted(page: Page, kind: string, realm: string, action: () => P
   return event;
 }
 
-async function delivered(author: Flow, readers: Flow[], realm: string, text: string, observed?: (event: string) => void) {
+async function delivered(author: Flow, readers: Flow[], realm: string, strandId: string, text: string, observed?: (event: string) => void) {
   const event = await admitted(author.page.page, "ak.message.create", realm, () => author.page.sendTimelineMessage(realm, text));
+  expect(event.payload?.strand_id).toBe(strandId);
   observed?.(String(event.event_id));
   expect(JSON.stringify(event).includes(text), "project content stays encrypted on ingress").toBe(false);
   for (const reader of readers) await expect(reader.page.page.locator(".chat-message").filter({ hasText: text }), `${reader.server} decrypts the accepted report exactly once`).toHaveCount(1, { timeout: 120_000 });
@@ -85,7 +88,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
   const joinIntents = new Map<ColandKey, Set<string>>();
   const fetchedReports = new Map<ColandKey, Set<string>>();
   const reads = new Map<ColandKey, Map<string, number>>();
-  const observedDelivery = async (author: Flow, readers: Flow[], target: string, text: string) => delivered(author, readers, target, text, event => reportRefs.add(event));
+  const observedDelivery = async (author: Flow, readers: Flow[], target: string, strandId: string, text: string) => delivered(author, readers, target, strandId, text, event => reportRefs.add(event));
   const bobMessages: Array<{ event_id: string; digest: string }> = [];
   const failures: Array<{ server: ColandKey; method: string; path: string; status: number; code?: string }> = [];
   const transports = new Map<ColandKey, Awaited<ReturnType<typeof prepareBrowserNetworkOutage>>>();
@@ -180,6 +183,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     const [alice, bob, carol] = flows;
     checkpoint("three browser-owned identities registered at three distinct Stations");
     realm = await alice.page.createRealm({ title: `Relief supply operation ${stamp}`, summary: "Coordination, logistics and audit collaborate across three independent Stations.", joinRule: "invite", mlsActivated: true });
+    const strandId = await createFirstDiscussionFromSetup(alice.page.page, realm, "Relief coordination");
     await alice.page.gotoRealmAdminSection(realm, "access");
     const panel = alice.page.page.locator(".realm-invite-links");
     await panel.getByLabel("Maximum different accounts", { exact: true }).fill("2");
@@ -192,7 +196,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     const link = await shared.inputValue();
     for (const member of [bob, carol]) {
       const basis = cuts.get(realm)!;
-      const { event_id } = await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link);
+      const { event_id } = await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link, strandId);
       if (previousBasis) expect(basis.genesis).toBe(previousBasis.genesis);
       if (twoMemberCut) expect(BigInt(basis.epoch)).toBeGreaterThanOrEqual(BigInt(twoMemberCut.epoch));
       previousBasis = basis;
@@ -200,7 +204,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
       writeFileSync(testInfo.outputPath(`relief-history-join-${member.server}.json`), JSON.stringify(await readOrdinaryHistoryDiagnostic(member.page.page, realm), null, 2));
       if (admission === "late-welcome" && member === bob) {
         await outage!.disconnect();
-        await alice.page.gotoTimelineRealm(realm);
+        await alice.page.gotoTimelineRealm(realm, { strandId });
         await expect.poll(() => {
           const cut = cuts.get(realm!);
           return !!cut && coveredAfter(cut, basis) && cut.members.size === 2
@@ -213,7 +217,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     checkpoint("two remote members join through their own Stations using the limited invitation");
     const bobGrant = await grantWriting(alice, bob, realm);
     await grantWriting(alice, carol, realm);
-    for (const flow of admission === "concurrent" ? flows : [alice, carol]) await flow.page.gotoTimelineRealm(realm);
+    for (const flow of admission === "concurrent" ? flows : [alice, carol]) await flow.page.gotoTimelineRealm(realm, { strandId });
     await expect.poll(() => {
       const cut = cuts.get(realm!);
       return !!cut && coveredAfter(cut, previousBasis!)
@@ -223,18 +227,21 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     const initialCut = cuts.get(realm)!;
     if (admission === "late-welcome") {
       await outage!.reconnect();
-      await bob.page.gotoTimelineRealm(realm);
+      await bob.page.gotoTimelineRealm(realm, { strandId });
     }
     for (const flow of flows) writeFileSync(testInfo.outputPath(`relief-history-before-report-${flow.server}.json`), JSON.stringify(await readOrdinaryHistoryDiagnostic(flow.page.page, realm), null, 2));
     const kickoff = `Relief approved: 120 water packs, three trucks and an audited delivery window. ${stamp}`;
-    const kickoffEvent = await observedDelivery(alice, flows, realm, kickoff);
+    const kickoffEvent = await observedDelivery(alice, flows, realm, strandId, kickoff);
     await expect.poll(() => transports.get("server3")!.hasReceivedEvent(String(kickoffEvent.event_id)), { timeout: 120_000,
       message: "the departed-Station transport observer must first observe a real authorized project Event" }).toBe(true);
-    await observedDelivery(bob, flows, realm, `Logistics confirms three trucks and driver assignments. ${stamp}`);
-    await observedDelivery(carol, flows, realm, `Audit confirms the sealed supply manifest. ${stamp}`);
+    await observedDelivery(bob, flows, realm, strandId, `Logistics confirms three trucks and driver assignments. ${stamp}`);
+    await observedDelivery(carol, flows, realm, strandId, `Audit confirms the sealed supply manifest. ${stamp}`);
     checkpoint("all three Stations exchange and decrypt encrypted project reports");
     auditRealm = await carol.page.createRealm({ title: `Independent relief audit archive ${stamp}`, summary: "The auditor retains an independent encrypted workspace after leaving the shared operation.", joinRule: "invite", mlsActivated: true });
-    await carol.page.gotoTimelineRealm(realm);
+    const auditStrandId = await createFirstDiscussionFromSetup(carol.page.page, auditRealm, "Independent audit");
+    expect(auditRealm).not.toBe(realm);
+    expect(auditStrandId).not.toBe(strandId);
+    await carol.page.gotoTimelineRealm(realm, { strandId });
     checkpoint("auditor creates an independent encrypted audit Realm at Station three");
 
     await bob.page.page.bringToFront();
@@ -243,13 +250,14 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
       // HTTP (websocket-binding §8). The three deliveries above prove live
       // catch-up. Start the separate socket outage with a fresh transport.
       await bob.page.page.reload({ waitUntil: "domcontentloaded" });
+      await expect(bob.page.page).toHaveURL(url => matchesRealmChatRoute(url, realm!, strandId));
       await bob.page.expectTimelineEventVisible(kickoff, 120_000);
       await expect(bob.page.page.locator(".chat-panel.initial-sync-complete")).toBeVisible({ timeout: 120_000 });
       await expect(bob.page.page.locator(".connection-status .status-label")).toHaveText("Online", { timeout: 120_000 });
       // A readable history does not establish a current MLS authoring cut.
       // Prove that the restored sender can still write before cutting HTTP.
       const ready = `Logistics verifies dispatch readiness after recovery. ${stamp}`;
-      await observedDelivery(bob, flows, realm, ready);
+      await observedDelivery(bob, flows, realm, strandId, ready);
       await bob.page.waitForTimelineEventSettled(ready, 120_000);
       checkpoint("restored logistics can author an encrypted report before the independent offline test");
     }
@@ -267,13 +275,14 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
       await submitOrdinaryComposerDraft(bob.page.page, queued);
       await expect(bob.page.page.locator(".chat-input")).toHaveValue("");
       await expect(bob.page.timelineEvent(queued).locator(".message-send-status.is-queued-offline")).toBeVisible({ timeout: 60_000 });
-      await observedDelivery(alice, [alice, carol], realm!, missed);
+      await observedDelivery(alice, [alice, carol], realm!, strandId, missed);
       await expect(bob.page.page.locator(".chat-message").filter({ hasText: missed })).toHaveCount(0);
       await expect(alice.page.page.locator(".chat-message").filter({ hasText: queued })).toHaveCount(0);
       await expect(carol.page.page.locator(".chat-message").filter({ hasText: queued })).toHaveCount(0);
       checkpoint("logistics queues one durable report offline and misses an accepted remote update");
       await outage!.reconnect();
     });
+    expect(offlineEvent.payload?.strand_id).toBe(strandId);
     expect(JSON.stringify(offlineEvent).includes(queued)).toBe(false);
     for (const reader of flows) await expect(reader.page.page.locator(".chat-message").filter({ hasText: queued })).toHaveCount(1, { timeout: 120_000 });
     await bob.page.waitForTimelineEventSettled(queued, 120_000);
@@ -282,6 +291,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     await outage!.disconnect();
     await outage!.reconnect();
     await bob.page.page.reload({ waitUntil: "domcontentloaded" });
+    await expect(bob.page.page).toHaveURL(url => matchesRealmChatRoute(url, realm!, strandId));
     await bob.page.expectTimelineEventVisible(queued, 120_000);
     await expect(bob.page.page.locator(".chat-message").filter({ hasText: queued })).toHaveCount(1);
     expect(new Set(bobMessages.slice(beforeOffline).map(event => event.event_id))).toEqual(new Set([String(offlineEvent.event_id)]));
@@ -309,6 +319,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     await submitOrdinaryComposerDraft(bob.page.page, forbiddenReport, { timeout: 120_000 });
     await expect.poll(() => heldEvent !== undefined, { timeout: 120_000 }).toBe(true);
     await captured;
+    expect(heldEvent!.payload?.strand_id).toBe(strandId);
     expect(JSON.stringify(heldEvent).includes(forbiddenReport)).toBe(false);
     await alice.page.openRealmPermissionEditor(realm);
     await alice.page.page.locator(".cap-grant-id-input input").fill(bobGrant);
@@ -356,9 +367,9 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     });
     expect(new Set(bobMessages.filter(event => event.event_id === heldEvent!.event_id)
       .map(event => event.digest)).size, "revocation retries keep the original signed Event").toBe(1);
-    await alice.page.gotoTimelineRealm(realm);
+    await alice.page.gotoTimelineRealm(realm, { strandId });
     const afterRevoke = `Coordinator publishes the final route; logistics now has read-only access. ${stamp}`;
-    await observedDelivery(alice, flows, realm, afterRevoke);
+    await observedDelivery(alice, flows, realm, strandId, afterRevoke);
     for (const reader of [alice, carol]) await expect(reader.page.page.locator(".chat-message").filter({ hasText: forbiddenReport })).toHaveCount(0);
     // A signed EventId is canonical before admission too. Its failed intent
     // remains local; the send-status marker distinguishes it from accepted history.
@@ -375,7 +386,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     });
     expect(left.payload).toMatchObject({ member_actor_id: accountActorId(carol.user.id, "server3"), membership: "leave" });
     await expect(carol.page.page.locator(".realm-settings-content > .write-status")).toContainText(/^left /, { timeout: 120_000 });
-    await alice.page.gotoTimelineRealm(realm);
+    await alice.page.gotoTimelineRealm(realm, { strandId });
     await expect.poll(() => {
       const cut = cuts.get(realm!);
       return !!cut && coveredAfter(cut, initialCut) && cut.members.size === 2
@@ -383,10 +394,11 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
         && cut.revision !== initialCut.revision;
     }, { timeout: 180_000 }).toBe(true);
     const final = `Relief operation completed after auditor departure; remaining Stations retain authorized access. ${stamp}`;
-    const finalEvent = await observedDelivery(alice, [alice, bob], realm, final);
+    const finalEvent = await observedDelivery(alice, [alice, bob], realm, strandId, final);
     checkpoint("auditor leaves through Station three; remaining members cover the new membership with a later MLS epoch and continue delivery");
     for (const member of [alice, bob]) {
       await member.page.page.reload({ waitUntil: "domcontentloaded" });
+      await expect(member.page.page).toHaveURL(url => matchesRealmChatRoute(url, realm!, strandId));
       for (const body of [kickoff, queued, missed, afterRevoke, final]) {
         const deadline = Date.now() + 120_000;
         await revealTimelineEvent(member.page.page, member.page.timelineEvent(body), 120_000);
@@ -401,11 +413,11 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
         await expect(member.page.timelineEvent(forbiddenReport)).toHaveCount(0);
       }
     }
-    await carol.page.gotoTimelineRealm(auditRealm);
+    await carol.page.gotoTimelineRealm(auditRealm, { strandId: auditStrandId });
     await expect(carol.page.page.locator(".connection-status .status-label")).toHaveText("Online", { timeout: 120_000 });
-    const auditEvent = await observedDelivery(carol, [carol], auditRealm, `Auditor archives the completed relief manifest after departing the shared operation. ${stamp}`);
+    const auditEvent = await observedDelivery(carol, [carol], auditRealm, auditStrandId, `Auditor archives the completed relief manifest after departing the shared operation. ${stamp}`);
     checkpoint("departed auditor stays authorized and commits an encrypted report in the independent audit Realm");
-    await carol.page.page.goto(`/chat/${encodeURIComponent(realm)}`);
+    await carol.page.page.goto(`/chat/${encodeURIComponent(realm)}/${encodeURIComponent(strandId)}`);
     await carol.page.page.reload({ waitUntil: "domcontentloaded" });
     await expect(carol.page.page.locator(".shell.app")).toBeVisible({ timeout: 120_000 });
     await expect(carol.page.page.locator(".connection-status .status-label")).toHaveText("Online", { timeout: 120_000 });
