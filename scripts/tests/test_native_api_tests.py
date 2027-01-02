@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -49,7 +50,8 @@ class NativeMigrationsTests(unittest.TestCase):
                          green.replace("1 passed", "0 passed") + green,
                          green.replace("0.00s", "..s"), "test sample ... FAILED\n" + green,
                          "test rival ... ignored, requires live services\n" + green,
-                         "test sample ... ok\n" + green]:
+                         "test sample ... ok\n" + green, "running 0 tests\n" + green,
+                         "running 1 test\nrunning 1 test\n" + green]:
                 log.write_text(text)
                 self.assertFalse(runner.passed_case(path, entry))
             log.write_text(green)
@@ -63,7 +65,7 @@ class NativeMigrationsTests(unittest.TestCase):
             out = root / "tests"
             source = root / "input"
             source.write_bytes(b"fixture")
-            entries = [{"target": "sample"}]
+            entries = [{"target": "sample", "symbol": "fixture_a", "operation_ids": ["operation"]}]
 
             def build(group, environment, package_root):
                 return {group[0]["target"]: (source, runner.binary_digest(source))}, []
@@ -75,16 +77,25 @@ class NativeMigrationsTests(unittest.TestCase):
             digest = runner.binary_digest(out / "tests.json")
             binaries, _ = runner.frozen_tests(out, entries, digest)
             self.assertEqual(set(binaries), {"sample", "provisioning_live"})
+            for change in (dict(symbol="fixture_b"), dict(operation_ids=["other"]),
+                           dict(environment="isolated_station")):
+                with self.assertRaisesRegex(RuntimeError, "selection"):
+                    runner.frozen_tests(out, [dict(entries[0], **change)], digest)
             cases = ["fixture_a", "fixture_b"]
+            (root / "provisioning.log").write_text(
+                "test fixture_a ... ok\ntest fixture_b ... ok\n"
+                "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.0s\n")
             self.assertFalse(runner.provisioning_passed(root, cases))
             for lines in ("", "ok fixture_a", "ok fixture_a\nok fixture_a", "ok fixture_a\nfailed fixture_b"):
                 (root / "provisioning.libtest").write_text(lines)
                 self.assertFalse(runner.provisioning_passed(root, cases))
             (root / "provisioning.libtest").write_text("ok fixture_b\nok fixture_a\n")
             self.assertTrue(runner.provisioning_passed(root, cases))
+            (root / "provisioning.log").write_text("test result: FAILED\n")
+            self.assertFalse(runner.provisioning_passed(root, cases))
             with patch.object(runner.subprocess, "check_output", return_value="0 tests, 0 benchmarks"):
                 with self.assertRaisesRegex(RuntimeError, "missing"):
-                    runner.provisioning_cases(source, [], {})
+                    runner.ignored_cases(source, [], {}, runner.SUPPORT)
             with self.assertRaisesRegex(RuntimeError, "manifest"):
                 runner.frozen_tests(out, entries, "0" * 64)
             with self.assertRaisesRegex(RuntimeError, "selection"):
@@ -92,6 +103,52 @@ class NativeMigrationsTests(unittest.TestCase):
             binaries["sample"][0].write_bytes(b"changed")
             with self.assertRaisesRegex(RuntimeError, "changed frozen test binary"):
                 runner.frozen_tests(out, entries, digest)
+
+    def test_list_requires_exact_ignored_symbol_and_unambiguous_output(self):
+        for output in ("", "mod::sample: test", "sample_extra: test", "sample: test\nsample: test",
+                       "sample: test\ncorrupt", "sample: benchmark"):
+            with self.subTest(output=output), patch.object(runner.subprocess, "check_output", return_value=output):
+                with self.assertRaisesRegex(RuntimeError, "missing"):
+                    runner.check_cases("api", Path("bin/api"), [], {}, [dict(target="api", symbol="sample")])
+
+    def test_execution_cannot_reuse_summary_or_change_inputs_and_previous_ledgers(self):
+        entries = [dict(target="api", symbol=name) for name in ("first", "second")]
+        for case in ("stale", "binary", "selection", "ledger", "valid"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                binary = root / "api"
+                summary = root / "summary.json"
+                binary.write_bytes(b"original")
+                if case == "stale":
+                    summary.write_text("stale")
+
+                def execute(command, _, env, base):
+                    self.assertEqual(command[1:3], ["--ignored", "--exact"])
+                    base.with_suffix(".log").write_text(
+                        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0s\n")
+                    Path(command[-1]).write_text(f"ok {command[3]}\n")
+                    if case == "binary":
+                        binary.write_bytes(b"changed")
+                    if case == "ledger" and command[3] == "second":
+                        (root / "api-first.libtest").write_text("ok wrong")
+                    return 0, 0
+
+                selectors = [("original", entries), ("changed" if case == "selection" else "original", entries)]
+                with patch.object(sys, "argv", ["run", "--prebuild", "--output-dir", directory]), \
+                        patch.object(runner, "validate_repository"), patch.object(runner, "selection", side_effect=selectors), \
+                        patch.object(runner, "prebuild", return_value=({"api": (binary, runner.binary_digest(binary))}, [])), \
+                        patch.object(runner, "ignored_cases", return_value=["first", "second"]), \
+                        patch.object(runner, "run_logged", side_effect=execute):
+                    if case == "valid":
+                        self.assertEqual(runner.main(), 0)
+                        self.assertTrue(json.loads(summary.read_text())["passed"])
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "changed|fresh"):
+                            runner.main()
+                        if case == "stale":
+                            self.assertEqual(summary.read_text(), "stale")
+                        else:
+                            self.assertFalse(summary.exists())
 
     def test_prebuilt_canonical_and_isolated(self):
         binary = Path("/cargo/target/debug/deps/test")

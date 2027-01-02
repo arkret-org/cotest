@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -13,7 +14,9 @@ import sys
 import uuid
 import xml.etree.ElementTree as ET
 
-from native_api_evidence import PROVISIONING, passed_case, provisioning_passed, selection
+from native_api_evidence import (
+    PROVISIONING, catalog_matches, command_matches, exact_ledgers, passed_case, provisioning_passed, selection,
+)
 
 
 E2E = Path(__file__).resolve().parents[1] / "e2e"
@@ -245,7 +248,12 @@ def verify_frozen_run(run, digest):
     require(hashlib.sha256(content).hexdigest() == json.loads(manifest)["tests_sha256"],
             "different frozen test catalog")
     catalog = json.loads(content)
-    require(provisioning_passed(run, catalog[PROVISIONING]["cases"]), "incomplete frozen provisioning")
+    require(catalog_matches(catalog, selection()[1]), "different frozen native API selection")
+    receipt = load(run / "provisioning-result.json")
+    require(type(receipt.get("exit_code")) is int and receipt["exit_code"] == 0
+            and receipt.get("binary_sha256") == catalog[PROVISIONING]["sha256"]
+            and receipt.get("tests_sha256") == hashlib.sha256(content).hexdigest()
+            and provisioning_passed(run, catalog[PROVISIONING].get("cases")), "incomplete frozen provisioning")
     return catalog
 
 
@@ -257,6 +265,8 @@ def verify_native(directory, digest, prebuilt, catalog=None):
             and type(native["scheduled"]) is int and type(native["executed"]) is int
             and native["scheduled"] == native["executed"] == len(native["results"]) == len(entries) > 0,
             "native API gate failed")
+    if catalog is not None:
+        require(prebuilt and catalog_matches(catalog, entries), "different frozen native API selection")
     expected = {(e["target"], e["symbol"]): e for e in entries}
     require(len(expected) == len(entries), "duplicate native API selector")
     binaries = {}
@@ -264,7 +274,9 @@ def verify_native(directory, digest, prebuilt, catalog=None):
         entry = expected.pop((row["target"], row["symbol"]), None)
         require(entry and row["passed"] is True and type(row["exit_code"]) is int and row["exit_code"] == 0
                 and row.get("environment", "canonical") == entry.get("environment", "canonical")
-                and row["operation_ids"] == entry["operation_ids"] and passed_case(directory, entry),
+                and row["operation_ids"] == entry["operation_ids"]
+                and command_matches(row.get("command"), entry, prebuilt, catalog is not None)
+                and passed_case(directory, entry),
                 "incorrect native API result")
         binary = row["binary_sha256"]
         if prebuilt:
@@ -275,6 +287,7 @@ def verify_native(directory, digest, prebuilt, catalog=None):
                 require(catalog[entry["target"]]["sha256"] == binary, "native API binary differs from frozen test")
         else:
             require(binary is None, "unexpected native API binary digest")
+    require(exact_ledgers(directory, entries), "missing or unexpected native API ledger")
 
 
 def verify_xml_counts(node, cases):
@@ -282,6 +295,28 @@ def verify_xml_counts(node, cases):
             and int(node.attrib["skipped"]) == sum(c.find("skipped") is not None for c in cases)
             and int(node.attrib["failures"]) == int(node.attrib["errors"]) == 0,
             "JUnit counters disagree with cases")
+
+
+def report_wall_time(summaries):
+    # Legacy summaries have no timestamps. Never approximate elapsed time by
+    # summing worker durations or assuming simultaneous starts.
+    windows = []
+    for summary in summaries:
+        if any(summary.get(key) is None for key in ("started_at", "finished_at", "duration_seconds")):
+            print("Shard wall time unavailable: incomplete timing data.")
+            return
+        start, finish = (datetime.fromisoformat(summary[key].replace("Z", "+00:00"))
+                         for key in ("started_at", "finished_at"))
+        require(start.tzinfo and finish.tzinfo, "missing shard timezone")
+        start, finish = start.astimezone(timezone.utc), finish.astimezone(timezone.utc)
+        duration = (finish - start).total_seconds()
+        require(duration >= 0 and abs(duration - seconds(summary["duration_seconds"])) <= 0.006,
+                "inconsistent shard duration")
+        windows.append((start, finish))
+    starts, finishes = zip(*windows)
+    span = (max(finishes) - min(starts)).total_seconds()
+    spread = (max(starts) - min(starts)).total_seconds()
+    print(f"Shard wall time: {span:.2f}s, start spread: {spread:.2f}s (requires synchronized clocks).")
 
 
 def report_timing(estimate, elapsed, slots):
@@ -396,6 +431,7 @@ def merge(args):
                     "unexpected duplicate native API run")
     if getattr(args, "require_all_passed", False):
         require(skipped == 0, f"full business execution required: {skipped} skipped or fixme")
+    report_wall_time(summary for _, summary in runs)
     report_timing(data.get("estimate"), elapsed, slots)
     total = sum(map(len, data["files"].values()))
     print(f"{count} shards passed runner gates. Business cases: {total - skipped} passed, {skipped} skipped (including fixme).")
