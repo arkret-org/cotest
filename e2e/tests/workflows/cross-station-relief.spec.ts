@@ -12,7 +12,7 @@ import { colandServiceId, configuredServerCount, type ColandKey } from "../../he
 import { prepareBrowserNetworkOutage } from "../../helpers/browser-network-outage";
 import { openRegisteredUserPage } from "../../helpers/users";
 import { snapshotAdmissionCut, coveredAfter, type AdmissionCut } from "../../helpers/mls-admission-cut";
-import { submitOrdinaryComposerDraft } from "../../helpers/composer-handoff";
+import { expectComposerReadyBeforeDisconnect, submitOrdinaryComposerDraft } from "../../helpers/composer-handoff";
 import { revealTimelineEvent } from "../../helpers/timeline-visibility";
 import { publicMlsRuntimeDiagnostic } from "../../helpers/mls-runtime-diagnostics";
 import { readOrdinaryHistoryDiagnostic } from "../../helpers/ordinary-history-diagnostics";
@@ -261,6 +261,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
       await bob.page.waitForTimelineEventSettled(ready, 120_000);
       checkpoint("restored logistics can author an encrypted report before the independent offline test");
     }
+    await expectComposerReadyBeforeDisconnect(bob.page.page);
     const beforeOffline = bobMessages.length;
     const queued = `Offline logistics report: truck 2 loaded and awaiting dispatch. ${stamp}`;
     const missed = `Coordinator update during logistics outage: use gate B. ${stamp}`;
