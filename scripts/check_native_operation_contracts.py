@@ -2657,9 +2657,20 @@ def applet_installations(evidence):
     require(all(isinstance(k, str) and k for k in keys) and len(set(keys)) == len(keys),
             "Applet recovery, CAS, plan and fenced replay require independent keys")
     reads = actual("ak.edge.applet.authority_material.read.resolve.v1")
-    require(len(reads) == 3 and [x["response_body"] for x in reads] == [evidence[n] for n in ("active","inactive","still_inactive")] and
-            all(x["request_body"] == material_request and x["response_status"] == 200 for x in reads),
-            "Applet material lacks actual active/inactive audit exchanges")
+    probe = {"effective_scope": scope, "grant_ids": []}
+    for name in ("active", "inactive"):
+        expected = {"applet_id": applet, "service_id": service, "effective_scope": scope,
+                    "grant_events": [], "current_states": [], "current_binding": evidence[name]["current_binding"]}
+        if name == "active":
+            expected["registration"] = evidence["active"]["registration"]
+        require(evidence.get(name + "_probe") == expected,
+                "Applet installation probe changed its binding or disclosed historical material")
+    phases = ("active", "active_probe", "inactive", "inactive_probe", "still_inactive")
+    require(len(reads) == len(phases) and all(
+        row["response_body"] == evidence[phase] and row["response_status"] == 200 and
+        row["request_body"] == (probe if phase.endswith("_probe") else material_request)
+        for row, phase in zip(reads, phases, strict=True)),
+        "Applet material lacks actual installation and grant exchanges")
     method = package["webhook_signature_policy"]["key_ref"]
     for exchange in reads:
         headers = exchange["explicit_request_headers"]

@@ -374,6 +374,17 @@ async fn postgres_applet_parent_sources_keep_exact_installation_instances() {
             assert_eq!((source.install_handle,source.registration_event_ref),(Some(expected.0),expected.1),"each source retains its original accepted instance and registration");
         }
         assert!(expected_sources.is_empty());
+        // A broken instance projection is not proof of revocation. A probe
+        // must fail closed instead of returning an authoritative Inactive.
+        let changed = diesel::sql_query("UPDATE applet_registration_current_states SET instance_event_ref='missing' WHERE applet_id=$1 AND realm_id=$2")
+            .bind::<Text,_>(applet.as_str())
+            .bind::<Text,_>(first.effective_scope.require_realm_id().unwrap().as_str())
+            .execute(&mut *conn).await.unwrap();
+        assert_eq!(changed, 1);
+        drop(conn);
+        assert!(ordinary_realm::case_future(||store.authority_material(
+            &applet, &first_body.service_id, &document, &target, &probe,
+        )).await.is_err());
     }).await;
 }
 

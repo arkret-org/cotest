@@ -102,8 +102,9 @@ fn require_material(
     material.validate_for_request(&install.applet_id, request)?;
     ensure!(
         material.service_id == install.service_id
-            && material.registration.event == registration.event
-            && material.registration.commit == registration.commit
+            && material.registration.as_ref().is_some_and(|original| {
+                original.event == registration.event && original.commit == registration.commit
+            })
             && material.grant_events.len() == 1
             && material.grant_events[0].event == grant.event
             && material.grant_events[0].commit == grant.commit,
@@ -451,6 +452,10 @@ async fn scenario() -> Result<Value> {
         effective_scope: ScopeRef::realm(realm.clone()),
         grant_ids: install.capability_grant_refs.clone(),
     };
+    let probe_request = AppletAuthorityMaterialRequestBody {
+        effective_scope: material_request.effective_scope.clone(),
+        grant_ids: Vec::new(),
+    };
     let active = material(&service, &deployment.station, &material_request).await?;
     require_material(
         &active,
@@ -460,6 +465,16 @@ async fn scenario() -> Result<Value> {
         &grant,
         true,
     )?;
+    let active_probe = material(&service, &deployment.station, &probe_request).await?;
+    active_probe.validate_for_request(&install.applet_id, &probe_request)?;
+    ensure!(
+        active_probe.service_id == install.service_id
+            && active_probe.registration == active.registration
+            && active_probe.current_binding == active.current_binding
+            && active_probe.grant_events.is_empty()
+            && active_probe.current_states.is_empty(),
+        "installation probe substituted the active binding or disclosed grants"
+    );
     ensure!(
         originals(database, &realm, &install.applet_id).await? == recovered_rows,
         "authority material read wrote business state"
@@ -627,6 +642,16 @@ async fn scenario() -> Result<Value> {
         &grant,
         false,
     )?;
+    let inactive_probe = material(&service, &deployment.station, &probe_request).await?;
+    inactive_probe.validate_for_request(&install.applet_id, &probe_request)?;
+    ensure!(
+        inactive_probe.service_id == install.service_id
+            && inactive_probe.current_binding == inactive.current_binding
+            && inactive_probe.registration.is_none()
+            && inactive_probe.grant_events.is_empty()
+            && inactive_probe.current_states.is_empty(),
+        "inactive probe disclosed registration or grant history"
+    );
     let revoke_replay = expect_json(send_revoke(), reqwest::StatusCode::OK).await?;
     let mut changed = revoke_request.clone();
     changed.revoke_plan_digest =
@@ -713,6 +738,7 @@ async fn scenario() -> Result<Value> {
         json!({"realm_id":realm,"station_id":deployment.station.service_id(),"actor_id":member.actor,"service_resolution":resolution,"package":service.package,
         "install_request":install_request,"install_key":install_key,"installed":installed,
         "install_conflict":install_conflict,"recovery_key":recovery_key,"revision_errors":revision_errors,"after_fence":after_fence,"install_replay":install_replay,
+        "active_probe":active_probe,"inactive_probe":inactive_probe,
         "transfer":transfer_view,"denied":denied,"registration":registration,"grant":grant,"material_request":material_request,"active":active,"invalid_material_signature":{"status":bad_status.as_u16(),"problem":bad_problem},"inactive":inactive,"still_inactive":still_inactive,
         "revoke_preview_request":revoke_preview_request,"revoke_preview":preview,"revoke_request":revoke_request,"revoke_key":revoke_key,
         "revoke_conflict":revoke_conflict,"revoke":revoke,"revoked":revoked,"revoke_replay":revoke_replay,"old_install_replay":old_install_replay,
