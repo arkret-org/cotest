@@ -1,101 +1,40 @@
-# GDPR 抹除 + audit log + 数据保留策略
+# 账号数据导出、擦除、审计与留存
 
-## 目标
+## 验收范围
 
-alice 触发 GDPR 数据导出 → 拿到完整个人数据 JSON;触发 erasure → 个人数据 pseudonymize / 删除,E2EE 密钥销毁;retention policy 设置后,过期 events 自动 prune;所有过程进 audit log。
+分别验证用户能取回获授权的个人数据、账号擦除不可逆、各存储边界的处置可核验，以及过期内容停止披露。每项独立记录结果。原生接口测试通过不能代替浏览器操作、后台清理证据或完整产品验收。
 
-## Spec 锚点
+以 Arkret 当前 `spec/v1/zh/identity/account-lifecycle.md` §3、§7.1、§8、§8.1 为准。资料可见性见 `discovery/profiles-presence.md`，留存范围见 `governance/scope-settings.md` §4.3，操作和路径核对 `spec/v1/artifacts/registry/contract-registry.json`。
 
-- `identity/account-lifecycle.md` §3 — Account states(`erasure_pending`)
-- `identity/account-lifecycle.md` §8 — GDPR-compliant export + erasure
-- `governance/content-moderation.md` — Audit + retention
-- `models/realm-and-space.md` §2.2 — Realm retention policy 字段
+## 前置与现状
 
-## 拓扑
+- 准备两座独立 Station，各自部署 Coauth 和 Coland。Alice 在原归属站登录，Bob 与她仅共享一个 Collaboration Realm。让外站实际持有 Alice 的受控副本，另测已离站的历史接收方。记录账号、完整 ActorId、服务身份、消息与附件引用、当前可见性及原始提交证明。启用推送的用例还需真实 Floria。
+- Coauth 已有 Gate 处理器。Cotest 的 [原生测试](../../../tests/native_operation_contracts.rs) 中，`account_erasure_retains_native_terminal_intent_and_physical_receipt` 验证无撤回窗下的受理、跨站执行、恢复和分页核验，`departed_peer_recovers_only_the_sealed_account_status_chain` 覆盖历史接收方。执行前按 [原生运行器](../../../scripts/run-native-operation-contracts.py) 配置服务、数据库与证据目录，保存本次运行产物。
+- Inkson 的 `src/transport/account_security.rs` 已有申请、持久化和恢复逻辑。完整导出流程、擦除确认与状态展示的浏览器验收仍待接入。本场景在 [目录](../catalog.md) 中尚无对应 Playwright 用例。缺少产品入口、测试数据或观察权限时，将对应阶段记录为阻塞。
 
-- 1 × coland + 1 × coauth
+## A. 数据导出（产品验收，待接入）
 
-## Actors
+1. 擦除前建立 Alice 和 Bob 的消息、设备及可见审计记录。保存按主体和授权范围划分的预期清单，包含加密内容和另一账号的私有数据作为负例。
+2. 当前 v1 未登记通用账号导出操作。待产品明确授权、交付方式、数据清单和审计约定后，从 Alice 的真实入口发起导出并读取交付物。对照清单逐项核验账号资料、空间、消息、设备和获准导出的审计记录，验证其他账号不能领取。
+3. 对 Alice 有权且有密钥解密的本人消息，在受信终端核对原文。检查站点交付物不泄漏其他用户私有内容、会话凭据或 MLS 密钥。记录无法解密或缺失的项目，不能据部分结果判定完整导出通过。此阶段阻塞时另用独立夹具执行擦除。
 
-| 名字 | 角色 |
-|---|---|
-| alice | 个人用户,触发 export / erasure |
-| bob | 同 Realm 成员,验证 alice 抹除后视图 |
+## B. 申请、撤销访问与恢复
 
-## Steps
+1. Alice 明确确认后，在普通会话之外安全保存账号、请求号和原持有者密钥引用。用有效 SessionGrant 与 DPoP 调用 `ak.gate.account.erasure_request.command.create.v1`（`POST /_arkret/gate/account/erasure-requests`），请求体仅含 `request_id`。先验证近期高风险认证缺失或超窗时返回 `reauthentication_required` 且零写入，再完成认证并申请。
+2. 首次受理应返回 `202`、`application` 和 `read_grant`，核对账号和请求号。仍具披露资格且尚未签发终态时，同持有者同意图重试取得原申请，异号并发申请被拒绝。配置撤回窗时核对 `withdrawal_window_ends_at` 和到期前不签发，另测部署提供的撤回流程。无窗口时省略该字段，受理与签发同事务完成。
+3. 以 Account Authority 签发 `erasure_pending` 的 AccountStatusRecord 为不可逆点。验证旧会话不能再写入，设备、Applet、KeyPackage、推送路由和待投递队列的撤销均有处置记录。注入失败并重启，核对继续执行且不重复已完成的副作用。禁止撤回或恢复账号，物理处置完成后账号仍处于该终态。
+4. 模拟创建响应丢失、客户端重启和读票过期。用原持有者签名调用 `ak.gate.account.erasure_request.command.recover.v1`（`POST /_arkret/gate/account/erasure-requests/recover`），无需旧会话。核对原申请与新只读票，保留期限不延长。无效签名拒绝，未命中或超过保留期限返回 `404` 时停止自动轮询，保留请求号并显示结果未确认，禁止自动重建。
 
-### Phase A — Setup
+## C. 跨站处置与完成证明
 
-1. alice + bob 在 `S` 中,各自发若干消息
+1. 核对 `ak.peer.account_status.command.submit.v1` 传播和 `ak.peer.account_status.read.resolve.v1` 补取的原签连续链。接收方持久化围栏，按接收方、账号、触发记录和存储边界恢复执行。重放并发同步、迟到消息与索引更新，确认被覆盖的个人资料、附件和搜索结果不会重新出现。核查受控私有状态与密钥材料的实际处置，保留必要提交链和审计证明。
+2. Bob 重新同步并以完整 ActorId 调用 `ak.self.actor_profile.read.resolve.v1`。失去唯一共享成员关系后应得到统一的 `profile_unavailable`。检查受擦除范围覆盖的历史投影、预览和目录索引不再披露内容，不要求重写 DID 或破坏原始提交。
+3. 通过 `ak.peer.erasure_receipt.command.submit.v1` 和 `ak.peer.erasure_receipt.resource.get.v1` 核对回执原件。Alice 使用只读票与同钥 DPoP 调用 `ak.gate.account.erasure_request.resource.get.v1`（`GET /_arkret/gate/account/erasure-requests/{request_id}`）。首页省略游标，按 `next_cursor` 连续读取至 `has_more = false`，拒绝跨切面拼页。
+4. 按 §8.1 重算站点与回执总数和摘要，核验已签清单、各站原签、主体、触发记录和边界覆盖。签发方与原归属站清单必须非空。仅符合条件、无强制边界且九类均空无保留的外站可提交 `no_applicable_boundaries`。缺页、漏站、重复或篡改均不得通过。
+5. 仅在 `erasure_state = completed` 且完整核验通过、所有实际边界的胜出回执均为 `completed` 时认定协议完成。`partially_completed` 和 `blocked_by_legal_hold` 单独记录，后者是合法阻塞终态。核查受保护数据未误删。签名证明站点声明，实际清理另查各站授权证据。
 
-### Phase B — alice 导出 GDPR 数据
+## D. 留存与审计
 
-> **当前阻塞（2026-08-19）**：不完整的产品私有 export 轨 `GET /_coland/self/account/export` 已被有意移除（无兼容 shim），Phase B 待完整 data-portability 工作流落地后重建；对应 e2e 用例已显式 skip。
-
-2. alice 进 `/settings/account` → "Export my data"
-3. inkson 调 spec 定义的数据导出入口（原私有轨 `GET /_coland/self/account/export` 已移除，不得引用）
-4. coland 异步生成 zip 包(可能 base64 inline 或返回 download URL)
-5. 断言:返回 200 + `export_id` + (可选)`download_url`
-6. alice 下载并解压 → 内含 JSON:`{ account: { did, handle, profile }, spaces: [...], messages: [...], devices: [...], audit_log: [...] }`
-7. 断言:alice 自己的消息明文在 export 中(她有解密能力);其他用户的 E2EE 消息 ciphertext-only
-
-### Phase C — alice 触发 erasure
-
-8. alice 进 `/settings/account` → "Erase my account"
-9. 确认对话框 → 走 spec 定义的 Account Authority 入口 `ak.gate.account.command.request_erasure.v1`（`identity/account-lifecycle.md` §8.1），即 `POST /_arkret/gate/account/erasure-requests`（fresh high-risk authentication + durable 记录意图）。**已移除的私有轨 `/_coland/self/account/erase` 不再存在，不得引用**
-10. Account Authority 签发 `erasure_pending` AccountStatusRecord → `ak.peer.account_status.command.submit.v1` → 异步 durable execution → `ak.peer.erasure_receipt.command.submit.v1` 验收，coland 返回 `ak.schema.erasure_receipt.v1`
-11. coland 后台任务执行:
-    - 删除 alice 的 PII(display_name、biography、avatar → pseudonymize)
-    - 删除 alice 的 E2EE secret material（device keys 与 MLS backup keys 安全销毁，后续无法解密）
-    - 把 alice 的消息 redact 成 tombstone(content 删除,event_id 保留以维持因果链)
-    - 把 alice 的 devices 全 revoke
-    - 把 alice 的 profile 改成 anonymized `did:web:erased-<hash>`(或保留 DID 但 profile 空)
-12. 断言:alice 的 session token 立刻失效
-
-> **当前阻塞（2026-08-19 更新）**：两条协议缺口已裁决闭合（选项 b，入口整体移归 Account
-> Authority，见 spec-done `2026-08-18-2325-self-erasure-intent-has-no-channel-to-the-account-authority.md`
-> 与 `2026-08-18-2326-session-grant-introspection-carries-no-authentication-freshness.md`）；
-> coland 旧受理面已移除。erase 用例端到端驱动现阻塞于 coauth 实现 gate 面入口
-> `ak.gate.account.command.request_erasure.v1`。
-> 对应 e2e 用例（`gdpr-audit-retention.spec.ts` 的 erase 用例）已显式 skip。
-
-### Phase D — bob 视角验证 erasure
-
-13. bob 同步 `S` → timeline 中 alice 的消息显示 `[user erased]` tombstone
-14. bob 以完整 `ActorId` 调用 `ak.self.actor_profile.read.resolve.v1`
-    （`POST /_arkret/self/actor-profiles/query`）→ 返回统一 `profile_unavailable`，不以 anonymized body、404
-    或差异化错误泄漏账号 / membership
-15. bob 在 directory 搜 alice handle → 不再找到
-
-### Phase E — Audit log entries
-
-16. alice (用 admin / 测试 harness 的特殊 token) 查 `/_coland/admin/audit/events?actor=alice.did`
-17. 断言:audit log 含 `org.arkret.coland.audit.exported`、`org.arkret.coland.audit.erasure_initiated`、`ak.audit.erasure_receipt`(前两者为产品私有审计语义,已去 `ak.` 前缀;`ak.audit.erasure_receipt` 为协议注册词汇)
-
-### Phase F — Retention policy
-
-18. alice 创建另一个 Realm `R_short`,`retention_policy: { ttl: "30d" }`
-19. alice 发消息 `M_old`
-20. 测试 harness 使用旧 `created_at` 或 admin sweep `now` 参数模拟 +31 天
-21. coland retention sweeper 把超过 30 天的 timeline events 改成 tombstone,不物理删除 anchored/canonical event
-22. 断言:alice 拉 timeline → `M_old` 变 `[expired]` tombstone
-
-## Edge cases
-
-- **E27.1 erasure 期间 sync 进行中**:alice 写消息后立刻触发 erasure → 消息怎么处理?spec 倾向于把所有消息 tombstone
-- **E27.2 erasure 不可逆**:alice "悔了" 想恢复 → 应该拒绝(spec §3 erasure_pending 是终态前奏)
-- **E27.3 cross-server erasure**:alice 的 DID 在 α,在 β 上也有消息;erasure 应该 fanout 给 β 让其也 tombstone
-- **E27.4 retention 与 anchor 冲突**:有 anchor 引用的老 event 不能物理删,只能 tombstone(避免破坏 anchor history chain)
-
-## Implementation notes
-
-- **coland**:retention_policy TTL sweeper 已 live;过期 timeline event 返回 `[expired]` tombstone,`event_id` / canonical history 保留不物理删除。跨服务器 erasure fan-out 和历史消息 tombstone 已由 `ak.audit.erasure_receipt` live 覆盖
-- **inkson 缺口**:`/settings/account` 的 export / erase 按钮、确认对话框
-
-## 风险
-
-- 整组 fixme territory;spec 写的是 MUST,但 coland 实现度低。
-
-## 总耗时预估
-
-约 2 分钟(含 export 异步等待 + retention sweeper 触发)。
+- 另用未擦除账号和有合法留存配置的部署，准备到期、未到期、被引用及受保留保护的消息。若部署支持 30 天期限，用受控时钟跨过到期点并等待真实清理任务。验证到期前后普通读取、搜索、附件预览和派生索引，检查未到期内容仍可用、提交链可验证、受保护原件未误删。分别记录停止披露和物理清理结果。
+- v1 的 `retention_policy_id` 不提供通用 TTL 设置。Coland 已有 `[expired]` 投影处理，须另证实际部署有可触发的到期任务。缺少配置或任务时自动到期验收仍阻塞，不能用预置占位符代替。
+- 由独立授权审计员核对导出、受理、撤销、跨站处置、保留阻塞和清理的时间、主体、关联标识与结果。验证普通用户无权读取他人审计记录，证据中不保存明文、密钥或读票。仅执行分支可发布 `ak.audit.erasure_receipt`，零义务证明不得冒充删除记录。缺少审计来源的步骤保留为未验证。
