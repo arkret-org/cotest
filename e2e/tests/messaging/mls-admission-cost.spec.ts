@@ -31,7 +31,7 @@ test("NET-04 ten stable encrypted Realms share device reads after an ordinary me
     if (!key) throw new Error("The registered device has no confirmed account recovery key");
     for (let i = 0; i < 10; i++) {
       timing.mark("create-realm");
-      const realm = await holder.createRealm({
+      const realm = await holder.createRealmWithDiscussion({
         title: `MLS budget ${stamp} ${i}`, joinRule: "invite", historyAccess: "since_join", mlsActivated: true,
       });
       timing.mark("recover-group");
