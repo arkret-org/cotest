@@ -1,3 +1,4 @@
+import { expectAvatarImage } from "../../helpers/avatar-image";
 import {
   expect,
   test,
@@ -428,7 +429,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         const displayName = replacement.page.getByRole("textbox", { name: "Display name", exact: true });
         const currentAvatar = replacement.page.locator(".settings-avatar-preview img");
         await expect(displayName).toHaveValue(originalName, { timeout: 60_000 });
-        await expect(currentAvatar).toHaveAttribute("src", publicAvatar!, { timeout: 60_000 });
+        await expectAvatarImage(currentAvatar, publicAvatar!);
         await writeProfileName(replacement, "After device recovery");
         await replacement.page.reload({ waitUntil: "domcontentloaded" });
         await expect(displayName).toHaveValue("After device recovery", { timeout: 120_000 });
@@ -438,7 +439,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         expect(await configuredDeviceId(replacement.page)).toBe(replacementDeviceId);
         await openSettingsSection(replacement, "account");
         await expect(displayName).toHaveValue("After device recovery", { timeout: 60_000 });
-        await expect(currentAvatar).toHaveAttribute("src", publicAvatar!, { timeout: 60_000 });
+        await expectAvatarImage(currentAvatar, publicAvatar!);
         await writeProfileName(replacement, "After recovery sign-in");
         await replacement.page.reload({ waitUntil: "domcontentloaded" });
         await expect(displayName).toHaveValue("After recovery sign-in", { timeout: 120_000 });
@@ -528,8 +529,7 @@ async function publishRecoveryAvatar(user: JointUserPage) {
   const blob = typeof avatar === "string" ? avatar : avatar?.$op === "set" ? avatar.value : undefined;
   expect(blob).toMatch(/^ak:blob:[A-Za-z0-9_-]{44}$/);
   const image = user.page.locator(".settings-avatar-preview img");
-  await expect(image).toHaveAttribute("src", /^data:image\//);
-  return (await image.getAttribute("src"))!;
+  return expectAvatarImage(image);
 }
 
 async function openFreshLoginBrowser(
