@@ -1143,6 +1143,42 @@ async fn run_owned(mut proof: Option<&mut serde_json::Value>) -> Result<()> {
                 verify_owned_originals(&member, &[&revoked_grant]).await?;
                 revoked = true;
             }
+            // Keep full MLS snapshots at admission and final release. For each
+            // intervening resume frame require both the exact verified Start
+            // original and its unchanged position at the live Realm head.
+            // A listing alone cannot prove the signed event or MLS binding.
+            if matches!(phase.as_str(), "resume" | "resume-denied")
+                && seq > 0
+                && seq + 1 < required_checks
+            {
+                let request = arkret_wire::StreamScanRequestBody {
+                    stream_ref: stream.clone(),
+                    direction: arkret_wire::StreamScanDirection::Before(None),
+                    limit: 1,
+                };
+                let (page, latest) = tokio::try_join!(
+                    own.realm_streams_page(&realm, None, 2),
+                    own.scan_commit_stream(&request)
+                )?;
+                let listing = page.value()?;
+                ensure!(!listing.has_more && listing.next_cursor.is_none());
+                let mut heads = listing
+                    .streams
+                    .iter()
+                    .filter(|row| row.stream_ref(&realm) == stream);
+                let head = heads.next().context("missing recording Realm head")?;
+                ensure!(
+                    heads.next().is_none()
+                        && head.head_commit_ref == start.commit.commit_id
+                        && Some(head.next_position) == start.commit.stream_position.checked_add(1)
+                );
+                ensure!(matches!(latest.value()?.committed_events.as_slice(),
+                    [arkret_wire::CommittedEventView::Full(original)] if original == &start));
+                ensure!(arkret_canonical::Timestamp::now() < media_deadline);
+                writeln!(control, "allow {seq}")?;
+                seq += 1;
+                continue;
+            }
             let live = own.snapshot_head(&stream).await?;
             let active = live
                 .value()?
