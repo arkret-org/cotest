@@ -71,7 +71,7 @@ test.describe("workflow: sprint planning", () => {
         ),
       ]);
       // Phase A — Mei spins up the sprint space with both engineers seeded.
-      const realmId = await meiPage.createRealm({
+      const realmId = await meiPage.createRealmWithDiscussion({
         title: `Sprint 24 ${stamp}`,
         summary: "Sprint planning + claims",
         discoverability: "listed",
@@ -302,7 +302,7 @@ test.describe("workflow: sprint planning", () => {
     const synthesisNote = `Remote synthesis note from Mei ${stamp}`;
 
     try {
-      const realmId = await meiPage.createRealm({
+      const realmId = await meiPage.createRealmWithDiscussion({
         title: `Sprint board ${stamp}`,
         summary: "Cross-user kanban hydration",
         discoverability: "listed",

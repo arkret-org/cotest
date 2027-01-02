@@ -68,7 +68,7 @@ test.describe("workflow: incident response", () => {
     const finalSummary = `${alert} Root cause: payment worker rollback fixed DB pool saturation.`;
 
     try {
-      const realmId = await oncallPage.createRealm({
+      const realmId = await oncallPage.createRealmWithDiscussion({
         title: `SEV-2 checkout ${stamp}`,
         summary: "Incident response war room",
         discoverability: "listed",

@@ -29,7 +29,7 @@ test("Realm board remains shared after an authorized move and a read-only member
   const editor = owner.page.page;
   const observer = reader.page.page;
   try {
-    const realm = await owner.page.createRealm({
+    const realm = await owner.page.createRealmWithDiscussion({
       title: "Team board", discoverability: "listed", joinRule: "invite", mlsActivated: false, seedMembers: [reader.user.id],
     });
     await reader.page.acceptInvite(realm);

@@ -63,7 +63,7 @@ test.describe("workflow: async daily standup", () => {
         ),
       ]);
       // Phase A — standup space (today's edition).
-      const realmId = await linPage.createRealm({
+      const realmId = await linPage.createRealmWithDiscussion({
         title: `Team Daily ${stamp}`,
         summary: "Async standup channel",
         discoverability: "listed",
