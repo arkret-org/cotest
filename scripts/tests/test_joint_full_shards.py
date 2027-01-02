@@ -1,5 +1,6 @@
 import hashlib
 import json
+import runpy
 from pathlib import Path
 import sys
 import tempfile
@@ -9,8 +10,37 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from joint_full_shards import P0, SETUP, merge, allocate, select, plan, report_timing
+from joint_full_shards import P0, SETUP, merge, allocate, select, plan, report_timing, report_wall_time
 from native_api_evidence import selection, stem
+
+
+runner = runpy.run_path(str(Path(__file__).resolve().parents[1] / "run-native-api-tests.py"))
+
+
+def launch(entry, prebuilt=False):
+    if prebuilt:
+        command = runner["prebuilt_command"](entry, Path("bin") / entry["target"], [], {})
+    else:
+        command = runner["command_for"](entry)
+    return [*command, "--logfile", f"{stem(entry)}.libtest"]
+
+
+class WallTimeTests(unittest.TestCase):
+    @patch("builtins.print")
+    def test_staggered_starts_and_timezones(self, output):
+        first = dict(started_at="2027-01-01T23:59:58.0000000Z", finished_at="2027-01-02T00:00:01Z",
+                     duration_seconds=3)
+        later = dict(started_at="2027-01-02T08:00:00+08:00", finished_at="2027-01-02T08:00:03+08:00",
+                     duration_seconds=3)
+        report_wall_time([later, first])
+        output.assert_called_with("Shard wall time: 5.00s, start spread: 2.00s (requires synchronized clocks).")
+        report_wall_time([first, {}])
+        output.assert_called_with("Shard wall time unavailable: incomplete timing data.")
+
+    def test_inconsistent_windows(self):
+        for finish in ("2027-01-01T00:00:00", "2027-01-01T00:00:10Z", "2026-12-31T23:59:59Z"):
+            with self.subTest(finish=finish), self.assertRaises(ValueError):
+                report_wall_time([dict(started_at="2027-01-01T00:00:00Z", finished_at=finish, duration_seconds=0)])
 
 
 class MergeTests(unittest.TestCase):
@@ -54,9 +84,9 @@ class MergeTests(unittest.TestCase):
         native.mkdir()
         results = []
         for entry in entries:
-            results.append({**entry, "passed": True, "exit_code": 0, "binary_sha256": None})
+            results.append({**entry, "command": launch(entry), "passed": True, "exit_code": 0, "binary_sha256": None})
             (native / f"{stem(entry)}.log").write_text(
-                "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s\n")
+                "running 1 test\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s\n")
             (native / f"{stem(entry)}.libtest").write_text(f"ok {entry['symbol']}\n")
         self.native = native / "summary.json"
         self.native.write_text(json.dumps(dict(prebuilt=False, passed=True, scheduled=len(entries), executed=len(entries),
@@ -174,10 +204,12 @@ class MergeTests(unittest.TestCase):
         self.update_plan(native_api_prebuild=True)
         native = json.loads(self.native.read_text())
         native["prebuilt"] = True
-        catalog = {"provisioning_live": {"cases": ["account", "grant"]}}
+        catalog = {"provisioning_live": {"cases": ["account", "grant"], "sha256": "c" * 64}}
         for row in native["results"]:
             row["binary_sha256"] = "a" * 64
-            catalog[row["target"]] = {"sha256": row["binary_sha256"]}
+            row["command"] = launch(row, prebuilt=True)
+            catalog[row["target"]] = {"sha256": row["binary_sha256"],
+                                       "selection": [e for e in selection()[1] if e["target"] == row["target"]]}
         self.native.write_text(json.dumps(native))
         content = json.dumps(catalog).encode()
         identity = json.dumps({"tests_sha256": hashlib.sha256(content).hexdigest()}).encode()
@@ -187,10 +219,21 @@ class MergeTests(unittest.TestCase):
             (evidence / "tests.json").write_bytes(content)
             (evidence / "joint-inputs.json").write_bytes(identity)
             (run / "provisioning.libtest").write_text("ok account\nok grant\n")
+            (run / "provisioning.log").write_text(
+                "running 2 tests\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s\n")
+            (run / "provisioning-result.json").write_text(json.dumps(
+                dict(binary_sha256="c" * 64, tests_sha256=hashlib.sha256(content).hexdigest(), exit_code=0)))
             path = run / "summary.json"
             path.write_text(json.dumps(dict(json.loads(path.read_text()),
                                             frozen_inputs_sha256=hashlib.sha256(identity).hexdigest())))
         self.verify()
+        receipt = self.runs[1] / "provisioning-result.json"
+        original = receipt.read_text()
+        for change in (dict(binary_sha256="b" * 64), dict(tests_sha256="d" * 64), dict(exit_code=False)):
+            receipt.write_text(json.dumps(dict(json.loads(original), **change)))
+            with self.assertRaisesRegex(ValueError, "incomplete frozen provisioning"):
+                self.verify()
+        receipt.write_text(original)
         (self.runs[1] / "provisioning.libtest").write_text("ok account\n")
         with self.assertRaisesRegex(ValueError, "incomplete frozen provisioning"):
             self.verify()
@@ -316,14 +359,25 @@ class MergeTests(unittest.TestCase):
                     self.verify()
                 path.write_text(original)
 
+    def test_unlisted_native_ledger_is_not_mergeable(self):
+        (self.native.parent / "stale.libtest").write_text("ok unexpected")
+        with self.assertRaisesRegex(ValueError, "unexpected native API ledger"):
+            self.verify()
+
     def test_inconsistent_native_coverage(self):
         original = self.native.read_text()
         for mutation in ("empty", "failed", "duplicate", "changed", "code", "manifest", "mode",
-                         "environment", "operations", "digest", "count", "false_exit"):
+                         "environment", "operations", "digest", "count", "false_exit", "command", "logfile", "target"):
             with self.subTest(mutation):
                 data = json.loads(original)
                 if mutation == "empty":
                     data.update(results=[], executed=1, scheduled=1)
+                elif mutation == "command":
+                    data["results"][0]["command"][-4] = "another"
+                elif mutation == "logfile":
+                    data["results"][0]["command"][-1] = "wrong.libtest"
+                elif mutation == "target":
+                    data["results"][0]["command"][10] = "other"
                 elif mutation == "false_exit":
                     data["results"][0]["exit_code"] = False
                 elif mutation == "count":
@@ -359,6 +413,7 @@ class MergeTests(unittest.TestCase):
         data = json.loads(self.native.read_text())
         data["prebuilt"] = True
         for row in data["results"]:
+            row["command"] = launch(row, prebuilt=True)
             row["binary_sha256"] = hashlib.sha256(row["target"].encode()).hexdigest()
         self.native.write_text(json.dumps(data))
         self.verify()
