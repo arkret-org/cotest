@@ -1,3 +1,5 @@
+import { createFirstDiscussionFromSetup } from "../../helpers/first-discussion";
+import { matchesRealmChatRoute } from "../../helpers/navigation";
 import { observeSnapshotPages } from "../../helpers/snapshot-pages";
 import { acceptPrivateRealmInviteLink } from "../../helpers/private-realm-invitation";
 import { withDiscussionUsersPanel } from "../../helpers/product-locators";
@@ -146,6 +148,7 @@ test("three browser-owned members deliver a community event through encrypted di
       summary: "Alice coordinates the venue, Bob designs the poster, Carol recruits volunteers.",
       joinRule: "invite", mlsActivated: true,
     });
+    const strandId = await createFirstDiscussionFromSetup(alice.page.page, realm, "Community coordination");
     await alice.page.gotoRealmAdminSection(realm, "access");
     const invitations = alice.page.page.locator(".realm-invite-links");
     await invitations.getByLabel("Maximum different accounts", { exact: true }).fill("2");
@@ -157,7 +160,7 @@ test("three browser-owned members deliver a community event through encrypted di
     await expect.poll(async () => (await shared.inputValue()).includes("lt=invite"), { timeout: 90_000 }).toBe(true);
     const link = await shared.inputValue();
     for (const member of [bob, carol]) {
-      await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link);
+      await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link, strandId);
       await alice.page.openRealmPermissionEditor(realm);
       await alice.page.page.locator(".cap-grant-tag-input input").fill("ak.message.create");
       await alice.page.page.locator(".cap-grant-subject-input input").fill(JSON.stringify({
@@ -169,7 +172,7 @@ test("three browser-owned members deliver a community event through encrypted di
 
     // Membership acceptance precedes its covering MLS Commit. Observe the
     // complete accepted cut before authoring the first project ciphertext.
-    for (const member of flows) await member.page.gotoTimelineRealm(realm);
+    for (const member of flows) await member.page.gotoTimelineRealm(realm, { strandId });
     await expect.poll(() => {
       const cut = acceptedCuts.get(realm!);
       return cut?.covered === true && flows.every(member => cut.members.has(canonicalJson(accountActorId(member.user.id))));
@@ -185,6 +188,7 @@ test("three browser-owned members deliver a community event through encrypted di
         message_row_present: await alice.page.page.locator(".chat-message").filter({hasText: kickoff}).count() > 0,
       });
     }
+    expect(kickoffEvent.payload?.strand_id).toBe(strandId);
     expect(JSON.stringify(kickoffEvent).includes(kickoff), "kickoff is encrypted on ingress").toBe(false);
     for (const member of flows) await member.page.expectTimelineEventVisible(kickoff, 120_000);
     checkpoint("all accepted memberships covered by MLS and kickoff decrypts for every member");
@@ -258,10 +262,11 @@ test("three browser-owned members deliver a community event through encrypted di
     }
     checkpoint("all three members decrypt each deliverable and see its assignee");
 
-    for (const member of flows) await member.page.gotoTimelineRealm(realm);
+    for (const member of flows) await member.page.gotoTimelineRealm(realm, { strandId });
     for (const [index, author] of flows.entries()) {
       const message = `${tasks[index].body} Delivery accepted by ${author.user.displayName}.`;
       const event = await committed(author.page.page, "ak.message.create", realm!, () => author.page.sendTimelineMessage(realm!, message));
+      expect(event.payload?.strand_id).toBe(strandId);
       expect(JSON.stringify(event).includes(message), "project discussion is encrypted on ingress").toBe(false);
       for (const reader of flows) {
         await reader.page.expectTimelineEventVisible(message, 120_000);
@@ -300,6 +305,7 @@ test("three browser-owned members deliver a community event through encrypted di
       releaseUpload();
       await bob.page.page.unroute(uploadPattern);
     }
+    expect(attachment.payload?.strand_id).toBe(strandId);
     expect(attachment.payload?.blob_refs).toHaveLength(1);
     expect(JSON.stringify(attachment).includes(filename), "private filename is encrypted on ingress").toBe(false);
     for (const reader of flows) {
@@ -321,6 +327,7 @@ test("three browser-owned members deliver a community event through encrypted di
 
     for (const member of flows) {
       await member.page.page.reload({ waitUntil: "domcontentloaded" });
+      await expect(member.page.page).toHaveURL(url => matchesRealmChatRoute(url, realm!, strandId));
       await member.page.expectTimelineEventVisible(announcement, 120_000);
       await expect(member.page.page.locator(".chat-message").filter({ hasText: announcement })).toHaveCount(1);
       for (const [index, author] of flows.entries()) {

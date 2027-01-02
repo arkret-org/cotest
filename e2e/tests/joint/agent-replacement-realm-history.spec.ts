@@ -32,7 +32,7 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
   const controller = jointUsers.alicePage.page;
   const oldGateway = await context.newPage();
 
-  const realm = await jointUsers.alicePage.createRealm({
+  const realm = await jointUsers.alicePage.createRealmWithFirstChat({
     title: "Replacement history " + randomUUID(), discoverability: "public",
     joinRule: "invite", historyAccess: "all_history_for_current_members", mlsActivated: true,
   });

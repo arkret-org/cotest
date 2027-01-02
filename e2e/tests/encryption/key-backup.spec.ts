@@ -1,3 +1,4 @@
+import { createFirstDiscussionFromSetup } from "../../helpers/first-discussion";
 import { enterSecretText } from "../../helpers/secret-input";
 import { completeRecoverySetup } from "../../helpers/recovery-setup";
 import { boardSwitcher, openNewBoard, prepareBoardTitle, addBoardList, fillCardNarrative } from "../../helpers/kanban-product-ui";
@@ -240,7 +241,7 @@ test.describe("key backup + restore", () => {
       await deviceA.gotoSetup();
       await deviceA.acknowledgeRecommendedEncryptionPromptIfVisible(30_000);
 
-      const realmId = await deviceA.createRealm({
+      const realmId = await deviceA.createRealmWithFirstChat({
         title: `A1 MLS restore ${stamp}`,
         summary:
           "same-account fresh-profile MLS account secret recovery acceptance",
@@ -422,6 +423,8 @@ test.describe("key backup + restore", () => {
         deviceATrace.authorizedSelfRequests.filter((hit) => hit.missingDpop),
         "real OIDC device A must not fall back to naked bearer self/root calls",
       ).toEqual([]);
+      const strandId = await createFirstDiscussionFromSetup(deviceA.page, realmId, "Recovery history");
+      await deviceA.gotoTimelineRealm(realmId, { strandId });
       const historicalCards = [
         `A3 historical encrypted card 1 ${stamp}`,
         `A3 historical encrypted card 2 ${stamp}`,
@@ -497,7 +500,7 @@ test.describe("key backup + restore", () => {
         "device B fresh-browser reload",
       );
 
-      await deviceB.gotoTimelineRealm(realmId);
+      await deviceB.gotoTimelineRealm(realmId, { strandId });
       await deviceB.acknowledgeRecommendedEncryptionPromptIfVisible(30_000);
       for (const card of historicalCards) {
         await expect(deviceB.timelineEvent(card)).toBeVisible({
@@ -505,6 +508,10 @@ test.describe("key backup + restore", () => {
         });
       }
 
+      expect(
+        deviceATrace.authorizedSelfRequests.filter((hit) => hit.missingDpop),
+        "the creating device must maintain holder proof through discussion and history publication",
+      ).toEqual([]);
       expect(
         deviceBTrace.authorizedSelfRequests.filter((hit) => hit.missingDpop),
         "real OIDC device B must not fall back to naked bearer self/root calls",
@@ -575,7 +582,7 @@ test.describe("key backup + restore", () => {
       await deviceA.gotoSetup();
       await deviceA.acknowledgeRecommendedEncryptionPromptIfVisible(30_000);
 
-      const realmId = await deviceA.createRealm({
+      const realmId = await deviceA.createRealmWithFirstChat({
         title: `A2 MLS Kanban ${stamp}`,
         summary: "kanban encrypted detail MLS restore acceptance",
         discoverability: "unlisted",

@@ -1,3 +1,4 @@
+import { createFirstDiscussionFromGuide, createFirstDiscussionFromSetup, openEmptyRealmFromSetup, prepareFirstDiscussion } from "../../helpers/first-discussion";
 import { requestedSnapshotRealm } from "../../helpers/snapshot-url";
 import { decodeIngressEvents, eventIsInRealm } from "../../helpers/event-ingress";
 import { expect, test, type Page, type Response } from "../../helpers/arkret-test";
@@ -6,7 +7,7 @@ import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
 import { expectIdentityEntry } from "../../helpers/real-oidc-login";
 import { registrationEmailCode } from "../../helpers/coauth-register";
 import { openUserPage, uniqueUser } from "../../helpers/users";
-import { assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
+import { assertAuthoritySubmitOutcome, retypeEventDerivedId } from "../../helpers/coland-api";
 import { enterSecretText } from "../../helpers/secret-input";
 import fs from "node:fs";
 import os from "node:os";
@@ -202,15 +203,29 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
 
       const message = `canonical encrypted message ${Date.now()}`;
       let realmId = "";
+      let strandId = "";
+      const reopenProfile = async (beforeHome?: (page: Page) => void) => {
+        jointPage = await openUserPage(browser, user, {
+          persistentUserDataDir: profile,
+          resumePersistentProfile: true,
+          neutralLoginConfig: true,
+          autoCompleteRecoveryKeySetup: false,
+        });
+        page = jointPage.page;
+        observeProtocol(page, protocolHits, protocolDiagnostics, pendingBootstrapReads);
+        beforeHome?.(page);
+        await jointPage.gotoHome();
+        await expect(page.locator(".shell.app")).toBeVisible({ timeout: 120_000 });
+        expect(await readActiveIdentity(page)).toEqual(identity);
+      };
       const uploadCountBeforeReload = protocolHits.filter(
         (hit) => hit.path === "/_arkret/self/keys/keypackages/upload",
       ).length;
       await test.step("create, open, write and reload the encrypted Realm", async () => {
-        const faultKind = cut === "accepted_create_response_loss" ? "ak.realm.create"
-          : cut === "accepted_discussion_response_loss" ? "ak.strand.create"
-          : "ak.realm.settings.update";
-        // realm-and-space.md: the profile, default selection, discussion
-        // and Genesis are slots of one transaction with one HTTP response.
+        // An empty bootstrap selects null. The first chat is a separate
+        // user action and must lose its own response in the discussion case.
+        const loseBootstrap = cut === "accepted_create_response_loss" || cut === "accepted_default_selection_response_loss";
+        const faultKind = cut === "accepted_create_response_loss" ? "ak.realm.create" : "ak.realm.settings.update";
         let lostResponse = false;
         const originals: string[] = [];
         const trackCreate = (eventPage: Page) => eventPage.on("request", outgoing => {
@@ -224,7 +239,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
           if (id === realmId) originals.push(raw);
         });
         trackCreate(page);
-        if (cut !== "none") {
+        if (loseBootstrap) {
           await page.route(/\/_arkret\/self\/events(?:\?.*)?$/, async route => {
             const raw = route.request().postData();
             const events = decodeIngressEvents(raw);
@@ -255,25 +270,14 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
           completeRecoveryKeySetup: false,
           allowPassivePromptDismissal: false,
         }).then(value => ({ value }), error => ({ error }));
-        if (cut !== "none") {
+        if (loseBootstrap) {
           await expect.poll(() => lostResponse, { timeout: 120_000 }).toBe(true);
           expect(realmId).toMatch(/^ak:realm:/);
           expect(decodeIngressEvents(originals[0]).at(-1)?.kind).toBe("ak.mls.genesis");
           const beforeRestart = originals.length;
           await jointPage.close();
           await creating;
-          jointPage = await openUserPage(browser, user, {
-            persistentUserDataDir: profile,
-            resumePersistentProfile: true,
-            neutralLoginConfig: true,
-            autoCompleteRecoveryKeySetup: false,
-          });
-          page = jointPage.page;
-          observeProtocol(page, protocolHits, protocolDiagnostics, pendingBootstrapReads);
-          trackCreate(page);
-          await jointPage.gotoHome();
-          await expect(page.locator(".shell.app")).toBeVisible({ timeout: 120_000 });
-          expect(await readActiveIdentity(page)).toEqual(identity);
+          await reopenProfile(trackCreate);
           await expect.poll(() => originals.length, {
             timeout: 120_000, message: "restart must replay the accepted bootstrap",
           }).toBeGreaterThan(beforeRestart);
@@ -284,7 +288,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         }
         await waitForEventIngress(protocolHits,
           (wire) => wire.includes(realmId) && wire.includes("ak.mls.genesis"),
-          "original creator Genesis follows product discussion initialization");
+          "original creator Genesis in the empty Realm bootstrap");
         expect(new Set(originals).size, "one immutable original across all retries").toBe(1);
         expect(safeRecord(originals[0])?.unit_kind).toBe("ordinary_realm_bootstrap");
         const events = decodeIngressEvents(originals[0]);
@@ -292,11 +296,57 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         expect(kinds).toEqual([
           "ak.realm.create", "ak.realm.profile", "ak.realm.settings.update",
           ...(kinds.includes("ak.realm.alias") ? ["ak.realm.alias"] : []),
-          "ak.member.state", "ak.strand.create", "ak.mls.genesis",
+          "ak.member.state", "ak.mls.genesis",
         ]);
         for (const event of events.slice(1)) expect(eventIsInRealm(event, realmId)).toBe(true);
-        const defaultStrandId = String(events.at(-2)!.event_id).replace(/^ak:event:/, "ak:strand:");
-        expect(events[2].payload?.settings).toHaveProperty("default_strand_id", defaultStrandId);
+        expect(events[2].payload?.settings).toHaveProperty("default_strand_id", null);
+        const title = "Encrypted recovery";
+        if (loseBootstrap) {
+          await jointPage.navigateWithinApp(`/realms/${encodeURIComponent(realmId)}`);
+          strandId = await createFirstDiscussionFromGuide(page, realmId, title);
+        } else if (cut === "accepted_discussion_response_loss") {
+          let original = "";
+          let originalCommit: unknown;
+          await page.route(/\/_arkret\/self\/events(?:\?.*)?$/, async route => {
+            const raw = route.request().postData()!;
+            const [event] = decodeIngressEvents(raw);
+            if (event?.kind !== "ak.strand.create" || !eventIsInRealm(event, realmId)) return route.continue();
+            if (!original) {
+              original = raw;
+              const accepted = await route.fetch();
+              expect(accepted.ok()).toBe(true);
+              const outcome = await accepted.json();
+              assertAuthoritySubmitOutcome(outcome, event, "accepted original discussion");
+              originalCommit = outcome.commit;
+              strandId = retypeEventDerivedId(String(event.event_id), "strand");
+            }
+            expect(raw === original, "discussion retries must retain the original bytes").toBe(true);
+            await route.abort("aborted");
+          });
+          await openEmptyRealmFromSetup(page, realmId);
+          const create = await prepareFirstDiscussion(page, title);
+          await create.click();
+          await expect.poll(() => strandId, { timeout: 120_000 }).toMatch(/^ak:strand:/);
+          await jointPage.close();
+          const replays: string[] = [];
+          await reopenProfile(resumed => resumed.on("request", outgoing => {
+            if (outgoing.method() !== "POST" || new URL(outgoing.url()).pathname !== "/_arkret/self/events") return;
+            const raw = outgoing.postData()!;
+            const [event] = decodeIngressEvents(raw);
+            if (event?.kind === "ak.strand.create" && eventIsInRealm(event, realmId)) replays.push(raw);
+          }));
+          const [event] = decodeIngressEvents(original);
+          const replay = await waitForEventIngress(protocolHits,
+            wire => decodeIngressEvents(wire)[0]?.event_id === event.event_id,
+            "replayed discussion after process restart");
+          expect(replays.length).toBeGreaterThan(0);
+          expect(replays.every(raw => raw === original), "replayed discussion must be byte-identical").toBe(true);
+          assertAuthoritySubmitOutcome(replay.responseBody!, event, "replayed discussion");
+          expect(replay.responseBody!.commit).toEqual(originalCommit);
+        } else {
+          strandId = await createFirstDiscussionFromSetup(page, realmId, title);
+        }
+        await jointPage.gotoTimelineRealm(realmId, { strandId });
         await jointPage.sendTimelineMessage(realmId, message);
         await expect(jointPage.timelineEvent(message)).toBeVisible({
           timeout: 120_000,
@@ -321,7 +371,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         });
         const returningIdentity = await readActiveIdentity(page);
         expect(returningIdentity).toEqual(identity);
-        await jointPage.gotoTimelineRealm(realmId);
+        await jointPage.gotoTimelineRealm(realmId, { strandId });
         await expect(jointPage.timelineEvent(message)).toBeVisible({
           timeout: 120_000,
         });
@@ -349,18 +399,8 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         );
         const originalGenesis = genesis.requestBody;
         await jointPage.close();
-        jointPage = await openUserPage(browser, user, {
-          persistentUserDataDir: profile,
-          resumePersistentProfile: true,
-          neutralLoginConfig: true,
-          autoCompleteRecoveryKeySetup: false,
-        });
-        page = jointPage.page;
-        observeProtocol(page, protocolHits, protocolDiagnostics, pendingBootstrapReads);
-        await jointPage.gotoHome();
-        await expect(page.locator(".shell.app")).toBeVisible({ timeout: 120_000 });
-        expect(await readActiveIdentity(page)).toEqual(identity);
-        await jointPage.gotoTimelineRealm(realmId);
+        await reopenProfile();
+        await jointPage.gotoTimelineRealm(realmId, { strandId });
         await expect(jointPage.timelineEvent(message)).toBeVisible({ timeout: 120_000 });
         const originalIngress = new Set(protocolHits);
         const resumedMessage = `process resumed encrypted message ${Date.now()}`;
@@ -395,6 +435,8 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
           completeRecoveryKeySetup: false,
           allowPassivePromptDismissal: false,
         });
+        const plaintextStrand = await createFirstDiscussionFromSetup(page, plaintextRealmId, "Plaintext recovery");
+        await jointPage.gotoTimelineRealm(plaintextRealmId, { strandId: plaintextStrand });
         await jointPage.sendTimelineMessage(
           plaintextRealmId,
           plaintextMessage,
@@ -419,7 +461,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         await expect(page.locator(".shell.app")).toBeVisible({
           timeout: 120_000,
         });
-        await jointPage.gotoTimelineRealm(plaintextRealmId);
+        await jointPage.gotoTimelineRealm(plaintextRealmId, { strandId: plaintextStrand });
         await expect(jointPage.timelineEvent(plaintextMessage)).toBeVisible({
           timeout: 120_000,
         });

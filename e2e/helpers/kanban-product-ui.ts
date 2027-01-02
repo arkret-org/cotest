@@ -1,6 +1,4 @@
-import { clickEnabledButton } from "./button-activation";
-import { exactEventResponse } from "./exact-event-response";
-import { retryPendingBoard } from "./board-create-retry";
+import { boardTimeLeft, submitBoardOnce } from "./board-create-retry";
 import { expect, type Locator, type Page, type Request, type Response } from "@playwright/test";
 import { assertAuthoritySubmitOutcome, sdkEventDerivedIds, wireErrCode } from "./coland-api";
 import type { CommitStreamHead } from "./generated/spec-wire-objects";
@@ -10,7 +8,13 @@ export function newBoardTrigger(page: Page): Locator {
   return page.locator(".realm-row-actions-panel:visible").getByRole("button", { name: "New Board", exact: true });
 }
 
-export async function openBoardOptions(page: Page, options?: { timeout?: number }): Promise<void> {
+type BoardMenuOptions = { timeout?: number } | { deadline: number };
+
+function menuTimeout(options?: BoardMenuOptions) {
+  return options && "deadline" in options ? { timeout: boardTimeLeft(options.deadline) } : options;
+}
+
+export async function openBoardOptions(page: Page, options?: BoardMenuOptions): Promise<void> {
   if (await page.locator(".realm-row-actions-panel:visible").isVisible()) return;
   const segments = new URL(page.url()).pathname.split("/").filter(Boolean).map(decodeURIComponent);
   const realm = segments[1];
@@ -18,13 +22,13 @@ export async function openBoardOptions(page: Page, options?: { timeout?: number 
   const link = page.locator("a").filter({ has: page.locator(".realm-sidebar-name") })
     .and(page.locator(`a[href="/realms/${realm}"]`));
   const row = page.locator(".shell.app").last().locator(".sidebar-row").filter({ has: link });
-  await row.hover(options);
-  await row.getByRole("button", { name: "Realm actions", exact: true }).click(options);
+  await row.hover(menuTimeout(options));
+  await row.getByRole("button", { name: "Realm actions", exact: true }).click(menuTimeout(options));
 }
 
-export async function openNewBoard(page: Page, options?: { timeout?: number }): Promise<void> {
+export async function openNewBoard(page: Page, options?: BoardMenuOptions): Promise<void> {
   await openBoardOptions(page, options);
-  await newBoardTrigger(page).click(options);
+  await newBoardTrigger(page).click(menuTimeout(options));
 }
 
 export async function openBoardManagementActions(page: Page, title: string): Promise<void> {
@@ -84,59 +88,44 @@ export async function openCardMembers(detail: Locator): Promise<void> {
 
 /** Observe the bound empty-title validation before preparing the original intent. */
 export async function prepareBoardTitle(page: Page, title: string, timeout = 120_000): Promise<void> {
+  const deadline = Date.now() + timeout;
   const draft = page.locator(".board-create-dialog").getByRole("textbox");
   await expect(async () => {
-    await draft.fill("", { timeout: 3_000 });
-    await page.locator(".create-board-space-button").click({ timeout: 3_000 });
-    await expect(page.locator(".board-sync-status").getByRole("button")).toHaveAttribute("aria-label", "board title is required", { timeout: 1_000 });
-  }).toPass({ timeout, intervals: [250, 500, 1_000] });
-  await draft.fill(title, { timeout });
-  await expect(draft).toHaveValue(title, { timeout });
+    await draft.fill("", { timeout: Math.min(3_000, boardTimeLeft(deadline)) });
+    await page.locator(".create-board-space-button").click({ timeout: Math.min(3_000, boardTimeLeft(deadline)) });
+    await expect(page.locator(".board-sync-status").getByRole("button")).toHaveAttribute("aria-label", "board title is required", { timeout: Math.min(1_000, boardTimeLeft(deadline)) });
+  }).toPass({ timeout: boardTimeLeft(deadline), intervals: [250, 500, 1_000] });
+  await draft.fill(title, { timeout: boardTimeLeft(deadline) });
+  await expect(draft).toHaveValue(title, { timeout: boardTimeLeft(deadline) });
 }
 
-export async function createAcceptedBoard(page: Page, realmId: string, title: string, timeout = 120_000) {
+export async function createAcceptedBoard(
+  page: Page, realmId: string, title: string, budget: number | { deadline: number } = 120_000,
+) {
+  // The cross-member flow shares one deadline from first render through routing.
+  // Other callers specify a submission timeout after the dialog is ready.
+  const readiness = typeof budget === "number" ? undefined : budget.deadline;
+  const remaining = () => readiness === undefined ? 120_000 : boardTimeLeft(readiness);
   await page.bringToFront();
-  await openNewBoard(page, { timeout: 120_000 });
-  await expect(page.locator(".kanban-panel")).toBeVisible({ timeout: 120_000 });
-  await prepareBoardTitle(page, title);
-  const terminal = exactEventResponse();
-  let submitted = false;
-  const deadline = Date.now() + timeout;
+  await openNewBoard(page, readiness === undefined ? { timeout: remaining() } : { deadline: readiness });
+  await expect(page.locator(".kanban-panel")).toBeVisible({ timeout: remaining() });
+  await prepareBoardTitle(page, title, remaining());
+  const deadline = typeof budget === "number" ? Date.now() + budget : budget.deadline;
+  await expect(page.locator(".create-board-space-button")).toBeEnabled({ timeout: boardTimeLeft(deadline) });
   const boardEvent = (outgoing: Request) => {
     if (outgoing.method() !== "POST" || new URL(outgoing.url()).pathname !== "/_arkret/self/events") return;
     return decodeIngressEvents(outgoing.postData()).find(event =>
       event.kind === "ak.space.create" && eventIsInRealm(event, realmId)
       && (event.payload?.object as Record<string, unknown> | undefined)?.kind === "board");
   };
-  const observe = (request: Request) => {
-    if (boardEvent(request)) submitted = true;
-  };
-  const acceptance = page.waitForResponse(response =>
-    !!boardEvent(response.request()) && terminal(response), { timeout });
-  void acceptance.catch(() => {});
-  page.on("request", observe);
-  try {
-    await clickEnabledButton(page.locator(".board-create-dialog"), ".create-board-space-button", {
-      action: "create board", owner: "board dialog", timeout,
-      draft: { selector: ".new-board-title-input :is(input,textarea)", value: title },
-    });
-    // Only resume an explicitly blocked local draft. The client owns retries
-    // from the moment the first submission leaves the browser.
-    while (!submitted && Date.now() < deadline) {
-      await Promise.race([acceptance, page.waitForTimeout(Math.min(500, deadline - Date.now()))]);
-      if (!submitted) await retryPendingBoard(page, title, deadline, () => !submitted);
-    }
-    const response = await acceptance;
-    expect(response.ok(), "the new Board must have an actual accepted response").toBe(true);
-    const event = boardEvent(response.request())!;
-    assertAuthoritySubmitOutcome(await response.json(), event, "Board create");
-    const id = sdkEventDerivedIds(event).object_id;
-    if (!id?.startsWith("ak:space:")) throw new Error("accepted Board has no derived Space id");
-    await expect(page).toHaveURL(url => decodeURIComponent(url.pathname) === `/kanban/${realmId}/board/${id}`,
-      { timeout: Math.max(1, deadline - Date.now()) });
-  } finally {
-    page.off("request", observe);
-  }
+  const response = await submitBoardOnce(page, title, deadline, request => !!boardEvent(request));
+  expect(response.ok(), "the new Board must have an actual accepted response").toBe(true);
+  const event = boardEvent(response.request())!;
+  assertAuthoritySubmitOutcome(await response.json(), event, "Board create");
+  const id = sdkEventDerivedIds(event).object_id;
+  if (!id?.startsWith("ak:space:")) throw new Error("accepted Board has no derived Space id");
+  await expect(page).toHaveURL(url => decodeURIComponent(url.pathname) === `/kanban/${realmId}/board/${id}`,
+    { timeout: boardTimeLeft(deadline) });
 }
 
 /** Submit the retained local Card draft until its ordinary queue handoff. */

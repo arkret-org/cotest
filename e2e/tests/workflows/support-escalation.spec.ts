@@ -275,7 +275,7 @@ test.describe("workflow: support escalation", () => {
     const leaked = `Re #1042: customer SSN 123-45-6789, card 4111-1111-1111-1111 ${stamp}`;
 
     try {
-      const realmId = await alexPage.createRealm({
+      const realmId = await alexPage.createRealmWithFirstChat({
         title: `Support PII redact #1042 ${stamp}`,
         summary: "Alex redacts a reply that leaked PII",
         discoverability: "listed",

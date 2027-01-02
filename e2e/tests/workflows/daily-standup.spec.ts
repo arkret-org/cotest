@@ -63,7 +63,7 @@ test.describe("workflow: async daily standup", () => {
         ),
       ]);
       // Phase A — standup space (today's edition).
-      const realmId = await linPage.createRealm({
+      const realmId = await linPage.createRealmWithFirstChat({
         title: `Team Daily ${stamp}`,
         summary: "Async standup channel",
         discoverability: "listed",
@@ -190,7 +190,7 @@ test.describe("workflow: async daily standup", () => {
     const offlinePost = `[Standup] Today: offline post that flushes on reconnect. ${stamp}`;
 
     try {
-      const realmId = await patPage.createRealm({
+      const realmId = await patPage.createRealmWithFirstChat({
         title: `Offline standup ${stamp}`,
         summary: "Outbox + offline persistence",
         discoverability: "listed",
@@ -262,7 +262,7 @@ test.describe("workflow: async daily standup", () => {
     const wrongTemplate = `[Standup] WRONG TEMPLATE leaked draft ${stamp}`;
 
     try {
-      const realmId = await linPage.createRealm({
+      const realmId = await linPage.createRealmWithFirstChat({
         title: `Self-redact standup ${stamp}`,
         summary: "Lin redacts their own standup",
         discoverability: "listed",

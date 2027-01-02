@@ -1,8 +1,9 @@
+import { boardTimeLeft } from "../../helpers/board-create-retry";
 import { exactEventResponse } from "../../helpers/exact-event-response";
 import { optionalProbe } from "../../helpers/optional-probe";
 import { observeCardSaveAction } from "../../helpers/action-evidence";
 import { clickCardSave } from "../../helpers/card-save";
-import { boardSwitcher, openNewBoard, addBoardList, fillCardNarrative, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
+import { boardSwitcher, createAcceptedBoard, addBoardList, fillCardNarrative, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
 import { decodeIngressEvents } from "../../helpers/event-ingress";
 import { expect, test, type Page } from "../../helpers/arkret-test";
 import { assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
@@ -33,28 +34,16 @@ export async function buildEncryptedBoardListCard(
 ): Promise<string> {
   await page.goto(`/kanban/${realmId}`, { waitUntil: "domcontentloaded" });
   const readinessDeadline = Date.now() + 120_000;
-  const remaining = () => {
-    const milliseconds = readinessDeadline - Date.now();
-    expect(milliseconds > 0, "the original Kanban readiness deadline expired").toBe(true);
-    return milliseconds;
-  };
+  const remaining = () => boardTimeLeft(readinessDeadline);
   await expect(page.locator(".kanban-panel")).toBeVisible({ timeout: remaining() });
-  await openNewBoard(page, { timeout: remaining() });
-  await page.locator(".board-create-dialog").getByRole("textbox").fill(boardTitle, { timeout: remaining() });
-  await expect(page.locator(".create-board-space-button")).toBeEnabled({ timeout: remaining() });
   const previousBoardPath = decodeURIComponent(new URL(page.url()).pathname);
-  // Keep activation on the button while the initial projection lays out the dialog.
-  await expect(page.locator(".board-create-dialog").getByRole("textbox")).toHaveValue(boardTitle, { timeout: remaining() });
-  await page.locator(".create-board-space-button").press("Enter", { timeout: remaining() });
-  await expect(page).toHaveURL(url => {
-    const currentPath = decodeURIComponent(url.pathname);
-    return currentPath !== previousBoardPath && currentPath.startsWith(`/kanban/${realmId}/board/ak:space:`);
-  }, { timeout: remaining() });
+  await createAcceptedBoard(page, realmId, boardTitle, { deadline: readinessDeadline });
+  expect(decodeURIComponent(new URL(page.url()).pathname)).not.toBe(previousBoardPath);
   await expect(boardSwitcher(page)).toContainText(boardTitle, {
     timeout: remaining(),
   });
   await expect
-    .poll(() => page.url(), { timeout: 30_000 })
+    .poll(() => page.url(), { timeout: Math.min(30_000, remaining()) })
     .toContain("/board/ak:space:");
   const boardId = decodeURIComponent(
     new URL(page.url()).pathname.split("/board/")[1]?.split("/")[0] ?? "",

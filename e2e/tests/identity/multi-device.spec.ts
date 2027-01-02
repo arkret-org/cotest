@@ -1,3 +1,4 @@
+import { expectAcceptedAvatar } from "../../helpers/accepted-avatar";
 import {
   expect,
   test,
@@ -206,11 +207,11 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         await foundingFlow!.page.completeRecoveryKeySetupIfPrompted(120_000);
       expect(Boolean(activeRecoveryKey), "the policy key must be saved through the product UI").toBe(true);
       const originalName = "Before device recovery";
-      let publicAvatar: string | undefined;
+      let publicAvatarRef: string | undefined;
       if (cut === "none") {
         await openSettingsSection(foundingFlow!.page, "account");
         await writeProfileName(foundingFlow!.page, originalName);
-        publicAvatar = await publishRecoveryAvatar(foundingFlow!.page);
+        publicAvatarRef = await publishRecoveryAvatar(foundingFlow!.page);
       }
       const replacement = await openFreshLoginBrowser(
         browser,
@@ -428,7 +429,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         const displayName = replacement.page.getByRole("textbox", { name: "Display name", exact: true });
         const currentAvatar = replacement.page.locator(".settings-avatar-preview img");
         await expect(displayName).toHaveValue(originalName, { timeout: 60_000 });
-        await expect(currentAvatar).toHaveAttribute("src", publicAvatar!, { timeout: 60_000 });
+        await expectAcceptedAvatar(currentAvatar, publicAvatarRef!);
         await writeProfileName(replacement, "After device recovery");
         await replacement.page.reload({ waitUntil: "domcontentloaded" });
         await expect(displayName).toHaveValue("After device recovery", { timeout: 120_000 });
@@ -438,7 +439,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         expect(await configuredDeviceId(replacement.page)).toBe(replacementDeviceId);
         await openSettingsSection(replacement, "account");
         await expect(displayName).toHaveValue("After device recovery", { timeout: 60_000 });
-        await expect(currentAvatar).toHaveAttribute("src", publicAvatar!, { timeout: 60_000 });
+        await expectAcceptedAvatar(currentAvatar, publicAvatarRef!);
         await writeProfileName(replacement, "After recovery sign-in");
         await replacement.page.reload({ waitUntil: "domcontentloaded" });
         await expect(displayName).toHaveValue("After recovery sign-in", { timeout: 120_000 });
@@ -515,7 +516,9 @@ async function publishRecoveryAvatar(user: JointUserPage) {
   const crop = user.page.getByRole("dialog", { name: "Edit avatar", exact: true })
     .getByRole("button", { name: "Upload cropped avatar", exact: true });
   await expect(crop).toBeVisible({ timeout: 30_000 });
-  const [published] = await Promise.all([
+  const [uploaded, published] = await Promise.all([
+    user.page.waitForResponse(r => r.request().method() === "POST"
+      && new URL(r.url()).pathname === "/_arkret/self/blobs/upload", { timeout: 120_000 }),
     user.page.waitForResponse(r => r.request().method() === "POST"
       && new URL(r.url()).pathname === "/_arkret/self/events"
       && /^ak\.actor_profile\.(?:create|update)$/.test(r.request().postDataJSON()?.event?.kind), { timeout: 120_000 }),
@@ -527,9 +530,10 @@ async function publishRecoveryAvatar(user: JointUserPage) {
   const avatar = event.payload.patch.avatar_blob_ref;
   const blob = typeof avatar === "string" ? avatar : avatar?.$op === "set" ? avatar.value : undefined;
   expect(blob).toMatch(/^ak:blob:[A-Za-z0-9_-]{44}$/);
-  const image = user.page.locator(".settings-avatar-preview img");
-  await expect(image).toHaveAttribute("src", /^data:image\//);
-  return (await image.getAttribute("src"))!;
+  expect(uploaded.ok()).toBe(true);
+  expect((await uploaded.json()).blob_ref).toBe(blob);
+  await expectAcceptedAvatar(user.page.locator(".settings-avatar-preview img"), blob);
+  return blob as string;
 }
 
 async function openFreshLoginBrowser(

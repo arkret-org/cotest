@@ -1,3 +1,4 @@
+import { createFirstDiscussionFromSetup } from "./first-discussion";
 import { searchReminderHandler } from "./local-search";
 import { ensurePermissionEditorOpen, submitGrantInEditor } from "./permission-editor";
 import { clickEnabledButton } from "./button-activation";
@@ -950,6 +951,16 @@ export class JointUserPage {
       Math.min(timeoutMs, 1_000),
     );
     return recoveryKey !== undefined;
+  }
+
+  // Complete the founder's first discussion before invite navigation leaves setup.
+  async createRealmWithFirstChat({ seedMembers, ...opts }: CreateRealmOpts): Promise<string> {
+    const realmId = await this.createRealm(opts);
+    await createFirstDiscussionFromSetup(this.page, realmId, "General");
+    for (const member of seedMembers ?? []) {
+      await this.inviteFromAdmin(realmId, member);
+    }
+    return realmId;
   }
 
   // Ordinary bootstrap can legally leave the Realm without a discussion.

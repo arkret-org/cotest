@@ -249,6 +249,7 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     expect((await bridge.submitAgentMessage(runtime.runtimeId, renewed)).accepted).toBe(true);
     // Departure must not hide the dedicated original-issuer withdrawal, even
     // though the ordinary snapshot/Agent roster read gate now refuses access.
+    await jointRealm.bobPage.dismissPassiveBlockingPrompts();
     await bob.locator(".members-admin-menu").getByRole("button", { name: "Members", exact: true }).click();
     await expect(bob.locator(".member-row-leave-button")).toHaveCount(1);
     // members() performs a document navigation. Let the original leave
