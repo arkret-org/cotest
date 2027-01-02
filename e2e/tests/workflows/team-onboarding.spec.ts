@@ -47,7 +47,7 @@ test.describe("workflow: team onboarding", () => {
 
     try {
       // Phase A — welcome space + seed invite.
-      const realmId = await meiPage.createRealmWithDiscussion({
+      const realmId = await meiPage.createRealmWithFirstChat({
         title: `Welcome to the team ${stamp}`,
         summary: "Day-1 onboarding hub",
         discoverability: "listed",
@@ -146,7 +146,7 @@ test.describe("workflow: team onboarding", () => {
     const welcome = `Pinned welcome — read me first, Yuki! ${stamp}`;
 
     try {
-      const realmId = await meiPage.createRealmWithDiscussion({
+      const realmId = await meiPage.createRealmWithFirstChat({
         title: `Pinned welcome space ${stamp}`,
         summary: "Day-1 onboarding hub with a pinned welcome",
         discoverability: "listed",
@@ -241,7 +241,7 @@ test.describe("workflow: team onboarding", () => {
     const welcomeV3 = `Welcome v3 — added benefits portal ${stamp}`;
 
     try {
-      const realmId = await meiPage.createRealmWithDiscussion({
+      const realmId = await meiPage.createRealmWithFirstChat({
         title: `Revision counter space ${stamp}`,
         summary: "Edit the welcome twice; assert the numeric write-status",
         discoverability: "listed",

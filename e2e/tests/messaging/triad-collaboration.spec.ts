@@ -254,7 +254,7 @@ test.describe("single-server triad collaboration", () => {
 
     try {
       // Phase A — alice creates space, seed-invites bob; bob accepts.
-      const realmId = await alicePage.createRealmWithDiscussion({
+      const realmId = await alicePage.createRealmWithFirstChat({
         title: `S1 Triad ${stamp}`,
         summary: "triad collaboration coverage",
         discoverability: "listed",

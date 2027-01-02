@@ -63,7 +63,7 @@ foreach ($file in Get-ChildItem -LiteralPath $testsRoot -Recurse -File -Filter "
     # discussion and settings writes through the HTTP fixture.
     $usesJointRealm = $source -match 'helpers/joint-fixture' -and $uiCodeMask -match '\bjointRealm\b'
     $usesDiscussionFixture = $usesJointRealm -or (Test-UiEvidenceCall $uiSource $uiCodeMask '\.createRealmWithDiscussion\s*\(')
-    $createsRealm = $usesDiscussionFixture -or $uiSource -match '\.createRealm\s*\('
+    $createsRealm = $usesDiscussionFixture -or $uiSource -match '\.createRealm(?:WithFirstChat)?\s*\('
     $usesInksonUi = $usesPairedControllerUi -or $createsRealm -or ($uiSource -match 'open(?:Dpop)?UserPage|openUserPage|\.goto(?:Home|Login|Setup|Timeline)|\.sendTimelineMessage\(') -or $usesRegisteredUi -or $usesRegistrationFormUi
     $usesCoauthAccountUi = $source -match '\bcoauthBaseUrl\b' -and
         $source -match '["'']/_coauth/account/auth/register["'']' -and

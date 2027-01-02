@@ -241,7 +241,7 @@ test.describe("key backup + restore", () => {
       await deviceA.gotoSetup();
       await deviceA.acknowledgeRecommendedEncryptionPromptIfVisible(30_000);
 
-      const realmId = await deviceA.createRealmWithDiscussion({
+      const realmId = await deviceA.createRealmWithFirstChat({
         title: `A1 MLS restore ${stamp}`,
         summary:
           "same-account fresh-profile MLS account secret recovery acceptance",
@@ -582,7 +582,7 @@ test.describe("key backup + restore", () => {
       await deviceA.gotoSetup();
       await deviceA.acknowledgeRecommendedEncryptionPromptIfVisible(30_000);
 
-      const realmId = await deviceA.createRealmWithDiscussion({
+      const realmId = await deviceA.createRealmWithFirstChat({
         title: `A2 MLS Kanban ${stamp}`,
         summary: "kanban encrypted detail MLS restore acceptance",
         discoverability: "unlisted",

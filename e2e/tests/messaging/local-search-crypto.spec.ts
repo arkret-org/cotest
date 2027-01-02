@@ -21,7 +21,7 @@ test("0540 real local search never treats missing MLS keys or opaque ciphertext 
   let encryptedRealm = "";
   let source: Record<string, any>;
   try {
-    encryptedRealm = await first.page.createRealmWithDiscussion({ title: "Encrypted search source",
+    encryptedRealm = await first.page.createRealmWithFirstChat({ title: "Encrypted search source",
       discoverability: "listed", historyAccess: "since_join", mlsActivated: true });
     await first.page.sendTimelineMessage(encryptedRealm, body);
     const page = first.page.page;
@@ -105,7 +105,7 @@ test("2223 encrypted member search matches the masked body after a field grant",
   const open = await openDpopUserPageFromSession(browser, holder);
   if (!open) throw new Error("member Device did not initialize");
   try {
-    const realm = await open.page.createRealmWithDiscussion({ title: "Member search fields", discoverability: "listed",
+    const realm = await open.page.createRealmWithFirstChat({ title: "Member search fields", discoverability: "listed",
       historyAccess: "since_join", mlsActivated: true });
     const original = `private member body ${Date.now()}`;
     await open.page.sendTimelineMessage(realm, original);
